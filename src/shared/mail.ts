@@ -212,10 +212,10 @@ export function mailboxPrefersPlainBrowser(mailbox: Pick<Mailbox, 'address'>): b
   return guessImapPreset(mailbox.address)?.requiresPlainBrowser === true
 }
 
-/** Strips copy-pasted whitespace from Gmail/iCloud 16-character App Passwords while leaving other passwords verbatim. */
+/** Strips copy-pasted whitespace and zero-width artifacts from Gmail/iCloud 16-character App Passwords while leaving other passwords verbatim. */
 export function normalizeImapPassword(address: string, password: string): string {
   const preset = guessImapPreset(address)
-  if (preset?.stripAppPasswordSpaces) return password.replace(/\s+/g, '')
+  if (preset?.stripAppPasswordSpaces) return password.replace(/[\s\u200B-\u200D\uFEFF]+/g, '')
   return password
 }
 
@@ -313,5 +313,5 @@ export function webmailLinkFor(mailbox: Pick<Mailbox, 'address' | 'webmailUrl'>,
 export function sanitizeMailError(message: string, secret?: string | null): string {
   let out = message.replace(/[\r\n]+/g, ' ').trim()
   if (secret && secret.length > 0) out = out.split(secret).join('[redacted]')
-  return out.slice(0, 300) || 'Could not reach the mail server.'
+  return out.slice(0, 450) || 'Could not reach the mail server.'
 }

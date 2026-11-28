@@ -63,6 +63,34 @@ function MailboxImapRow({ mailbox }: { mailbox: Mailbox }) {
     const res = await call('mailboxes.signIn', { id: mailbox.id })
     setSignInNote(res.detail)
   })
+  async function persistPendingImap(): Promise<boolean> {
+    const nextHost = host.trim() || null
+    const nextPort = Number(port) || 993
+    const nextUser = user.trim() || null
+    const nextWebmail = webmailUrl.trim() || null
+    const configDirty =
+      nextHost !== mailbox.imapHost ||
+      nextPort !== mailbox.imapPort ||
+      secure !== mailbox.imapSecure ||
+      nextUser !== mailbox.imapUser ||
+      nextWebmail !== mailbox.webmailUrl
+    if (configDirty) {
+      await call('mailboxes.configureImap', {
+        id: mailbox.id,
+        host: nextHost,
+        port: nextPort,
+        secure,
+        user: nextUser,
+        webmailUrl: nextWebmail
+      })
+    }
+    if (password !== '') {
+      await call('mailboxes.savePassword', { id: mailbox.id, password })
+      setPassword('')
+    }
+    return configDirty || password !== ''
+  }
+
   const [saveImap, savingImap] = useAction(async () => {
     await call('mailboxes.configureImap', {
       id: mailbox.id,
@@ -83,6 +111,7 @@ function MailboxImapRow({ mailbox }: { mailbox: Mailbox }) {
     setSyncNote('IMAP app password removed from vault.')
   })
   const [testImap, testing] = useAction(async () => {
+    await persistPendingImap()
     const updated = await call('mailboxes.testImap', { id: mailbox.id })
     setSyncNote(updated.imapStatus === 'ready' ? 'IMAP connection succeeded.' : null)
   })
@@ -166,7 +195,7 @@ function MailboxImapRow({ mailbox }: { mailbox: Mailbox }) {
       </div>
 
       {mailbox.imapError && (
-        <div className="note bad" data-testid={`mailbox-imap-error-${mailbox.id}`}>
+        <div className="error-note" role="alert" data-testid={`mailbox-imap-error-${mailbox.id}`}>
           {mailbox.imapError}
         </div>
       )}
@@ -360,7 +389,12 @@ function MailboxImapRow({ mailbox }: { mailbox: Mailbox }) {
             <Button variant="secondary" onClick={() => void saveImap()} disabled={busy} data-testid={`mailbox-imap-save-${mailbox.id}`}>
               {savingImap.busy ? 'Saving…' : 'Save IMAP settings'}
             </Button>
-            <Button variant="secondary" onClick={() => void testImap()} disabled={busy || !mailbox.imapHost || !mailbox.hasPassword} data-testid={`mailbox-imap-test-${mailbox.id}`}>
+            <Button
+              variant="secondary"
+              onClick={() => void testImap()}
+              disabled={busy || (!host.trim() && !mailbox.imapHost) || (password === '' && !mailbox.hasPassword)}
+              data-testid={`mailbox-imap-test-${mailbox.id}`}
+            >
               {testing.busy ? 'Testing…' : 'Test connection'}
             </Button>
             {mailbox.hasPassword && (

@@ -51,6 +51,82 @@ function htmlToPlain(html: string): string {
     .trim()
 }
 
+interface ImapFlowErrorLike {
+  message?: unknown
+  code?: unknown
+  responseText?: unknown
+  response?: unknown
+  responseStatus?: unknown
+  serverResponseCode?: unknown
+  authenticationFailed?: unknown
+}
+
+function asNonEmptyString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function isGmailHost(host: string): boolean {
+  const lower = host.trim().toLowerCase()
+  return lower === 'imap.gmail.com' || lower === 'imap.googlemail.com'
+}
+
+/**
+ * Turns imapflow's generic `Error("Command failed")` into the actual IMAP server reason
+ * (`responseText` / `response` / `serverResponseCode`) plus plain next-step guidance.
+ * Never includes credentials or raw commands.
+ */
+export function describeImapError(error: unknown, config: Pick<ImapConfig, 'host' | 'port' | 'user'>): string {
+  const e = (error && typeof error === 'object' ? error : {}) as ImapFlowErrorLike
+  const responseText = asNonEmptyString(e.responseText)
+  const responseStr = asNonEmptyString(e.response)
+  const serverText = responseText || responseStr
+  const serverCode = asNonEmptyString(e.serverResponseCode).toUpperCase()
+  const code = asNonEmptyString(e.code).toUpperCase()
+  const msg = error instanceof Error ? error.message.trim() : asNonEmptyString(e.message) || String(error ?? '').trim()
+  const combined = `${serverCode} ${serverText} ${msg}`
+  const detail = serverText || (serverCode ? `[${serverCode}]` : '') || msg
+
+  if (/application[- ]specific password|app[- ]?password/i.test(combined)) {
+    return `Server rejected login (${detail}). Create a 16-character App Password under 2-Step Verification → App Passwords for ${config.user} (do not use your regular account password).`
+  }
+  if (serverCode === 'WEBALERT' || /log in via your web browser|web login required|displayunlockcaptcha|unlockcaptcha/i.test(combined)) {
+    return `Google blocked IMAP login until you verify in a browser (${detail}). Open this mailbox in Chrome, sign in as ${config.user}, approve any Google security prompt, then retry.`
+  }
+  if (/imap.*disabled|not enabled for imap|disabled for your domain|imap access is not enabled/i.test(combined)) {
+    return `IMAP access is disabled for ${config.user} (${detail}). Turn on IMAP in Gmail Settings → Forwarding and POP/IMAP (or Google Workspace admin), then retry.`
+  }
+  if (/too many simultaneous connections/i.test(combined)) {
+    return `Mail server refused the connection (${detail}). Close other mail apps connected to ${config.user} or wait a minute and retry.`
+  }
+  if (
+    e.authenticationFailed === true ||
+    serverCode === 'AUTHENTICATIONFAILED' ||
+    /invalid credentials|authentication failed|login failed|auth(?:entication)?\s+error/i.test(combined)
+  ) {
+    if (isGmailHost(config.host)) {
+      return `Gmail rejected login for ${config.user} (${detail}). Verify that: (1) you created a 16-character App Password while signed into ${config.user} specifically (not another Google account), (2) you did not paste your regular Gmail password, and (3) the e-mail address has no typo.`
+    }
+    return `Authentication failed for ${config.user} on ${config.host} (${detail}). Check the IMAP username and app password.`
+  }
+  if (code === 'ENOTFOUND') {
+    return `Could not find IMAP server "${config.host}". Check the IMAP server hostname.`
+  }
+  if (code === 'ECONNREFUSED') {
+    return `Connection refused by ${config.host}:${config.port}. Check the IMAP server and port (usually 993 with TLS/SSL).`
+  }
+  if (code === 'ETIMEDOUT' || /timeout/i.test(msg)) {
+    return `Timed out connecting to ${config.host}:${config.port}. Check your internet connection, VPN, or firewall.`
+  }
+  if (serverText) {
+    const codePrefix = serverCode && !serverText.toUpperCase().includes(serverCode) ? ` [${serverCode}]` : ''
+    return `IMAP server rejected request${codePrefix}: ${serverText}`
+  }
+  if (serverCode) {
+    return `IMAP server error [${serverCode}] on ${config.host}.`
+  }
+  return msg || `Could not connect to ${config.host}:${config.port}.`
+}
+
 function makeClient(config: ImapConfig): ImapFlow {
   return new ImapFlow({
     host: config.host,
@@ -66,9 +142,20 @@ function makeClient(config: ImapConfig): ImapFlow {
 
 async function withClient<T>(config: ImapConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
   const client = makeClient(config)
-  await client.connect()
+  try {
+    await client.connect()
+  } catch (error) {
+    try {
+      client.close()
+    } catch {
+      // already closed
+    }
+    throw new Error(describeImapError(error, config), { cause: error })
+  }
   try {
     return await fn(client)
+  } catch (error) {
+    throw new Error(describeImapError(error, config), { cause: error })
   } finally {
     await client.logout().catch(() => {
       try {
