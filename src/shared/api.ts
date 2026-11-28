@@ -394,6 +394,8 @@ export interface ApiMethods {
   'accounts.setKind': [{ accountId: Id; kind: string | null }, Account]
   /** Chooses the browser the account works in (DEC-026). Refused while the AI works on it or the owner holds its browser, and for Chrome when Chrome is not installed. */
   'accounts.setBrowser': [{ accountId: Id; browser: BrowserChoice }, Account]
+  /** Switches an account between its own browser session and the platform's official API (re-binding compatible channels; saved credentials stay intact). */
+  'accounts.setAccess': [{ accountId: Id; access: AccountAccess; viaAccountId?: Id | null }, Account]
   /** Changes the account this one signs in through (DEC-027): a Threads account through an Instagram account. */
   'accounts.setSignInVia': [{ accountId: Id; viaAccountId: Id }, Account]
   'agent.answer': [{ accountId: Id; answer: string }, AgentRun | null]

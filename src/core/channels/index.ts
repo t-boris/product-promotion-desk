@@ -96,6 +96,7 @@ export function register(core: Core): void {
     'accounts.rename': (args) => accounts.rename(args),
     'accounts.setKind': (args) => accounts.setKind(args),
     'accounts.setBrowser': (args) => accounts.setBrowser(args),
+    'accounts.setAccess': (args) => accounts.setAccess(args),
     'accounts.setSignInVia': (args) => accounts.setSignInVia(args),
     'lessons.list': () => lessons.list(),
     'lessons.add': (args) => lessons.add(args),

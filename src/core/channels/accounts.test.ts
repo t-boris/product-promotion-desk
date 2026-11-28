@@ -462,3 +462,85 @@ describe('platform and shared accounts', () => {
     expect(channel).toMatchObject({ platform: 'other', connectorId: 'other', target: 'forum' })
   })
 })
+
+class FakeApiConnector extends FakeConnector {
+  override readonly id = 'fake-api'
+  readonly api = {
+    accountKind: 'Fake API account',
+    keyLabel: 'API token',
+    steps: [{ text: 'Create an API token.' }]
+  }
+  strictPrefix: string | null = null
+
+  override matches(input: string): boolean {
+    if (this.strictPrefix && !input.includes(this.strictPrefix)) return false
+    return super.matches(input)
+  }
+}
+
+describe('accounts.setAccess (switch between Web browser and Platform API)', () => {
+  it('switches browser ↔ API, keeps saved credentials intact, re-binds compatible channels, and releases browser', async () => {
+    const apiConn = new FakeApiConnector()
+    const w = await makeReadyWorld({ extra: [apiConn] })
+    const released: string[] = []
+    Object.assign(w.t.browser, {
+      releaseAccount: async (acc: Account) => {
+        released.push(acc.id)
+      }
+    })
+    // Save a browser password and connect a channel before switching.
+    await w.call('vault.savePassword', { accountId: w.account.id, loginName: 'owner', password: 'browser-password-123' })
+    const ch = await w.call('channels.connect', { productId: w.productId, accountId: w.account.id, target: 'r/astrology' })
+    expect(ch.connectorId).toBe('fake')
+
+    const toApi = await w.call('accounts.setAccess', { accountId: w.account.id, access: 'api' })
+    expect(toApi).toMatchObject({ access: 'api', status: 'login_required', signsInVia: null, kind: null })
+    expect(released).toEqual([w.account.id])
+    // Saved browser password stays in vault so switching back keeps it.
+    expect(await w.call('vault.revealPassword', { accountId: w.account.id })).toEqual({ password: 'browser-password-123' })
+    // Channel was re-bound to the API connector and reset for re-assessment.
+    const rebound = (await w.call('channels.list', { productId: w.productId }))[0]!
+    expect(rebound.connectorId).toBe('fake-api')
+    expect(rebound.status).toBe('setup')
+
+    // Switch back to web browser cleanly.
+    const backToBrowser = await w.call('accounts.setAccess', { accountId: w.account.id, access: 'browser' })
+    expect(backToBrowser).toMatchObject({ access: 'browser', status: 'login_required' })
+    const reboundBack = (await w.call('channels.list', { productId: w.productId }))[0]!
+    expect(reboundBack.connectorId).toBe('fake')
+  })
+
+  it('refuses switching to API for platforms without an API connector, or when a channel address is incompatible', async () => {
+    // No API connector registered for 'fake'
+    const noApi = await makeReadyWorld()
+    expect(await noApi.refusal('accounts.setAccess', { accountId: noApi.account.id, access: 'api' })).toBe('invalid_input')
+
+    // API connector that only accepts '/boards/' URLs rejects incompatible channel before mutating anything.
+    const strictApi = new FakeApiConnector()
+    strictApi.strictPrefix = '/boards/'
+    const w = await makeReadyWorld({ extra: [strictApi] })
+    const ch = await w.call('channels.connect', { productId: w.productId, accountId: w.account.id, target: 'r/astrology' })
+    expect(await w.refusal('accounts.setAccess', { accountId: w.account.id, access: 'api' })).toBe('in_use')
+    expect((await w.call('accounts.list', undefined)).find((a) => a.id === w.account.id)?.access).toBe('browser')
+    expect((await w.call('channels.list', { productId: w.productId })).find((c) => c.id === ch.id)?.connectorId).toBe('fake')
+  })
+
+  it('refuses switching away from browser while the owner holds control of the browser', async () => {
+    const w = await makeReadyWorld({ extra: [new FakeApiConnector()] })
+    await w.call('accounts.takeControl', { accountId: w.account.id })
+    expect(await w.refusal('accounts.setAccess', { accountId: w.account.id, access: 'api' })).toBe('browser_busy')
+  })
+
+  it('unlinks an account from a profile without removing the account or its channels', async () => {
+    const w = await makeReadyWorld()
+    const profile = await w.call('profiles.create', { label: 'Nata Mysti', platforms: ['fake'], accountIds: [w.account.id] })
+    const ch = await w.call('channels.connect', { productId: w.productId, accountId: w.account.id, target: 'r/astrology' })
+    const unlinked = await w.call('accounts.setProfile', { accountId: w.account.id, profileId: null })
+    expect(unlinked.profileId).toBeNull()
+    // Account and channel remain intact and reusable.
+    expect((await w.call('accounts.list', undefined)).some((a) => a.id === w.account.id)).toBe(true)
+    expect((await w.call('channels.list', { productId: w.productId })).some((c) => c.id === ch.id)).toBe(true)
+    // Re-attaching works cleanly too.
+    expect((await w.call('accounts.setProfile', { accountId: w.account.id, profileId: profile.id })).profileId).toBe(profile.id)
+  })
+})

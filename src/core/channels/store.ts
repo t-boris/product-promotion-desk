@@ -18,6 +18,8 @@ export interface NewChannel {
 }
 
 export interface ChannelPatch {
+  connectorId?: string
+  url?: string
   mode?: ChannelMode
   settings?: ChannelSettings
   capabilities?: Capability[]
@@ -63,6 +65,11 @@ export class ChannelsStore {
 
   setAccountBrowser(id: string, browser: 'internal' | 'chrome'): Account {
     this.db.prepare('UPDATE accounts SET browser = ? WHERE id = ?').run(browser, id)
+    return this.repos.account(id)
+  }
+
+  setAccountAccess(id: string, access: AccountAccess, viaAccountId: string | null, kind: string | null): Account {
+    this.db.prepare('UPDATE accounts SET access = ?, via_account_id = ?, kind = ? WHERE id = ?').run(access, viaAccountId, kind, id)
     return this.repos.account(id)
   }
 
@@ -337,6 +344,8 @@ export class ChannelsStore {
       sets.push(`${column} = ?`)
       values.push(value)
     }
+    if (patch.connectorId !== undefined) add('connector_id', patch.connectorId)
+    if (patch.url !== undefined) add('url', patch.url)
     if (patch.mode !== undefined) add('mode', patch.mode)
     if (patch.settings !== undefined) add('settings_json', toJson(patch.settings))
     if (patch.capabilities !== undefined) add('capabilities_json', toJson(patch.capabilities))

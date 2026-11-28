@@ -43,6 +43,7 @@ export function chosenVia(candidates: Account[], chosen: string): string {
  * account (`linkedPlatform`), that account. It has no address to ask for.
  */
 export function contactLine(account: Account, linkedPlatform: boolean): string {
+  if (account.access === 'api') return 'connects through platform API'
   if (account.signsInVia) return 'signs in through another account'
   if (linkedPlatform) return 'no account to sign in through yet'
   return account.email ?? 'no e-mail address yet'

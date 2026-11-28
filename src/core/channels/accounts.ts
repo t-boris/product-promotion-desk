@@ -10,7 +10,8 @@ import { BROWSER_BUSY, browserError, found, requireText } from './errors'
 import { MAILBOX_BROWSER_ID_PREFIX, parseEmail } from './mailboxes'
 import { loginCheckNote, loginOutcome } from './login'
 import { connectorForPlatform, listPlatforms } from './platforms'
-import { addressOnPlatform, expandHandle, hostMatches, presetFor } from './presets'
+import { addressOnPlatform, expandHandle, handleOf, hostMatches, presetFor } from './presets'
+import { refreshReads } from './reads'
 import { parseRole, sameRoleName } from './roles'
 import { blankCapabilities } from './capabilities'
 import { apiKeyKey, passwordKey } from '../vault'
@@ -205,6 +206,136 @@ export class AccountsService {
     }
     this.core.log.info('accounts', `${account.label} now works in the ${args.browser === 'chrome' ? 'Chrome' : 'internal'} browser. Its sign-in has to be made there; the one in the other browser stays where it is.`)
     this.core.events.changed('accounts', 'attention')
+    return updated
+  }
+
+  /**
+   * Switches an account between working in a web browser and working through the platform's official API.
+   * Saved browser cookies, saved password, and saved API key all stay intact so switching back works cleanly.
+   * Connected channels whose addresses match the target connector are re-bound and reset to `setup` for re-assessment;
+   * if any channel has an incompatible address (for example, a Pinterest profile URL when switching to Pinterest API,
+   * which requires a board URL) or an in-flight send, the switch refuses cleanly before modifying anything.
+   */
+  async setAccess(args: { accountId: string; access: AccountAccess; viaAccountId?: string | null }): Promise<Account> {
+    const account = this.account(args.accountId)
+    if (args.access !== 'browser' && args.access !== 'api') {
+      throw new ApiError('invalid_input', 'An account works in its browser or through the platform\'s API.')
+    }
+    if (args.access === account.access) return account
+
+    const targetConnector = connectorForPlatform(this.core.connectors, account.platform, args.access)
+    if (!targetConnector) {
+      throw new ApiError(
+        'invalid_input',
+        args.access === 'api'
+          ? `The app has no API connection for "${account.platform}": this account works in its browser.`
+          : `The app has no browser connection for "${account.platform}".`
+      )
+    }
+
+    if (this.core.services.agent?.working(account.id)) {
+      throw new ApiError('agent_running', `The AI is working on ${account.label}. Switch its connection mode when it is done.`)
+    }
+
+    if (account.access === 'browser' && args.access === 'api') {
+      if (this.core.browser.session(account).control().holder === 'user') {
+        throw new ApiError('browser_busy', `${BROWSER_BUSY} Close or release the browser before switching to API.`)
+      }
+      if (hasOpenUserWindow(this.core.browser, account)) {
+        throw new ApiError('browser_busy', 'A browser window of this account is open. Close it, then switch to API.')
+      }
+      const dependents = this.store.accountsSigningInVia(account.id)
+      if (dependents.length > 0) {
+        throw new ApiError(
+          'in_use',
+          `${dependents.map((a) => a.label).join(', ')} ${dependents.length === 1 ? 'signs' : 'sign'} in through ${account.label}. Switch ${dependents.length === 1 ? 'that account' : 'those accounts'} to API or choose another login first.`
+        )
+      }
+    }
+
+    const preset = presetFor(account.platform)
+    let nextVia: string | null = null
+    if (args.access === 'browser' && preset?.signsInWith) {
+      if (args.viaAccountId !== undefined && args.viaAccountId !== null && args.viaAccountId !== '') {
+        nextVia = this.signInThrough(account.platform, args.viaAccountId, account.profileId)
+      } else {
+        // Auto-select an obvious browser login on the required platform (preferring the same profile).
+        const eligible = this.core.repos
+          .listAccounts()
+          .filter(
+            (a) =>
+              a.platform === preset.signsInWith &&
+              a.access === 'browser' &&
+              (!account.profileId || !a.profileId || a.profileId === account.profileId)
+          )
+        const sameProfile = account.profileId ? eligible.find((a) => a.profileId === account.profileId) : undefined
+        nextVia = sameProfile?.id ?? (eligible.length === 1 ? eligible[0]!.id : null)
+      }
+    }
+
+    // Validate EVERY connected channel before changing anything so a refusal leaves no half-migrated state.
+    const channels = this.store.channelsOfAccount(account.id)
+    const rebindings: { channel: Channel; connectorId: string; url: string; target: string }[] = []
+    for (const channel of channels) {
+      if (this.store.unresolvedSends(channel.id) > 0) {
+        throw new ApiError('in_use', `Channel ${channel.target} has an unfinished send. Wait until it finishes before switching connection mode.`)
+      }
+      if (!targetConnector.matches(channel.url)) {
+        const guide = targetConnector.channelGuide?.()
+        const hint = guide ? ` ${args.access === 'api' ? 'API' : 'Browser'} mode expects ${guide.hint.charAt(0).toLowerCase()}${guide.hint.slice(1)}` : ''
+        throw new ApiError(
+          'in_use',
+          `Channel ${channel.target} cannot be used in ${args.access === 'api' ? 'API' : 'browser'} mode.${hint} Remove that channel first, then switch.`
+        )
+      }
+      let normalized: { target: string; url: string }
+      try {
+        normalized = targetConnector.normalizeTarget(channel.url)
+      } catch (error) {
+        const why = error instanceof Error ? error.message : 'incompatible address'
+        throw new ApiError(
+          'in_use',
+          `Channel ${channel.target} cannot be used in ${args.access === 'api' ? 'API' : 'browser'} mode (${why}). Remove that channel first, then switch.`
+        )
+      }
+      if (!normalized.target || !normalized.url || (preset && !addressOnPlatform(preset, normalized.url))) {
+        throw new ApiError(
+          'in_use',
+          `Channel ${channel.target} cannot be used in ${args.access === 'api' ? 'API' : 'browser'} mode. Remove that channel first, then switch.`
+        )
+      }
+      const nextTarget = (preset && handleOf(preset, normalized.url)) || normalized.target
+      rebindings.push({ channel, connectorId: targetConnector.id, url: normalized.url, target: nextTarget })
+    }
+
+    // Persist account mode change + channel re-bindings.
+    this.store.setAccountAccess(account.id, args.access, nextVia, null)
+    const updated = this.store.setLogin(account.id, 'login_required', null, null)
+    for (const item of rebindings) {
+      const rebound = this.store.updateChannel(item.channel.id, {
+        connectorId: item.connectorId,
+        url: item.url,
+        target: item.target,
+        capabilities: blankCapabilities(),
+        ...(item.channel.status === 'paused' ? {} : { status: 'setup' }),
+        statusDetail: `Switched to ${args.access === 'api' ? 'API' : 'browser'} mode. Assess the channel to refresh what this account can do here.`
+      })
+      refreshReads(this.core, this.store, rebound)
+    }
+
+    if (account.access === 'browser' && args.access === 'api') {
+      try {
+        await this.core.browser.releaseAccount?.(account)
+      } catch (error) {
+        this.core.log.warn('accounts', `The browser of ${account.label} did not release cleanly after switching to API: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
+    this.core.log.info(
+      'accounts',
+      `${account.label} switched from ${account.access === 'api' ? 'API' : 'web browser'} to ${args.access === 'api' ? 'Platform API' : 'web browser'}${rebindings.length > 0 ? ` (${rebindings.length} channel${rebindings.length === 1 ? '' : 's'} updated for re-assessment)` : ''}. Saved credentials and browser cookies were kept.`
+    )
+    this.core.events.changed('accounts', 'channels', 'attention')
     return updated
   }
 

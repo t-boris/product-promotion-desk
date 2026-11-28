@@ -1,8 +1,9 @@
 import { AccountHealth } from './AccountHealth'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Account, Mailbox, PlatformInfo, VaultStatus } from '../../../../shared/types'
 import { useQuery } from '../../hooks'
 import { tabAfterKey } from '../../tab-keys'
+import { AccountAccess } from '../channels/AccountAccess'
 import { AccountBrowser } from '../channels/AccountBrowser'
 import { ConnectionGuide } from '../channels/ConnectionGuide'
 import { kindLabel } from '../../../../shared/connection-guide'
@@ -54,6 +55,9 @@ export function AccountDetail({
   const hasPassword = (viaApi ? vault?.apiKeyAccountIds.includes(account.id) : vault?.accountIds.includes(account.id)) ?? false
   // Such an account has no browser to choose.
   const tabs = viaApi ? ACCOUNT_TABS.filter((id) => id !== 'browser') : ACCOUNT_TABS
+  useEffect(() => {
+    if (viaApi && tab === 'browser') setTab('signin')
+  }, [viaApi, tab])
   // The platform this login signs in with, and the account it does so through (null until chosen).
   const wantedPlatform = info?.signsInWith
   const wantedLabel = wantedPlatform ? platformLabel(wantedPlatform, platforms) : ''
@@ -65,11 +69,25 @@ export function AccountDetail({
     : nextStep(account, hasPassword, vault?.available ?? true, wantedPlatform ? { account: via, label: wantedLabel, hasPassword: viaHasPassword } : undefined, info?.api?.signIn?.label)
   const mismatch = platformMismatch(account.label, account.platform, platforms)
 
+  const accessSwitch = info?.api ? (
+    <AccountAccess
+      account={account}
+      api={info.api}
+      onSwitched={(next) => {
+        if (next === 'api' && tab === 'browser') setTab('signin')
+      }}
+    />
+  ) : null
+
   const panels: Record<AccountTab, ReactNode> = {
     signin: viaApi ? (
-      info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasPassword} endsAt={vault.apiKeyEnds[account.id] ?? null} /> : null
+      <>
+        {accessSwitch}
+        {info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasPassword} endsAt={vault.apiKeyEnds[account.id] ?? null} /> : null}
+      </>
     ) : (
       <>
+        {accessSwitch}
         <ConnectionGuide account={account} info={info} />
         {wantedPlatform ? (
           <AccountViaLine account={account} via={via} wantedPlatform={wantedPlatform} wantedLabel={wantedLabel} accounts={accounts.data ?? []} next={step.block} onOpenAccount={onOpenAccount} />
@@ -108,6 +126,7 @@ export function AccountDetail({
           <>
             <span>
               {platformLabel(account.platform, platforms)}
+              {info?.api ? (viaApi ? ' · Platform API' : ' · Web browser') : ''}
               {kindLabel(info, account.kind) ? ` · ${kindLabel(info, account.kind)}` : ''}
             </span>
             <AccountStatusLine status={account.status} />

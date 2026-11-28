@@ -1,6 +1,6 @@
 import type { Account, PlatformInfo, Profile } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
-import { Button, Card, ErrorNote } from '../../ui'
+import { Badge, Button, Card, ErrorNote } from '../../ui'
 import { contactLine } from './account-link'
 import { AccountStatusLine } from './AccountStatus'
 import { AgentRunPanel } from './AgentRunPanel'
@@ -69,19 +69,32 @@ function PlatformRow({
     onOpenAccount(made.id)
   })
   const [adopt, adopting] = useAction((accountId: string) => call('accounts.setProfile', { accountId, profileId: profile.id }))
+  const [unlink, unlinking] = useAction((accountId: string) => call('accounts.setProfile', { accountId, profileId: null }))
   return (
     <div className="platform-row" data-testid={`profile-platform-row-${platformKey}-${profile.id}`}>
       <div className="platform-row-head">
         <div className="platform-row-main">
           <strong>{name}</strong>{' '}
+          {account && platform?.api && <Badge tone="neutral">{account.access === 'api' ? 'API' : 'Browser'}</Badge>}{' '}
           {account ? <AccountStatusLine status={account.status} /> : <span className="muted">no account yet</span>}
           {account && <div className="muted small">{contactLine(account, platform?.signsInWith !== undefined)}</div>}
         </div>
         <div className="platform-row-actions">
           {account ? (
-            <Button onClick={() => onOpenAccount(account.id)} data-testid={`profile-account-open-${platformKey}-${profile.id}`}>
-              Open account
-            </Button>
+            <>
+              <Button onClick={() => onOpenAccount(account.id)} data-testid={`profile-account-open-${platformKey}-${profile.id}`}>
+                Open account
+              </Button>
+              <Button
+                variant="quiet"
+                onClick={() => void unlink(account.id)}
+                disabled={unlinking.busy}
+                title="Unlink this account from the profile without deleting the account or its channels"
+                data-testid={`profile-account-unlink-${platformKey}-${profile.id}`}
+              >
+                {unlinking.busy ? 'Removing…' : 'Remove from profile'}
+              </Button>
+            </>
           ) : (
             <>
               {free.length > 0 && (
@@ -101,8 +114,8 @@ function PlatformRow({
           )}
         </div>
       </div>
-      {account && <FillProfile profile={profile} account={account} />}
-      <ErrorNote error={creating.error ?? adopting.error} />
+      {account && account.access === 'browser' && <FillProfile profile={profile} account={account} />}
+      <ErrorNote error={creating.error ?? adopting.error ?? unlinking.error} />
     </div>
   )
 }
