@@ -4,7 +4,9 @@
 // `navigator.webdriver = true` while a program drives it over a debugging pipe (measured with the real Chrome, chrome-real.test.ts), and a site
 // may act on that; it is not changed here (DEC-025: a normal browser, and the owner finishes by hand what a site refuses).
 
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import type { Browser } from 'puppeteer-core'
@@ -86,5 +88,30 @@ export const launchChrome: LaunchChrome = async (executablePath, args) => {
     handleSIGHUP: false,
     timeout: 60_000,
     protocolTimeout: 120_000
+  })
+}
+
+export type OpenPlainChrome = (executablePath: string, profileDir: string, url: string) => Promise<void>
+
+/**
+ * Opens a URL in genuine, non-automated Google Chrome with an isolated `--user-data-dir` profile folder (NO DevTools
+ * pipe, NO Puppeteer, NO webdriver flag). Required for providers like Google (`accounts.google.com`) and Apple that
+ * refuse sign-in inside embedded Electron WebViews or automated browsers. Calling this again with the same `profileDir`
+ * hands the new URL to the running Chrome instance of that profile as a new tab.
+ */
+export const openPlainChrome: OpenPlainChrome = async (executablePath, profileDir, url) => {
+  await mkdir(profileDir, { recursive: true })
+  const child = spawn(executablePath, [`--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', url], {
+    detached: true,
+    stdio: 'ignore'
+  })
+  await new Promise<void>((resolveStart, rejectStart) => {
+    const onError = (err: Error): void => rejectStart(err)
+    child.once('error', onError)
+    child.once('spawn', () => {
+      child.off('error', onError)
+      child.unref()
+      resolveStart()
+    })
   })
 }

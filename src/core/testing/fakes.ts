@@ -234,6 +234,7 @@ export class FakeBrowserService implements BrowserService {
   readonly pages = new Map<string, FakePage>()
   readonly sessions = new Map<string, ControlledSession>()
   readonly opened: { accountId: string; url?: string }[] = []
+  readonly plainOpened: { accountId: string; url: string }[] = []
   /** Accounts whose browser was shown to the owner while the AI worked in it. */
   readonly agentShown: string[] = []
   private core: Core | null = null
@@ -301,6 +302,11 @@ export class FakeBrowserService implements BrowserService {
   showAgentBrowser(account: Account, focus = false): void {
     // The windows of the account's open tasks come to the front; each one reports itself (`FakePage.reveal`).
     void this.session(account).revealTasks(focus)
+  }
+
+  async openPlainBrowser(account: Account, url: string): Promise<{ tabId: string }> {
+    this.plainOpened.push({ accountId: account.id, url })
+    return { tabId: `plain-${account.id}` }
   }
 
   /**

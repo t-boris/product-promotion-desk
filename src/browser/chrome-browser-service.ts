@@ -18,7 +18,7 @@ import { ControlledSession } from '../core/browser-session'
 import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVerifier } from '../core/ports'
 import { isSessionAddress } from '../core/session-address'
 import { ChromeRawPage, type ChromeHandle } from './chrome-page'
-import { chromeArguments, findChrome, isProfileDir, launchChrome, profileDirFor, profilesRoot, type LaunchChrome } from './chrome-launcher'
+import { chromeArguments, findChrome, isProfileDir, launchChrome, openPlainChrome, profileDirFor, profilesRoot, type LaunchChrome, type OpenPlainChrome } from './chrome-launcher'
 import { pageReadingScript, type PageReading } from './page-scripts'
 import { PageRecorder } from './page-recorder'
 import { addressOf, forgetReports, saveReport, withoutQueries } from './page-report'
@@ -47,6 +47,7 @@ export interface ChromeServiceOptions {
   /** For tests: where Chrome is, and how it is started. */
   find?: () => string | null
   launch?: LaunchChrome
+  openPlain?: OpenPlainChrome
   env?: NodeJS.ProcessEnv
 }
 
@@ -93,6 +94,7 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
   onPageNote?: (accountId: string, note: string) => void
   private readonly find: () => string | null
   private readonly launch: LaunchChrome
+  private readonly openPlain: OpenPlainChrome
   private readonly env: NodeJS.ProcessEnv
 
   constructor(
@@ -102,6 +104,17 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
     this.env = options.env ?? process.env
     this.find = options.find ?? (() => findChrome(this.env))
     this.launch = options.launch ?? launchChrome
+    this.openPlain = options.openPlain ?? openPlainChrome
+  }
+
+  /** Opens a non-automated, isolated Chrome profile window for providers like Google/Apple that block embedded/automated sign-in. */
+  async openPlainBrowser(account: Account, url: string): Promise<{ tabId: string }> {
+    const executable = this.find()
+    if (!executable) throw new Error('Google Chrome was not found on this Mac.')
+    const target = normalizeBrowserUrl(url)
+    const profileDir = profileDirFor(this.options.dataDir, account.partition)
+    await this.openPlain(executable, profileDir, target)
+    return { tabId: `plain-${account.id}` }
   }
 
   session(account: Account): BrowserSession {

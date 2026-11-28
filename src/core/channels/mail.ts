@@ -14,6 +14,7 @@ import {
   guessImapPreset,
   mailboxBrowserUrl,
   mailboxLoginTarget,
+  mailboxPrefersPlainBrowser,
   normalizeImapPassword,
   redactPreview,
   sanitizeMailError,
@@ -210,6 +211,8 @@ export class MailService {
   /**
    * Opens a URL inside this mailbox's own isolated persistent browser session (`persist:ppd-mailbox-<id>`),
    * never in the system browser and never sharing cookies with other mailboxes or social accounts.
+   * For providers that refuse embedded Electron WebViews or automated browsers (Google, Apple), launches a
+   * dedicated, non-automated Google Chrome window with its own isolated profile folder when Chrome is installed.
    */
   async openBrowser(args: { id: Id; url?: string }): Promise<{ tabId: string }> {
     const mailbox = this.mailboxes.mailbox(args.id)
@@ -218,9 +221,19 @@ export class MailService {
       throw new ApiError('invalid_input', `Enter a Webmail URL for ${mailbox.address} first so the app knows which page to open.`)
     }
     const url = parseBrowserUrl(rawUrl)
+    const browserAccount = mailboxBrowserAccount(mailbox)
+    const usePlainChrome =
+      mailboxPrefersPlainBrowser(mailbox) &&
+      typeof this.core.browser.openPlainBrowser === 'function' &&
+      this.core.browser.chromeFound?.() !== false
     try {
-      const result = await this.core.browser.openForUser(mailboxBrowserAccount(mailbox), url)
-      this.core.log.info('accounts', `A browser window of mailbox ${mailbox.address} was opened on ${new URL(url).host}.`)
+      const result = usePlainChrome
+        ? await this.core.browser.openPlainBrowser!(browserAccount, url)
+        : await this.core.browser.openForUser(browserAccount, url)
+      this.core.log.info(
+        'accounts',
+        `${usePlainChrome ? 'A dedicated Chrome window' : 'A browser window'} of mailbox ${mailbox.address} was opened on ${new URL(url).host}.`
+      )
       return result
     } catch (error) {
       throw browserError(error, { code: 'open_failed', message: (reason) => `Could not open the mailbox browser: ${reason}` })
@@ -228,19 +241,28 @@ export class MailService {
   }
 
   /**
-   * Uses the mailbox's saved webmail login password to fill the provider's HTTPS login form in this mailbox's
-   * isolated browser session, then opens the browser window so the owner can complete any 2-Step Verification
-   * and continue directly to App Passwords or webmail. Never logs or returns the password.
+   * Signs into the mailbox provider in this mailbox's isolated browser session.
+   * Providers that block automated/embedded sign-in (Google, Apple) open directly in a dedicated, non-automated
+   * Chrome profile window so the owner signs in natively without triggering "This browser or app may not be secure".
+   * Other HTTPS providers use the saved webmail login password to fill the login form and then hand the window to the owner.
    */
   async signIn(args: { id: Id; url?: string }): Promise<MailboxSignInResult> {
     const mailbox = this.mailboxes.mailbox(args.id)
-    const password = await this.secretOf(mailboxWebPasswordKey(mailbox.id), 'webmail login password', mailbox.address)
-    if (password === null) {
-      throw new ApiError('no_password', `No webmail login password is saved for ${mailbox.address}. Save one first, or press Open browser to sign in manually.`)
-    }
     const target = mailboxLoginTarget(mailbox)
     if (!target) {
       throw new ApiError('invalid_input', `Enter an https:// Webmail URL for ${mailbox.address} first so the app knows where to sign in.`)
+    }
+    if (mailboxPrefersPlainBrowser(mailbox)) {
+      const openUrl = args.url && args.url.trim() !== '' ? parseBrowserUrl(args.url) : target.url
+      await this.openBrowser({ id: mailbox.id, url: openUrl })
+      const presetLabel = guessImapPreset(mailbox.address)?.label ?? 'This provider'
+      const detail = `${presetLabel} blocks sign-in in embedded or automated browsers, so a dedicated isolated Chrome window was opened for ${mailbox.address}. Sign in there (you can use Copy login password if saved) and complete 2-Step Verification.`
+      this.core.log.info('accounts', `Dedicated Chrome sign-in window opened for mailbox ${mailbox.address}.`)
+      return { mailbox: this.mailboxes.mailbox(mailbox.id), outcome: 'needs_you', detail }
+    }
+    const password = await this.secretOf(mailboxWebPasswordKey(mailbox.id), 'webmail login password', mailbox.address)
+    if (password === null) {
+      throw new ApiError('no_password', `No webmail login password is saved for ${mailbox.address}. Save one first, or press Open browser to sign in manually.`)
     }
     if (this.signingIn.has(mailbox.id)) {
       throw new ApiError('sign_in_running', `${mailbox.address} is already signing in.`)

@@ -10,6 +10,7 @@ import {
 import type { Mailbox } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { Badge, Button, Card, ConfirmAction, ErrorNote, Field, Hint, More, formatTime, type Tone } from '../../ui'
+import { CopyButton } from './CopyButton'
 import './channels.css'
 
 const IMAP_STATUS_LABEL: Record<Mailbox['imapStatus'], string> = {
@@ -197,14 +198,22 @@ function MailboxImapRow({ mailbox }: { mailbox: Mailbox }) {
             >
               <strong>{preset ? `How to connect ${preset.label} (IMAP)` : 'How to connect IMAP'}</strong>
               <Hint>
-                Each link below opens inside a dedicated browser session for <strong>{mailbox.address}</strong>, separate from your other mailboxes and social accounts.
+                {preset?.requiresPlainBrowser ? (
+                  <>
+                    {preset.label} blocks sign-in in embedded or automated browsers. Each button below opens a <strong>dedicated, non-automated Google Chrome window</strong> with an isolated profile for <strong>{mailbox.address}</strong> (separate from your personal Chrome, other mailboxes, and social accounts).
+                  </>
+                ) : (
+                  <>
+                    Each link below opens inside a dedicated browser session for <strong>{mailbox.address}</strong>, separate from your other mailboxes and social accounts.
+                  </>
+                )}
               </Hint>
               <ol className="guide-steps" data-testid={`mailbox-guide-steps-${mailbox.id}`}>
                 {steps.map((step, index) => (
                   <li key={step.text}>
                     <span>{step.text}</span>
                     {step.url && (
-                      <div className="row">
+                      <div className="row" style={{ gap: 'var(--space-1)', flexWrap: 'wrap' }}>
                         <Button
                           variant="secondary"
                           onClick={() => void openMailboxBrowser(step.url)}
@@ -213,16 +222,29 @@ function MailboxImapRow({ mailbox }: { mailbox: Mailbox }) {
                         >
                           {step.link ?? 'Open page'}
                         </Button>
+                        <CopyButton text={step.url} label="Copy link" testId={`mailbox-guide-copy-${mailbox.id}-${index}`} />
                       </div>
                     )}
                   </li>
                 ))}
               </ol>
 
-              <More label={mailbox.hasWebPassword ? 'Mailbox browser & saved web login password' : 'Optional: save webmail login password to sign in automatically'}>
+              <More
+                label={
+                  preset?.requiresPlainBrowser
+                    ? mailbox.hasWebPassword
+                      ? 'Saved webmail login password (for copying into Chrome)'
+                      : 'Optional: store webmail login password in vault for quick copy'
+                    : mailbox.hasWebPassword
+                      ? 'Mailbox browser & saved web login password'
+                      : 'Optional: save webmail login password to sign in automatically'
+                }
+              >
                 <div className="stack" style={{ gap: 'var(--space-2)' }} data-testid={`mailbox-web-login-${mailbox.id}`}>
                   <Hint>
-                    Separate from the IMAP app password below. Stored only in your encrypted system keychain vault — lets the app fill in your login on the provider’s HTTPS page inside this mailbox’s browser, then hands the window to you for any 2-Step Verification.
+                    {preset?.requiresPlainBrowser
+                      ? 'Separate from the IMAP app password below. Stored only in your encrypted system keychain vault — copy it with one click when signing into Google/Apple in the dedicated Chrome window.'
+                      : 'Separate from the IMAP app password below. Stored only in your encrypted system keychain vault — lets the app fill in your login on the provider’s HTTPS page inside this mailbox’s browser, then hands the window to you for any 2-Step Verification.'}
                   </Hint>
                   <div className="row" style={{ flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'flex-end' }}>
                     <div style={{ flex: '1 1 280px', maxWidth: 420 }}>
@@ -248,35 +270,40 @@ function MailboxImapRow({ mailbox }: { mailbox: Mailbox }) {
                       {savingWebPass.busy ? 'Saving…' : 'Save login password'}
                     </Button>
                   </div>
-                  {mailbox.hasWebPassword && (
-                    <div className="row" style={{ flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                  <div className="row" style={{ flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                    {canSignIn && (preset?.requiresPlainBrowser || mailbox.hasWebPassword) && (
                       <Button
                         variant="secondary"
                         onClick={() => void signInBrowser()}
-                        disabled={busy || !canSignIn}
+                        disabled={busy}
                         data-testid={`mailbox-web-signin-${mailbox.id}`}
                       >
-                        {signingIn.busy ? 'Signing in…' : 'Sign in in browser'}
+                        {signingIn.busy ? 'Opening…' : preset?.requiresPlainBrowser ? `Open ${preset.label} sign-in in Chrome` : 'Sign in in browser'}
                       </Button>
-                      <Button
-                        variant="quiet"
-                        onClick={() => void copyWebPass()}
-                        disabled={busy}
-                        data-testid={`mailbox-web-password-copy-${mailbox.id}`}
-                      >
-                        Copy login password
-                      </Button>
-                      <Button
-                        variant="quiet"
-                        className="danger"
-                        onClick={() => void removeWebPass()}
-                        disabled={busy}
-                        data-testid={`mailbox-web-password-remove-${mailbox.id}`}
-                      >
-                        Remove login password
-                      </Button>
-                    </div>
-                  )}
+                    )}
+                    <CopyButton text={mailbox.address} label="Copy e-mail" testId={`mailbox-copy-email-${mailbox.id}`} />
+                    {mailbox.hasWebPassword && (
+                      <>
+                        <Button
+                          variant="quiet"
+                          onClick={() => void copyWebPass()}
+                          disabled={busy}
+                          data-testid={`mailbox-web-password-copy-${mailbox.id}`}
+                        >
+                          Copy login password
+                        </Button>
+                        <Button
+                          variant="quiet"
+                          className="danger"
+                          onClick={() => void removeWebPass()}
+                          disabled={busy}
+                          data-testid={`mailbox-web-password-remove-${mailbox.id}`}
+                        >
+                          Remove login password
+                        </Button>
+                      </>
+                    )}
+                  </div>
                   {mailbox.hasWebPassword && !canSignIn && (
                     <Hint>Enter an https:// Webmail URL below so the app knows where to sign in.</Hint>
                   )}

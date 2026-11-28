@@ -18,6 +18,8 @@ export interface ImapPreset {
   loginHosts: readonly string[]
   /** Gmail and iCloud display 16-char App Passwords in spaced groups; strip spaces on save. */
   stripAppPasswordSpaces?: boolean
+  /** True for providers (Google, Apple) that block sign-in inside embedded Electron WebViews or automated Chrome. */
+  requiresPlainBrowser?: boolean
   hint: string
   /** Numbered in-app setup steps with clickable pages opened in the mailbox's own browser. */
   steps: readonly GuideStep[]
@@ -37,10 +39,11 @@ export const IMAP_PRESETS: readonly ImapPreset[] = [
     loginUrl: 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2Fapppasswords',
     loginHosts: ['accounts.google.com', 'google.com'],
     stripAppPasswordSpaces: true,
+    requiresPlainBrowser: true,
     hint: 'Enable 2-Step Verification on your Google Account and create an App Password for Mail.',
     steps: [
       {
-        text: 'Sign in to this mailbox’s Google Account in its own browser window (or save the Google login password below and press “Sign in in browser”).',
+        text: 'Sign in to this mailbox’s Google Account in its dedicated Chrome window (Google blocks embedded/automated sign-in; each button opens a separate isolated Chrome profile for this mailbox).',
         url: 'https://myaccount.google.com/',
         link: 'Open Google Account'
       },
@@ -74,6 +77,7 @@ export const IMAP_PRESETS: readonly ImapPreset[] = [
     loginUrl: 'https://account.apple.com/sign-in',
     loginHosts: ['apple.com', 'icloud.com'],
     stripAppPasswordSpaces: true,
+    requiresPlainBrowser: true,
     hint: 'Generate an app-specific password at account.apple.com.',
     steps: [
       {
@@ -201,6 +205,11 @@ export function mailboxBrowserUrl(mailbox: Pick<Mailbox, 'address' | 'webmailUrl
   if (/^https?:\/\//i.test(configured)) return configured
   const preset = guessImapPreset(mailbox.address)
   return preset?.webmailUrl ?? null
+}
+
+/** True when this mailbox provider (Google, Apple) blocks embedded Electron / automated sign-in and should open in plain Chrome. */
+export function mailboxPrefersPlainBrowser(mailbox: Pick<Mailbox, 'address'>): boolean {
+  return guessImapPreset(mailbox.address)?.requiresPlainBrowser === true
 }
 
 /** Strips copy-pasted whitespace from Gmail/iCloud 16-character App Passwords while leaving other passwords verbatim. */

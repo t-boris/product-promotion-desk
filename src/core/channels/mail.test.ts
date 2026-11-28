@@ -291,10 +291,11 @@ describe('Mailboxes IMAP and unified Mail Inbox (REQ-013, DEC-100)', () => {
     expect(await w.call('mail.list', undefined)).toEqual([])
   })
 
-  it('opens each mailbox in its own isolated browser session, supports optional web login password & assisted sign-in, and strips Gmail app-password spaces', async () => {
+  it('opens Gmail/iCloud in dedicated plain Chrome profiles, uses isolated internal browser for other providers, supports assisted sign-in, and strips Gmail app-password spaces', async () => {
     const w = makeMailWorld()
-    const WEB_SECRET = 'Google-Login-Pass-Secret!99'
+    const WEB_SECRET = 'Fastmail-Login-Pass-Secret!99'
     const gmail = await w.call('mailboxes.add', { address: 'boris@gmail.com' })
+    const fastmail = await w.call('mailboxes.add', { address: 'boris@fastmail.com' })
     const custom = await w.call('mailboxes.add', { address: 'boris@tsekinovsky.me' })
     expect(gmail.hasWebPassword).toBe(false)
     expect(LOCAL_ONLY_METHODS.has('mailboxes.copyWebPassword')).toBe(true)
@@ -303,39 +304,49 @@ describe('Mailboxes IMAP and unified Mail Inbox (REQ-013, DEC-100)', () => {
     await w.call('mailboxes.savePassword', { id: gmail.id, password: 'abcd efgh ijkl mnop' })
     expect(w.secrets.values.get(mailboxPasswordKey(gmail.id))).toBe('abcdefghijklmnop')
 
-    // Opening a mailbox browser uses an isolated session per mailbox (`mailbox:<id>`), never a social account.
+    // Gmail opens in dedicated non-automated Chrome (`plainOpened`) with an isolated per-mailbox profile so Google does not block sign-in.
     await w.call('mailboxes.openBrowser', { id: gmail.id })
     await w.call('mailboxes.openBrowser', { id: gmail.id, url: 'https://myaccount.google.com/apppasswords' })
-    expect(w.browser.opened).toEqual([
+    expect(w.browser.plainOpened).toEqual([
       { accountId: `mailbox:${gmail.id}`, url: 'https://mail.google.com/mail/u/0/#inbox' },
       { accountId: `mailbox:${gmail.id}`, url: 'https://myaccount.google.com/apppasswords' }
     ])
+    // Gmail signIn opens plain Chrome directly WITHOUT running automated page.signIn (which Google blocks).
+    const gmailSignIn = await w.call('mailboxes.signIn', { id: gmail.id })
+    expect(gmailSignIn.outcome).toBe('needs_you')
+    expect(gmailSignIn.detail).toMatch(/Chrome/i)
+    expect(w.browser.page(`mailbox:${gmail.id}`).signIns).toHaveLength(0)
+    expect(w.browser.plainOpened.at(-1)?.url).toContain('accounts.google.com/ServiceLogin')
+
+    // Fastmail opens in its own isolated internal browser session and supports 2-step assisted sign-in.
+    await w.call('mailboxes.openBrowser', { id: fastmail.id })
+    expect(w.browser.opened).toEqual([{ accountId: `mailbox:${fastmail.id}`, url: 'https://app.fastmail.com/' }])
     // Custom mailbox without a Webmail URL refuses openBrowser with a clear message.
     await expect(w.call('mailboxes.openBrowser', { id: custom.id })).rejects.toThrow(/Webmail URL/i)
 
     // Save optional webmail login password (stored in vault only), copy to clipboard, and run 2-step assisted sign-in.
-    const withWeb = await w.call('mailboxes.saveWebPassword', { id: gmail.id, password: WEB_SECRET })
+    const withWeb = await w.call('mailboxes.saveWebPassword', { id: fastmail.id, password: WEB_SECRET })
     expect(withWeb.hasWebPassword).toBe(true)
-    expect(w.secrets.values.get(mailboxWebPasswordKey(gmail.id))).toBe(WEB_SECRET)
+    expect(w.secrets.values.get(mailboxWebPasswordKey(fastmail.id))).toBe(WEB_SECRET)
 
-    await w.call('mailboxes.copyWebPassword', { id: gmail.id })
+    await w.call('mailboxes.copyWebPassword', { id: fastmail.id })
     expect(w.clipboard.copies).toEqual([{ text: WEB_SECRET, clearAfterMs: 30_000 }])
 
-    const page = w.browser.page(`mailbox:${gmail.id}`)
+    const page = w.browser.page(`mailbox:${fastmail.id}`)
     page.signInAnswers = ['next_step', 'submitted']
-    const signedIn = await w.call('mailboxes.signIn', { id: gmail.id })
+    const signedIn = await w.call('mailboxes.signIn', { id: fastmail.id })
     expect(signedIn.outcome).toBe('opened')
     expect(signedIn.detail).not.toContain(WEB_SECRET)
     expect(page.signIns).toHaveLength(2)
-    expect(page.signIns[0]).toEqual({ username: 'boris@gmail.com', password: WEB_SECRET, hosts: ['accounts.google.com', 'google.com'] })
-    expect(w.browser.opened.at(-1)).toEqual({ accountId: `mailbox:${gmail.id}`, url: 'https://myaccount.google.com/apppasswords' })
+    expect(page.signIns[0]).toEqual({ username: 'boris@fastmail.com', password: WEB_SECRET, hosts: ['fastmail.com', 'fastmail.fm'] })
+    expect(w.browser.opened.at(-1)).toEqual({ accountId: `mailbox:${fastmail.id}`, url: 'https://app.fastmail.com/' })
 
     // When the provider shows CAPTCHA, signIn stops and opens the login page in the mailbox's browser for manual completion.
     page.signInAnswers = ['captcha']
-    const captchaRes = await w.call('mailboxes.signIn', { id: gmail.id })
+    const captchaRes = await w.call('mailboxes.signIn', { id: fastmail.id })
     expect(captchaRes.outcome).toBe('needs_you')
     expect(captchaRes.detail).toMatch(/CAPTCHA/i)
-    expect(w.browser.opened.at(-1)?.accountId).toBe(`mailbox:${gmail.id}`)
+    expect(w.browser.opened.at(-1)?.accountId).toBe(`mailbox:${fastmail.id}`)
 
     // Web login password must NEVER appear in SQLite or logs.
     const dump = JSON.stringify({
@@ -345,8 +356,8 @@ describe('Mailboxes IMAP and unified Mail Inbox (REQ-013, DEC-100)', () => {
     expect(dump).not.toContain(WEB_SECRET)
 
     // Removing the mailbox clears both IMAP and webmail passwords from vault.
-    await w.call('mailboxes.remove', { id: gmail.id })
-    expect(w.secrets.has(mailboxPasswordKey(gmail.id))).toBe(false)
-    expect(w.secrets.has(mailboxWebPasswordKey(gmail.id))).toBe(false)
+    await w.call('mailboxes.remove', { id: fastmail.id })
+    expect(w.secrets.has(mailboxPasswordKey(fastmail.id))).toBe(false)
+    expect(w.secrets.has(mailboxWebPasswordKey(fastmail.id))).toBe(false)
   })
 })

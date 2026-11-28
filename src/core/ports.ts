@@ -399,6 +399,11 @@ export interface BrowserService {
    */
   openForUser(account: Account, url?: string): Promise<{ tabId: string }>
   /**
+   * Optional: opens `url` in a dedicated, non-automated Google Chrome window using this account/mailbox's isolated profile folder
+   * (no DevTools pipe, no webdriver flag), for providers like Google and Apple that refuse sign-in in embedded or automated browsers.
+   */
+  openPlainBrowser?(account: Account, url: string): Promise<{ tabId: string }>
+  /**
    * Optional (DEC-018): shows the windows of the AI's open tasks of the account, so the owner acts in the very page the AI waits on. A window is
    * shown without taking the focus unless `focus` is set: that brings it in front of the owner's other windows, and the owner asked for it.
    */

@@ -62,6 +62,12 @@ export class RoutingBrowserService implements FullBrowserService {
   openForUser(account: Account, url?: string): Promise<{ tabId: string }> {
     return this.serving(account).openForUser(account, url)
   }
+  async openPlainBrowser(account: Account, url: string): Promise<{ tabId: string }> {
+    if (this.chromeFound() && typeof this.chrome.openPlainBrowser === 'function') {
+      return this.chrome.openPlainBrowser(account, url)
+    }
+    return this.serving(account).openForUser(account, url)
+  }
   showAgentBrowser(account: Account, focus?: boolean): void {
     this.serving(account).showAgentBrowser(account, focus)
   }
