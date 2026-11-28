@@ -5,6 +5,7 @@ import { ApiError } from '../../shared/api'
 import type { Channel, PlatformInfo } from '../../shared/types'
 import type { Core } from '../core'
 import { AiError } from '../ports'
+import { activeStrategyBrief } from '../pipeline/strategy'
 import type { planChannel } from './ai-help'
 import { found, requireText } from './errors'
 import { listPlatforms } from './platforms'
@@ -36,6 +37,7 @@ export class ChannelPlanService {
       prepared: false,
       loginUrl: ''
     }
+    const strategy = activeStrategyBrief(this.core, product.id)
     const input = {
       product: { name: product.name, websiteUrl: product.websiteUrl, description: product.description },
       claims,
@@ -44,7 +46,8 @@ export class ChannelPlanService {
       channel: { target: channel.target, url: channel.url },
       roles: this.core.repos.accountsOfProduct(product.id).flatMap((a) => (a.platform === channel.platform && a.role ? [a.role] : [])),
       abilities: channel.capabilities.map((c) => ({ key: c.key, status: c.status })),
-      languages: channel.settings.languages
+      languages: channel.settings.languages,
+      ...(strategy ? { strategy } : {})
     }
     try {
       const draft = await this.ai.planChannel(engine, input)

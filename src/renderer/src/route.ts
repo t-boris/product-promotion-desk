@@ -12,7 +12,7 @@ export function isPageId(value: string | undefined): value is PageId {
 }
 
 /** The tabs of Setup in display order: what is configured once for a product. */
-export const SETUP_TABS = ['sources', 'passport', 'analysis', 'positioning', 'goal', 'words'] as const
+export const SETUP_TABS = ['sources', 'passport', 'analysis', 'positioning', 'strategy', 'goal', 'words'] as const
 export type SetupTab = (typeof SETUP_TABS)[number]
 
 export const DEFAULT_SETUP_TAB: SetupTab = 'sources'

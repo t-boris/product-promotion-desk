@@ -14,6 +14,7 @@
 // Neither function stores or sends anything. Engine failures never crash the caller: suggestChannels reports them as
 // AiError, draftSiteProfile turns them into manual instructions. A cancel is always rethrown.
 
+import type { ActiveStrategyBrief } from '../../shared/promotion-strategies'
 import type { AccountRole, ChannelPlan, ChannelPlanStep, ChannelSuggestion, GoalIdea, PassportSection, PlanFormat, PlatformInfo, ProfileFields, RoleSuggestion, SiteProfileDraft } from '../../shared/types'
 import { AiError, type AiEngine, type AiRunOptions, type AiTask } from '../ports'
 import { appLanguageRule, askWithRepair, describeParseError, fence, isRecord, languageRule, oneLine, plainText, productBlock, repairPrompt, unsafe, type Parsed } from '../assist/kit'
@@ -32,6 +33,8 @@ export interface SuggestInput {
   connected: string[]
   /** The platform key the owner is adding a channel on: the ideas are for it alone ("other" is any site that is not a listed platform). Absent: any platform. */
   only?: string
+  /** Active promotion strategy chosen for this product (DEC-101): prioritizes fitting platforms and communities. */
+  strategy?: ActiveStrategyBrief | null
 }
 
 const MAX_SUGGESTIONS = 8
@@ -70,6 +73,12 @@ function suggestPrompt(input: SuggestInput): AiTask {
       connected.length > 0 ? connected.join('\n') : '(none)',
       '',
       ...(input.only ? [onlyLine(input.only, input.platforms), ''] : []),
+      ...(input.strategy
+        ? [
+            `Active promotion strategy: ${oneLine(input.strategy.name, 80)}${input.strategy.secondaryName ? ` (secondary: ${oneLine(input.strategy.secondaryName, 80)})` : ''}. Prefer places fitting this strategy (recommended platforms: ${input.strategy.recommendedPlatforms.join(', ')}; core asset: ${oneLine(input.strategy.coreAsset, 180)}).`,
+            ''
+          ]
+        : []),
       `Suggest at most ${MAX_SUGGESTIONS} places where this product's audience actually talks and asks for help.`,
       'Rules:',
       '- Prefer well-known, active communities where the topic is on topic.',
@@ -565,6 +574,8 @@ export interface PlanInput {
   abilities: { key: string; status: string }[]
   /** The languages the owner chose for the channel: the plan is written in the first (English when none). */
   languages: string[]
+  /** Active promotion strategy chosen for this product (DEC-101). */
+  strategy?: ActiveStrategyBrief | null
 }
 
 /** The plan as the AI wrote it, checked; the service adds the time and the engine. */
@@ -614,6 +625,12 @@ function planPrompt(input: PlanInput): AiTask {
       'What the application has actually seen of this channel so far (state per ability):',
       abilities.length > 0 ? abilities.join('\n') : '(not assessed yet)',
       '',
+      ...(input.strategy
+        ? [
+            `Active promotion strategy: ${oneLine(input.strategy.name, 80)}. Core asset: ${oneLine(input.strategy.coreAsset, 200)}. Guidance: ${oneLine(input.strategy.postingGuidance, 260)}`,
+            ''
+          ]
+        : []),
       'Write a plan for what the owner should do on THIS channel to move toward the goals above.',
       'Rules:',
       `- At most ${MAX_PLAN_STEPS} steps, most important first. Each step is one concrete thing: what to publish or do, in plain words.`,

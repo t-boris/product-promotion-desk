@@ -3,6 +3,7 @@
 // Electron IPC or over the loopback HTTP server is invisible to it.
 
 import type { PositioningAnswers } from './positioning'
+import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
 import type { TrialMetric } from './channel-trial'
 import type { CalendarKind } from './seasonal'
@@ -743,6 +744,14 @@ export interface ApiMethods {
   'positioning.propose': [{ productId: Id }, PositioningView]
   'positioning.approve': [{ productId: Id; answers: PositioningAnswers }, PositioningView]
   'positioning.dismiss': [{ productId: Id }, PositioningView]
+  /** Promotion strategy (DEC-101): systematized strategies with automatic AI selection and safe operational defaults. */
+  'strategy.get': [{ productId: Id }, ProductStrategyView]
+  'strategy.propose': [{ productId: Id }, ProductStrategyView]
+  'strategy.autoSelect': [{ productId: Id; applyToChannels?: boolean }, StrategyApplyResult]
+  'strategy.select': [{ productId: Id; primaryId: StrategyId; secondaryId?: StrategyId | null; rationale?: string; customNotes?: string }, ProductStrategyView]
+  'strategy.apply': [{ productId: Id; applyToChannels?: boolean }, StrategyApplyResult]
+  'strategy.dismiss': [{ productId: Id }, ProductStrategyView]
+  'strategy.clear': [{ productId: Id }, ProductStrategyView]
   /** The audience's own words (DEC-059): questions, objections and phrases taken from the posts the Feed read, each with its posts. */
   'answers.get': [{ productId: Id; runId?: Id | null }, AnswerCheckView]
   'answers.setQuestions': [{ productId: Id; questions: string[] }, AnswerCheckView]

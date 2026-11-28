@@ -22,6 +22,7 @@ import { SeasonalCalendar } from './seasonal'
 import { buildCard } from './cards'
 import { ChannelTrials } from './channel-trials'
 import { Positioning } from './positioning'
+import { PromotionStrategyService } from './strategy'
 import { FeedAnalysis } from './feed-analysis'
 import { WeeklyReview } from './weekly-review'
 import { FindingAssistant } from './finding-assist'
@@ -152,6 +153,17 @@ export function registerFlow(core: Core): void {
     'positioning.propose': (args) => positioning.propose(args),
     'positioning.approve': (args) => positioning.approve(args),
     'positioning.dismiss': (args) => positioning.dismiss(args)
+  })
+  // Promotion strategy (DEC-101): systematized catalog with automatic AI selection and safe operational defaults.
+  const strategy = new PromotionStrategyService(core)
+  core.router.register({
+    'strategy.get': (args) => strategy.get(args),
+    'strategy.propose': (args) => strategy.propose(args),
+    'strategy.autoSelect': (args) => strategy.autoSelect(args),
+    'strategy.select': (args) => strategy.select(args),
+    'strategy.apply': (args) => strategy.apply(args),
+    'strategy.dismiss': (args) => strategy.dismiss(args),
+    'strategy.clear': (args) => strategy.clear(args)
   })
   const bank = new AudienceWords(core, findings, async (channelId, focus) => buildCard(core, store, await publications.suggest(channelId, { focus, origin: 'From the audience\'s words' })))
   words = bank

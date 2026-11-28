@@ -5,6 +5,7 @@
 
 import { wordsForPrompt } from './audience-words'
 import { approvedPositioning } from './positioning'
+import { activeStrategyBrief } from './strategy'
 import { themeInForce } from './themes'
 import { directionInForce } from './weekly-review'
 import { ApiError, type DraftInput } from '../../shared/api'
@@ -100,7 +101,8 @@ export class PublicationsFlow {
           direction: directionInForce(this.core, channel.productId),
           theme: themeInForce(this.core, channel.productId),
           positioning: approvedPositioning(this.core, channel.productId),
-          audienceWords: wordsForPrompt(this.core, channel.productId)
+          audienceWords: wordsForPrompt(this.core, channel.productId),
+          strategy: activeStrategyBrief(this.core, channel.productId)
         }),
         timeoutMs: AI_TIMEOUT_MS
       })

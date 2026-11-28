@@ -7,6 +7,7 @@ import type { Core } from '../core'
 import { UNIVERSAL_CONNECTOR_ID } from '../connector-registry'
 import { prepareAssist, type AssistContext } from '../assist/gate'
 import { AiError, type ConnectorRegistry } from '../ports'
+import { activeStrategyBrief } from '../pipeline/strategy'
 import type { suggestChannels } from './ai-help'
 import { listPlatforms } from './platforms'
 import { addressOnPlatform, expandHandle, presetFor } from './presets'
@@ -66,6 +67,7 @@ export class SuggestionService {
     // "Other website" is the universal connector's key ("web") in the catalog and "other" in an idea.
     const only = asked === 'web' ? 'other' : asked
 
+    const strategy = activeStrategyBrief(this.core, product.id)
     const input = {
       product: { name: product.name, websiteUrl: product.websiteUrl, description: product.description },
       claims,
@@ -74,7 +76,8 @@ export class SuggestionService {
         .listChannels()
         .filter((channel) => channel.productId === product.id)
         .map((channel) => `${channel.platform}: ${channel.target}`),
-      ...(only !== undefined ? { only } : {})
+      ...(only !== undefined ? { only } : {}),
+      ...(strategy ? { strategy } : {})
     }
     try {
       const answered = await this.ai.suggestChannels(engine, input)

@@ -5,6 +5,7 @@
 // mix): which kind of post is prepared more often, less often or not at all on which channel, for the same two weeks (owner's answer of 2026-11-28).
 import { ApiError } from '../../shared/api'
 import { DEFAULT_EVERY_DAYS, MAX_PLAN_STEPS, MIX_KINDS, PLAN_MOVES, moved, parsePlan, stepApplies, type PlanMove, type PlanStep, type Rhythm } from '../../shared/mix-plan'
+import type { ActiveStrategyBrief } from '../../shared/promotion-strategies'
 import type { Channel, Id, MixKind, WeeklyChange, WeeklyPost, WeeklyReviewView, WeeklyWords } from '../../shared/types'
 import { CHANGE_LASTS_MS, MIN_SENDS_TO_REVIEW, USUAL_WEEKS, lastFullWeek, shiftWeeks, weekKey, weekLabel, weekNumbers, weekOfKey, type WeekNumbers, type WeekSend } from '../../shared/weekly-review'
 import { readyEngine } from '../assist/gate'
@@ -13,6 +14,7 @@ import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId } from '../db/database'
 import { AiError, type AiEngine, type AiRunOptions, type AiTask } from '../ports'
+import { activeStrategyBrief } from './strategy'
 import { KeyedMutex } from './util'
 
 const MAX_POINT = 240
@@ -44,6 +46,8 @@ export interface ReviewInput {
   lastChange: string | null
   /** The plan of drafts of each channel of the product as the owner set it: what a plan step may change. */
   drafts: { channel: string; kinds: { kind: MixKind; enabled: boolean; everyDays: number }[] }[]
+  /** Active promotion strategy chosen for this product (DEC-101), if any. */
+  strategy?: ActiveStrategyBrief | null
 }
 
 export interface ReviewAnswer {
@@ -90,6 +94,9 @@ export function reviewPrompt(input: ReviewInput): AiTask {
     appLanguageRule('every text you write'),
     '',
     `The product (data): ${oneLine(input.product.name, 80)}${input.product.description !== '' ? ` - ${oneLine(input.product.description, 300)}` : ''}`,
+    input.strategy
+      ? `Active promotion strategy (data): ${oneLine(input.strategy.name, 80)}${input.strategy.secondaryName ? ` + ${oneLine(input.strategy.secondaryName, 80)}` : ''}. Leading signals to judge by: ${oneLine(input.strategy.leadingSignals.join('; '), 260)}.`
+      : '',
     input.lastChange ? `The change the owner accepted for this week (data): ${oneLine(input.lastChange, MAX_CHANGE)}` : '',
     '',
     fence('channels', channels),
@@ -395,7 +402,8 @@ export class WeeklyReview {
       drafts: this.core.repos
         .listChannels()
         .filter((c) => c.productId === productId && c.status !== 'setup')
-        .map((c) => ({ channel: c.target, kinds: MIX_KINDS.map((kind) => ({ kind, ...ownRhythm(c, kind) })) }))
+        .map((c) => ({ channel: c.target, kinds: MIX_KINDS.map((kind) => ({ kind, ...ownRhythm(c, kind) })) })),
+      strategy: activeStrategyBrief(this.core, productId)
     }
     let answer: ReviewAnswer
     try {

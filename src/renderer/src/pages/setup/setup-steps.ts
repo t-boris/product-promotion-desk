@@ -9,20 +9,33 @@ import { ANALYSIS_LABELS } from '../products/labels'
 import type { LaunchStage, LaunchStageId, LaunchStageState } from '../products/launch-path'
 import { summarize, type PassportSummary } from '../products/model'
 
-export const SETUP_STEP_LABEL: Record<SetupTab, string> = { sources: 'Sources', passport: 'Passport', analysis: 'Analysis', positioning: 'Positioning', goal: 'Goal', words: 'Audience’s words' }
+export const SETUP_STEP_LABEL: Record<SetupTab, string> = { sources: 'Sources', passport: 'Passport', analysis: 'Analysis', positioning: 'Positioning', strategy: 'Strategy', goal: 'Goal', words: 'Audience’s words' }
 
 /**
  * The launch-path stage a step takes its state from. Analysis has none: it is the AI's way to the passport, and the passport step
- * already holds the path's stage; a second "Next" on the stepper would send the owner two ways. Positioning and the audience's words
- * (DEC-059) are not stages of the path either: nothing waits for them, so they are never "Next".
+ * already holds the path's stage; a second "Next" on the stepper would send the owner two ways. Positioning, strategy and the audience's words
+ * (DEC-059, DEC-101) are not stages of the path either: nothing waits for them, so they are never "Next".
  */
-const STEP_STAGE: Record<SetupTab, LaunchStageId | null> = { sources: 'product', passport: 'passport', analysis: null, positioning: null, goal: 'goal', words: null }
+const STEP_STAGE: Record<SetupTab, LaunchStageId | null> = { sources: 'product', passport: 'passport', analysis: null, positioning: null, strategy: null, goal: 'goal', words: null }
 
 /** Where the positioning stands: nothing written, a proposal of the AI waiting, or approved. */
 export type PositioningState = 'none' | 'proposed' | 'approved'
 
 export function positioningSummaryLine(state: PositioningState): { text: string; tone: StepTone } {
   return state === 'approved' ? { text: 'Approved', tone: 'neutral' } : state === 'proposed' ? { text: 'A proposal to review', tone: 'warn' } : { text: 'Not written yet', tone: 'neutral' }
+}
+
+/** Where the promotion strategy stands (DEC-101). */
+export interface StrategyStepState {
+  activeName: string | null
+  hasProposal: boolean
+}
+
+export function strategySummaryLine(state: StrategyStepState | undefined): { text: string; tone: StepTone } {
+  if (!state) return { text: 'Not chosen yet', tone: 'neutral' }
+  if (state.hasProposal) return { text: state.activeName ? `${state.activeName} · AI proposal waiting` : 'AI proposal to review', tone: 'warn' }
+  if (state.activeName) return { text: state.activeName, tone: 'neutral' }
+  return { text: 'Not chosen yet', tone: 'neutral' }
 }
 
 export function wordsSummary(words: number): string {
@@ -51,6 +64,7 @@ export interface SetupFacts {
   goals: number
   /** Read apart from the passport view; absent while not loaded. */
   positioning?: PositioningState
+  strategy?: StrategyStepState
   words?: number
 }
 
@@ -99,6 +113,7 @@ export function setupSteps(stages: readonly LaunchStage[], facts: SetupFacts): S
   const stateOf = (id: SetupTab): LaunchStageState => {
     const stage = STEP_STAGE[id]
     if (id === 'positioning') return facts.positioning === 'approved' ? 'done' : 'todo'
+    if (id === 'strategy') return facts.strategy?.activeName ? 'done' : 'todo'
     if (id === 'words') return (facts.words ?? 0) > 0 ? 'done' : 'todo'
     if (stage === null) return facts.analysis === 'complete' ? 'done' : 'todo'
     return stages.find((s) => s.id === stage)?.state ?? 'todo'
@@ -113,6 +128,8 @@ export function setupSteps(stages: readonly LaunchStage[], facts: SetupFacts): S
         return analysisSummaryLine(facts.analysis)
       case 'positioning':
         return positioningSummaryLine(facts.positioning ?? 'none')
+      case 'strategy':
+        return strategySummaryLine(facts.strategy)
       case 'goal':
         return { text: goalsSummary(facts.goals), tone: 'neutral' }
       case 'words':

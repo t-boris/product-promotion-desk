@@ -215,5 +215,27 @@ ALTER TABLE drafts ADD COLUMN post_form TEXT;
 ALTER TABLE drafts ADD COLUMN alt_text TEXT;
 ALTER TABLE drafts ADD COLUMN user_tags_json TEXT NOT NULL DEFAULT '[]';
 `
+  },
+  {
+    id: 412,
+    name: 'product promotion strategy: active strategy, AI proposal and custom notes',
+    sql: `
+-- Systematized promotion strategy per product (DEC-101): active primary/secondary strategy from the catalog,
+-- AI-generated recommendation & alternatives, owner notes, and automatic selection metadata.
+CREATE TABLE product_strategies (
+  product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+  active_id TEXT,
+  secondary_id TEXT,
+  rationale TEXT NOT NULL DEFAULT '',
+  custom_notes TEXT NOT NULL DEFAULT '',
+  chosen_by TEXT NOT NULL DEFAULT 'owner',
+  chosen_at TEXT,
+  proposed_id TEXT,
+  proposed_secondary_id TEXT,
+  proposed_rationale TEXT NOT NULL DEFAULT '',
+  proposed_alternatives_json TEXT NOT NULL DEFAULT '[]',
+  proposed_at TEXT
+);
+`
   }
 ]

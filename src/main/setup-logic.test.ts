@@ -6,7 +6,7 @@ import type { AnalysisStatus, Claim, ClaimKind, ClaimStatus, PassportSection, Pa
 import { launchStages, type LaunchFacts } from '../renderer/src/pages/products/launch-path'
 import { summarize } from '../renderer/src/pages/products/model'
 import { PREVIEW_LIMIT, isSetAside, sectionLine, startsWithForm, summarizeSection } from '../renderer/src/pages/setup/passport-summary'
-import { SETUP_STEP_LABEL, analysisSummaryLine, goalsSummary, passportSummaryLine, setupFacts, setupSteps, sourcesSummary, type SetupFacts } from '../renderer/src/pages/setup/setup-steps'
+import { SETUP_STEP_LABEL, analysisSummaryLine, goalsSummary, passportSummaryLine, setupFacts, setupSteps, sourcesSummary, strategySummaryLine, type SetupFacts } from '../renderer/src/pages/setup/setup-steps'
 import { SETUP_TABS } from '../renderer/src/route'
 
 function claim(id: string, seed: { section?: PassportSection; kind?: ClaimKind; status?: ClaimStatus; text?: string } = {}): Claim {
@@ -36,16 +36,22 @@ function facts(seed: Partial<SetupFacts> = {}): SetupFacts {
 const pathFacts = (seed: Partial<LaunchFacts> = {}): LaunchFacts => ({ hasSources: true, passportApproved: false, goals: 0, channels: 0, approvedPublications: 0, ...seed })
 const stagesOf = (seed: Partial<LaunchFacts> = {}) => launchStages('p1', pathFacts(seed))
 
-/** The steps that are stages of the launch path (Positioning and the audience's words are steps nothing waits for). */
-const onPath = <T extends { id: string }>(steps: T[]): T[] => steps.filter((s) => s.id !== 'positioning' && s.id !== 'words')
+/** The steps that are stages of the launch path (Positioning, Strategy and the audience's words are steps nothing waits for). */
+const onPath = <T extends { id: string }>(steps: T[]): T[] => steps.filter((s) => s.id !== 'positioning' && s.id !== 'strategy' && s.id !== 'words')
 
 describe('the four steps of Setup', () => {
   it('are Sources, Passport, Analysis and Goal in that order, named as the tabs they open', () => {
     const steps = setupSteps(stagesOf(), facts())
-    expect(steps.map((s) => s.id)).toEqual(['sources', 'passport', 'analysis', 'positioning', 'goal', 'words'])
-    expect(steps.map((s) => s.label)).toEqual(['Sources', 'Passport', 'Analysis', 'Positioning', 'Goal', 'Audience’s words'])
+    expect(steps.map((s) => s.id)).toEqual(['sources', 'passport', 'analysis', 'positioning', 'strategy', 'goal', 'words'])
+    expect(steps.map((s) => s.label)).toEqual(['Sources', 'Passport', 'Analysis', 'Positioning', 'Strategy', 'Goal', 'Audience’s words'])
     expect(steps.map((s) => s.id)).toEqual([...SETUP_TABS])
     expect(SETUP_STEP_LABEL.analysis).toBe('Analysis')
+    expect(strategySummaryLine(undefined)).toEqual({ text: 'Not chosen yet', tone: 'neutral' })
+    expect(strategySummaryLine({ activeName: null, hasProposal: true })).toEqual({ text: 'AI proposal to review', tone: 'warn' })
+    expect(strategySummaryLine({ activeName: 'Visual Discovery & Seasonal Calendar', hasProposal: false })).toEqual({
+      text: 'Visual Discovery & Seasonal Calendar',
+      tone: 'neutral'
+    })
   })
 
   it('take Sources, Passport and Goal from the launch path: done, the path\'s next step, or not reached', () => {
@@ -79,7 +85,7 @@ describe('the four steps of Setup', () => {
   })
 
   it('treat a stage missing from the path as not reached', () => {
-    expect(setupSteps([], facts()).map((s) => s.state)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo'])
+    expect(setupSteps([], facts()).map((s) => s.state)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo'])
   })
 
   it('carry the summary and the tone of each step', () => {
