@@ -1,8 +1,46 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ALLOWED_FILE_PLACE_GUIDE_URLS, awsS3PolicyJson } from '../../shared/file-place-guides'
 import { FAKE_STORE_PLACE, FAKE_STORE_SECRET, FakeStore } from '../net/fake-s3'
+import { VERCEL_BLOB_API_BASE } from '../net/vercel-blob'
+import type { HttpPort, HttpRequest, HttpResponse } from '../ports'
 import { makeTestCore, type TestCore } from '../testing/fakes'
 import { FILE_PLACE_SECRET } from './public-files'
+
+const FAKE_VERCEL_TOKEN = 'vercel_blob_rw_abc123STORE_secretTokenValue987654321'
+
+class FakeVercelBlobHttp implements HttpPort {
+  readonly blobs = new Map<string, string>()
+  readonly requests: HttpRequest[] = []
+  privateMode = false
+  refuseDelete = false
+
+  async request(req: HttpRequest): Promise<HttpResponse> {
+    this.requests.push(req)
+    if (req.method === 'PUT' && req.url.startsWith(`${VERCEL_BLOB_API_BASE}/?`)) {
+      if (req.headers?.authorization !== `Bearer ${FAKE_VERCEL_TOKEN}`) {
+        return { status: 403, headers: {}, text: JSON.stringify({ error: { code: 'forbidden', message: 'Access denied' } }) }
+      }
+      if (this.privateMode) {
+        return { status: 400, headers: {}, text: JSON.stringify({ error: { code: 'bad_request', message: 'Cannot use public access on a private store' } }) }
+      }
+      const pathname = new URL(req.url).searchParams.get('pathname') ?? 'file'
+      const publicUrl = `https://abc123STORE.public.blob.vercel-storage.com/${pathname}-rand123`
+      this.blobs.set(publicUrl, req.file ? readFileSync(req.file.path, 'utf8') : '')
+      return { status: 200, headers: {}, text: JSON.stringify({ url: publicUrl, pathname }) }
+    }
+    if (req.method === 'POST' && req.url === `${VERCEL_BLOB_API_BASE}/delete`) {
+      if (this.refuseDelete) return { status: 403, headers: {}, text: JSON.stringify({ error: { code: 'forbidden', message: 'Delete denied' } }) }
+      const urls = (req.json as { urls?: string[] } | undefined)?.urls ?? []
+      for (const u of urls) this.blobs.delete(u)
+      return { status: 200, headers: {}, text: '' }
+    }
+    if (req.method === 'GET' && this.blobs.has(req.url)) {
+      return { status: 200, headers: {}, text: this.blobs.get(req.url)! }
+    }
+    return { status: 404, headers: {}, text: 'Not found' }
+  }
+}
 
 let t: TestCore | null = null
 afterEach(async () => {
@@ -77,5 +115,62 @@ describe('a place for files on a public address', () => {
     expect(await w.call('filePlace.remove', undefined)).toEqual({ place: null, hasSecret: false })
     expect(await w.secrets.get(FILE_PLACE_SECRET)).toBeNull()
     expect(await w.core.services.publicFiles?.open()).toBeNull()
+  })
+
+  it('supports Vercel Blob natively with one token, keeps the token only in the vault, checks upload/read/delete, and refuses private stores cleanly', async () => {
+    const http = new FakeVercelBlobHttp()
+    t = makeTestCore({ http })
+    const core = t.core
+    const call = core.router.call.bind(core.router) as typeof core.router.call
+    const logged = (): string => JSON.stringify(core.db.prepare('SELECT * FROM log_events').all())
+
+    await expect(call('filePlace.save', { kind: 'vercel_blob', secret: 'not-a-vercel-token' })).rejects.toThrow(/vercel_blob_rw_/)
+    const saved = await call('filePlace.save', { kind: 'vercel_blob', label: 'ppd-media', secret: ` ${FAKE_VERCEL_TOKEN} ` })
+    expect(saved).toEqual({ place: { kind: 'vercel_blob', storeId: 'abc123STORE', label: 'ppd-media' }, hasSecret: true })
+    expect(JSON.stringify(saved)).not.toContain(FAKE_VERCEL_TOKEN)
+    expect(JSON.stringify(core.db.prepare('SELECT * FROM settings').all())).not.toContain(FAKE_VERCEL_TOKEN)
+    expect(logged()).not.toContain(FAKE_VERCEL_TOKEN)
+    expect(await t.secrets.get(FILE_PLACE_SECRET)).toBe(FAKE_VERCEL_TOKEN)
+
+    // Updating label without re-pasting token keeps the saved token.
+    const renamed = await call('filePlace.save', { kind: 'vercel_blob', label: 'my-blob' })
+    expect(renamed).toEqual({ place: { kind: 'vercel_blob', storeId: 'abc123STORE', label: 'my-blob' }, hasSecret: true })
+
+    // Switching from Vercel Blob to S3 requires a real S3 secret (never reuses the Vercel Blob token!).
+    await expect(call('filePlace.save', { kind: 's3', ...FAKE_STORE_PLACE })).rejects.toThrow(/secret access key is required/)
+
+    // Check puts a temporary blob, verifies plain public GET, and deletes via POST /delete.
+    expect(await call('filePlace.check', undefined)).toEqual({
+      ok: true,
+      detail: 'A file was put, read back through its public address and deleted.'
+    })
+    expect(http.blobs.size).toBe(0)
+    const putReq = http.requests.find((r) => r.method === 'PUT')
+    expect(putReq?.headers?.['x-vercel-blob-store-id']).toBe('abc123STORE')
+    expect(putReq?.headers?.['x-vercel-blob-access']).toBe('public')
+
+    // Private Vercel Blob store gives an actionable message.
+    http.privateMode = true
+    const privateCheck = await call('filePlace.check', undefined)
+    expect(privateCheck.ok).toBe(false)
+    expect(privateCheck.detail).toMatch(/Public Blob store/i)
+    http.privateMode = false
+
+    // Delete refusal is surfaced clearly.
+    http.refuseDelete = true
+    const delCheck = await call('filePlace.check', undefined)
+    expect(delCheck.ok).toBe(false)
+    expect(delCheck.detail).toMatch(/did not delete the file/i)
+  })
+
+  it('opens only allowlisted storage setup URLs and builds a bucket-scoped AWS IAM policy', async () => {
+    const w = world()
+    const allowed = [...ALLOWED_FILE_PLACE_GUIDE_URLS][0]!
+    const res = await w.call('filePlace.openGuide', { url: allowed })
+    expect(res.tabId).toBeTruthy()
+    await expect(w.call('filePlace.openGuide', { url: 'https://evil.example.com/phish' })).rejects.toThrow(/not in the list/)
+
+    expect(awsS3PolicyJson('my-media-bucket')).toContain('arn:aws:s3:::my-media-bucket/ppd/*')
+    expect(awsS3PolicyJson('Bad Name!')).toContain('arn:aws:s3:::YOUR-BUCKET-NAME/ppd/*')
   })
 })

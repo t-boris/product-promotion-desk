@@ -1236,13 +1236,26 @@ export interface AppSettings {
   animatedBackground: boolean
 }
 
+/** Supported temporary file hosting providers for platforms whose API fetches media from a public URL (Instagram, Threads). */
+export type FilePlaceKind = 's3' | 'vercel_blob'
+
 /** A storage bucket of the owner's own, spoken to in the S3 API (DEC-081). The secret key is not part of it: it is kept in the vault. */
-export interface FilePlace {
+export interface S3FilePlace {
+  kind?: 's3'
   endpoint: string
   region: string
   bucket: string
   accessKeyId: string
 }
+
+/** A Vercel Blob store of the owner's own. Only the non-secret store id and optional label live in settings; the read-write token lives in the vault. */
+export interface VercelBlobFilePlace {
+  kind: 'vercel_blob'
+  storeId: string
+  label?: string
+}
+
+export type FilePlace = S3FilePlace | VercelBlobFilePlace
 
 export interface FilePlaceState {
   place: FilePlace | null

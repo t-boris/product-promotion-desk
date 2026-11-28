@@ -9,6 +9,7 @@ export function register(core: Core): void {
     'filePlace.get': () => files.state(),
     'filePlace.save': (args) => files.save(args),
     'filePlace.check': () => files.check(),
-    'filePlace.remove': () => files.remove()
+    'filePlace.remove': () => files.remove(),
+    'filePlace.openGuide': (args) => files.openGuide(args)
   })
 }

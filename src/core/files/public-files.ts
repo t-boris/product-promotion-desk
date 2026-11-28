@@ -1,18 +1,20 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { FilePlace, FilePlaceState } from '../../shared/types'
-import { ApiError } from '../../shared/api'
+import { ApiError, type ApiArgs } from '../../shared/api'
+import { ALLOWED_FILE_PLACE_GUIDE_URLS } from '../../shared/file-place-guides'
+import type { Account, FilePlace, FilePlaceState, S3FilePlace, VercelBlobFilePlace } from '../../shared/types'
 import type { Core } from '../core'
 import { newId } from '../db/database'
 import { HttpNoAnswerError } from '../net/http'
 import { S3Store, placeProblem } from '../net/s3'
+import { VercelBlobStore, parseVercelBlobToken, vercelBlobTokenProblem } from '../net/vercel-blob'
 import type { HttpFile, PublicFile, PublicFiles } from '../ports'
 
-/** The setting that holds the place (everything but the secret key), and the vault entry of the secret key. */
+/** The setting that holds the place (everything but the secret key/token), and the vault entry of the secret. */
 export const FILE_PLACE_SETTING = 'filePlace'
 export const FILE_PLACE_SECRET = 'fileplace:secret'
-/** How long the address of a put file works: the platform reads the file within minutes of being given it. */
+/** How long the S3 presigned address of a put file works: the platform reads the file within minutes of being given it. */
 export const PUBLIC_ADDRESS_SECONDS = 3600
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -20,10 +22,44 @@ const text = (value: unknown): string => (typeof value === 'string' ? value.trim
 /** A file's name as part of an object's key: its letters, digits, dots and hyphens, so the address needs no guessing. */
 const safeName = (name: string): string => name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(-80) || 'file'
 
+interface TempObjectBackend {
+  put(key: string, file: HttpFile, expiresSeconds: number): Promise<{ url: string; remove: () => Promise<void> }>
+}
+
+function guideBrowserAccount(nowIso: string): Account {
+  return {
+    id: 'ppd-file-place-guide',
+    productId: null,
+    platform: 'web',
+    label: 'Storage setup',
+    identity: 'storage-setup',
+    loginName: null,
+    email: null,
+    mailboxId: null,
+    profileId: null,
+    role: null,
+    partition: 'persist:ppd-storage-setup',
+    browser: 'internal',
+    access: 'browser',
+    signsInVia: null,
+    kind: null,
+    status: 'ready',
+    createdAt: nowIso,
+    lastCheckedAt: null,
+    lastCheckSignal: null
+  }
+}
+
+function isVercelBlob(place: FilePlace | null): place is VercelBlobFilePlace {
+  return place !== null && place.kind === 'vercel_blob'
+}
+
 /**
- * A place for files on a public address (D5 of the publishing plan, DEC-081): a storage bucket of the owner's own. A platform that takes a
- * picture or a video only from an address on the internet (Threads, Instagram) is given an address of the file there that works for an hour;
- * the file is deleted when the send ends. The bucket itself stays private, and the secret key is kept only in the vault.
+ * A place for files on a public address (D5 of the publishing plan, DEC-081): either a Vercel Blob store
+ * (one read-write token) or an S3-compatible bucket (Cloudflare R2, Amazon S3, Backblaze B2, etc.).
+ * A platform that takes a picture or a video only from an address on the internet (Instagram, Threads) is
+ * given a temporary HTTPS address; the file is deleted right after the send ends. The secret key/token is
+ * kept only in the encrypted keychain vault.
  */
 export class PublicFileService {
   constructor(private readonly core: Core) {}
@@ -36,21 +72,58 @@ export class PublicFileService {
     return { place: this.place(), hasSecret: this.core.secrets.has(FILE_PLACE_SECRET) }
   }
 
-  /** Whether a file can be put: the place and its secret key are both saved. Asks the vault file only, never the keychain. */
+  /** Whether a file can be put: the place and its secret key/token are both saved. Asks the vault file only, never the keychain. */
   ready(): boolean {
     const state = this.state()
     return state.place !== null && state.hasSecret
   }
 
-  /** Saves the place; the secret key only when one is typed (an empty field keeps the saved one). */
-  async save(args: { endpoint: string; region: string; bucket: string; accessKeyId: string; secret?: string }): Promise<FilePlaceState> {
-    const place: FilePlace = { endpoint: text(args.endpoint).replace(/\/+$/, ''), region: text(args.region), bucket: text(args.bucket), accessKeyId: text(args.accessKeyId) }
+  /** Saves either a Vercel Blob store or an S3-compatible bucket. The secret goes only to the keychain vault. */
+  async save(args: ApiArgs<'filePlace.save'>): Promise<FilePlaceState> {
+    const previous = this.place()
+    const hasSecret = this.core.secrets.has(FILE_PLACE_SECRET)
+
+    if (args.kind === 'vercel_blob') {
+      const secret = text(args.secret)
+      const label = text(args.label).slice(0, 80)
+      const keepingExistingToken = secret === '' && hasSecret && isVercelBlob(previous)
+      if (!keepingExistingToken) {
+        const problem = vercelBlobTokenProblem(secret)
+        if (problem) throw new ApiError('invalid_input', problem)
+      }
+      const storeId = keepingExistingToken ? previous.storeId : parseVercelBlobToken(secret)!.storeId
+      if (secret !== '') {
+        try {
+          await this.core.secrets.set(FILE_PLACE_SECRET, secret)
+        } catch {
+          throw new ApiError('vault_failed', 'The Vercel Blob token could not be saved to the vault.')
+        }
+      }
+      const place: VercelBlobFilePlace = { kind: 'vercel_blob', storeId, ...(label ? { label } : {}) }
+      this.core.settings.setRaw(FILE_PLACE_SETTING, place)
+      this.core.log.info('settings', `The place for files was saved: Vercel Blob store ${storeId}${label ? ` (${label})` : ''}.`)
+      this.core.events.changed('settings')
+      return this.state()
+    }
+
+    // S3-compatible bucket (default, backwards compatible with legacy saved records without `kind`).
+    const place: S3FilePlace = {
+      endpoint: text(args.endpoint).replace(/\/+$/, ''),
+      region: text(args.region),
+      bucket: text(args.bucket),
+      accessKeyId: text(args.accessKeyId)
+    }
     const problem = placeProblem(place)
     if (problem) throw new ApiError('invalid_input', problem)
     const secret = text(args.secret)
-    if (secret === '' && !this.core.secrets.has(FILE_PLACE_SECRET)) throw new ApiError('invalid_input', 'The secret access key is required: the store signs every request with it.')
+    const keepingExistingSecret = secret === '' && hasSecret && !isVercelBlob(previous)
+    if (!keepingExistingSecret && secret === '') {
+      throw new ApiError('invalid_input', 'The secret access key is required: the store signs every request with it.')
+    }
     if (secret !== '') {
-      if (/\s/.test(secret) || secret.length > 512) throw new ApiError('invalid_input', 'This does not look like a secret access key: it is one word. Copy it whole from where the store shows it.')
+      if (/\s/.test(secret) || secret.length > 512) {
+        throw new ApiError('invalid_input', 'This does not look like a secret access key: it is one word. Copy it whole from where the store shows it.')
+      }
       try {
         await this.core.secrets.set(FILE_PLACE_SECRET, secret)
       } catch {
@@ -71,17 +144,54 @@ export class PublicFileService {
     return this.state()
   }
 
-  private async store(): Promise<S3Store | null> {
+  /** Opens one of the curated provider setup pages (Vercel, Cloudflare R2, AWS S3, Backblaze) in a dedicated Chrome window. */
+  async openGuide(args: { url: string }): Promise<{ tabId: string }> {
+    const url = text(args?.url)
+    if (!ALLOWED_FILE_PLACE_GUIDE_URLS.has(url)) {
+      throw new ApiError('invalid_input', 'That setup link is not in the list of supported storage provider pages.')
+    }
+    const account = guideBrowserAccount(this.core.clock.now().toISOString())
+    const usePlainChrome =
+      typeof this.core.browser.openPlainBrowser === 'function' && this.core.browser.chromeFound?.() !== false
+    const result = usePlainChrome
+      ? await this.core.browser.openPlainBrowser!(account, url)
+      : await this.core.browser.openForUser(account, url)
+    this.core.log.info('settings', `Opened storage setup page (${new URL(url).host}) in ${usePlainChrome ? 'dedicated Chrome' : 'the app browser'}.`)
+    return { tabId: result.tabId }
+  }
+
+  private async backend(): Promise<TempObjectBackend | null> {
     const place = this.place()
     if (!place || !this.core.secrets.has(FILE_PLACE_SECRET)) return null
     const secret = await this.core.secrets.get(FILE_PLACE_SECRET)
-    return secret ? new S3Store(this.core.http, place, secret, () => this.core.clock.now()) : null
+    if (!secret) return null
+
+    if (isVercelBlob(place)) {
+      const store = new VercelBlobStore(this.core.http, secret)
+      return {
+        put: async (key, file) => {
+          const { url } = await store.put(key, file)
+          return { url, remove: () => store.remove(url) }
+        }
+      }
+    }
+
+    const store = new S3Store(this.core.http, place, secret, () => this.core.clock.now())
+    return {
+      put: async (key, file, expiresSeconds) => {
+        await store.put(key, file)
+        return {
+          url: store.addressOf(key, expiresSeconds),
+          remove: () => store.remove(key)
+        }
+      }
+    }
   }
 
   /** The place as a connector uses it; null when none is set up. */
   async open(): Promise<PublicFiles | null> {
-    const store = await this.store()
-    if (!store) return null
+    const backend = await this.backend()
+    if (!backend) return null
     return {
       put: async (given: HttpFile, options?: { jpegUnder?: number }): Promise<PublicFile> => {
         // A platform that takes only JPEG gets a JPEG copy of a picture of another kind, made here and deleted once it is put.
@@ -94,11 +204,14 @@ export class PublicFileService {
             try {
               path = await this.core.imageShrinker.shrink(given.path, options?.jpegUnder as number, copyDir)
             } catch (error) {
-              throw new Error(`“${given.name}” is not a JPEG picture, and a JPEG copy of it could not be made (${error instanceof Error ? error.message : String(error)}) Save it as JPEG or PNG and put that one on the post.`, { cause: error })
+              throw new Error(
+                `“${given.name}” is not a JPEG picture, and a JPEG copy of it could not be made (${error instanceof Error ? error.message : String(error)}) Save it as JPEG or PNG and put that one on the post.`,
+                { cause: error }
+              )
             }
             file = { path, name: `${given.name.replace(/\.[A-Za-z0-9]+$/, '')}.jpg`, mime: 'image/jpeg' }
           }
-          return await this.keep(store, file)
+          return await this.keep(backend, file)
         } finally {
           if (copyDir !== null) rmSync(copyDir, { recursive: true, force: true })
         }
@@ -106,16 +219,16 @@ export class PublicFileService {
     }
   }
 
-  /** Puts one file under a name of its own, and gives its address for an hour with the way to delete it. */
-  private async keep(store: S3Store, file: HttpFile): Promise<PublicFile> {
+  /** Puts one file under a name of its own, and gives its temporary public address with the way to delete it. */
+  private async keep(backend: TempObjectBackend, file: HttpFile): Promise<PublicFile> {
     const key = `ppd/${newId()}/${safeName(file.name)}`
-    await store.put(key, file)
+    const stored = await backend.put(key, file, PUBLIC_ADDRESS_SECONDS)
     return {
-      url: store.addressOf(key, PUBLIC_ADDRESS_SECONDS),
-      // A file that could not be deleted does not change what became of the send: it is said in the log, and its address stops working within the hour.
+      url: stored.url,
+      // A file that could not be deleted does not change what became of the send: it is said in the log.
       remove: async () => {
         try {
-          await store.remove(key)
+          await stored.remove()
         } catch (error) {
           this.core.log.warn('settings', `A file put for a send could not be deleted from the place for files (${key}): ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -125,30 +238,39 @@ export class PublicFileService {
 
   /** Puts a small file, reads it back through its public address as a platform would, and deletes it. Says in words what did not work. */
   async check(): Promise<{ ok: boolean; detail: string }> {
-    const store = await this.store()
-    if (!store) return { ok: false, detail: 'Save the place and its secret access key first.' }
+    const backend = await this.backend()
+    if (!backend) return { ok: false, detail: 'Save the place and its secret access key first.' }
     const words = `Product Promotion Desk checks this place for files. ${this.core.clock.now().toISOString()}`
     const dir = mkdtempSync(join(tmpdir(), 'ppd-file-place-'))
     const path = join(dir, 'check.txt')
     const key = `ppd/check-${newId()}.txt`
     try {
       writeFileSync(path, words, 'utf8')
+      let stored: { url: string; remove: () => Promise<void> }
       try {
-        await store.put(key, { path, name: 'check.txt', mime: 'text/plain' })
+        stored = await backend.put(key, { path, name: 'check.txt', mime: 'text/plain' }, 300)
       } catch (error) {
-        return { ok: false, detail: error instanceof HttpNoAnswerError ? `The store did not answer (${error.message}). Check its address.` : error instanceof Error ? error.message : String(error) }
+        return {
+          ok: false,
+          detail: error instanceof HttpNoAnswerError ? `The store did not answer (${error.message}). Check its address.` : error instanceof Error ? error.message : String(error)
+        }
       }
       let detail: string | null = null
       try {
-        const read = await this.core.http.request({ method: 'GET', url: store.addressOf(key, 300) })
-        if (read.status !== 200 || read.text !== words) detail = `The file was put, but its public address did not give it back (HTTP ${read.status}): a platform could not read it either.`
+        const read = await this.core.http.request({ method: 'GET', url: stored.url })
+        if (read.status !== 200 || read.text !== words) {
+          detail = `The file was put, but its public address did not give it back (HTTP ${read.status}): a platform could not read it either.`
+        }
       } catch (error) {
         detail = `The file was put, but its public address did not answer (${error instanceof Error ? error.message : String(error)}).`
       }
       try {
-        await store.remove(key)
+        await stored.remove()
       } catch (error) {
-        return { ok: false, detail: `${detail ?? 'The file was put and read back.'} ${error instanceof Error ? error.message : String(error)} The key needs the right to delete: the application deletes every file after its send.` }
+        return {
+          ok: false,
+          detail: `${detail ?? 'The file was put and read back.'} ${error instanceof Error ? error.message : String(error)} The key needs the right to delete: the application deletes every file after its send.`
+        }
       }
       if (detail) return { ok: false, detail }
       return { ok: true, detail: 'A file was put, read back through its public address and deleted.' }

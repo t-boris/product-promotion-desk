@@ -3,14 +3,14 @@
 // the object is deleted afterwards. The bucket stays private: the address carries its own signature (AWS Signature Version 4, query form).
 // Nothing here is a library: the signing is the documented algorithm with node:crypto.
 import { createHash, createHmac } from 'node:crypto'
-import type { FilePlace } from '../../shared/types'
+import type { S3FilePlace } from '../../shared/types'
 import type { HttpFile, HttpPort } from '../ports'
 
 /**
  * `endpoint`: where the store answers, e.g. "https://s3.eu-central-1.amazonaws.com" or "https://<account>.r2.cloudflarestorage.com".
  * `region`: the region the store signs for; "auto" for a store that has none (Cloudflare R2).
  */
-export type S3Place = FilePlace
+export type S3Place = S3FilePlace
 
 const UNSIGNED = 'UNSIGNED-PAYLOAD'
 const ALGORITHM = 'AWS4-HMAC-SHA256'
