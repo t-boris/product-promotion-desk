@@ -2,11 +2,23 @@
 // and secret-leakage invariants (REQ-013, DEC-100). Tested against an in-memory FakeMailClient.
 
 import { describe, expect, it } from 'vitest'
-import { extractVerification, guessImapPreset, isOutlookPersonal, OUTLOOK_OAUTH_NOTE, redactPreview, webmailLinkFor } from '../../shared/mail'
+import { LOCAL_ONLY_METHODS } from '../../shared/api'
+import {
+  extractVerification,
+  guessImapPreset,
+  isOutlookPersonal,
+  mailboxBrowserUrl,
+  mailboxImapSteps,
+  mailboxLoginTarget,
+  normalizeImapPassword,
+  OUTLOOK_OAUTH_NOTE,
+  redactPreview,
+  webmailLinkFor
+} from '../../shared/mail'
 import type { ImapConfig, MailPort, RemoteMailBody, RemoteMailHeader } from '../ports'
 import { makeTestCore } from '../testing/fakes'
 import { FakeConnector } from '../testing/fake-connector'
-import { mailboxPasswordKey } from '../vault'
+import { mailboxPasswordKey, mailboxWebPasswordKey } from '../vault'
 
 interface FakeServerMessage {
   uid: number
@@ -104,6 +116,32 @@ describe('shared mail helpers (REQ-013, DEC-100)', () => {
       'https://mail.google.com/mail/u/0/#search/rfc822msgid%3Aabc-123%40mail.reddit.com'
     )
     expect(webmailLinkFor({ address: 'boris@company.dev', webmailUrl: 'https://webmail.company.dev/' }, '<id@x>')).toBe('https://webmail.company.dev/')
+  })
+
+  it('provides step-by-step IMAP guides, login targets, and strips Gmail/iCloud app password spaces', () => {
+    const gmailSteps = mailboxImapSteps({ address: 'boris@gmail.com', webmailUrl: null })
+    expect(gmailSteps.map((s) => s.url).filter(Boolean)).toEqual([
+      'https://myaccount.google.com/',
+      'https://myaccount.google.com/signinoptions/two-step-verification',
+      'https://myaccount.google.com/apppasswords',
+      'https://mail.google.com/mail/u/0/#settings/fwdandpop'
+    ])
+    const customSteps = mailboxImapSteps({ address: 'boris@tsekinovsky.me', webmailUrl: 'https://mail.tsekinovsky.me/' })
+    expect(customSteps[0]?.url).toBe('https://mail.tsekinovsky.me/')
+    expect(mailboxLoginTarget({ address: 'boris@gmail.com', webmailUrl: null })).toEqual({
+      url: 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2Fapppasswords&Email=boris%40gmail.com',
+      hosts: ['accounts.google.com', 'google.com']
+    })
+    expect(mailboxLoginTarget({ address: 'boris@tsekinovsky.me', webmailUrl: 'http://insecure.example/' })).toBeNull()
+    expect(mailboxLoginTarget({ address: 'boris@tsekinovsky.me', webmailUrl: 'https://mail.tsekinovsky.me/' })).toEqual({
+      url: 'https://mail.tsekinovsky.me/',
+      hosts: ['mail.tsekinovsky.me']
+    })
+    expect(mailboxBrowserUrl({ address: 'boris@gmail.com', webmailUrl: null })).toBe('https://mail.google.com/mail/u/0/#inbox')
+    expect(mailboxBrowserUrl({ address: 'boris@tsekinovsky.me', webmailUrl: null })).toBeNull()
+    expect(normalizeImapPassword('boris@gmail.com', 'abcd efgh ijkl mnop')).toBe('abcdefghijklmnop')
+    expect(normalizeImapPassword('boris@icloud.com', 'aaaa bbbb cccc dddd')).toBe('aaaabbbbccccdddd')
+    expect(normalizeImapPassword('boris@tsekinovsky.me', 'my pass word')).toBe('my pass word')
   })
 })
 
@@ -251,5 +289,64 @@ describe('Mailboxes IMAP and unified Mail Inbox (REQ-013, DEC-100)', () => {
     await w.call('mailboxes.remove', { id: box.id })
     expect(w.secrets.has(mailboxPasswordKey(box.id))).toBe(false)
     expect(await w.call('mail.list', undefined)).toEqual([])
+  })
+
+  it('opens each mailbox in its own isolated browser session, supports optional web login password & assisted sign-in, and strips Gmail app-password spaces', async () => {
+    const w = makeMailWorld()
+    const WEB_SECRET = 'Google-Login-Pass-Secret!99'
+    const gmail = await w.call('mailboxes.add', { address: 'boris@gmail.com' })
+    const custom = await w.call('mailboxes.add', { address: 'boris@tsekinovsky.me' })
+    expect(gmail.hasWebPassword).toBe(false)
+    expect(LOCAL_ONLY_METHODS.has('mailboxes.copyWebPassword')).toBe(true)
+
+    // Gmail App Password spaces are stripped automatically on save.
+    await w.call('mailboxes.savePassword', { id: gmail.id, password: 'abcd efgh ijkl mnop' })
+    expect(w.secrets.values.get(mailboxPasswordKey(gmail.id))).toBe('abcdefghijklmnop')
+
+    // Opening a mailbox browser uses an isolated session per mailbox (`mailbox:<id>`), never a social account.
+    await w.call('mailboxes.openBrowser', { id: gmail.id })
+    await w.call('mailboxes.openBrowser', { id: gmail.id, url: 'https://myaccount.google.com/apppasswords' })
+    expect(w.browser.opened).toEqual([
+      { accountId: `mailbox:${gmail.id}`, url: 'https://mail.google.com/mail/u/0/#inbox' },
+      { accountId: `mailbox:${gmail.id}`, url: 'https://myaccount.google.com/apppasswords' }
+    ])
+    // Custom mailbox without a Webmail URL refuses openBrowser with a clear message.
+    await expect(w.call('mailboxes.openBrowser', { id: custom.id })).rejects.toThrow(/Webmail URL/i)
+
+    // Save optional webmail login password (stored in vault only), copy to clipboard, and run 2-step assisted sign-in.
+    const withWeb = await w.call('mailboxes.saveWebPassword', { id: gmail.id, password: WEB_SECRET })
+    expect(withWeb.hasWebPassword).toBe(true)
+    expect(w.secrets.values.get(mailboxWebPasswordKey(gmail.id))).toBe(WEB_SECRET)
+
+    await w.call('mailboxes.copyWebPassword', { id: gmail.id })
+    expect(w.clipboard.copies).toEqual([{ text: WEB_SECRET, clearAfterMs: 30_000 }])
+
+    const page = w.browser.page(`mailbox:${gmail.id}`)
+    page.signInAnswers = ['next_step', 'submitted']
+    const signedIn = await w.call('mailboxes.signIn', { id: gmail.id })
+    expect(signedIn.outcome).toBe('opened')
+    expect(signedIn.detail).not.toContain(WEB_SECRET)
+    expect(page.signIns).toHaveLength(2)
+    expect(page.signIns[0]).toEqual({ username: 'boris@gmail.com', password: WEB_SECRET, hosts: ['accounts.google.com', 'google.com'] })
+    expect(w.browser.opened.at(-1)).toEqual({ accountId: `mailbox:${gmail.id}`, url: 'https://myaccount.google.com/apppasswords' })
+
+    // When the provider shows CAPTCHA, signIn stops and opens the login page in the mailbox's browser for manual completion.
+    page.signInAnswers = ['captcha']
+    const captchaRes = await w.call('mailboxes.signIn', { id: gmail.id })
+    expect(captchaRes.outcome).toBe('needs_you')
+    expect(captchaRes.detail).toMatch(/CAPTCHA/i)
+    expect(w.browser.opened.at(-1)?.accountId).toBe(`mailbox:${gmail.id}`)
+
+    // Web login password must NEVER appear in SQLite or logs.
+    const dump = JSON.stringify({
+      mailboxes: w.core.db.prepare('SELECT * FROM mailboxes').all(),
+      logs: w.core.db.prepare('SELECT * FROM log_events').all()
+    })
+    expect(dump).not.toContain(WEB_SECRET)
+
+    // Removing the mailbox clears both IMAP and webmail passwords from vault.
+    await w.call('mailboxes.remove', { id: gmail.id })
+    expect(w.secrets.has(mailboxPasswordKey(gmail.id))).toBe(false)
+    expect(w.secrets.has(mailboxWebPasswordKey(gmail.id))).toBe(false)
   })
 })

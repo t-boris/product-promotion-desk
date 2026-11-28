@@ -104,7 +104,7 @@ export const mapAccount = (r: Row): Account => ({
   lastCheckSignal: (r.last_check_signal as string | null | undefined) ?? null
 })
 
-export const mapMailbox = (r: Row, hasPassword = false): Mailbox => ({
+export const mapMailbox = (r: Row, hasPassword = false, hasWebPassword = false): Mailbox => ({
   id: r.id as string,
   address: r.address as string,
   kind: 'existing',
@@ -117,7 +117,8 @@ export const mapMailbox = (r: Row, hasPassword = false): Mailbox => ({
   imapStatus: r.imap_status === 'ready' || r.imap_status === 'error' ? r.imap_status : 'unconfigured',
   imapError: (r.imap_error as string | null | undefined) ?? null,
   lastSyncedAt: (r.last_synced_at as string | null | undefined) ?? null,
-  hasPassword
+  hasPassword,
+  hasWebPassword
 })
 
 /**

@@ -154,7 +154,7 @@ describe('the vault', () => {
   })
 
   it('marks exactly the methods that return a secret as local only', () => {
-    expect([...LOCAL_ONLY_METHODS].sort()).toEqual(['vault.copyPassword', 'vault.revealPassword'])
+    expect([...LOCAL_ONLY_METHODS].sort()).toEqual(['mailboxes.copyWebPassword', 'vault.copyPassword', 'vault.revealPassword'])
   })
 })
 

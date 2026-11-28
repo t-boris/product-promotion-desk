@@ -362,6 +362,15 @@ export interface Mailbox {
   lastSyncedAt: IsoTime | null
   /** True when an IMAP app password is stored in the encrypted vault (the password itself is never returned). */
   hasPassword: boolean
+  /** True when an optional webmail login password is stored in the encrypted vault (for assisted mailbox browser sign-in). */
+  hasWebPassword: boolean
+}
+
+/** Result of assisted sign-in in a mailbox's own isolated browser session. */
+export interface MailboxSignInResult {
+  mailbox: Mailbox
+  outcome: 'opened' | 'needs_you'
+  detail: string
 }
 
 /** One header-only message synced from a mailbox via IMAP (REQ-013, DEC-100). Never stores bodies, codes or magic links. */

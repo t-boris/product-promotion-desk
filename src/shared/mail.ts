@@ -1,8 +1,9 @@
-// Shared pure mail helpers (REQ-013, DEC-100): IMAP server presets, preview redaction (so verification
-// codes and magic links are NEVER persisted to SQLite), on-demand verification code/link extraction,
-// and webmail deep-link formatting. Used by both core and renderer without any Electron or network imports.
+// Shared pure mail helpers (REQ-013, DEC-100): IMAP server presets with step-by-step setup guides,
+// login targets for per-mailbox browser sign-in, preview redaction (so verification codes and magic
+// links are NEVER persisted to SQLite), on-demand verification code/link extraction, and webmail
+// deep-link formatting. Used by both core and renderer without any Electron or network imports.
 
-import type { Mailbox } from './types'
+import type { GuideStep, Mailbox } from './types'
 
 export interface ImapPreset {
   label: string
@@ -11,7 +12,15 @@ export interface ImapPreset {
   port: number
   secure: boolean
   webmailUrl: string
+  /** HTTPS sign-in page for assisted login in the mailbox's own browser window. */
+  loginUrl: string
+  /** Allowed HTTPS hostnames where the mailbox's saved login password may be filled. */
+  loginHosts: readonly string[]
+  /** Gmail and iCloud display 16-char App Passwords in spaced groups; strip spaces on save. */
+  stripAppPasswordSpaces?: boolean
   hint: string
+  /** Numbered in-app setup steps with clickable pages opened in the mailbox's own browser. */
+  steps: readonly GuideStep[]
 }
 
 export const OUTLOOK_OAUTH_NOTE =
@@ -25,7 +34,35 @@ export const IMAP_PRESETS: readonly ImapPreset[] = [
     port: 993,
     secure: true,
     webmailUrl: 'https://mail.google.com/mail/u/0/#inbox',
-    hint: 'Enable 2-Step Verification on your Google Account and create an App Password for Mail.'
+    loginUrl: 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2Fapppasswords',
+    loginHosts: ['accounts.google.com', 'google.com'],
+    stripAppPasswordSpaces: true,
+    hint: 'Enable 2-Step Verification on your Google Account and create an App Password for Mail.',
+    steps: [
+      {
+        text: 'Sign in to this mailbox’s Google Account in its own browser window (or save the Google login password below and press “Sign in in browser”).',
+        url: 'https://myaccount.google.com/',
+        link: 'Open Google Account'
+      },
+      {
+        text: 'Turn on 2-Step Verification — Google requires it before you can create an App Password.',
+        url: 'https://myaccount.google.com/signinoptions/two-step-verification',
+        link: 'Open 2-Step Verification'
+      },
+      {
+        text: 'Open App Passwords, enter a name (for example “Product Promotion Desk”), click Create, and copy the 16-character password. If Google says the setting is unavailable, check that 2-Step Verification is on and that Advanced Protection / Workspace policy allows App Passwords.',
+        url: 'https://myaccount.google.com/apppasswords',
+        link: 'Open App Passwords'
+      },
+      {
+        text: 'Optional: if Test connection fails, check that IMAP is enabled in Gmail (Forwarding and POP/IMAP → Enable IMAP).',
+        url: 'https://mail.google.com/mail/u/0/#settings/fwdandpop',
+        link: 'Open Gmail IMAP settings'
+      },
+      {
+        text: 'Paste the 16-character password into “IMAP app password” below (spaces are removed automatically), press “Save IMAP settings”, then “Test connection”.'
+      }
+    ]
   },
   {
     label: 'iCloud Mail',
@@ -34,7 +71,23 @@ export const IMAP_PRESETS: readonly ImapPreset[] = [
     port: 993,
     secure: true,
     webmailUrl: 'https://www.icloud.com/mail/',
-    hint: 'Generate an app-specific password at appleid.apple.com.'
+    loginUrl: 'https://account.apple.com/sign-in',
+    loginHosts: ['apple.com', 'icloud.com'],
+    stripAppPasswordSpaces: true,
+    hint: 'Generate an app-specific password at account.apple.com.',
+    steps: [
+      {
+        text: 'Sign in to Apple Account in this mailbox’s browser and make sure Two-Factor Authentication is enabled.',
+        url: 'https://account.apple.com/account/manage',
+        link: 'Open Apple Account'
+      },
+      {
+        text: 'Go to Sign-In and Security → App-Specific Passwords, generate a password for “Product Promotion Desk”, and copy it.'
+      },
+      {
+        text: 'Paste the generated password into “IMAP app password” below, press “Save IMAP settings”, then “Test connection”.'
+      }
+    ]
   },
   {
     label: 'Fastmail',
@@ -43,7 +96,22 @@ export const IMAP_PRESETS: readonly ImapPreset[] = [
     port: 993,
     secure: true,
     webmailUrl: 'https://app.fastmail.com/',
-    hint: 'Create a Third-party App Password with IMAP access in Fastmail Settings.'
+    loginUrl: 'https://app.fastmail.com/login/',
+    loginHosts: ['fastmail.com', 'fastmail.fm'],
+    hint: 'Create a Third-party App Password with IMAP access in Fastmail Settings.',
+    steps: [
+      {
+        text: 'Sign in to Fastmail and open Settings → Privacy & Security → App Passwords in this mailbox’s browser.',
+        url: 'https://app.fastmail.com/settings/security/apps',
+        link: 'Open Fastmail App Passwords'
+      },
+      {
+        text: 'Click “New App Password”, enable IMAP access, name it “Product Promotion Desk”, and copy the password.'
+      },
+      {
+        text: 'Paste it into “IMAP app password” below, press “Save IMAP settings”, then “Test connection”.'
+      }
+    ]
   },
   {
     label: 'Yahoo Mail',
@@ -52,7 +120,22 @@ export const IMAP_PRESETS: readonly ImapPreset[] = [
     port: 993,
     secure: true,
     webmailUrl: 'https://mail.yahoo.com/',
-    hint: 'Generate an app password under Yahoo Account Security.'
+    loginUrl: 'https://login.yahoo.com/',
+    loginHosts: ['yahoo.com'],
+    hint: 'Generate an app password under Yahoo Account Security.',
+    steps: [
+      {
+        text: 'Sign in and open Yahoo Account Security in this mailbox’s browser.',
+        url: 'https://login.yahoo.com/myaccount/security/',
+        link: 'Open Yahoo Security'
+      },
+      {
+        text: 'Generate an App Password for Mail and copy it.'
+      },
+      {
+        text: 'Paste it into “IMAP app password” below, press “Save IMAP settings”, then “Test connection”.'
+      }
+    ]
   }
 ]
 
@@ -71,6 +154,60 @@ export function guessImapPreset(address: string): ImapPreset | null {
   const domain = emailDomain(address)
   if (!domain) return null
   return IMAP_PRESETS.find((preset) => preset.domains.includes(domain)) ?? null
+}
+
+/** Step-by-step IMAP setup guide for any mailbox (preset providers or custom domain mail). */
+export function mailboxImapSteps(mailbox: Pick<Mailbox, 'address' | 'webmailUrl'>): GuideStep[] {
+  const preset = guessImapPreset(mailbox.address)
+  if (preset) return [...preset.steps]
+  const webmail = mailbox.webmailUrl?.trim() ?? ''
+  const hasWebmail = /^https?:\/\//i.test(webmail)
+  return [
+    {
+      text: 'Open your mail provider’s dashboard or webmail and find your IMAP server (for example imap.yourprovider.com), port (usually 993 with TLS/SSL), and an IMAP app password (or mailbox password).',
+      ...(hasWebmail ? { url: webmail, link: 'Open webmail' } : {})
+    },
+    {
+      text: 'Enter the IMAP server, port, username (usually the full e-mail address), and password below, then press “Save IMAP settings” and “Test connection”.'
+    }
+  ]
+}
+
+/** HTTPS login page and allowed hostnames for assisted sign-in of a mailbox's own browser session. */
+export function mailboxLoginTarget(mailbox: Pick<Mailbox, 'address' | 'webmailUrl'>): { url: string; hosts: string[] } | null {
+  const preset = guessImapPreset(mailbox.address)
+  if (preset) {
+    const url =
+      preset.label === 'Gmail'
+        ? `${preset.loginUrl}&Email=${encodeURIComponent(mailbox.address)}`
+        : preset.loginUrl
+    return { url, hosts: [...preset.loginHosts] }
+  }
+  const configured = mailbox.webmailUrl?.trim() ?? ''
+  if (!/^https:\/\//i.test(configured)) return null
+  try {
+    const parsed = new URL(configured)
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '')
+    if (!host) return null
+    return { url: parsed.toString(), hosts: [host] }
+  } catch {
+    return null
+  }
+}
+
+/** Default URL to open when pressing "Open browser" on a mailbox. */
+export function mailboxBrowserUrl(mailbox: Pick<Mailbox, 'address' | 'webmailUrl'>): string | null {
+  const configured = mailbox.webmailUrl?.trim() ?? ''
+  if (/^https?:\/\//i.test(configured)) return configured
+  const preset = guessImapPreset(mailbox.address)
+  return preset?.webmailUrl ?? null
+}
+
+/** Strips copy-pasted whitespace from Gmail/iCloud 16-character App Passwords while leaving other passwords verbatim. */
+export function normalizeImapPassword(address: string, password: string): string {
+  const preset = guessImapPreset(address)
+  if (preset?.stripAppPasswordSpaces) return password.replace(/\s+/g, '')
+  return password
 }
 
 const PREVIEW_MAX = 160

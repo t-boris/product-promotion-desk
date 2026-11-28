@@ -87,14 +87,16 @@ export class ChannelsStore {
     return this.repos.account(id)
   }
 
-  listMailboxes(hasPassword: (id: string) => boolean = () => false): Mailbox[] {
-    return (this.db.prepare('SELECT * FROM mailboxes ORDER BY created_at, rowid').all() as Record<string, unknown>[]).map((row) => mapMailbox(row, hasPassword(row.id as string)))
+  listMailboxes(hasPassword: (id: string) => boolean = () => false, hasWebPassword: (id: string) => boolean = () => false): Mailbox[] {
+    return (this.db.prepare('SELECT * FROM mailboxes ORDER BY created_at, rowid').all() as Record<string, unknown>[]).map((row) =>
+      mapMailbox(row, hasPassword(row.id as string), hasWebPassword(row.id as string))
+    )
   }
 
-  insertMailbox(address: string, hasPassword: (id: string) => boolean = () => false): Mailbox {
+  insertMailbox(address: string, hasPassword: (id: string) => boolean = () => false, hasWebPassword: (id: string) => boolean = () => false): Mailbox {
     const id = newId()
     this.db.prepare("INSERT INTO mailboxes (id, address, kind, created_at) VALUES (?, ?, 'existing', ?)").run(id, address, this.clock.now().toISOString())
-    return this.listMailboxes(hasPassword).find((m) => m.id === id) as Mailbox
+    return this.listMailboxes(hasPassword, hasWebPassword).find((m) => m.id === id) as Mailbox
   }
 
   updateMailboxImap(

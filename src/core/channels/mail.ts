@@ -1,20 +1,33 @@
-// IMAP mailbox configuration, header-only syncing, unified Mail Inbox, and verification code lookup (REQ-013, DEC-100).
+// IMAP mailbox configuration, header-only syncing, unified Mail Inbox, verification code lookup,
+// dedicated per-mailbox browser sessions, and assisted webmail sign-in (REQ-013, DEC-100).
 //
 // Security invariants:
-// - Mailbox app passwords live ONLY in the encrypted SecretStore under `mailbox:<id>`, never in SQLite, logs, API outputs, or AI prompts.
+// - Mailbox passwords live ONLY in the encrypted SecretStore (`mailbox:<id>` for IMAP app password,
+//   `mailbox-login:<id>` for optional webmail login password), never in SQLite, logs, API outputs, or AI prompts.
 // - `mail_messages` stores ONLY headers and redacted previews (`redactPreview`): NO bodies, NO verification codes, NO magic links on disk.
 // - Full plain-text bodies and verification codes are fetched on demand over IMAP in memory for the owner only, and never passed to AI.
+// - Each base mailbox opens in its own isolated persistent browser session (`persist:ppd-mailbox-<id>`), never mixed with other mailboxes or accounts.
 
 import { ApiError } from '../../shared/api'
-import { extractVerification, redactPreview, sanitizeMailError, webmailLinkFor } from '../../shared/mail'
-import type { Account, Id, MailBodyView, MailMessage, MailSyncResult, Mailbox, VerificationLookup } from '../../shared/types'
+import {
+  extractVerification,
+  guessImapPreset,
+  mailboxBrowserUrl,
+  mailboxLoginTarget,
+  normalizeImapPassword,
+  redactPreview,
+  sanitizeMailError,
+  webmailLinkFor
+} from '../../shared/mail'
+import type { Account, Id, MailBodyView, MailMessage, MailSyncResult, Mailbox, MailboxSignInResult, VerificationLookup } from '../../shared/types'
 import { vaultUnavailableText } from '../../shared/vault-message'
 import type { Core } from '../core'
-import { SecretOpenError, type ImapConfig, type MailPort } from '../ports'
-import { mailboxPasswordKey } from '../vault'
-import { requireText } from './errors'
-import type { MailboxService } from './mailboxes'
+import { SecretOpenError, TakeoverError, type ImapConfig, type MailPort, type SignInStatus } from '../ports'
+import { mailboxPasswordKey, mailboxWebPasswordKey } from '../vault'
+import { browserError, requireText } from './errors'
+import { mailboxBrowserAccount, type MailboxService } from './mailboxes'
 import type { ChannelsStore, StoredMailRow } from './store'
+import { parseBrowserUrl } from './urls'
 
 const MAX_HOST = 253
 const MAX_USER = 254
@@ -25,8 +38,16 @@ const DEFAULT_LIST_LIMIT = 100
 const MAX_LIST_LIMIT = 300
 const DEFAULT_CODE_MINUTES = 30
 const MAX_CODE_MESSAGES = 5
+const CLIPBOARD_CLEAR_MS = 30_000
+const MAX_SIGN_IN_STEPS = 3
 
 const HOST_PATTERN = /^[a-z0-9.-]+$/i
+
+const MAILBOX_SIGN_IN_STOPPED: Record<Exclude<SignInStatus, 'submitted' | 'next_step'>, string> = {
+  no_form: 'The sign-in form was not found (you may already be signed in, or the provider wants manual sign-in). Continue in the opened mailbox browser.',
+  captcha: 'The mail provider shows a CAPTCHA or security check. Complete it in the opened mailbox browser.',
+  wrong_host: 'The page redirected away from the mail provider, so nothing was filled in. Sign in in the opened mailbox browser.'
+}
 
 function cleanHost(input: unknown): string | null {
   if (input === null || input === undefined) return null
@@ -62,7 +83,19 @@ function cleanWebmailUrl(input: unknown): string | null {
   }
 }
 
+function checkPasswordInput(raw: unknown, label: string): string {
+  const password = typeof raw === 'string' ? raw : ''
+  if (password === '') throw new ApiError('invalid_input', `${label} is required.`)
+  if (password.length > MAX_PASSWORD) throw new ApiError('invalid_input', `${label} is too long (limit ${MAX_PASSWORD} characters).`)
+  if ([...password].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) {
+    throw new ApiError('invalid_input', `${label} contains a control character or line break. Check what was pasted.`)
+  }
+  return password
+}
+
 export class MailService {
+  private readonly signingIn = new Set<string>()
+
   constructor(
     private readonly core: Core,
     private readonly store: ChannelsStore,
@@ -80,20 +113,20 @@ export class MailService {
     throw new ApiError('vault_unavailable', vaultUnavailableText(this.core.secrets.blocked() ?? 'no_keychain'))
   }
 
-  private async mailboxPassword(mailbox: Mailbox): Promise<string | null> {
+  private async secretOf(key: string, label: string, address: string): Promise<string | null> {
     try {
-      return await this.core.secrets.get(mailboxPasswordKey(mailbox.id))
+      return await this.core.secrets.get(key)
     } catch (error) {
       if (!(error instanceof SecretOpenError)) throw error
       this.core.events.changed('accounts')
-      const why = error.blocked ? vaultUnavailableText(error.blocked) : `The saved IMAP password of ${mailbox.address} cannot be opened with this keychain. Save it again.`
+      const why = error.blocked ? vaultUnavailableText(error.blocked) : `The saved ${label} of ${address} cannot be opened with this keychain. Save it again.`
       throw new ApiError('vault_unavailable', why)
     }
   }
 
   private async imapConfigOf(mailbox: Mailbox): Promise<ImapConfig> {
     if (!mailbox.imapHost) throw new ApiError('invalid_state', `IMAP host is not configured for ${mailbox.address}.`)
-    const password = await this.mailboxPassword(mailbox)
+    const password = await this.secretOf(mailboxPasswordKey(mailbox.id), 'IMAP password', mailbox.address)
     if (!password) throw new ApiError('invalid_state', `No IMAP app password is saved for ${mailbox.address}. Save one in Settings first.`)
     return {
       host: mailbox.imapHost,
@@ -121,12 +154,9 @@ export class MailService {
 
   async savePassword(args: { id: Id; password: string }): Promise<Mailbox> {
     const mailbox = this.mailboxes.mailbox(args.id)
-    const password = typeof args.password === 'string' ? args.password : ''
+    const checked = checkPasswordInput(args.password, 'The IMAP app password')
+    const password = normalizeImapPassword(mailbox.address, checked)
     if (password === '') throw new ApiError('invalid_input', 'The IMAP app password is required.')
-    if (password.length > MAX_PASSWORD) throw new ApiError('invalid_input', `The IMAP password is too long (limit ${MAX_PASSWORD} characters).`)
-    if ([...password].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) {
-      throw new ApiError('invalid_input', 'The IMAP password contains a control character or line break. Check what was pasted.')
-    }
     await this.requireVaultAvailable()
     try {
       await this.core.secrets.set(mailboxPasswordKey(mailbox.id), password)
@@ -145,6 +175,124 @@ export class MailService {
     this.core.log.info('accounts', `The IMAP password for ${mailbox.address} was removed.`)
     this.core.events.changed('accounts')
     return this.mailboxes.mailbox(mailbox.id)
+  }
+
+  async saveWebPassword(args: { id: Id; password: string }): Promise<Mailbox> {
+    const mailbox = this.mailboxes.mailbox(args.id)
+    const password = checkPasswordInput(args.password, 'The webmail login password')
+    await this.requireVaultAvailable()
+    try {
+      await this.core.secrets.set(mailboxWebPasswordKey(mailbox.id), password)
+    } catch {
+      throw new ApiError('vault_failed', 'The webmail login password could not be saved to the vault.')
+    }
+    this.core.log.info('accounts', `A webmail login password was saved for ${mailbox.address}.`)
+    this.core.events.changed('accounts')
+    return this.mailboxes.mailbox(mailbox.id)
+  }
+
+  removeWebPassword(id: Id): Mailbox {
+    const mailbox = this.mailboxes.mailbox(id)
+    this.core.secrets.delete(mailboxWebPasswordKey(mailbox.id))
+    this.core.log.info('accounts', `The webmail login password for ${mailbox.address} was removed.`)
+    this.core.events.changed('accounts')
+    return this.mailboxes.mailbox(mailbox.id)
+  }
+
+  async copyWebPassword(id: Id): Promise<void> {
+    const mailbox = this.mailboxes.mailbox(id)
+    const password = await this.secretOf(mailboxWebPasswordKey(mailbox.id), 'webmail login password', mailbox.address)
+    if (password === null) throw new ApiError('no_password', `No webmail login password is saved for ${mailbox.address}.`)
+    if (!this.core.clipboard) throw new ApiError('clipboard_unavailable', 'The clipboard is not available here.')
+    this.core.clipboard.copy(password, CLIPBOARD_CLEAR_MS)
+  }
+
+  /**
+   * Opens a URL inside this mailbox's own isolated persistent browser session (`persist:ppd-mailbox-<id>`),
+   * never in the system browser and never sharing cookies with other mailboxes or social accounts.
+   */
+  async openBrowser(args: { id: Id; url?: string }): Promise<{ tabId: string }> {
+    const mailbox = this.mailboxes.mailbox(args.id)
+    const rawUrl = args.url !== undefined && args.url.trim() !== '' ? args.url : mailboxBrowserUrl(mailbox)
+    if (!rawUrl) {
+      throw new ApiError('invalid_input', `Enter a Webmail URL for ${mailbox.address} first so the app knows which page to open.`)
+    }
+    const url = parseBrowserUrl(rawUrl)
+    try {
+      const result = await this.core.browser.openForUser(mailboxBrowserAccount(mailbox), url)
+      this.core.log.info('accounts', `A browser window of mailbox ${mailbox.address} was opened on ${new URL(url).host}.`)
+      return result
+    } catch (error) {
+      throw browserError(error, { code: 'open_failed', message: (reason) => `Could not open the mailbox browser: ${reason}` })
+    }
+  }
+
+  /**
+   * Uses the mailbox's saved webmail login password to fill the provider's HTTPS login form in this mailbox's
+   * isolated browser session, then opens the browser window so the owner can complete any 2-Step Verification
+   * and continue directly to App Passwords or webmail. Never logs or returns the password.
+   */
+  async signIn(args: { id: Id; url?: string }): Promise<MailboxSignInResult> {
+    const mailbox = this.mailboxes.mailbox(args.id)
+    const password = await this.secretOf(mailboxWebPasswordKey(mailbox.id), 'webmail login password', mailbox.address)
+    if (password === null) {
+      throw new ApiError('no_password', `No webmail login password is saved for ${mailbox.address}. Save one first, or press Open browser to sign in manually.`)
+    }
+    const target = mailboxLoginTarget(mailbox)
+    if (!target) {
+      throw new ApiError('invalid_input', `Enter an https:// Webmail URL for ${mailbox.address} first so the app knows where to sign in.`)
+    }
+    if (this.signingIn.has(mailbox.id)) {
+      throw new ApiError('sign_in_running', `${mailbox.address} is already signing in.`)
+    }
+
+    const browserAccount = mailboxBrowserAccount(mailbox)
+    const username = mailbox.imapUser || mailbox.address
+    const preset = guessImapPreset(mailbox.address)
+    const postLoginUrl = args.url && args.url.trim() !== '' ? parseBrowserUrl(args.url) : (preset?.steps.find((s) => s.url?.includes('apppasswords'))?.url ?? mailboxBrowserUrl(mailbox) ?? target.url)
+
+    this.signingIn.add(mailbox.id)
+    let stopped: string | null
+    try {
+      stopped = await this.core.browser.session(browserAccount).withAgentControl('mailbox-sign-in', async (page) => {
+        await page.goto(target.url)
+        for (let step = 0; step < MAX_SIGN_IN_STEPS; step += 1) {
+          const { status } = await page.signIn({ username, password, hosts: target.hosts })
+          if (status === 'submitted') return null
+          if (status === 'next_step') {
+            await this.core.sleep(2500)
+            continue
+          }
+          return MAILBOX_SIGN_IN_STOPPED[status]
+        }
+        return MAILBOX_SIGN_IN_STOPPED.no_form
+      })
+      if (stopped === null) await this.core.sleep(2500)
+    } catch (error) {
+      if (error instanceof TakeoverError) {
+        throw new ApiError('user_window_open', `You hold control of the browser for ${mailbox.address}. Finish signing in there.`)
+      }
+      const failure = browserError(error, { code: 'sign_in_failed', message: (reason) => `Could not sign in: ${sanitizeMailError(reason, password)}` })
+      this.core.log.warn('accounts', `Mailbox sign-in of ${mailbox.address} failed: ${failure.message}`)
+      throw failure
+    } finally {
+      this.signingIn.delete(mailbox.id)
+    }
+
+    const openUrl = stopped === null ? postLoginUrl : target.url
+    try {
+      await this.core.browser.openForUser(browserAccount, openUrl)
+    } catch (error) {
+      throw browserError(error, { code: 'open_failed', message: (reason) => `Could not open the mailbox browser: ${reason}` })
+    }
+
+    if (stopped === null) {
+      const detail = `Credentials were submitted for ${mailbox.address} and its browser window is open. Complete any 2-Step Verification or security prompt there.`
+      this.core.log.info('accounts', `Mailbox browser sign-in submitted for ${mailbox.address}.`)
+      return { mailbox: this.mailboxes.mailbox(mailbox.id), outcome: 'opened', detail }
+    }
+    this.core.log.info('accounts', `Mailbox browser sign-in for ${mailbox.address} needs manual completion: ${stopped}`)
+    return { mailbox: this.mailboxes.mailbox(mailbox.id), outcome: 'needs_you', detail: stopped }
   }
 
   async testImap(id: Id): Promise<Mailbox> {

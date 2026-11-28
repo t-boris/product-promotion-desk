@@ -7,7 +7,7 @@ import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
 import type { Core } from '../core'
 import { TakeoverError, type BrowserService, type Connector, type ConnectorContext, type PageObserver } from '../ports'
 import { BROWSER_BUSY, browserError, found, requireText } from './errors'
-import { parseEmail } from './mailboxes'
+import { MAILBOX_BROWSER_ID_PREFIX, parseEmail } from './mailboxes'
 import { loginCheckNote, loginOutcome } from './login'
 import { connectorForPlatform, listPlatforms } from './platforms'
 import { addressOnPlatform, expandHandle, hostMatches, presetFor } from './presets'
@@ -466,10 +466,16 @@ export class AccountsService {
   /** A request of the account's page failed or was refused: one short line, so a silent refusal by a site shows up in the log. */
   private pageNote(accountId: string, note: string): void {
     let label = accountId
-    try {
-      label = this.account(accountId).label
-    } catch {
-      // The account is gone; the note still helps.
+    if (accountId.startsWith(MAILBOX_BROWSER_ID_PREFIX)) {
+      const mailboxId = accountId.slice(MAILBOX_BROWSER_ID_PREFIX.length)
+      const mailbox = this.store.listMailboxes().find((m) => m.id === mailboxId)
+      label = mailbox ? `mailbox ${mailbox.address}` : 'mailbox'
+    } else {
+      try {
+        label = this.account(accountId).label
+      } catch {
+        // The account is gone; the note still helps.
+      }
     }
     this.core.log.info('accounts', `Page of ${label}: ${note}`)
   }
@@ -482,7 +488,7 @@ export class AccountsService {
   /** The owner's first window opened or their last one closed: the screen follows, and a closed last window means the owner is done on the site. */
   private userWindowChanged(accountId: string, change: 'opened' | 'closed'): void {
     this.core.events.changed('accounts')
-    if (change === 'closed') void this.checkAfterWindow(accountId)
+    if (change === 'closed' && !accountId.startsWith(MAILBOX_BROWSER_ID_PREFIX)) void this.checkAfterWindow(accountId)
   }
 
   /**

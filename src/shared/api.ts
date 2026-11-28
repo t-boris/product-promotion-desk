@@ -26,6 +26,7 @@ import type {
   BrowserState,
   PageReport,
   Mailbox,
+  MailboxSignInResult,
   MailMessage,
   MailBodyView,
   MailSyncResult,
@@ -309,6 +310,15 @@ export interface ApiMethods {
   /** Saves an IMAP app password into the encrypted vault only (never stored in SQLite or logged). */
   'mailboxes.savePassword': [{ id: Id; password: string }, Mailbox]
   'mailboxes.removePassword': [{ id: Id }, Mailbox]
+  /** Saves an optional webmail login password in the encrypted vault only (separate from the IMAP app password). */
+  'mailboxes.saveWebPassword': [{ id: Id; password: string }, Mailbox]
+  'mailboxes.removeWebPassword': [{ id: Id }, Mailbox]
+  /** Copies the saved mailbox web login password to the clipboard for 30 seconds (local desktop only). */
+  'mailboxes.copyWebPassword': [{ id: Id }, void]
+  /** Opens a page in this mailbox's own isolated persistent browser session (never mixed with other mailboxes or accounts). */
+  'mailboxes.openBrowser': [{ id: Id; url?: string }, { tabId: string }]
+  /** Signs into the mailbox provider's HTTPS login page with the saved web login password and opens the mailbox's browser window. */
+  'mailboxes.signIn': [{ id: Id; url?: string }, MailboxSignInResult]
   /** Tests read-only IMAP connection with the saved host and vault password, updating status and last error. */
   'mailboxes.testImap': [{ id: Id }, Mailbox]
   /** Syncs recent message headers (and redacted previews only) from one or all configured IMAP mailboxes. */
@@ -791,7 +801,7 @@ export interface ApiMethods {
 export type ApiMethod = keyof ApiMethods
 
 /** Methods that return a secret: served over Electron IPC only, never over the loopback web mode (DEC-014). */
-export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set<ApiMethod>(['vault.revealPassword', 'vault.copyPassword'])
+export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set<ApiMethod>(['vault.revealPassword', 'vault.copyPassword', 'mailboxes.copyWebPassword'])
 export type ApiArgs<M extends ApiMethod> = ApiMethods[M][0]
 export type ApiResult<M extends ApiMethod> = ApiMethods[M][1]
 

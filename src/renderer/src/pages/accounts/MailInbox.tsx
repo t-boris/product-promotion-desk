@@ -65,8 +65,12 @@ export function MailInbox({
     if (res.errors.length > 0) setSyncNote(res.errors.map((e) => e.error).join(' · '))
     else setSyncNote(`Synced ${res.synced} mailbox${res.synced === 1 ? '' : 'es'} (${res.added} new).`)
   })
-  const [openWebmail, openingWebmail] = useAction(async (url: string) => {
-    await call('accounts.openAddress', { url })
+  const [openWebmail, openingWebmail] = useAction(async (targetMailboxId: Id, url: string) => {
+    await call('mailboxes.openBrowser', { id: targetMailboxId, url })
+  })
+  const [openVerificationLink, openingVerificationLink] = useAction(async (msg: MailMessage, url: string) => {
+    if (msg.accountId) await call('accounts.openAddress', { url, accountId: msg.accountId })
+    else await call('mailboxes.openBrowser', { id: msg.mailboxId, url })
   })
 
   useEffect(() => {
@@ -81,7 +85,7 @@ export function MailInbox({
 
   const configuredCount = mailboxes.filter((m) => m.imapHost && m.hasPassword).length
   const availablePlatforms = [...new Set(accounts.map((a) => a.platform))]
-  const error = messagesQuery.error ?? syncing.error ?? marking.error ?? openingWebmail.error
+  const error = messagesQuery.error ?? syncing.error ?? marking.error ?? openingWebmail.error ?? openingVerificationLink.error
 
   return (
     <div className="stack" style={{ flex: 1, minHeight: 0 }} data-testid="mail-inbox">
@@ -233,7 +237,7 @@ export function MailInbox({
                     {selected.webmailUrl && (
                       <Button
                         variant="secondary"
-                        onClick={() => void openWebmail(selected.webmailUrl as string)}
+                        onClick={() => void openWebmail(selected.mailboxId, selected.webmailUrl as string)}
                         disabled={openingWebmail.busy}
                         data-testid="mail-open-webmail"
                       >
@@ -268,7 +272,7 @@ export function MailInbox({
                             {bodyView.links.map((link) => (
                               <div key={link} className="row" style={{ gap: 'var(--space-2)', flexWrap: 'wrap' }}>
                                 <code style={{ wordBreak: 'break-all', flex: '1 1 240px' }}>{link}</code>
-                                <Button variant="secondary" onClick={() => void openWebmail(link)} disabled={openingWebmail.busy}>
+                                <Button variant="secondary" onClick={() => void openVerificationLink(selected, link)} disabled={openingVerificationLink.busy}>
                                   Open in browser
                                 </Button>
                                 <CopyButton text={link} />

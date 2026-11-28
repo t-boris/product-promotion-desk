@@ -12,6 +12,9 @@ export const apiKeyKey = (accountId: string): string => `apikey:${accountId}`
 /** The vault entry of a base mailbox's IMAP app password (REQ-013, DEC-100). Kept only in the encrypted vault, never in SQLite or logs. */
 export const mailboxPasswordKey = (mailboxId: string): string => `mailbox:${mailboxId}`
 
+/** The vault entry of a base mailbox's optional webmail login password (for assisted sign-in in the mailbox's browser). Never in SQLite or logs. */
+export const mailboxWebPasswordKey = (mailboxId: string): string => `mailbox-login:${mailboxId}`
+
 /** Used when nothing was supplied (web mode in a test, a system without a keychain): says so and stores nothing. */
 export class UnavailableSecretStore implements SecretStore {
   async available(): Promise<boolean> {

@@ -49,7 +49,7 @@ export function AccountEmail({
     const res = await call('mail.codes', { accountId: account.id })
     setLookup(res)
   })
-  const [openLink, openingLink] = useAction((url: string) => call('accounts.openAddress', { url }))
+  const [openLink, openingLink] = useAction((url: string) => call('accounts.openAddress', { url, accountId: account.id }))
   const unreadQuery = useQuery('mail.list', { accountId: account.id, unreadOnly: true, limit: 20 }, ['accounts'])
   const unreadForAccount = account.email ? (unreadQuery.data?.length ?? 0) : 0
   const hasImapMailbox = mailboxes.some((m) => m.imapHost && m.hasPassword)
