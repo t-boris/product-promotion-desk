@@ -498,6 +498,14 @@ export interface SignInResult {
   detail: string
 }
 
+/** Read-only check of an account's web browser session without altering API connection status. */
+export interface BrowserLoginCheck {
+  loggedIn: boolean
+  identity: string | null
+  captcha: boolean
+  detail: string
+}
+
 /** What the browser agent can be asked to do on an account's own browser (DEC-017). More kinds follow: read, answer, set up a profile. */
 /**
  * `signup`: create the account on the platform. `profile`: fill in the profile of an account that exists (about-text, place, website, picture).

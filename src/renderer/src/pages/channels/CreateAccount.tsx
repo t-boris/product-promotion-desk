@@ -98,7 +98,7 @@ export function CreateAccount({
       ...(signsInWith ? { signsInVia: via } : {}),
       ...(viaApi ? { access: 'api' as const } : {}),
       ...(kinds.length > 0 && kind ? { kind } : {}),
-      ...(!signsInWith && !viaApi && email.trim() ? { email: email.trim(), ...(fromMailbox ? { mailboxId: fromMailbox } : {}) } : {})
+      ...(!signsInWith && email.trim() ? { email: email.trim(), ...(fromMailbox ? { mailboxId: fromMailbox } : {}) } : {})
     })
     if (account) onCreated(account)
   }
@@ -169,9 +169,9 @@ export function CreateAccount({
           </select>
         </Field>
       )}
-      {!signsInWith && !viaApi && (
+      {!signsInWith && (
         <div className="form-row">
-          <Field label="E-mail address (optional)" hint={mailboxes.length > 0 ? 'What the account signs up with. You can also set it later.' : 'What the account signs up with. To get proposed addresses, add your own mailbox in Settings.'}>
+          <Field label="E-mail address (optional)" hint={mailboxes.length > 0 ? 'What the account signs up with (or uses in its browser window). You can also set it later.' : 'What the account signs up with (or uses in its browser window). To get proposed addresses, add your own mailbox in Settings.'}>
             <input
               className="input"
               value={email}

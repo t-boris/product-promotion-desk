@@ -11,7 +11,25 @@ import type { NextStep } from './next-step'
  * The saved password of one account (REQ-012, DEC-014). The password lives in the system keychain's vault, never in the
  * database; this block only ever holds it while the owner types, generates or asks to see it.
  */
-export function AccountPassword({ account, unavailable, hasPassword, next }: { account: Account; /** Why the vault cannot be used, once a save, a reveal or a sign-in has found out; null while it can. */ unavailable: VaultUnavailable | null; hasPassword: boolean; /** The step the account needs next: "Save a password" is the filled button only when it is this one. */ next: NextStep['block'] }) {
+export function AccountPassword({
+  account,
+  unavailable,
+  hasPassword,
+  next,
+  step = 4,
+  optional = false
+}: {
+  account: Account
+  /** Why the vault cannot be used, once a save, a reveal or a sign-in has found out; null while it can. */
+  unavailable: VaultUnavailable | null
+  hasPassword: boolean
+  /** The step the account needs next: "Save a password" is the filled button only when it is this one. */
+  next: NextStep['block']
+  /** Step badge number; pass null when rendered as an optional companion block on an API account. */
+  step?: number | null
+  /** When true, explains that the web password is optional for API accounts. */
+  optional?: boolean
+}) {
   const [editing, setEditing] = useState(false)
   // The open form owns the filled button while it is the form opened last; the resting "Save a password" is filled only while it is the account's next step.
   const saveVariant = useOpenForm(editing)
@@ -41,7 +59,7 @@ export function AccountPassword({ account, unavailable, hasPassword, next }: { a
   const error = saving.error ?? removing.error ?? revealing.error ?? copying.error
 
   if (unavailable) {
-    return <AccountBlock step={4} title="Password" testId={`vault-unavailable-${account.id}`} summary={<span className="muted">{vaultUnavailableText(unavailable)}</span>} />
+    return <AccountBlock step={step ?? undefined} title={optional ? 'Password (optional)' : 'Password'} testId={`vault-unavailable-${account.id}`} summary={<span className="muted">{vaultUnavailableText(unavailable)}</span>} />
   }
 
   function submit(event: FormEvent): void {
@@ -55,14 +73,16 @@ export function AccountPassword({ account, unavailable, hasPassword, next }: { a
     </span>
   ) : (
     <span className="muted" data-testid={`password-state-${account.id}`}>
-      Not saved yet. With a saved password the app can sign this account in by itself.
+      {optional
+        ? 'Optional for API accounts. Save the web login name and password in the keychain vault to sign in to the browser window or copy them.'
+        : 'Not saved yet. With a saved password the app can sign this account in by itself.'}
     </span>
   )
 
   return (
     <AccountBlock
-      step={4}
-      title="Password"
+      step={step ?? undefined}
+      title={optional ? 'Password (optional)' : 'Password'}
       summary={summary}
       testId={`password-${account.id}`}
       actions={

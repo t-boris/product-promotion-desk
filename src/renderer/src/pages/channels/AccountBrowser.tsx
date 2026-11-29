@@ -10,6 +10,10 @@ const BROWSER_NOTE: Record<BrowserChoice, string> = {
   internal: 'The app’s own browser; every operation on this account uses it.',
   chrome: 'Your installed Google Chrome, in a window of its own with a profile of its own for this account; every operation on this account uses it.'
 }
+const API_BROWSER_NOTE: Record<BrowserChoice, string> = {
+  internal: 'The app’s own browser; companion browser windows opened for this account use it.',
+  chrome: 'Your installed Google Chrome, in a window and profile of its own; companion browser windows opened for this account use it.'
+}
 
 /**
  * The browser an account works in (DEC-026): the app's own (the default) or the installed Google Chrome. It is a setting of the account, not
@@ -42,7 +46,7 @@ export function AccountBrowser({ account }: { account: Account }) {
       testId={`account-browser-${account.id}`}
       summary={
         <span data-testid={`account-browser-state-${account.id}`}>
-          <strong>{BROWSER_LABEL[account.browser]}</strong> <span className="muted">· {BROWSER_NOTE[account.browser]}</span>
+          <strong>{BROWSER_LABEL[account.browser]}</strong> <span className="muted">· {(account.access === 'api' ? API_BROWSER_NOTE : BROWSER_NOTE)[account.browser]}</span>
         </span>
       }
     >
@@ -72,7 +76,9 @@ export function AccountBrowser({ account }: { account: Account }) {
         )}
       </div>
       <p className="muted small" data-testid={`account-browser-note-${account.id}`}>
-        The sign-in of an account is kept in the browser it was made in. After you switch, the account signs in again in the other browser; the one in this browser stays where it is. Chrome opens its own window.
+        {account.access === 'api'
+          ? 'Your API connection stays active when you switch browsers. Only the companion browser windows opened for this account use this browser choice. Chrome opens its own window.'
+          : 'The sign-in of an account is kept in the browser it was made in. After you switch, the account signs in again in the other browser; the one in this browser stays where it is. Chrome opens its own window.'}
       </p>
       <ErrorNote error={applying.error} />
     </AccountBlock>

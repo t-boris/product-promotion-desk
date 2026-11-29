@@ -1,10 +1,11 @@
 import { AccountHealth } from './AccountHealth'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Account, Mailbox, PlatformInfo, VaultStatus } from '../../../../shared/types'
 import { useQuery } from '../../hooks'
 import { tabAfterKey } from '../../tab-keys'
 import { AccountAccess } from '../channels/AccountAccess'
 import { AccountBrowser } from '../channels/AccountBrowser'
+import { AccountBrowserAccess } from '../channels/AccountBrowserAccess'
 import { ConnectionGuide } from '../channels/ConnectionGuide'
 import { kindLabel } from '../../../../shared/connection-guide'
 import { AccountEmail } from '../channels/AccountEmail'
@@ -51,39 +52,31 @@ export function AccountDetail({
   const info = platforms.find((p) => p.platform === account.platform)
   const accounts = useQuery('accounts.list', undefined, ['accounts'])
   const viaApi = account.access === 'api'
-  // For an account that works through an API the one secret is its key (DEC-055).
-  const hasPassword = (viaApi ? vault?.apiKeyAccountIds.includes(account.id) : vault?.accountIds.includes(account.id)) ?? false
-  // Such an account has no browser to choose.
-  const tabs = viaApi ? ACCOUNT_TABS.filter((id) => id !== 'browser') : ACCOUNT_TABS
-  useEffect(() => {
-    if (viaApi && tab === 'browser') setTab('signin')
-  }, [viaApi, tab])
-  // The platform this login signs in with, and the account it does so through (null until chosen).
-  const wantedPlatform = info?.signsInWith
+  // An API account can keep both its API key (for automated API work) and a web login/password (for parallel browser access).
+  const hasApiKey = vault?.apiKeyAccountIds.includes(account.id) ?? false
+  const hasPassword = vault?.accountIds.includes(account.id) ?? false
+  const tabs = ACCOUNT_TABS
+  // The platform this login signs in with, and the account it does so through (null until chosen; not used in API mode).
+  const wantedPlatform = viaApi ? undefined : info?.signsInWith
   const wantedLabel = wantedPlatform ? platformLabel(wantedPlatform, platforms) : ''
   const via = account.signsInVia ? ((accounts.data ?? []).find((a) => a.id === account.signsInVia) ?? null) : null
-  const viaLoading = Boolean(account.signsInVia) && accounts.data === undefined
+  const viaLoading = !viaApi && Boolean(account.signsInVia) && accounts.data === undefined
   const viaHasPassword = via ? (vault?.accountIds.includes(via.id) ?? false) : false
   const step: NextStep = viaLoading
     ? { block: null, text: 'Loading…' }
-    : nextStep(account, hasPassword, vault?.available ?? true, wantedPlatform ? { account: via, label: wantedLabel, hasPassword: viaHasPassword } : undefined, info?.api?.signIn?.label)
+    : nextStep(account, viaApi ? hasApiKey : hasPassword, vault?.available ?? true, wantedPlatform ? { account: via, label: wantedLabel, hasPassword: viaHasPassword } : undefined, info?.api?.signIn?.label)
   const mismatch = platformMismatch(account.label, account.platform, platforms)
 
-  const accessSwitch = info?.api ? (
-    <AccountAccess
-      account={account}
-      api={info.api}
-      onSwitched={(next) => {
-        if (next === 'api' && tab === 'browser') setTab('signin')
-      }}
-    />
-  ) : null
+  const accessSwitch = info?.api ? <AccountAccess account={account} api={info.api} /> : null
 
   const panels: Record<AccountTab, ReactNode> = {
     signin: viaApi ? (
       <>
         {accessSwitch}
-        {info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasPassword} endsAt={vault.apiKeyEnds[account.id] ?? null} accounts={accounts.data ?? []} /> : null}
+        {info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasApiKey} endsAt={vault.apiKeyEnds[account.id] ?? null} accounts={accounts.data ?? []} /> : null}
+        <AccountBrowserAccess account={account} info={info} hasPassword={hasPassword} />
+        <AccountEmail account={account} mailboxes={mailboxes} next={null} step={null} optional onOpenMail={onOpenMail} />
+        {vault && !vault.unavailable && <AccountPassword account={account} unavailable={vault.unavailable} hasPassword={hasPassword} next={null} step={null} optional />}
       </>
     ) : (
       <>

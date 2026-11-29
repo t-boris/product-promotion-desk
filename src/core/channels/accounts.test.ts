@@ -468,7 +468,8 @@ class FakeApiConnector extends FakeConnector {
   readonly api = {
     accountKind: 'Fake API account',
     keyLabel: 'API token',
-    steps: [{ text: 'Create an API token.' }]
+    steps: [{ text: 'Create an API token.' }],
+    keyLooksValid: (key: string) => key.length >= 10
   }
   strictPrefix: string | null = null
 
@@ -542,5 +543,79 @@ describe('accounts.setAccess (switch between Web browser and Platform API)', () 
     expect((await w.call('channels.list', { productId: w.productId })).some((c) => c.id === ch.id)).toBe(true)
     // Re-attaching works cleanly too.
     expect((await w.call('accounts.setProfile', { accountId: w.account.id, profileId: profile.id })).profileId).toBe(profile.id)
+  })
+})
+
+describe('parallel browser access and saved credentials on API accounts', () => {
+  it('keeps API key and web password side-by-side, signs in via browser without altering API status, and never auto-fills on API expiry', async () => {
+    const apiConn = new FakeApiConnector()
+    apiConn.login = { loggedIn: true, identity: '@brand_api', captcha: false }
+    const w = await makeReadyWorld({ extra: [apiConn] })
+    const apiAcc = await w.call('accounts.create', {
+      productId: w.productId,
+      platform: 'fake',
+      label: 'Brand API',
+      access: 'api',
+      email: 'brand@example.com'
+    })
+    expect(apiAcc.email).toBe('brand@example.com')
+
+    // Save both an API key and a web login password on the same API account.
+    const ready = await w.call('vault.saveApiKey', { accountId: apiAcc.id, key: 'valid-api-key-1234567890' })
+    expect(ready).toMatchObject({ status: 'ready', identity: '@brand_api' })
+    const withPwd = await w.call('vault.savePassword', { accountId: apiAcc.id, loginName: 'brand@example.com', password: 'WebPassword!99' })
+    expect(withPwd.loginName).toBe('brand@example.com')
+    const vault = await w.call('vault.status', undefined)
+    expect(vault.apiKeyAccountIds).toContain(apiAcc.id)
+    expect(vault.accountIds).toContain(apiAcc.id)
+    expect(await w.call('vault.revealPassword', { accountId: apiAcc.id })).toEqual({ password: 'WebPassword!99' })
+
+    // Opening and closing a companion browser window does not disturb the API connection or re-run API checkLogin.
+    const opened = await w.call('accounts.openBrowser', { accountId: apiAcc.id })
+    expect(opened.tabId).toBeTruthy()
+    apiConn.login = { loggedIn: false, identity: null, captcha: false }
+    w.t.browser.closeUserWindow(apiAcc)
+    await new Promise((r) => setTimeout(r, 20))
+    expect((await w.call('accounts.list', undefined)).find((a) => a.id === apiAcc.id)).toMatchObject({ status: 'ready', identity: '@brand_api' })
+    apiConn.login = { loggedIn: true, identity: '@brand_api', captcha: false }
+
+    // checkBrowserLogin queries the browser connector without mutating API status/identity.
+    w.fake.login = { loggedIn: false, identity: null, captcha: false }
+    const browserOut = await w.call('accounts.checkBrowserLogin', { accountId: apiAcc.id })
+    expect(browserOut).toMatchObject({ loggedIn: false, captcha: false })
+    expect((await w.call('accounts.list', undefined)).find((a) => a.id === apiAcc.id)).toMatchObject({ status: 'ready', identity: '@brand_api' })
+
+    // accounts.signIn checks browser state (not API state): returns needs_you when browser stays signed out even though API is ready.
+    const failedSignIn = await w.call('accounts.signIn', { accountId: apiAcc.id })
+    expect(failedSignIn.outcome).toBe('needs_you')
+    expect(failedSignIn.account).toMatchObject({ status: 'ready', identity: '@brand_api' })
+
+    // When browser sign-in succeeds, returns signed_in and still leaves API status/identity untouched (even if API is expired).
+    apiConn.login = { loggedIn: false, identity: null, captcha: false }
+    const expired = await w.call('accounts.checkLogin', { accountId: apiAcc.id })
+    expect(expired.status).toBe('login_required')
+    // Wait briefly and verify maybeAutomatic did NOT auto-submit browser login for an expired API token.
+    const apiPage = w.t.browser.page(apiAcc.id)
+    const signInsBefore = apiPage.signIns.length
+    await new Promise((r) => setTimeout(r, 25))
+    expect(apiPage.signIns.length).toBe(signInsBefore)
+
+    w.fake.login = { loggedIn: true, identity: 'brand_web_user', captcha: false }
+    const okSignIn = await w.call('accounts.signIn', { accountId: apiAcc.id })
+    expect(okSignIn.outcome).toBe('signed_in')
+    expect(okSignIn.detail).toContain('brand_web_user')
+    // API status remains login_required until API key is fixed.
+    expect(okSignIn.account.status).toBe('login_required')
+
+    // Switching browser engine on an API account preserves API ready status & identity.
+    apiConn.login = { loggedIn: true, identity: '@brand_api', captcha: false }
+    await w.call('accounts.checkLogin', { accountId: apiAcc.id })
+    Object.assign(w.t.browser, { chromeFound: () => true })
+    const moved = await w.call('accounts.setBrowser', { accountId: apiAcc.id, browser: 'chrome' })
+    expect(moved).toMatchObject({ browser: 'chrome', status: 'ready', identity: '@brand_api' })
+
+    const logs = JSON.stringify(w.core.db.prepare('SELECT * FROM log_events').all())
+    expect(logs).not.toContain('WebPassword!99')
+    expect(logs).not.toContain('valid-api-key-1234567890')
   })
 })

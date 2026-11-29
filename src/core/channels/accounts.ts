@@ -3,7 +3,7 @@
 
 import { ApiError } from '../../shared/api'
 import { isPersonalHumanAccount, withDefaultPersonalMix } from '../../shared/personal-account'
-import type { Account, AccountAccess, AccountRole, BrowserChoice, BrowserState, Channel, PageReport } from '../../shared/types'
+import type { Account, AccountAccess, AccountRole, BrowserChoice, BrowserLoginCheck, BrowserState, Channel, PageReport } from '../../shared/types'
 import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
 import type { Core } from '../core'
 import { TakeoverError, type BrowserService, type Connector, type ConnectorContext, type PageObserver } from '../ports'
@@ -212,8 +212,11 @@ export class AccountsService {
     }
     // The new setting is stored first: from here every call routes to the new browser, so nothing can start a page in the one that is being let go of.
     this.store.setAccountBrowser(account.id, args.browser)
-    // Nothing is known about the sign-in in the new browser until it is looked at there; the last identity is kept to notice another person.
-    const updated = this.store.setLogin(account.id, 'login_required', null, null)
+    // For browser accounts, nothing is known about sign-in in the new browser until it is checked there; for API accounts the API connection stays intact.
+    const updated =
+      account.access === 'api'
+        ? this.account(account.id)
+        : this.store.setLogin(account.id, 'login_required', null, null)
     try {
       // `account` still carries the old setting, which is how the old browser is told apart from the new one.
       await this.core.browser.releaseAccount?.(account)
@@ -221,7 +224,12 @@ export class AccountsService {
       // A page that would not close must not hold the owner's choice back; the old browser ends with the application.
       this.core.log.warn('accounts', `The old browser of ${account.label} did not let go cleanly: ${error instanceof Error ? error.message : String(error)}`)
     }
-    this.core.log.info('accounts', `${account.label} now works in the ${args.browser === 'chrome' ? 'Chrome' : 'internal'} browser. Its sign-in has to be made there; the one in the other browser stays where it is.`)
+    this.core.log.info(
+      'accounts',
+      account.access === 'api'
+        ? `${account.label} now opens browser windows in the ${args.browser === 'chrome' ? 'Chrome' : 'internal'} browser. Its API connection stays active.`
+        : `${account.label} now works in the ${args.browser === 'chrome' ? 'Chrome' : 'internal'} browser. Its sign-in has to be made there; the one in the other browser stays where it is.`
+    )
     this.core.events.changed('accounts', 'attention')
     return updated
   }
@@ -648,6 +656,8 @@ export class AccountsService {
   private async checkAfterWindow(accountId: string): Promise<void> {
     try {
       const account = this.account(accountId)
+      // An API account's status is driven by its API credentials, not by closing a companion browser window.
+      if (account.access === 'api') return
       const connector = this.connectorFor(account)
       if (!connector) return
       if (this.core.services.agent?.working(account.id)) return
@@ -703,6 +713,47 @@ export class AccountsService {
       reads: true,
       watchedInBrowser: false,
       createdAt: this.core.clock.now().toISOString()
+    }
+  }
+
+  /**
+   * Read-only browser sign-in check for an account's web browser session.
+   * Used by API accounts that also maintain parallel browser access so checking the browser never alters API status or identity.
+   */
+  async checkBrowserLogin(accountId: unknown): Promise<BrowserLoginCheck> {
+    const account = this.account(accountId)
+    const browserConnector = connectorForPlatform(this.core.connectors, account.platform, 'browser')
+    if (!browserConnector) {
+      throw new ApiError('no_connector', `No web browser connector is available for ${account.platform}.`)
+    }
+    const useLoginUrl = Boolean(presetFor(account.platform)?.loginUrl || browserConnector.loginUrl())
+    const channel =
+      account.access === 'api' && useLoginUrl
+        ? this.placeholderChannel(account, browserConnector)
+        : (this.store.channelsOfAccount(account.id)[0] ?? this.placeholderChannel(account, browserConnector))
+    const ctx: ConnectorContext = {
+      channel,
+      account,
+      session: this.core.browser.session(account),
+      tickets: { assertValid: (ticket, expect) => this.core.tickets.assertValid(ticket, expect) },
+      clock: this.core.clock,
+      ...this.core.apiAccess(account)
+    }
+    try {
+      const state = await browserConnector.checkLogin(ctx)
+      const outcome = loginOutcome(state)
+      const detail = state.captcha
+        ? outcome.detail
+        : state.loggedIn
+          ? outcome.identity
+            ? `Signed in in browser as ${outcome.identity}.`
+            : 'Signed in in browser.'
+          : outcome.detail
+      return { loggedIn: state.loggedIn && !state.captcha, identity: outcome.identity, captcha: state.captcha, detail }
+    } catch (error) {
+      const failure = browserError(error, { code: 'login_check_failed', message: (reason) => `Could not check browser sign-in: ${reason}` })
+      if (failure.code !== 'browser_busy') this.core.log.warn('accounts', failure.message)
+      throw failure
     }
   }
 

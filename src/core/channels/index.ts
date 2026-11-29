@@ -124,6 +124,7 @@ export function register(core: Core): void {
     'accounts.takeControl': (args) => accounts.takeControl(args.accountId),
     'accounts.releaseControl': (args) => accounts.releaseControl(args.accountId),
     'accounts.checkLogin': (args) => accounts.checkLogin(args.accountId),
+    'accounts.checkBrowserLogin': (args) => accounts.checkBrowserLogin(args.accountId),
     'accounts.signIn': (args) => signIn.signIn(args.accountId),
     'agent.canStart': (args) => agent.canStart(args),
     'agent.start': (args) => agent.start(args),

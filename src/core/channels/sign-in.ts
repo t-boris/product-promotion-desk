@@ -45,7 +45,7 @@ export class SignInService {
    * password (a lookup in the vault file) nothing here asks the keychain; a keychain that already refused the app is not asked again.
    */
   async maybeAutomatic(account: Account): Promise<void> {
-    if (account.signsInVia || !account.loginName || !this.vault.has(account) || this.core.secrets.blocked() !== null) return
+    if (account.access === 'api' || account.signsInVia || !account.loginName || !this.vault.has(account) || this.core.secrets.blocked() !== null) return
     const last = this.store.lastLoginAttempt(account.id)
     if (last !== null && this.core.clock.now().getTime() - Date.parse(last) < AUTOMATIC_INTERVAL_MS) return
     try {
@@ -78,6 +78,20 @@ export class SignInService {
       throw failure
     } finally {
       this.running.delete(account.id)
+    }
+
+    // For API accounts, verify the web browser session without altering the API connection's status or identity.
+    if (account.access === 'api') {
+      const browser = await this.accounts.checkBrowserLogin(account.id)
+      const current = this.accounts.account(account.id)
+      if (browser.loggedIn) {
+        this.core.log.info('accounts', `${account.label} was signed in in its browser with the saved password.`)
+        return { account: current, outcome: 'signed_in', detail: browser.detail }
+      }
+      const why = browser.captcha
+        ? 'The site asks for a CAPTCHA. Solve it in the account browser.'
+        : 'The site did not confirm the browser sign-in: the password may be wrong, or it wants a code or another check. Open the account browser to finish.'
+      return { account: current, outcome: 'needs_you', detail: why }
     }
 
     // The site's own answer decides: the connector's login check, not the fact that a form was submitted.

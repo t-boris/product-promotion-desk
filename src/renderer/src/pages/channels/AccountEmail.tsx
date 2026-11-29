@@ -14,12 +14,18 @@ export function AccountEmail({
   account,
   mailboxes,
   next,
+  step = 3,
+  optional = false,
   onOpenMail
 }: {
   account: Account
   mailboxes: Mailbox[]
   /** The step the account needs next: "Set an address" is the filled button only when it is this one. */
   next: NextStep['block']
+  /** Step badge number; pass null when rendered as an optional companion block on an API account. */
+  step?: number | null
+  /** When true, explains that the e-mail is optional for API accounts. */
+  optional?: boolean
   onOpenMail?: (accountId: string) => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -68,14 +74,16 @@ export function AccountEmail({
     </span>
   ) : (
     <span className="muted" data-testid={`email-state-${account.id}`}>
-      No address yet. The platform writes to it, and mail for this account can be told apart from the others.
+      {optional
+        ? 'Optional for API accounts. Save the e-mail address of this account so you can copy it or check verification codes here.'
+        : 'No address yet. The platform writes to it, and mail for this account can be told apart from the others.'}
     </span>
   )
 
   return (
     <AccountBlock
-      step={3}
-      title="E-mail"
+      step={step ?? undefined}
+      title={optional ? 'E-mail (optional)' : 'E-mail'}
       summary={summary}
       testId={`email-${account.id}`}
       actions={

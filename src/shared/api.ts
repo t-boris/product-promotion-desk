@@ -25,6 +25,7 @@ import type {
   AccountRole,
   ProfileFields,
   BrowserChoice,
+  BrowserLoginCheck,
   BrowserState,
   PageReport,
   Mailbox,
@@ -444,6 +445,8 @@ export interface ApiMethods {
   'vault.copyPassword': [{ accountId: Id }, void]
   /** Fills the sign-in form of the account's own browser with the saved password, once. A check or an unexpected page stops it. */
   'accounts.signIn': [{ accountId: Id }, SignInResult]
+  /** Read-only check of an account's web browser session (used by API accounts with companion browser access without altering API status). */
+  'accounts.checkBrowserLogin': [{ accountId: Id }, BrowserLoginCheck]
   'channels.list': [{ productId?: Id } | undefined, Channel[]]
   /**
    * Connects a channel of the product through any account of the platform (DEC-015). Fails with `role_exists` when another
