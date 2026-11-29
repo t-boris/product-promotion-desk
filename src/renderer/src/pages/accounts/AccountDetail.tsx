@@ -74,7 +74,14 @@ export function AccountDetail({
       <>
         {accessSwitch}
         {info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasApiKey} endsAt={vault.apiKeyEnds[account.id] ?? null} accounts={accounts.data ?? []} /> : null}
-        <AccountBrowserAccess account={account} info={info} hasPassword={hasPassword} />
+        <AccountBrowserAccess
+          account={account}
+          info={info}
+          hasPassword={hasPassword}
+          accounts={accounts.data ?? []}
+          vaultAccountIds={vault?.accountIds ?? []}
+          onOpenAccount={onOpenAccount}
+        />
         <AccountEmail account={account} mailboxes={mailboxes} next={null} step={null} optional onOpenMail={onOpenMail} />
         {vault && !vault.unavailable && <AccountPassword account={account} unavailable={vault.unavailable} hasPassword={hasPassword} next={null} step={null} optional />}
       </>

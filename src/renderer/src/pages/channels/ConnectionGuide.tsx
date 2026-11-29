@@ -10,20 +10,45 @@ import './channels.css'
  * The steps of a connection, numbered (DEC-074). A step with an address has a button that opens that page in the account's own browser, signed
  * in as the account: the owner only fills in what the site asks. Nothing is filled in or pressed for the owner.
  */
-export function GuideSteps({ account, browserAccount, steps, testId }: { account: Account; browserAccount?: Account; steps: GuideStep[]; testId: string }) {
-  const target = browserAccount ?? account
+export function GuideSteps({
+  account,
+  browserAccount,
+  browserForUrl,
+  steps,
+  testId
+}: {
+  account: Account
+  browserAccount?: Account
+  /** Optional per-URL browser selector so Meta Developer links stay in the developer Facebook browser while Instagram/Threads links open in their own business account browser. */
+  browserForUrl?: (url: string) => Account
+  steps: GuideStep[]
+  testId: string
+}) {
   return (
     <ol className="guide-steps" data-testid={testId}>
-      {steps.map((step, index) => (
-        <li key={step.text}>
-          <span>{step.text}</span>
-          {step.url && (
-            <div className="row">
-              <OpenAccountBrowser account={target} label={step.link ?? 'Open the page'} open={() => call('accounts.openBrowser', { accountId: target.id, url: step.url })} testId={`${testId}-open-${index}`} />
-            </div>
-          )}
-        </li>
-      ))}
+      {steps.map((step, index) => {
+        const target = step.url && browserForUrl ? browserForUrl(step.url) : (browserAccount ?? account)
+        return (
+          <li key={step.text}>
+            <span>{step.text}</span>
+            {step.url && (
+              <div className="row">
+                <OpenAccountBrowser
+                  account={target}
+                  label={step.link ?? 'Open the page'}
+                  open={() => call('accounts.openBrowser', { accountId: target.id, url: step.url })}
+                  testId={`${testId}-open-${index}`}
+                />
+                {target.id !== account.id && (
+                  <span className="muted small row-note" data-testid={`${testId}-browser-${index}`}>
+                    opens in {target.label}
+                  </span>
+                )}
+              </div>
+            )}
+          </li>
+        )
+      })}
     </ol>
   )
 }

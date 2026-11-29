@@ -38,6 +38,7 @@ import { afterCreateNote, nextStep } from '../renderer/src/pages/channels/next-s
 import { hideCommentWords } from '../renderer/src/pages/review/hide-comment'
 import { publishingQuotaText } from '../renderer/src/pages/channels/model'
 import { chosenVia, contactLine, eligibleVia, viaBlocker, viaOption } from '../renderer/src/pages/channels/account-link'
+import { developerBrowserCandidates, isMetaDeveloperUrl, platformBrowserCandidates, setupBrowserForUrl } from '../renderer/src/pages/channels/setup-browser'
 import { ACCOUNT_NAME_LIMIT, normalizeName, renameProblem } from '../renderer/src/pages/channels/account-name'
 import { CAPABILITY_LABEL, CAPABILITY_ORDER, abilityNeedsDecision, abilityStatusLabel, capabilityRows, membershipWord } from '../renderer/src/pages/channels/capability-words'
 import { JOIN_NOTE, JOIN_OTHER_RUN, JOIN_OWNER_HOLDS, isJoinRunOf, joinButton, joinLabel } from '../renderer/src/pages/channels/join-control'
@@ -660,6 +661,35 @@ describe('an account that signs in through another account (DEC-027)', () => {
       expect(contactLine(account({}), false)).toBe('no e-mail address yet')
       expect(contactLine(threads(), true)).toBe('signs in through another account')
       expect(contactLine(threads({ access: 'browser', signsInVia: null }), true)).toBe('no account to sign in through yet')
+    })
+
+    it('isolates Meta Developer URLs from brand Instagram/Threads browsers and picks the business profile Instagram for Threads API setup', () => {
+      const personalFb = account({ id: 'fb-p', platform: 'facebook', label: 'Boris FB', access: 'browser', status: 'ready', profileId: 'personal' })
+      const personalIg = instagram({ id: 'ig-p', label: 'Boris IG', access: 'browser', status: 'ready', profileId: 'personal' })
+      const bizFb = account({ id: 'fb-b', platform: 'facebook', label: 'Brand FB Page', access: 'api', status: 'ready', profileId: 'biz' })
+      const bizIg = instagram({ id: 'ig-b', label: 'Brand IG', access: 'api', status: 'ready', profileId: 'biz' })
+      const bizTh = threads({ id: 'th-b', label: 'Brand Threads', access: 'api', signsInVia: null, profileId: 'biz' })
+      const all = [personalFb, personalIg, bizFb, bizIg, bizTh]
+
+      expect(isMetaDeveloperUrl('https://developers.facebook.com/apps/')).toBe(true)
+      expect(isMetaDeveloperUrl('https://www.facebook.com/pages/creation/')).toBe(true)
+      expect(isMetaDeveloperUrl('https://www.instagram.com/accounts/edit/')).toBe(false)
+      expect(isMetaDeveloperUrl('https://www.threads.com/settings/account')).toBe(false)
+
+      // Instagram API: developer links go to personal Facebook, Instagram links NEVER go to personal Instagram.
+      const igDevs = developerBrowserCandidates(bizIg, all)
+      expect(igDevs[0]?.id).toBe('fb-p')
+      expect(platformBrowserCandidates(bizIg, all)).toEqual([])
+      expect(setupBrowserForUrl(bizIg, 'https://developers.facebook.com/apps/', igDevs[0]!, null).id).toBe('fb-p')
+      expect(setupBrowserForUrl(bizIg, 'https://www.instagram.com/accounts/edit/', igDevs[0]!, null).id).toBe('ig-b')
+
+      // Threads API: Threads links prioritize same-profile Business Instagram (even when access==='api'!), developer links use personal Facebook.
+      const thDevs = developerBrowserCandidates(bizTh, all)
+      const thPlats = platformBrowserCandidates(bizTh, all)
+      expect(thDevs[0]?.id).toBe('fb-p')
+      expect(thPlats.map((a) => a.id)).toEqual(['ig-b', 'ig-p'])
+      expect(setupBrowserForUrl(bizTh, 'https://developers.facebook.com/apps/', thDevs[0]!, thPlats[0]!).id).toBe('fb-p')
+      expect(setupBrowserForUrl(bizTh, 'https://www.threads.com/settings/account', thDevs[0]!, thPlats[0]!).id).toBe('ig-b')
     })
   })
 })

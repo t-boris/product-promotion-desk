@@ -19,8 +19,9 @@ export function AccountMore({ account }: { account: Account }) {
   const [open, opening] = useAction(() => call('accounts.openBrowser', { accountId: account.id, url: address.trim() }))
   const [take, taking] = useAction(() => call('accounts.takeControl', { accountId: account.id }))
   const [release, releasing] = useAction(() => call('accounts.releaseControl', { accountId: account.id }))
+  const [resetSession, resetting] = useAction(() => call('accounts.resetBrowserSession', { accountId: account.id }))
   const [remove, removing] = useAction(() => call('accounts.remove', { id: account.id }))
-  const error = opening.error ?? taking.error ?? releasing.error ?? removing.error
+  const error = opening.error ?? taking.error ?? releasing.error ?? resetting.error ?? removing.error
 
   return (
     <div className="stack" data-testid={`account-more-${account.id}`}>
@@ -40,6 +41,19 @@ export function AccountMore({ account }: { account: Account }) {
           <Button onClick={() => void release()} disabled={releasing.busy || !taken} data-testid={`account-release-${account.id}`} title="The app may use its page of this account again">
             Give control back to the app
           </Button>
+        </div>
+      </AccountBlock>
+      <AccountBlock title="Browser session" summary="Clears cookies and storage in this account’s browser only (useful if the wrong platform account is signed in). Keeps the account, API keys, and saved password.">
+        <div className="row">
+          <ConfirmAction
+            label="Reset browser session"
+            question="Clears cookies and storage in this account’s browser only. The account, API token, and saved password stay."
+            confirmLabel="Reset session"
+            cancelLabel="Keep"
+            onConfirm={() => resetSession()}
+            testId={`account-reset-session-${account.id}`}
+            confirmTestId={`account-reset-session-confirm-${account.id}`}
+          />
         </div>
       </AccountBlock>
       <AccountBlock title="Remove" summary="Removes the account and erases its saved sign-in from this Mac.">

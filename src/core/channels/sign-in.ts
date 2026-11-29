@@ -23,6 +23,19 @@ const STOPPED: Record<Exclude<SignInStatus, 'submitted' | 'next_step'>, string> 
   wrong_host: 'The page is not a page of this platform, so nothing was filled in. Open the account browser and sign in there.'
 }
 
+export interface SignInOptions {
+  openBrowser?: boolean
+  url?: string
+  fresh?: boolean
+}
+
+const sameIdentity = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  const clean = (s: string | null | undefined): string => (s ?? '').trim().replace(/^@/, '').toLowerCase()
+  const ca = clean(a)
+  const cb = clean(b)
+  return ca !== '' && cb !== '' && ca === cb
+}
+
 export class SignInService {
   private readonly running = new Set<string>()
 
@@ -33,11 +46,11 @@ export class SignInService {
     private readonly store: ChannelsStore
   ) {}
 
-  /** "Sign in with saved password": always the owner's own action, so it is not held back by the hourly limit. */
-  async signIn(accountId: unknown): Promise<SignInResult> {
+  /** "Sign in with saved password" / "Open & sign in": always the owner's own action, so it is not held back by the hourly limit. */
+  async signIn(accountId: unknown, options: SignInOptions = {}): Promise<SignInResult> {
     const account = this.accounts.account(accountId)
     if (account.signsInVia) throw new ApiError('signs_in_through_another', `${account.label} has no password of its own: it signs in through ${this.accounts.account(account.signsInVia).label}. Let the AI sign in, or sign in yourself in its browser.`)
-    return this.run(account)
+    return this.run(account, options)
   }
 
   /**
@@ -57,7 +70,11 @@ export class SignInService {
     }
   }
 
-  private async run(account: Account): Promise<SignInResult> {
+  private async openWindow(account: Account, url: string): Promise<void> {
+    await this.accounts.openBrowser({ accountId: account.id, url })
+  }
+
+  private async run(account: Account, options: SignInOptions = {}): Promise<SignInResult> {
     const username = account.loginName
     const password = await this.vault.password(account)
     if (!username || password === null) throw new ApiError('no_password', `No password is saved for ${account.label}. Save one first.`)
@@ -68,10 +85,34 @@ export class SignInService {
     // Counted before the attempt: a crash in the middle must not allow an immediate second try.
     this.store.markLoginAttempt(account.id, this.core.clock.now().toISOString())
     try {
-      const stopped = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
-      if (stopped) return this.needsYou(account, stopped)
+      if (options.fresh) {
+        await this.accounts.resetBrowserSession(account.id)
+      }
+      let stopped = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
+      if (stopped === STOPPED.no_form && options.openBrowser && !options.fresh) {
+        // No login form on the login page usually means the partition is already signed in.
+        // Check who is signed in; if a different account is stuck in this partition, wipe and sign in fresh.
+        const currentBrowser = await this.accounts.checkBrowserLogin(account.id).catch(() => null)
+        if (currentBrowser?.loggedIn) {
+          const wrongPerson = Boolean(account.identity && currentBrowser.identity && !sameIdentity(account.identity, currentBrowser.identity))
+          if (wrongPerson) {
+            this.core.log.info('accounts', `Browser of ${account.label} was signed in as ${currentBrowser.identity} instead of ${account.identity}; resetting its session to sign in fresh.`)
+            await this.accounts.resetBrowserSession(account.id)
+            stopped = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
+          } else {
+            const refreshed = account.access === 'api' ? this.accounts.account(account.id) : await this.accounts.checkLogin(account.id, { signInAgain: false })
+            await this.openWindow(refreshed, this.accounts.postSignInUrl(refreshed, options.url))
+            return { account: refreshed, outcome: 'signed_in', detail: currentBrowser.detail }
+          }
+        }
+      }
+      if (stopped) {
+        if (options.openBrowser) await this.openWindow(account, target.url)
+        return this.needsYou(account, stopped)
+      }
       await this.core.sleep(4000)
     } catch (error) {
+      if (error instanceof ApiError) throw error
       if (error instanceof TakeoverError) throw new ApiError('user_window_open', 'You took control of this account\'s browser. Give control back first, then sign in with the saved password.')
       const failure = browserError(error, { code: 'sign_in_failed', message: (reason) => `Could not sign in: ${reason}` })
       this.core.log.warn('accounts', `Sign-in of ${account.label} failed: ${failure.message}`)
@@ -86,8 +127,10 @@ export class SignInService {
       const current = this.accounts.account(account.id)
       if (browser.loggedIn) {
         this.core.log.info('accounts', `${account.label} was signed in in its browser with the saved password.`)
+        if (options.openBrowser) await this.openWindow(current, this.accounts.postSignInUrl(current, options.url))
         return { account: current, outcome: 'signed_in', detail: browser.detail }
       }
+      if (options.openBrowser) await this.openWindow(current, target.url)
       const why = browser.captcha
         ? 'The site asks for a CAPTCHA. Solve it in the account browser.'
         : 'The site did not confirm the browser sign-in: the password may be wrong, or it wants a code or another check. Open the account browser to finish.'
@@ -98,8 +141,10 @@ export class SignInService {
     const checked = await this.accounts.checkLogin(account.id)
     if (checked.status === 'ready') {
       this.core.log.info('accounts', `${account.label} was signed in with the saved password.`)
+      if (options.openBrowser) await this.openWindow(checked, this.accounts.postSignInUrl(checked, options.url))
       return { account: checked, outcome: 'signed_in', detail: checked.identity ? `Signed in as ${checked.identity}.` : 'Signed in.' }
     }
+    if (options.openBrowser) await this.openWindow(checked, target.url)
     const why = checked.status === 'captcha' ? 'The site asks for a CAPTCHA. Solve it in the account browser.' : 'The site did not confirm the sign-in: the password may be wrong, or it wants a code or another check. Open the account browser to finish.'
     return { account: checked, outcome: 'needs_you', detail: why }
   }

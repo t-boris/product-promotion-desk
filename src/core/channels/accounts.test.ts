@@ -618,4 +618,75 @@ describe('parallel browser access and saved credentials on API accounts', () => 
     expect(logs).not.toContain('WebPassword!99')
     expect(logs).not.toContain('valid-api-key-1234567890')
   })
+
+  it('resets only this account\'s browser session without losing API keys or saved passwords, and supports fresh & auto-remediating openBrowser sign-in', async () => {
+    const apiConn = new FakeApiConnector()
+    apiConn.login = { loggedIn: true, identity: '@natalmystic.official', captcha: false }
+    const w = await makeReadyWorld({ extra: [apiConn] })
+    const forgotten: string[] = []
+    Object.assign(w.t.browser, {
+      forgetAccount: async (acc: Account) => {
+        forgotten.push(acc.id)
+      }
+    })
+    const apiAcc = await w.call('accounts.create', { productId: w.productId, platform: 'fake', label: 'Brand API', access: 'api' })
+    await w.call('vault.saveApiKey', { accountId: apiAcc.id, key: 'valid-api-key-1234567890' })
+    await w.call('vault.savePassword', { accountId: apiAcc.id, loginName: 'natalmystic.official', password: 'BrandPassword!77' })
+    const ch = await w.call('channels.connect', { productId: w.productId, accountId: apiAcc.id, target: 'r/natalmystic' })
+
+    // resetBrowserSession wipes only browser cookies/storage, preserving API status, API identity, API key, and web password.
+    const afterReset = await w.call('accounts.resetBrowserSession', { accountId: apiAcc.id })
+    expect(forgotten).toEqual([apiAcc.id])
+    expect(afterReset).toMatchObject({ status: 'ready', identity: '@natalmystic.official' })
+    expect(await w.call('vault.revealPassword', { accountId: apiAcc.id })).toEqual({ password: 'BrandPassword!77' })
+
+    // On a browser account, resetBrowserSession also resets status to login_required while keeping the saved password.
+    await w.call('vault.savePassword', { accountId: w.account.id, loginName: 'natal_bot', password: 'BrowserPassword!1' })
+    await w.call('accounts.checkLogin', { accountId: w.account.id })
+    const browserReset = await w.call('accounts.resetBrowserSession', { accountId: w.account.id })
+    expect(browserReset).toMatchObject({ status: 'login_required', identity: null })
+    expect(await w.call('vault.revealPassword', { accountId: w.account.id })).toEqual({ password: 'BrowserPassword!1' })
+
+    // fresh: true + openBrowser: true clears session first, signs in, and opens the window directly on the connected channel URL.
+    w.fake.login = { loggedIn: true, identity: 'natalmystic.official', captcha: false }
+    const freshOut = await w.call('accounts.signIn', { accountId: apiAcc.id, openBrowser: true, fresh: true })
+    expect(freshOut.outcome).toBe('signed_in')
+    expect(forgotten.filter((id) => id === apiAcc.id)).toHaveLength(2)
+    expect(w.t.browser.opened.at(-1)).toMatchObject({ accountId: apiAcc.id, url: ch.url })
+
+    // openBrowser: true when no login form is found AND a WRONG person is signed in automatically resets the session and re-signs in with the right account.
+    const apiPage = w.t.browser.page(apiAcc.id)
+    let attempts = 0
+    apiPage.signIn = async (form) => {
+      apiPage.signIns.push(form)
+      attempts += 1
+      if (attempts === 1) return { status: 'no_form' }
+      w.fake.login = { loggedIn: true, identity: 'natalmystic.official', captcha: false }
+      return { status: 'submitted' }
+    }
+    w.fake.login = { loggedIn: true, identity: 'wrong_personal_account', captcha: false }
+    const healed = await w.call('accounts.signIn', { accountId: apiAcc.id, openBrowser: true })
+    expect(healed.outcome).toBe('signed_in')
+    expect(forgotten.filter((id) => id === apiAcc.id)).toHaveLength(3)
+    expect(attempts).toBe(2)
+  })
+
+  it('auto-links Threads to the same business profile\'s Instagram API account when switching Threads to browser mode', async () => {
+    const igApi = new FakeApiConnector()
+    Object.assign(igApi, { id: 'instagram-api', platform: 'instagram' })
+    const thApi = new FakeApiConnector()
+    Object.assign(thApi, { id: 'threads-api', platform: 'threads' })
+    const igBrowser = new FakeApiConnector()
+    Object.assign(igBrowser, { id: 'instagram-browser', platform: 'instagram', api: undefined })
+    const thBrowser = new FakeApiConnector()
+    Object.assign(thBrowser, { id: 'threads-browser', platform: 'threads', api: undefined })
+    const w = await makeReadyWorld({ extra: [igApi, thApi, igBrowser, thBrowser] })
+
+    const biz = await w.call('profiles.create', { kind: 'business', label: 'Natal Mystic', platforms: ['instagram', 'threads'], productId: w.productId })
+    const bizIg = await w.call('accounts.create', { productId: w.productId, platform: 'instagram', label: 'Natal Mystic · Instagram', profileId: biz.id, access: 'api' })
+    const bizTh = await w.call('accounts.create', { productId: w.productId, platform: 'threads', label: 'Natal Mystic · Threads', profileId: biz.id, access: 'api' })
+
+    const switched = await w.call('accounts.setAccess', { accountId: bizTh.id, access: 'browser' })
+    expect(switched).toMatchObject({ access: 'browser', signsInVia: bizIg.id })
+  })
 })

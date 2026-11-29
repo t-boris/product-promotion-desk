@@ -443,8 +443,10 @@ export interface ApiMethods {
   'vault.revealPassword': [{ accountId: Id }, { password: string }]
   /** Local only: puts the saved password on the clipboard and clears it after 30 seconds. */
   'vault.copyPassword': [{ accountId: Id }, void]
-  /** Fills the sign-in form of the account's own browser with the saved password, once. A check or an unexpected page stops it. */
-  'accounts.signIn': [{ accountId: Id }, SignInResult]
+  /** Fills the sign-in form of the account's own browser with the saved password, once. Optional `openBrowser` opens the window afterwards; `fresh` clears cookies first. */
+  'accounts.signIn': [{ accountId: Id; openBrowser?: boolean; url?: string; fresh?: boolean }, SignInResult]
+  /** Clears only the stored browser cookies/storage of this account (keeps the account, API keys, and saved password intact). */
+  'accounts.resetBrowserSession': [{ accountId: Id }, Account]
   /** Read-only check of an account's web browser session (used by API accounts with companion browser access without altering API status). */
   'accounts.checkBrowserLogin': [{ accountId: Id }, BrowserLoginCheck]
   'channels.list': [{ productId?: Id } | undefined, Channel[]]

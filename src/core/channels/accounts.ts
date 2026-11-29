@@ -284,17 +284,17 @@ export class AccountsService {
       if (args.viaAccountId !== undefined && args.viaAccountId !== null && args.viaAccountId !== '') {
         nextVia = this.signInThrough(account.platform, args.viaAccountId, account.profileId)
       } else {
-        // Auto-select an obvious browser login on the required platform (preferring the same profile).
+        // Auto-select an obvious login on the required platform (preferring the same profile, browser or API with companion browser).
         const eligible = this.core.repos
           .listAccounts()
           .filter(
             (a) =>
               a.platform === preset.signsInWith &&
-              a.access === 'browser' &&
               (!account.profileId || !a.profileId || a.profileId === account.profileId)
           )
         const sameProfile = account.profileId ? eligible.find((a) => a.profileId === account.profileId) : undefined
-        nextVia = sameProfile?.id ?? (eligible.length === 1 ? eligible[0]!.id : null)
+        const onlyBrowser = eligible.filter((a) => a.access === 'browser')
+        nextVia = sameProfile?.id ?? (eligible.length === 1 ? eligible[0]!.id : onlyBrowser.length === 1 ? onlyBrowser[0]!.id : null)
       }
     }
 
@@ -470,6 +470,59 @@ export class AccountsService {
     const channel = this.store.channelsOfAccount(account.id)[0]
     if (channel) return channel.url
     throw new ApiError('invalid_input', 'Enter the address of the site to open: this kind of account has no standard sign-in page.')
+  }
+
+  /**
+   * Clears only the stored browser cookies/storage of this account (keeps the account, API keys, and saved password intact).
+   * Useful when a wrong or mixed platform session (e.g. Meta Accounts Center) is stuck in this account's browser partition.
+   */
+  async resetBrowserSession(accountId: unknown): Promise<Account> {
+    const account = this.account(accountId)
+    if (this.core.services.agent?.working(account.id)) {
+      throw new ApiError('agent_running', `The AI is working on ${account.label}. Reset its browser session when it is done.`)
+    }
+    if (this.core.browser.session(account).control().holder === 'user') {
+      throw new ApiError('browser_busy', `${BROWSER_BUSY} Release control before resetting the browser session.`)
+    }
+    if (canForget(this.core.browser)) {
+      try {
+        await this.core.browser.forgetAccount(account)
+      } catch (error) {
+        throw new ApiError('session_wipe_failed', `Could not clear the browser session of ${account.label}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    const updated =
+      account.access === 'api'
+        ? this.account(account.id)
+        : this.store.setLogin(account.id, 'login_required', null, {
+            checkedAt: this.core.clock.now().toISOString(),
+            signal: 'Browser session cleared'
+          })
+    this.core.log.info('accounts', `Cleared the browser session (cookies and storage) of ${account.label}.`)
+    this.core.events.changed(...(account.access === 'api' ? (['accounts'] as const) : (['accounts', 'attention'] as const)))
+    return updated
+  }
+
+  /** Where to land after a browser sign-in succeeds: explicit URL, else the account's own channel/profile page, else platform home. */
+  postSignInUrl(account: Account, explicitUrl?: string): string {
+    if (explicitUrl !== undefined && explicitUrl.trim() !== '') return parseBrowserUrl(explicitUrl)
+    const channel = this.store.channelsOfAccount(account.id)[0]
+    if (channel?.url) return parseBrowserUrl(channel.url)
+    const handle = account.identity?.startsWith('@') ? account.identity.slice(1).trim() : ''
+    if (handle) {
+      if (account.platform === 'instagram') return `https://www.instagram.com/${handle}/`
+      if (account.platform === 'threads') return `https://www.threads.com/@${handle}`
+      if (account.platform === 'x') return `https://x.com/${handle}`
+    }
+    const presetLogin = presetFor(account.platform)?.loginUrl
+    if (presetLogin) {
+      try {
+        return `${new URL(presetLogin).origin}/`
+      } catch {
+        // fall through
+      }
+    }
+    return this.defaultUrl(account)
   }
 
   /** The page to sign in on and the hosts it may be on: a password is only ever put on a page of the account's own platform. */

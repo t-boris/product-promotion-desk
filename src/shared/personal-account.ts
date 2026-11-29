@@ -33,7 +33,11 @@ export function defaultProfileAccountOptions(
     return { access: 'api' }
   }
   const personalKind = platform?.kinds?.find((k) => k.id === 'profile' || k.id === 'personal')?.id
-  const via = platform?.signsInWith ? profileAccounts.find((a) => a.platform === platform.signsInWith && a.access === 'browser')?.id : undefined
+  // Any Instagram account in this profile (browser or API with companion browser) can back Threads sign-in.
+  const via = platform?.signsInWith
+    ? (profileAccounts.find((a) => a.platform === platform.signsInWith && a.access === 'browser')?.id ??
+        profileAccounts.find((a) => a.platform === platform.signsInWith)?.id)
+    : undefined
   return {
     access: 'browser',
     ...(personalKind ? { kind: personalKind } : {}),

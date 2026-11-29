@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Account, PageReport, PlatformInfo, SignInResult } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
-import { Button, ErrorNote, formatTime, useMainVariant } from '../../ui'
+import { Button, ConfirmAction, ErrorNote, formatTime, useMainVariant } from '../../ui'
 import { AccountBlock } from './AccountBlock'
 import { AccountStatusLine } from './AccountStatus'
 import { AgentRunPanel } from './AgentRunPanel'
@@ -45,9 +45,13 @@ export function AccountSignIn({
   const [pageReport, setPageReport] = useState<{ report: PageReport | null } | null>(null)
   const [open, opening] = useAction(() => call('accounts.openBrowser', { accountId: account.id }))
   const [check, checking] = useAction(() => call('accounts.checkLogin', { accountId: account.id }))
-  const [signIn, signingIn] = useAction(async () => {
+  const [signIn, signingIn] = useAction(async (fresh: boolean) => {
     setSignedIn(null)
-    setSignedIn(await call('accounts.signIn', { accountId: account.id }))
+    setSignedIn(await call('accounts.signIn', { accountId: account.id, openBrowser: true, fresh }))
+  })
+  const [resetSession, resetting] = useAction(async () => {
+    setSignedIn(null)
+    await call('accounts.resetBrowserSession', { accountId: account.id })
   })
   const [signUp, signingUp] = useAction(() => call('accounts.openBrowser', { accountId: account.id, url: info?.signupUrl }))
   const agent = useQuery('agent.state', { accountId: account.id }, ['accounts'])
@@ -60,7 +64,7 @@ export function AccountSignIn({
   const [copyPassword, copying] = useAction(() => call('vault.copyPassword', { accountId: account.id }))
   const browser = useQuery('accounts.browser', { accountId: account.id }, ['accounts'])
   const [look, looking] = useAction(async () => setPageReport({ report: await call('accounts.pageReport', { accountId: account.id }) }))
-  const error = opening.error ?? checking.error ?? signingIn.error ?? signingUp.error ?? copying.error ?? looking.error
+  const error = opening.error ?? checking.error ?? signingIn.error ?? signingUp.error ?? copying.error ?? looking.error ?? resetting.error
   // A window of the owner's takes nothing from the AI (DEC-038): only an explicit Take control (More) stops the AI's page, and then what goes
   // through that page (the saved password, the check, the AI) waits; opening a window of one's own does not.
   const controlNote = signInControlNote(browser.data)
@@ -104,16 +108,40 @@ export function AccountSignIn({
           </Button>
         )}
         {!linked && hasPassword && (
-          <Button variant={passwordNext ? main : 'ghost'} onClick={() => void signIn()} disabled={signingIn.busy || agentWorking || taken} data-testid={`password-signin-${account.id}`}>
-            {signingIn.busy ? 'Signing in…' : 'Sign in with saved password'}
+          <Button variant={passwordNext ? main : 'ghost'} onClick={() => void signIn(false)} disabled={signingIn.busy || agentWorking || taken || resetting.busy} data-testid={`password-signin-${account.id}`}>
+            {signingIn.busy ? 'Signing in…' : 'Open & sign in'}
           </Button>
         )}
-        <Button variant={browserNext ? main : 'ghost'} onClick={() => void open()} disabled={opening.busy} data-testid={`account-open-${account.id}`}>
+        <Button variant={browserNext ? main : 'ghost'} onClick={() => void open()} disabled={opening.busy || resetting.busy} data-testid={`account-open-${account.id}`}>
           Open browser to sign in
         </Button>
-        <Button onClick={() => void check()} disabled={checking.busy || agentWorking || taken} data-testid={`account-check-${account.id}`}>
+        <Button onClick={() => void check()} disabled={checking.busy || agentWorking || taken || resetting.busy} data-testid={`account-check-${account.id}`}>
           {checking.busy ? 'Checking…' : 'Check sign-in'}
         </Button>
+        {!linked && hasPassword && (
+          <ConfirmAction
+            label="Fresh sign-in"
+            variant="quiet"
+            question="Clears cookies in this account’s browser first (your saved password stays) and signs in fresh."
+            confirmLabel="Clear & sign in"
+            cancelLabel="Cancel"
+            onConfirm={() => signIn(true)}
+            testId={`signin-fresh-${account.id}`}
+            confirmTestId={`signin-fresh-confirm-${account.id}`}
+          />
+        )}
+        {!hasPassword && (
+          <ConfirmAction
+            label="Reset browser session"
+            variant="quiet"
+            question="Clears cookies and storage in this account’s browser only, so you can sign in to the right account from scratch."
+            confirmLabel="Reset session"
+            cancelLabel="Keep"
+            onConfirm={() => resetSession()}
+            testId={`signin-reset-session-${account.id}`}
+            confirmTestId={`signin-reset-session-confirm-${account.id}`}
+          />
+        )}
         {windowOpen && (
           <Button onClick={() => void look()} disabled={looking.busy} data-testid={`page-report-${account.id}`}>
             {looking.busy ? 'Looking…' : 'What does the page show?'}
