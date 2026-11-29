@@ -1233,6 +1233,45 @@ describe('the owner settles an unknown result (opportunities.resolveUnknown)', (
     expect((await sending().reconcile(opp.id))?.state).toBe('unknown')
     expect((await world.core.router.call('opportunities.resolveUnknown', { id: opp.id, outcome: 'not_published' })).opportunity.state).toBe('awaiting_approval')
   })
+
+  it('never auto-fails an unknown send on a browser-only universal channel after 10 minutes', async () => {
+    world = makeWorld()
+    const { opp } = await unknownItem()
+    // Simulate a browser-only social channel backed by UniversalConnector without a site profile (reads = 0).
+    world.core.db.prepare('UPDATE channels SET reads = 0 WHERE id = ?').run(world.channel.id)
+    Object.defineProperty(world.connector, 'id', { value: 'universal' })
+    world.clock.advance(UNKNOWN_WAIT_MS + 60_000)
+
+    const after = await sending().reconcile(opp.id)
+    expect(after?.state).toBe('unknown')
+    expect(world.opportunity(opp.id).state).toBe('unknown_result')
+    expect(world.opportunity(opp.id).reason).toMatch(/did not spot the post automatically/i)
+  })
+
+  it('lets the owner re-check or mark published an attempt that was earlier auto-closed as not found after 10 minutes', async () => {
+    world = makeWorld()
+    const { opp } = await unknownItem()
+    world.clock.advance(UNKNOWN_WAIT_MS + 1000)
+    expect((await sending().reconcile(opp.id))?.state).toBe('failed')
+    expect(world.opportunity(opp.id).state).toBe('awaiting_approval')
+
+    // Background reconcileAllUnknown ignores already-failed attempts.
+    expect(await sending().reconcileAllUnknown()).toBe(0)
+
+    // Explicit Check the platform still confirms it if the post now shows up on the platform.
+    world.connector.findPublished = async () => ({ url: 'https://fake.test/live-post', externalId: 'ext-live-1' })
+    const confirmed = await sending().reconcile(opp.id)
+    expect(confirmed).toMatchObject({ state: 'confirmed', resultUrl: 'https://fake.test/live-post', resultExternalId: 'ext-live-1' })
+    expect(world.opportunity(opp.id).state).toBe('confirmed')
+
+    // And explicit "It was published" settles a not-found-failed item as confirmed without re-sending.
+    const second = await unknownItem()
+    world.clock.advance(UNKNOWN_WAIT_MS + 1000)
+    expect((await sending().reconcile(second.opp.id))?.state).toBe('failed')
+    const card = await world.core.router.call('opportunities.resolveUnknown', { id: second.opp.id, outcome: 'published', url: 'https://fake.test/manual-link' })
+    expect(card.opportunity.state).toBe('confirmed')
+    expect(card.lastAction).toMatchObject({ state: 'confirmed', resultUrl: 'https://fake.test/manual-link' })
+  })
 })
 
 describe('limits are the account\'s budget, shared by all its channels (REQ-004 criterion 5)', () => {

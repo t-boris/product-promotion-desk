@@ -6,6 +6,7 @@ import { seedChannel } from '../test-helpers'
 import {
   BROWSER_VERIFY_PLATFORMS,
   browserFeedVerifyScript,
+  browserScrollScript,
   hasOlderDateMarker,
   instagramPostVerifyScript,
   instagramProfileLinksScript,
@@ -26,11 +27,20 @@ class SocialFakePage extends SiteFakePage {
   feedProbes: Record<string, BrowserFeedProbe | BrowserFeedProbe[]> = {}
   igProfileProbes: Record<string, InstagramProfileLinksProbe | InstagramProfileLinksProbe[]> = {}
   igPostProbes: Record<string, InstagramPostProbe | InstagramPostProbe[]> = {}
+  /** Optional redirect on first navigation to a URL (e.g. Instagram /accounts/onetap/ interstitial). */
+  redirectOnce: Record<string, string> = {}
   private readonly probeCounts = new Map<string, number>()
   visitedUrls: string[] = []
+  scrolls: number[] = []
 
   override async goto(url: string): Promise<void> {
     this.visitedUrls.push(url)
+    const redirected = this.redirectOnce[url]
+    if (redirected) {
+      delete this.redirectOnce[url]
+      await super.goto(redirected)
+      return
+    }
     await super.goto(url)
   }
 
@@ -45,11 +55,17 @@ class SocialFakePage extends SiteFakePage {
   }
 
   override async read<T>(script: string): Promise<T> {
+    if (script.includes('/* browser-verify-scroll */')) {
+      const m = /scrollTo\(0,\s*(\d+)\)/.exec(script)
+      const y = m ? Number(m[1]) : 0
+      this.scrolls.push(y)
+      return y as T
+    }
     if (script.includes('/* browser-feed-verify */')) {
-      return this.nextOf('feed', this.feedProbes, { bodyLength: 400, articleCount: 0, hits: [] }) as T
+      return this.nextOf('feed', this.feedProbes, { bodyLength: 400, articleCount: 0, loadedArticleCount: 0, hits: [] }) as T
     }
     if (script.includes('/* ig-profile-links */')) {
-      return this.nextOf('ig-profile', this.igProfileProbes, { bodyLength: 400, links: [] }) as T
+      return this.nextOf('ig-profile', this.igProfileProbes, { bodyLength: 400, links: [], emptyProfile: false }) as T
     }
     if (script.includes('/* ig-post-verify */')) {
       return this.nextOf('ig-post', this.igPostProbes, { bodyLength: 400, matchedNeedle: null, isoTimes: [], timeLabels: [] }) as T
@@ -69,7 +85,12 @@ function setupSocial(platform: string, url: string) {
 
 describe('browser-verify helpers', () => {
   it('generates syntactically valid read-only scripts that never read form .value', () => {
-    const scripts = [browserFeedVerifyScript(['already dark? five oclock']), instagramProfileLinksScript(), instagramPostVerifyScript(['already dark?'])]
+    const scripts = [
+      browserFeedVerifyScript(['already dark? five oclock']),
+      browserScrollScript(600),
+      instagramProfileLinksScript(),
+      instagramPostVerifyScript(['already dark?'])
+    ]
     for (const script of scripts) {
       expect(() => new Function(`return ${script}`)).not.toThrow()
       expect(script).not.toMatch(/\.value\b/)
@@ -121,7 +142,7 @@ describe('browser-verify helpers', () => {
     expect(parseExactTimestampMs('not-a-time')).toBeNull()
   })
 
-  it('picks fresh matches, strips tracking query params, handles date+time labels hours later, and rejects older posts', () => {
+  it('picks fresh matches, strips tracking query params, handles date+time labels and obfuscated Facebook timestamps, and rejects older posts', () => {
     const floorMs = new Date(2026, 10, 29, 2, 19, 0, 0).getTime()
     const nowMs = new Date(2026, 10, 29, 2, 30, 0, 0).getTime()
     const dest = 'https://www.facebook.com/profile.php?id=61597241061873'
@@ -202,7 +223,8 @@ describe('browser-verify helpers', () => {
     )
     expect(oldPostWithFreshComment).toBeNull()
 
-    // Facebook obfuscated timestamp in top-3 within 30 minutes is accepted when no older-date marker exists.
+    // Facebook obfuscated timestamp in top-3 with a distinctive (>= 20 char) needle and no older-date marker works up to 12h.
+    const twoHoursLater = floorMs + 2 * 3600_000
     const obfuscated = pickFreshBrowserPost(
       [
         {
@@ -214,7 +236,7 @@ describe('browser-verify helpers', () => {
         }
       ],
       floorMs,
-      nowMs,
+      twoHoursLater,
       dest,
       'facebook.com'
     )
@@ -223,12 +245,21 @@ describe('browser-verify helpers', () => {
       externalId: 'https://www.facebook.com/boris/posts/pfbid999'
     })
 
-    // Obfuscated match deeper than top-3 or with an older date marker is rejected.
+    // Obfuscated match deeper than top-3, older than 12h, or with an older date marker is rejected.
     expect(
       pickFreshBrowserPost(
         [{ index: 3, matchedNeedle: 'dark at five and the streetlights are on', isoTimes: [], timeLabels: [], permalink: null }],
         floorMs,
         nowMs,
+        dest,
+        'facebook.com'
+      )
+    ).toBeNull()
+    expect(
+      pickFreshBrowserPost(
+        [{ index: 0, matchedNeedle: 'dark at five and the streetlights are on', isoTimes: [], timeLabels: [], permalink: null }],
+        floorMs,
+        floorMs + 13 * 3600_000,
         dest,
         'facebook.com'
       )
@@ -264,17 +295,19 @@ describe('universal connector: profile-free browser post verification', () => {
     expect(h.page.log).toEqual([])
   })
 
-  it('waits for delayed Facebook timeline hydration and returns the cleaned permalink read-only', async () => {
+  it('ignores Facebook loading shimmers, scrolls to trigger timeline hydration, and returns the cleaned permalink read-only', async () => {
     const dest = 'https://www.facebook.com/profile.php?id=61597241061873'
     const h = setupSocial('facebook', dest)
     const attemptedAt = new Date(h.core.clock.now().getTime() - 60_000).toISOString()
-    // First 2 looks show only the profile header (articleCount: 0); 3rd look finishes XHR-loading the posts.
+    // Looks 0-2 show only empty loading shimmers (articleCount: 2, loadedArticleCount: 0); scroll on look 2 wakes up the timeline.
     h.page.feedProbes[dest] = [
-      { bodyLength: 850, articleCount: 0, hits: [] },
-      { bodyLength: 850, articleCount: 0, hits: [] },
+      { bodyLength: 850, articleCount: 2, loadedArticleCount: 0, hits: [] },
+      { bodyLength: 850, articleCount: 2, loadedArticleCount: 0, hits: [] },
+      { bodyLength: 850, articleCount: 2, loadedArticleCount: 0, hits: [] },
       {
         bodyLength: 1400,
         articleCount: 2,
+        loadedArticleCount: 2,
         hits: [
           {
             index: 0,
@@ -302,10 +335,11 @@ describe('universal connector: profile-free browser post verification', () => {
       url: 'https://www.facebook.com/permalink.php?story_fbid=pfbid777&id=61597241061873',
       externalId: 'https://www.facebook.com/permalink.php?story_fbid=pfbid777&id=61597241061873'
     })
+    expect(h.page.scrolls).toEqual([600])
     expect(h.page.writes).toEqual([])
   })
 
-  it('returns null when a Facebook feed loads cleanly without a fresh match, and throws on blank/login/CAPTCHA', async () => {
+  it('throws instead of returning null when Facebook only showed loading skeletons, blank pages, login walls, or CAPTCHAs', async () => {
     const dest = 'https://www.facebook.com/profile.php?id=61597241061873'
     const h = setupSocial('facebook', dest)
     const attemptedAt = new Date(h.core.clock.now().getTime() - 60_000).toISOString()
@@ -320,16 +354,21 @@ describe('universal connector: profile-free browser post verification', () => {
       attemptedAt
     }
 
-    // Old post only -> null
+    // Old loaded post only -> null
     h.page.feedProbes[dest] = {
       bodyLength: 900,
       articleCount: 2,
+      loadedArticleCount: 2,
       hits: [{ index: 0, matchedNeedle: 'dark at five and the streetlights are already on', isoTimes: [], timeLabels: ['Yesterday'], permalink: null }]
     }
     expect(await h.connector.findPublished(h.ctx, request)).toBeNull()
 
-    // Blank page -> throws (never falsely says not published)
-    h.page.feedProbes[dest] = { bodyLength: 20, articleCount: 0, hits: [] }
+    // Stuck on loading skeletons -> throws (never falsely says not published)
+    h.page.feedProbes[dest] = { bodyLength: 850, articleCount: 2, loadedArticleCount: 0, hits: [] }
+    await expect(h.connector.findPublished(h.ctx, request)).rejects.toThrow(/still loading/i)
+
+    // Blank page -> throws
+    h.page.feedProbes[dest] = { bodyLength: 20, articleCount: 0, loadedArticleCount: 0, hits: [] }
     await expect(h.connector.findPublished(h.ctx, request)).rejects.toThrow(/stayed blank/i)
 
     // Login wall -> throws LoginRequiredError
@@ -361,7 +400,7 @@ describe('universal connector: profile-free browser post verification', () => {
     await expect(h.connector.findPublished(h.ctx, { ...base, attemptedAt: undefined })).rejects.toThrow(/time of the send attempt/i)
   })
 
-  it('waits for delayed Instagram grid and post hydration and returns the exact post URL', async () => {
+  it('bypasses Instagram /accounts/onetap/, waits for delayed grid and post hydration, and returns the exact post URL', async () => {
     const profileUrl = 'https://www.instagram.com/boris_chart_notebook/'
     const freshPostUrl = 'https://www.instagram.com/p/FRESH123/'
     const pinnedOldUrl = 'https://www.instagram.com/p/PINNED001/'
@@ -369,16 +408,20 @@ describe('universal connector: profile-free browser post verification', () => {
     const nowMs = h.core.clock.now().getTime()
     const attemptedAt = new Date(nowMs - 90_000).toISOString()
 
-    // Profile header renders first (links: []); GraphQL grid appears on look 3.
+    // First navigation bounces through /accounts/onetap/ interstitial.
+    h.page.redirectOnce[profileUrl] = 'https://www.instagram.com/accounts/onetap/?next=%2Fboris_chart_notebook%2F'
+    // Profile header renders first (links: []); GraphQL grid appears on look 4.
     h.page.igProfileProbes[profileUrl] = [
-      { bodyLength: 500, links: [] },
-      { bodyLength: 500, links: [] },
+      { bodyLength: 500, links: [], emptyProfile: false },
+      { bodyLength: 500, links: [], emptyProfile: false },
+      { bodyLength: 500, links: [], emptyProfile: false },
       {
         bodyLength: 600,
         links: [
           { url: freshPostUrl, pinned: false },
           { url: pinnedOldUrl, pinned: true }
-        ]
+        ],
+        emptyProfile: false
       }
     ]
     // Post page sidebar/footer renders first (bodyLength: 450, no caption/<time> yet); caption + <time> hydrate on look 3.
@@ -412,7 +455,7 @@ describe('universal connector: profile-free browser post verification', () => {
 
     const ref = await h.connector.findPublished(h.ctx, request)
     expect(ref).toEqual({ url: freshPostUrl, externalId: freshPostUrl })
-    expect(h.page.visitedUrls).toEqual([profileUrl, freshPostUrl])
+    expect(h.page.visitedUrls).toEqual([profileUrl, profileUrl, freshPostUrl])
     expect(h.page.writes).toEqual([])
   })
 
@@ -428,7 +471,8 @@ describe('universal connector: profile-free browser post verification', () => {
       links: [
         { url: olderPost1, pinned: false },
         { url: olderPost2, pinned: false }
-      ]
+      ],
+      emptyProfile: false
     }
     h.page.igPostProbes[olderPost1] = {
       bodyLength: 500,
@@ -451,7 +495,7 @@ describe('universal connector: profile-free browser post verification', () => {
     expect(h.page.visitedUrls).toEqual([profileUrl, olderPost1])
   })
 
-  it('returns null when an Instagram profile has zero posts, and throws when the profile stays blank', async () => {
+  it('returns null only when an Instagram profile explicitly says it has no posts, and throws when the grid never appeared or page stayed blank', async () => {
     const profileUrl = 'https://www.instagram.com/boris_chart_notebook/'
     const h = setupSocial('instagram', profileUrl)
     const request: PublishRequest = {
@@ -465,10 +509,14 @@ describe('universal connector: profile-free browser post verification', () => {
       attemptedAt: h.core.clock.now().toISOString()
     }
 
-    h.page.igProfileProbes[profileUrl] = { bodyLength: 450, links: [] }
+    h.page.igProfileProbes[profileUrl] = { bodyLength: 450, links: [], emptyProfile: true }
     expect(await h.connector.findPublished(h.ctx, request)).toBeNull()
 
-    h.page.igProfileProbes[profileUrl] = { bodyLength: 10, links: [] }
+    // Profile shell loaded without grid and without empty-profile marker -> throws instead of falsely saying not published
+    h.page.igProfileProbes[profileUrl] = { bodyLength: 450, links: [], emptyProfile: false }
+    await expect(h.connector.findPublished(h.ctx, request)).rejects.toThrow(/without showing the post grid/i)
+
+    h.page.igProfileProbes[profileUrl] = { bodyLength: 10, links: [], emptyProfile: false }
     await expect(h.connector.findPublished(h.ctx, request)).rejects.toThrow(/stayed blank/i)
   })
 })

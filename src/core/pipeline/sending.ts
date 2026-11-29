@@ -389,9 +389,22 @@ export class SendingFlow implements SendingService {
     this.store.notify()
   }
 
+  /**
+   * Latest attempt for an item that was auto-closed as `NOT_FOUND_REASON` (so the owner can still run
+   * "Check the platform" or mark "It was published" if the post actually went up instead of sending a duplicate).
+   */
+  private recoverableFailedAction(opportunityId: Id): SendAction | null {
+    const row = this.core.db
+      .prepare('SELECT id FROM send_actions WHERE opportunity_id = ? ORDER BY attempted_at DESC LIMIT 1')
+      .get(opportunityId) as { id: Id } | undefined
+    if (!row) return null
+    const action = this.core.repos.action(row.id)
+    return action.state === 'failed' && action.error === NOT_FOUND_REASON ? action : null
+  }
+
   async reconcile(opportunityId: Id): Promise<SendAction | null> {
     this.recoverInterrupted()
-    const action = this.store.unknownActions().find((a) => a.opportunityId === opportunityId)
+    const action = this.store.unknownActions().find((a) => a.opportunityId === opportunityId) ?? this.recoverableFailedAction(opportunityId)
     if (!action) return null
     if (this.reconciling.has(action.id)) return action
     this.reconciling.add(action.id)
@@ -419,21 +432,26 @@ export class SendingFlow implements SendingService {
       this.store.updateOpportunity(opp.id, { reason: `${summary} No new attempt is possible until it is resolved.` })
       return { action, status: 'ok', summary }
     }
+    const channel = this.store.requireChannel(opp.channelId)
     const draft = this.core.repos.draft(action.draftId)
     // The comment the reply answers, or the post itself for a reply to a new post (DEC-039): both are what the platform shows it under.
     const parent = this.store.replyParentOf(opp)
     // The connector must only match what was created at or after this attempt: an older, identical reply or post
     // is not evidence that this one went out.
-    const request = { ...buildPublishRequest(opp, draft, parent, action.destination, this.store.requireChannel(opp.channelId).platform), attemptedAt: action.attemptedAt }
+    const request = { ...buildPublishRequest(opp, draft, parent, action.destination, channel.platform), attemptedAt: action.attemptedAt }
 
     let ref: PublishedRef | null
+    let connectorId: string
     try {
       const { connector, ctx } = this.core.connectorContext(opp.channelId)
+      connectorId = connector.id
       ref = await connector.findPublished(ctx, request)
     } catch (error) {
       const detail = `Could not check the platform: ${errorMessage(error)}`
       this.core.log.warn('reconcile', detail, opp.channelId)
-      this.store.updateOpportunity(opp.id, { reason: `${detail} The result is still unknown; no new attempt is possible until it is resolved.` })
+      if (action.state === 'unknown') {
+        this.store.updateOpportunity(opp.id, { reason: `${detail} The result is still unknown; no new attempt is possible until it is resolved.` })
+      }
       return { action, status: error instanceof TakeoverError ? 'suspended' : 'failed', summary: detail }
     }
 
@@ -448,7 +466,7 @@ export class SendingFlow implements SendingService {
     if (ref) {
       this.core.db.transaction(() => {
         this.core.db
-          .prepare("UPDATE send_actions SET state = 'confirmed', completed_at = ?, result_url = ?, result_external_id = ?, error = NULL WHERE id = ? AND state = 'unknown'")
+          .prepare("UPDATE send_actions SET state = 'confirmed', completed_at = ?, result_url = ?, result_external_id = ?, error = NULL WHERE id = ? AND state IN ('unknown', 'failed')")
           .run(now, ref.url || null, ref.externalId || null, action.id)
         this.store.updateOpportunity(opp.id, { state: 'confirmed', reason: '' })
       })()
@@ -457,6 +475,22 @@ export class SendingFlow implements SendingService {
       if (ref.externalId) this.markVerified(opp.channelId, opp.kind === 'standalone', ref.url || ref.externalId)
       this.core.log.info('reconcile', `Found the publication on the platform: ${ref.url}`, opp.channelId)
       return { action: this.core.repos.action(action.id), status: 'ok', summary: `Found on the platform: ${ref.url}` }
+    }
+
+    if (action.state !== 'unknown') {
+      const summary = 'Not spotted on the page automatically; open the page and mark it published if it is already up.'
+      this.core.log.info('reconcile', `${summary} (${action.id})`, opp.channelId)
+      return { action, status: 'ok', summary }
+    }
+
+    // Browser-only social channels (UniversalConnector without a site profile) inspect the live DOM heuristically:
+    // spotting the post confirms it, but missing it in the DOM never proves it was not published. Never auto-fail
+    // or revert an unknown result back to Draft on such a channel.
+    if (!channel.reads && connectorId === 'universal') {
+      const summary = 'Looked on the page and did not spot the post automatically. Open the page to check and say whether it was published.'
+      this.core.log.info('reconcile', `${summary} (${action.id})`, opp.channelId)
+      this.store.updateOpportunity(opp.id, { reason: `${summary} No new attempt is possible until it is resolved.` })
+      return { action, status: 'ok', summary }
     }
 
     const waitedMs = this.core.clock.now().getTime() - Date.parse(action.attemptedAt)
@@ -506,13 +540,15 @@ export class SendingFlow implements SendingService {
 
     return this.locks.run(channel.accountId, async () => {
       this.recoverInterrupted()
-      const action = this.store.unknownActions().find((a) => a.opportunityId === opportunityId)
+      const action =
+        this.store.unknownActions().find((a) => a.opportunityId === opportunityId) ??
+        (outcome === 'published' ? this.recoverableFailedAction(opportunityId) : null)
       if (!action) throw new ApiError('invalid_state', 'Only an item whose last send has an unknown result can be settled this way.')
       const now = this.store.now()
       this.core.db.transaction(() => {
         if (outcome === 'published') {
           const info = this.core.db
-            .prepare("UPDATE send_actions SET state = 'confirmed', completed_at = ?, result_url = ?, result_external_id = NULL, authorization_basis = ?, error = NULL WHERE id = ? AND state = 'unknown'")
+            .prepare("UPDATE send_actions SET state = 'confirmed', completed_at = ?, result_url = ?, result_external_id = NULL, authorization_basis = ?, error = NULL WHERE id = ? AND state IN ('unknown', 'failed')")
             .run(now, link, `${action.authorizationBasis}; resolved by owner`, action.id)
           if (info.changes !== 1) throw new ApiError('conflict', 'The result of this send was settled in the meantime.')
           this.store.updateOpportunity(opportunityId, { state: 'confirmed', reason: '' })

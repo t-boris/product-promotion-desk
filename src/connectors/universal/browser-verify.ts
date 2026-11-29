@@ -20,12 +20,14 @@ export interface BrowserPostHit {
 export interface BrowserFeedProbe {
   bodyLength: number
   articleCount: number
+  loadedArticleCount: number
   hits: BrowserPostHit[]
 }
 
 export interface InstagramProfileLinksProbe {
   bodyLength: number
   links: { url: string; pinned: boolean }[]
+  emptyProfile: boolean
 }
 
 export interface InstagramPostProbe {
@@ -49,7 +51,7 @@ export function normalizeVerifyText(raw: string): string {
 }
 
 /**
- * Extracts up to 3 distinctive normalized substrings from the approved post so we can recognize it even when
+ * Extracts up to 4 distinctive normalized substrings from the approved post so we can recognize it even when
  * Facebook/Instagram collapses long captions behind "… See more" or strips trailing links.
  * Returns empty array when the post has no distinctive text (>= 12 chars).
  */
@@ -67,7 +69,7 @@ export function postNeedles(request: Pick<PublishRequest, 'title' | 'text'>): st
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
 
-  // Prefer the opening paragraph/line and a shorter 48-char prefix so truncation after "See more" still matches.
+  // Prefer the opening paragraph/line and a shorter 44-char prefix so truncation after "See more" still matches.
   const whole = normalizeVerifyText(request.text)
   if (whole.length >= 12) {
     add(whole.slice(0, 64))
@@ -203,7 +205,7 @@ function cleanPermalink(raw: string | null, baseHost: string): string | null {
 /**
  * Evaluates candidate post hits from a browser profile/feed page against `floorMs` (earliest valid creation time).
  * Rejects any hit with an explicit timestamp older than `floorMs`; accepts fresh timestamped matches, or
- * top-3 exact text matches with no older-date marker when the platform obfuscated its relative time (Facebook) within 30 minutes.
+ * top-3 distinctive text matches with zero older-date markers when desktop Facebook obfuscated its relative time.
  */
 export function pickFreshBrowserPost(
   hits: readonly BrowserPostHit[],
@@ -247,9 +249,11 @@ export function pickFreshBrowserPost(
       return { url, externalId }
     }
 
-    // 4) Obfuscated timestamps (common on desktop Facebook): allow ONLY a distinctive text match near the very top
-    //    with zero older-date markers and within 30 minutes of the send attempt.
-    if (hit.index < 3 && hit.matchedNeedle.length >= 12 && nowMs - floorMs <= 30 * 60_000 && !hasOlderDateMarker(hit.timeLabels, now)) {
+    // 4) Obfuscated timestamps (common on desktop Facebook): allow a top-3 match with zero older-date markers
+    //    within 30 minutes for short captions (>= 12 chars), or within 12 hours for distinctive captions (>= 20 chars).
+    const ageMs = nowMs - floorMs
+    const strongEnough = hit.matchedNeedle.length >= 20 ? ageMs <= 12 * 3600_000 : hit.matchedNeedle.length >= 12 && ageMs <= 30 * 60_000
+    if (hit.index < 3 && strongEnough && !hasOlderDateMarker(hit.timeLabels, now)) {
       const url = cleanPermalink(hit.permalink, baseHost) ?? destination
       const externalId = cleanPermalink(hit.permalink, baseHost) ?? fallbackExternalId(baseHost, destination, hit.matchedNeedle)
       return { url, externalId }
@@ -263,9 +267,15 @@ function fallbackExternalId(host: string, destination: string, needle: string): 
   return `browser:${host.replace(/^www\./, '').toLowerCase()}:${hash}`
 }
 
+/** Read-only scroll helper to wake up lazy-loaded profile timelines (e.g. Facebook ProfileTimeline below the cover photo). */
+export function browserScrollScript(y: number): string {
+  return `(() => { /* browser-verify-scroll */ window.scrollTo(0, ${Math.max(0, Math.round(y))}); return window.scrollY; })()`
+}
+
 /**
  * Read-only script that scans visible feed posts on Facebook / Threads / X / LinkedIn for any needle in `needles`.
- * Never reads form `.value`.
+ * Never reads form `.value`. Excludes loading skeletons and dialogs, and includes a visible-DOM fallback for
+ * Facebook profile timelines that do not wrap posts in `[role=article]`.
  */
 export function browserFeedVerifyScript(needles: string[]): string {
   return `(() => {
@@ -289,20 +299,18 @@ export function browserFeedVerifyScript(needles: string[]): string {
     }
     return true;
   };
-  const bodyText = document.body ? (document.body.innerText || '') : '';
-  const rawNodes = [...document.querySelectorAll('[role=article], article, [aria-posinset]')].filter((el) => shown(el) && !el.closest('[role="dialog"]'));
-  // Keep top-level articles only (skip nested comment articles inside a post unless no top-level match).
-  const articles = rawNodes.filter((el) => !rawNodes.some((other) => other !== el && other.contains(el))).slice(0, 12);
-  const hits = [];
-  for (let i = 0; i < articles.length; i++) {
-    const art = articles[i];
-    const text = norm(art.innerText || '');
-    const matchedNeedle = needles.find((n) => text.includes(n)) || null;
-    if (!matchedNeedle) continue;
+  const isSkeleton = (el) => el.getAttribute('aria-busy') === 'true' || Boolean(el.querySelector('[data-visualcompletion="loading-state"]'));
+  const inEditor = (el) => Boolean(el.closest('input, textarea, [contenteditable="true"], [role="textbox"], [role="dialog"]'));
+  const PERMALINK_RE = /(\\/posts\\/|\\/permalink\\/|\\/permalink\\.php|story_fbid=|\\/photo\\b|\\/videos\\/|\\/p\\/|\\/reel\\/|\\/status\\/|\\/post\\/|\\/feed\\/update\\/)/i;
+  const looksLikeTime = (c) => /^(?:just now|now|today\\s+at\\s+\\d{1,2}:\\d{2}|yesterday|a few seconds ago|seconds? ago|\\d{1,3}\\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|month|months|y|yr|yrs|year|years)(?:\\s+ago)?|(?:[a-z]+,\\s*)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}\\b|(?:[a-z]+,\\s*)?\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\b)/i.test(c);
+
+  const inspectCard = (card, index, matchedNeedle, articleScoped) => {
     const isoTimes = [];
-    for (const t of art.querySelectorAll('time[datetime], abbr[data-utime]')) {
-      const owner = t.closest('[role=article], article, [aria-posinset]');
-      if (owner && owner !== art) continue;
+    for (const t of card.querySelectorAll('time[datetime], abbr[data-utime]')) {
+      if (articleScoped) {
+        const owner = t.closest('[role=article], article, [aria-posinset]');
+        if (owner && owner !== card) continue;
+      }
       const v = t.getAttribute('datetime') || t.getAttribute('data-utime') || '';
       if (v) isoTimes.push(v);
     }
@@ -314,27 +322,82 @@ export function browserFeedVerifyScript(needles: string[]): string {
       seen.add(c);
       timeLabels.push(c);
     };
-    const looksLikeTime = (c) => /^(?:just now|now|today\\s+at\\s+\\d{1,2}:\\d{2}|yesterday|a few seconds ago|seconds? ago|\\d{1,3}\\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|month|months|y|yr|yrs|year|years)(?:\\s+ago)?|(?:[a-z]+,\\s*)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}\\b|(?:[a-z]+,\\s*)?\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\b)/i.test(c);
-    for (const el of art.querySelectorAll('a[aria-label], abbr[aria-label], span[aria-label], time')) {
+    for (const el of card.querySelectorAll('a[aria-label], abbr[aria-label], span[aria-label], a[aria-labelledby], span[aria-labelledby], time')) {
       if (timeLabels.length >= 12) break;
-      const lbl = (el.getAttribute('aria-label') || el.innerText || '').replace(/\\s+/g, ' ').trim();
+      let lbl = (el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+      if (!lbl && el.getAttribute('aria-labelledby')) {
+        const ids = el.getAttribute('aria-labelledby').split(/\\s+/);
+        lbl = ids.map((id) => { const ref = document.getElementById(id); return ref ? (ref.textContent || '') : ''; }).join(' ').replace(/\\s+/g, ' ').trim();
+      }
+      if (!lbl && el.tagName.toLowerCase() === 'time') lbl = (el.innerText || '').replace(/\\s+/g, ' ').trim();
       if (el.tagName.toLowerCase() === 'time' || looksLikeTime(lbl)) pushLabel(lbl);
     }
-    const headerLines = String(art.innerText || '').split(/\\r?\\n/).slice(0, 6);
+    const headerLines = String(card.innerText || '').split(/\\r?\\n/).slice(0, 6);
     for (const line of headerLines) {
       const c = line.replace(/\\s+/g, ' ').trim();
       if (c.length <= 40 && looksLikeTime(c)) pushLabel(c);
     }
     let permalink = null;
-    for (const a of art.querySelectorAll('a[href]')) {
+    for (const a of card.querySelectorAll('a[href]')) {
       const href = a.getAttribute('href') || '';
-      if (/(\\/posts\\/|\\/permalink\\/|\\/permalink\\.php|story_fbid=|\\/photo\\b|\\/videos\\/|\\/p\\/|\\/reel\\/|\\/status\\/|\\/post\\/|\\/feed\\/update\\/)/i.test(href)) {
+      if (PERMALINK_RE.test(href)) {
         try { permalink = new URL(href, location.href).href; break; } catch (e) {}
       }
     }
-    hits.push({ index: i, matchedNeedle, isoTimes, timeLabels, permalink });
+    return { index, matchedNeedle, isoTimes, timeLabels, permalink };
+  };
+
+  const bodyText = document.body ? (document.body.innerText || '') : '';
+  const rawNodes = [...document.querySelectorAll('[role=article], article, [aria-posinset]')].filter((el) => shown(el) && !el.closest('[role="dialog"]'));
+  const articles = rawNodes.filter((el) => !rawNodes.some((other) => other !== el && other.contains(el))).slice(0, 12);
+  let loadedArticleCount = 0;
+  const hits = [];
+  for (let i = 0; i < articles.length; i++) {
+    const art = articles[i];
+    if (isSkeleton(art)) continue;
+    const text = norm(art.innerText || '');
+    if (text.length < 30) continue;
+    loadedArticleCount += 1;
+    const matchedNeedle = needles.find((n) => text.includes(n)) || null;
+    if (!matchedNeedle) continue;
+    hits.push(inspectCard(art, loadedArticleCount - 1, matchedNeedle, true));
   }
-  return { bodyLength: bodyText.length, articleCount: articles.length, hits };
+
+  // Fallback for Facebook profiles whose timeline cards do not carry role="article" or aria-posinset:
+  // locate the rendered post text inside [role="main"] outside dialogs and inputs, then inspect its enclosing card.
+  if (hits.length === 0) {
+    const main = document.querySelector('[role="main"]') || document.querySelector('main') || document.body;
+    if (main) {
+      const candidates = [...main.querySelectorAll('div, p, span')].filter((el) => {
+        if (inEditor(el) || !shown(el)) return false;
+        const t = norm(el.innerText || '');
+        return t.length >= 12 && t.length <= 4000 && needles.some((n) => t.includes(n));
+      });
+      // Pick the deepest matching element (smallest text block containing the post text).
+      const leaf = candidates.filter((el) => !candidates.some((other) => other !== el && el.contains(other)))[0] || null;
+      if (leaf) {
+        const leafText = norm(leaf.innerText || '');
+        const matchedNeedle = needles.find((n) => leafText.includes(n)) || null;
+        if (matchedNeedle) {
+          let card = leaf;
+          let cur = leaf.parentElement;
+          for (let depth = 0; depth < 10 && cur && cur !== main && cur !== document.body; depth += 1) {
+            const hasLink = [...cur.querySelectorAll('a[href]')].some((a) => PERMALINK_RE.test(a.getAttribute('href') || ''));
+            const hasTime = Boolean(cur.querySelector('time[datetime], abbr[data-utime]'));
+            if (hasLink || hasTime) {
+              card = cur;
+              if (hasLink) break;
+            }
+            cur = cur.parentElement;
+          }
+          loadedArticleCount = Math.max(loadedArticleCount, 1);
+          hits.push(inspectCard(card, 0, matchedNeedle, false));
+        }
+      }
+    }
+  }
+
+  return { bodyLength: bodyText.length, articleCount: articles.length, loadedArticleCount, hits };
 })()`
 }
 
@@ -342,26 +405,32 @@ export function browserFeedVerifyScript(needles: string[]): string {
 export function instagramProfileLinksScript(): string {
   return `(() => {
   /* ig-profile-links */
-  const bodyLength = (document.body ? (document.body.innerText || '') : '').length;
+  const bodyText = document.body ? (document.body.innerText || '') : '';
+  const bodyLength = bodyText.length;
+  const emptyProfile = /\\b(no posts yet|share photos|when you share photos)\\b/i.test(bodyText);
   const seen = new Set();
   const links = [];
-  const root = document.querySelector('main') || document;
-  for (const a of root.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')) {
-    let url = '';
-    try {
-      const u = new URL(a.getAttribute('href') || '', location.href);
-      u.search = '';
-      u.hash = '';
-      url = u.href;
-    } catch (e) { continue; }
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
-    const pinned = Boolean(a.querySelector('svg[aria-label*="Pinned" i], svg[aria-label*="Pin" i]'));
-    links.push({ url, pinned });
-    if (links.length >= 6) break;
-  }
+  const collect = (root) => {
+    for (const a of root.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')) {
+      let url = '';
+      try {
+        const u = new URL(a.getAttribute('href') || '', location.href);
+        u.search = '';
+        u.hash = '';
+        url = u.href;
+      } catch (e) { continue; }
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      const pinned = Boolean(a.querySelector('svg[aria-label*="Pinned" i], svg[aria-label*="Pin" i]'));
+      links.push({ url, pinned });
+      if (links.length >= 6) break;
+    }
+  };
+  const main = document.querySelector('main');
+  if (main) collect(main);
+  if (links.length === 0) collect(document);
   links.sort((a, b) => Number(a.pinned) - Number(b.pinned));
-  return { bodyLength, links: links.slice(0, 4) };
+  return { bodyLength, links: links.slice(0, 4), emptyProfile };
 })()`
 }
 
@@ -380,17 +449,24 @@ export function instagramPostVerifyScript(needles: string[]): string {
     .trim()
     .toLowerCase();
   const root = document.querySelector('main') || document.querySelector('article') || document.body;
-  const rawText = root ? (root.innerText || '') : '';
-  const text = norm(rawText);
-  const matchedNeedle = needles.find((n) => text.includes(n)) || null;
+  const rootText = root ? (root.innerText || '') : '';
+  const bodyText = document.body ? (document.body.innerText || '') : '';
+  let matchedNeedle = needles.find((n) => norm(rootText).includes(n)) || null;
+  if (!matchedNeedle && bodyText !== rootText) {
+    matchedNeedle = needles.find((n) => norm(bodyText).includes(n)) || null;
+  }
   const isoTimes = [];
   const timeLabels = [];
-  for (const t of (root || document).querySelectorAll('time')) {
-    const dt = t.getAttribute('datetime') || '';
-    if (dt) isoTimes.push(dt);
-    const lbl = (t.getAttribute('title') || t.innerText || '').trim();
-    if (lbl) timeLabels.push(lbl);
-  }
-  return { bodyLength: rawText.length, matchedNeedle, isoTimes, timeLabels };
+  const readTimes = (scope) => {
+    for (const t of scope.querySelectorAll('time')) {
+      const dt = t.getAttribute('datetime') || '';
+      if (dt && !isoTimes.includes(dt)) isoTimes.push(dt);
+      const lbl = (t.getAttribute('title') || t.innerText || '').trim();
+      if (lbl && !timeLabels.includes(lbl)) timeLabels.push(lbl);
+    }
+  };
+  if (root) readTimes(root);
+  if (isoTimes.length === 0) readTimes(document);
+  return { bodyLength: Math.max(rootText.length, bodyText.length), matchedNeedle, isoTimes, timeLabels };
 })()`
 }

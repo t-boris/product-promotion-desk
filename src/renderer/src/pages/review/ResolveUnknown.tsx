@@ -9,7 +9,7 @@ import type { ReviewActions } from './useReviewActions'
  * logged. "Published" closes the item; "not published" sends it back to review, where a new attempt needs a new
  * approval.
  */
-export function ResolveUnknown({ id, actions }: { id: Id; actions: ReviewActions }) {
+export function ResolveUnknown({ id, actions, onlyPublished = false }: { id: Id; actions: ReviewActions; onlyPublished?: boolean }) {
   const [url, setUrl] = useState('')
   return (
     <div className="review-resolve" data-testid="resolve-unknown">
@@ -20,9 +20,11 @@ export function ResolveUnknown({ id, actions }: { id: Id; actions: ReviewActions
         <Button onClick={() => void actions.resolveUnknown(id, 'published', url.trim())} disabled={actions.busy} data-testid="resolve-published">
           It was published
         </Button>
-        <Button variant="danger" onClick={() => void actions.resolveUnknown(id, 'not_published')} disabled={actions.busy} data-testid="resolve-not-published">
-          It was not published
-        </Button>
+        {!onlyPublished && (
+          <Button variant="danger" onClick={() => void actions.resolveUnknown(id, 'not_published')} disabled={actions.busy} data-testid="resolve-not-published">
+            It was not published
+          </Button>
+        )}
       </div>
     </div>
   )

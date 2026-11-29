@@ -26,6 +26,7 @@ import { comparableText, errorMessage, sameText } from '../text'
 import {
   BROWSER_VERIFY_PLATFORMS,
   browserFeedVerifyScript,
+  browserScrollScript,
   instagramPostVerifyScript,
   instagramProfileLinksScript,
   parseExactTimestampMs,
@@ -710,11 +711,19 @@ export class UniversalConnector implements Connector {
   ): Promise<PublishedRef | null> {
     const lookWaitMs = this.pollMs * 2
     await page.goto(destination, { timeoutMs: 30_000 })
+    // Instagram sometimes bounces a freshly booted session through /accounts/onetap/ ("Save your login info?");
+    // one direct re-navigation bypasses that interstitial cleanly.
+    const landed = await page.url().catch(() => destination)
+    if (/\/accounts\/onetap\b/i.test(landed)) {
+      await page.goto(destination, { timeoutMs: 30_000 })
+    }
+
     let links: { url: string; pinned: boolean }[] = []
     let maxBodyLength = 0
+    let emptyLooks = 0
     let signedOutStreak = 0
-    // Instagram renders the profile header before the GraphQL post grid hydrates, so keep polling up to 5 looks until links appear.
-    for (let look = 0; look < 5; look++) {
+    // Instagram renders the profile header before the GraphQL post grid hydrates; wait up to 10 looks (~9s on cold launch).
+    for (let look = 0; look < 10; look++) {
       const session = await this.checkBrowserWall(page, 'Instagram')
       if (session.signedOut) {
         signedOutStreak += 1
@@ -728,12 +737,23 @@ export class UniversalConnector implements Connector {
         links = probe.links
         break
       }
-      if (look < 4) await this.sleep(lookWaitMs)
+      if (!session.signedOut && probe.emptyProfile) {
+        emptyLooks += 1
+        if (emptyLooks >= 2) break
+      } else {
+        emptyLooks = 0
+      }
+      if (look < 9) await this.sleep(lookWaitMs)
     }
     if (signedOutStreak > 0) throw new LoginRequiredError('the account is not signed in on Instagram. Sign in in the account browser, then check again.')
     if (links.length === 0) {
-      if (maxBodyLength < SESSION_MIN_TEXT) throw new Error('Instagram stayed blank while checking the profile; check the page manually.')
-      return null
+      if (emptyLooks >= 2) return null
+      const nowUrl = await page.url().catch(() => destination)
+      if (/\/(challenge|consent|accounts\/suspended)\b/i.test(nowUrl)) {
+        throw new Error('Instagram showed an account check page instead of the profile. Open the page in the account browser to review it.')
+      }
+      if (maxBodyLength < SESSION_MIN_TEXT) throw new Error('Instagram stayed blank while checking the profile; open the page to check manually.')
+      throw new Error('Instagram loaded the profile shell without showing the post grid yet; open the page or try checking again.')
     }
 
     let checkedPosts = 0
@@ -742,8 +762,8 @@ export class UniversalConnector implements Connector {
       let postProbe: InstagramPostProbe = { bodyLength: 0, matchedNeedle: null, isoTimes: [], timeLabels: [] }
       let postSignedOut = 0
       // On /p/<code>/, Instagram's sidebar + footer already exceed 250 chars before the post caption and <time> hydrate;
-      // only break early once the post caption or <time datetime> actually appears.
-      for (let look = 0; look < 5; look++) {
+      // wait up to 8 looks (~7s) until the post caption or <time datetime> actually appears.
+      for (let look = 0; look < 8; look++) {
         const session = await this.checkBrowserWall(page, 'Instagram')
         if (session.signedOut) {
           postSignedOut += 1
@@ -753,7 +773,7 @@ export class UniversalConnector implements Connector {
         }
         postProbe = await page.read<InstagramPostProbe>(instagramPostVerifyScript(needles))
         if (postProbe.matchedNeedle || postProbe.isoTimes.length > 0) break
-        if (look < 4) await this.sleep(lookWaitMs)
+        if (look < 7) await this.sleep(lookWaitMs)
       }
       if (postSignedOut > 0) throw new LoginRequiredError('the account is not signed in on Instagram. Sign in in the account browser, then check again.')
       if (postProbe.bodyLength >= SESSION_MIN_TEXT || postProbe.matchedNeedle || postProbe.isoTimes.length > 0) checkedPosts += 1
@@ -773,7 +793,7 @@ export class UniversalConnector implements Connector {
         if (exactMs.length > 0 && Math.min(...exactMs) < floor) break
       }
     }
-    if (checkedPosts === 0) throw new Error('Instagram post pages stayed blank while checking; check the page manually.')
+    if (checkedPosts === 0) throw new Error('Instagram post pages stayed blank while checking; open the page to check manually.')
     return null
   }
 
@@ -791,10 +811,15 @@ export class UniversalConnector implements Connector {
     const lookWaitMs = this.pollMs * 2
     await page.goto(destination, { timeoutMs: 30_000 })
     let maxBodyLength = 0
+    let maxRawArticles = 0
+    let maxLoadedArticles = 0
     let loadedFeedLooks = 0
     let signedOutStreak = 0
-    // Facebook/Threads/X render profile headers before feed articles hydrate, so only exit early once articles actually appeared.
-    for (let look = 0; look < 6; look++) {
+    // Facebook/Threads/X render profile headers and skeleton shimmer articles before real timeline posts hydrate;
+    // scroll slightly to wake up below-the-fold ProfileTimeline lazy loaders and only exit early once real loaded articles appear.
+    for (let look = 0; look < 8; look++) {
+      if (look === 2) await page.read<number>(browserScrollScript(600)).catch(() => 0)
+      if (look === 4) await page.read<number>(browserScrollScript(1200)).catch(() => 0)
       const session = await this.checkBrowserWall(page, baseHost)
       if (session.signedOut) {
         signedOutStreak += 1
@@ -804,16 +829,21 @@ export class UniversalConnector implements Connector {
       }
       const probe = await page.read<BrowserFeedProbe>(browserFeedVerifyScript(needles))
       if (probe.bodyLength > maxBodyLength) maxBodyLength = probe.bodyLength
+      if (probe.articleCount > maxRawArticles) maxRawArticles = probe.articleCount
+      if (probe.loadedArticleCount > maxLoadedArticles) maxLoadedArticles = probe.loadedArticleCount
       const hit = pickFreshBrowserPost(probe.hits, floor, clock.now().getTime(), destination, baseHost)
       if (hit) return hit
-      if (!session.signedOut && probe.articleCount > 0) {
+      if (!session.signedOut && probe.loadedArticleCount > 0 && look >= 3) {
         loadedFeedLooks += 1
         if (loadedFeedLooks >= 2) return null
       }
-      if (look < 5) await this.sleep(lookWaitMs)
+      if (look < 7) await this.sleep(lookWaitMs)
     }
     if (signedOutStreak > 0) throw new LoginRequiredError(`the account is not signed in on ${baseHost}. Sign in in the account browser, then check again.`)
-    if (maxBodyLength < SESSION_MIN_TEXT) throw new Error(`The page on ${baseHost} stayed blank while checking; check the page manually.`)
+    if (maxBodyLength < SESSION_MIN_TEXT) throw new Error(`The page on ${baseHost} stayed blank while checking; open the page to check manually.`)
+    if (maxLoadedArticles === 0 && maxRawArticles > 0) {
+      throw new Error(`The page on ${baseHost} was still loading its posts; open the page or try checking again.`)
+    }
     return null
   }
 }

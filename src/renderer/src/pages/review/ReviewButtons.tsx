@@ -66,8 +66,14 @@ export function ReviewButtons({ card, actions, dirty, input, blocked = null, app
     if (destination) await call('accounts.openAddress', { url: destination, channelId: opp.channelId })
   })
 
+  const itemWord = opp.kind === 'standalone' ? 'post' : 'reply'
+  const recoverableNotFound =
+    main !== 'reconcile' &&
+    opp.state !== 'confirmed' &&
+    card.lastAction?.state === 'failed' &&
+    Boolean(card.lastAction.error?.startsWith('not found on the platform after 10 minutes'))
+
   if (main === 'reconcile') {
-    const itemWord = opp.kind === 'standalone' ? 'post' : 'reply'
     return (
       <div className="review-unknown">
         <div className="review-actions">
@@ -152,54 +158,77 @@ export function ReviewButtons({ card, actions, dirty, input, blocked = null, app
     )
   }
   return (
-    <div className="review-actions" data-testid="review-buttons" ref={here}>
-      <div className="review-actions-main">
-        {extra}
-        {main === 'approve' && (!hasText || approveBlocked !== null) && (
-          <span className="muted small" data-testid="approve-reason">
-            {!hasText ? (blocked ?? 'Write the text first.') : approveBlocked}
-          </span>
-        )}
-        {dirty && (
-          <Button onClick={() => void actions.save(id, input)} disabled={busy || !hasText} data-testid="save-draft">
-            Save draft
-          </Button>
-        )}
-        {PREPARABLE_STATES.includes(opp.state) && opp.kind === 'reply' &&
-          (dirty ? (
-            // A new draft replaces the form: what the owner typed and has not saved is never dropped without asking (lesson 84).
-            <ConfirmAction
-              label={card.draft ? 'Redo with AI' : 'Draft with AI'}
-              icon="sparkles"
-              variant="secondary"
-              question="The new draft replaces what you changed and did not save."
-              confirmLabel="Replace my changes"
-              onConfirm={() => actions.prepare(id)}
-              disabled={busy}
-              testId="prepare"
-              confirmTestId="prepare-confirm"
-            />
+    <>
+      {recoverableNotFound && (
+        <div className="review-unknown" data-testid="recover-not-found">
+          <div className="review-actions">
+            <span className="muted small review-actions-note">
+              An earlier check did not spot this {itemWord} and returned it to draft. If it is already live on the platform, check it again or mark it published instead of sending a duplicate.
+              {openingPage.error ? ` ${openingPage.error}` : ''}
+            </span>
+            <div className="review-actions-main">
+              {canOpenPage && (
+                <Button variant="secondary" onClick={() => void openPage()} disabled={busy || openingPage.busy} data-testid="reconcile-open-page">
+                  Open page
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => void actions.reconcile(id)} disabled={busy} data-testid="reconcile">
+                Check the platform
+              </Button>
+            </div>
+          </div>
+          <ResolveUnknown id={id} actions={actions} onlyPublished />
+        </div>
+      )}
+      <div className="review-actions" data-testid="review-buttons" ref={here}>
+        <div className="review-actions-main">
+          {extra}
+          {main === 'approve' && (!hasText || approveBlocked !== null) && (
+            <span className="muted small" data-testid="approve-reason">
+              {!hasText ? (blocked ?? 'Write the text first.') : approveBlocked}
+            </span>
+          )}
+          {dirty && (
+            <Button onClick={() => void actions.save(id, input)} disabled={busy || !hasText} data-testid="save-draft">
+              Save draft
+            </Button>
+          )}
+          {PREPARABLE_STATES.includes(opp.state) && opp.kind === 'reply' &&
+            (dirty ? (
+              // A new draft replaces the form: what the owner typed and has not saved is never dropped without asking (lesson 84).
+              <ConfirmAction
+                label={card.draft ? 'Redo with AI' : 'Draft with AI'}
+                icon="sparkles"
+                variant="secondary"
+                question="The new draft replaces what you changed and did not save."
+                confirmLabel="Replace my changes"
+                onConfirm={() => actions.prepare(id)}
+                disabled={busy}
+                testId="prepare"
+                confirmTestId="prepare-confirm"
+              />
+            ) : (
+              <Button variant="secondary" icon="sparkles" onClick={() => void actions.prepare(id)} disabled={busy} data-testid="prepare">
+                {card.draft ? 'Redo with AI' : 'Draft with AI'}
+              </Button>
+            ))}
+          {main === 'send' ? (
+            <Button variant={mainVariant} onClick={() => void actions.send(id)} disabled={busy} {...mainIds('send')}>
+              Send now
+            </Button>
           ) : (
-            <Button variant="secondary" icon="sparkles" onClick={() => void actions.prepare(id)} disabled={busy} data-testid="prepare">
-              {card.draft ? 'Redo with AI' : 'Draft with AI'}
-            </Button>
-          ))}
-        {main === 'send' ? (
-          <Button variant={mainVariant} onClick={() => void actions.send(id)} disabled={busy} {...mainIds('send')}>
-            Send now
-          </Button>
-        ) : (
-          <>
-            <Button onClick={() => void approveWith('approve_send')} disabled={busy || !hasText || approveBlocked !== null} data-testid="approve-send">
-              {label.approveAndSend}
-            </Button>
-            <Button variant={mainVariant} onClick={() => void approveWith('approve')} disabled={busy || !hasText || approveBlocked !== null} {...mainIds('approve')}>
-              {label.approve}
-            </Button>
-          </>
-        )}
+            <>
+              <Button onClick={() => void approveWith('approve_send')} disabled={busy || !hasText || approveBlocked !== null} data-testid="approve-send">
+                {label.approveAndSend}
+              </Button>
+              <Button variant={mainVariant} onClick={() => void approveWith('approve')} disabled={busy || !hasText || approveBlocked !== null} {...mainIds('approve')}>
+                {label.approve}
+              </Button>
+            </>
+          )}
+        </div>
+        <div className="review-actions-side">{side}</div>
       </div>
-      <div className="review-actions-side">{side}</div>
-    </div>
+    </>
   )
 }
