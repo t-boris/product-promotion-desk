@@ -13,7 +13,7 @@ import { SessionChangedError, TicketError } from '../core/ports'
 import { FakeClock } from '../core/testing/fakes'
 import { TicketAuthority } from '../core/tickets'
 import { created, type FakeSession, type FakeWebContents } from './fake-electron'
-import { ElectronBrowserService } from './electron-browser-service'
+import { describeInstagramPublishRequest, ElectronBrowserService } from './electron-browser-service'
 import { TOOLBAR_COMMAND_ORIGIN } from './toolbar-state'
 
 const account = (id: string, partition = `persist:ppd-${id}`): Account => ({
@@ -954,5 +954,54 @@ describe('tabbed account browser window (DEC-099)', () => {
     bar.webContents.windowOpenHandler?.({ url: `${TOOLBAR_COMMAND_ORIGIN}/close-tab/t1` })
     expect(win.destroyed).toBe(true)
     expect(service.hasUserWindow(acc)).toBe(false)
+  })
+})
+
+describe('publishing task visibility and Instagram publish request diagnostics', () => {
+  it('creates a publishing task window directly opaque without ghosting it first and without stealing focus', async () => {
+    const { service } = setup()
+    const a = account('ig')
+    const task = service.session(a).task('agent-post')
+    await task.show('publishing the approved post')
+    const win = created.windows[0]
+    expect(win.visible).toBe(true)
+    expect(win.opacity).toBe(1)
+    expect(win.focused).toBe(0)
+    expect(win.raised).toBe(0)
+    await task.close()
+  })
+
+  it('logs numeric captionLen on Instagram publish POSTs without ever including the caption text', async () => {
+    const { service } = setup()
+    const notes: string[] = []
+    service.onPageNote = (_id, note) => notes.push(note)
+    const acc = account('ig')
+    await service.openForUser(acc, 'https://www.instagram.com/boris_chart_notebook/')
+    const ses = created.sessions.get('persist:ppd-ig')!
+
+    const secret = 'Every year I forget how early it gets dark in Chicago.'
+    ses.emitBeforeRequest({
+      url: 'https://www.instagram.com/api/v1/media/configure/',
+      method: 'POST',
+      uploadData: [{ bytes: Buffer.from(`upload_id=123&caption=${encodeURIComponent(secret)}`) }]
+    })
+    ses.emitBeforeRequest({
+      url: 'https://www.instagram.com/api/graphql',
+      method: 'POST',
+      uploadData: [{ bytes: Buffer.from(`fb_api_req_friendly_name=PolarisCreatePostMutation&variables=${encodeURIComponent(JSON.stringify({ input: { caption: '' } }))}`) }]
+    })
+    // Unrelated feed GraphQL query must not emit a note.
+    ses.emitBeforeRequest({
+      url: 'https://www.instagram.com/api/graphql',
+      method: 'POST',
+      uploadData: [{ bytes: Buffer.from('fb_api_req_friendly_name=PolarisProfilePostsQuery&variables=%7B%7D') }]
+    })
+
+    expect(notes).toEqual([
+      `POST www.instagram.com/api/v1/media/configure/ captionLen=${secret.length}`,
+      'POST www.instagram.com/api/graphql friendly=PolarisCreatePostMutation captionLen=0'
+    ])
+    expect(JSON.stringify(notes)).not.toContain('Chicago')
+    expect(describeInstagramPublishRequest('https://www.facebook.com/api/graphql', 'POST')).toBeNull()
   })
 })

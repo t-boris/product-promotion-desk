@@ -28,23 +28,23 @@ export class ElectronRawPage extends ScriptedPage {
    * go of for good, so whoever tracks it can forget it.
    */
   constructor(
-    private readonly create: () => AgentSurface,
+    private readonly create: (visible?: boolean) => AgentSurface,
     private readonly onDispose?: () => void
   ) {
     super()
   }
 
-  private live(): WebContents {
+  private live(visible = false): WebContents {
     if (!this.surface || this.surface.contents.isDestroyed()) {
       this.surface?.dispose()
-      this.surface = this.create()
+      this.surface = this.create(visible)
     }
     return this.surface.contents
   }
 
-  /** Shows the window of the page (creating the page if there is none yet). */
+  /** Shows the window of the page (creating the page visible from the start if there is none yet). */
   reveal(focus: boolean, title?: string): void {
-    this.live()
+    this.live(true)
     this.surface?.reveal?.(focus, title)
   }
 

@@ -15,10 +15,21 @@ export class FakeSession {
   private completedListener: ((details: Record<string, unknown>) => void) | null = null
   private errorListener: ((details: Record<string, unknown>) => void) | null = null
   private sendListener: ((details: Record<string, unknown>) => void) | null = null
+  private beforeRequestListener: ((details: Record<string, unknown>, callback: (resp: Record<string, unknown>) => void) => void) | null = null
   webRequest = {
     onCompleted: (listener: (details: Record<string, unknown>) => void): void => void (this.completedListener = listener),
     onErrorOccurred: (listener: (details: Record<string, unknown>) => void): void => void (this.errorListener = listener),
-    onSendHeaders: (listener: (details: Record<string, unknown>) => void): void => void (this.sendListener = listener)
+    onSendHeaders: (listener: (details: Record<string, unknown>) => void): void => void (this.sendListener = listener),
+    onBeforeRequest: (
+      _filterOrListener: unknown,
+      maybeListener?: (details: Record<string, unknown>, callback: (resp: Record<string, unknown>) => void) => void
+    ): void => {
+      this.beforeRequestListener = typeof _filterOrListener === 'function' ? (_filterOrListener as typeof this.beforeRequestListener) : (maybeListener ?? null)
+    }
+  }
+  /** Tests: a page is about to send a request (runs onBeforeRequest). */
+  emitBeforeRequest(details: { url: string; method?: string; uploadData?: { bytes?: Buffer }[] }): void {
+    this.beforeRequestListener?.({ method: 'POST', ...details }, () => undefined)
   }
   /** Tests: a page (`webContentsId`) is about to send a request. */
   emitSendHeaders(details: { url: string; webContentsId: number; method?: string; resourceType?: string }): void {
@@ -205,8 +216,17 @@ export class BaseWindow extends EventEmitter {
   get rendering(): boolean {
     return this.options.show !== false || this.shown
   }
+  show(): void {
+    this.shown = true
+  }
   showInactive(): void {
     this.shown = true
+  }
+  getOpacity(): number {
+    return this.opacity
+  }
+  isFocused(): boolean {
+    return this.focused > 0
   }
   hide(): void {
     this.shown = false

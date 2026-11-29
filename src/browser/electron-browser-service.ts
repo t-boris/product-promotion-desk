@@ -31,6 +31,90 @@ interface RequestDetails {
   method: string
   resourceType?: string
   webContentsId?: number
+  uploadData?: { bytes?: Buffer }[]
+}
+
+/**
+ * Extracts purely structural Instagram publish metadata (path, optional GraphQL friendly name, and numeric caption
+ * character length — NEVER the caption text or any token/cookie) from a POST body so we can distinguish client-side
+ * empty captions from server-side caption stripping.
+ */
+export function describeInstagramPublishRequest(url: string, method: string, uploadData?: { bytes?: Buffer }[]): string | null {
+  if (method.toUpperCase() !== 'POST') return null
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (host !== 'instagram.com' && !host.endsWith('.instagram.com')) return null
+  const path = parsed.pathname
+  const isConfigure = /\/api\/v1\/(?:media\/configure|web\/create)\b/i.test(path)
+  const isGraphql = /^\/(?:api\/)?graphql\b/i.test(path)
+  if (!isConfigure && !isGraphql) return null
+
+  const raw = (uploadData ?? [])
+    .map((part) => (part.bytes ? part.bytes.toString('utf8') : ''))
+    .join('')
+    .slice(0, 65_536)
+
+  const findCaptionLen = (obj: unknown, depth = 0): number | null => {
+    if (depth > 8 || obj === null || typeof obj !== 'object') return null
+    if (Array.isArray(obj)) {
+      for (const item of obj) {
+        const hit = findCaptionLen(item, depth + 1)
+        if (hit !== null) return hit
+      }
+      return null
+    }
+    const rec = obj as Record<string, unknown>
+    for (const key of ['caption', 'caption_text']) {
+      if (typeof rec[key] === 'string') return rec[key].length
+    }
+    for (const val of Object.values(rec)) {
+      const hit = findCaptionLen(val, depth + 1)
+      if (hit !== null) return hit
+    }
+    return null
+  }
+
+  let friendly: string | null = null
+  let captionLen: number | null = null
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      captionLen = findCaptionLen(JSON.parse(trimmed))
+    } catch {
+      // Fall through to form/regex parsing below.
+    }
+  }
+  if (captionLen === null && trimmed.length > 0) {
+    try {
+      const params = new URLSearchParams(trimmed)
+      friendly = params.get('fb_api_req_friendly_name')
+      const direct = params.get('caption') ?? params.get('caption_text')
+      if (direct !== null) {
+        captionLen = direct.length
+      } else {
+        const vars = params.get('variables')
+        if (vars) {
+          try {
+            captionLen = findCaptionLen(JSON.parse(vars))
+          } catch {
+            // Ignore malformed JSON variables.
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed form bodies.
+    }
+  }
+  if (isGraphql && captionLen === null && (!friendly || !/(?:create|publish|configure|share|upload|media)/i.test(friendly))) {
+    return null
+  }
+  const safeFriendly = friendly ? ` friendly=${friendly.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)}` : ''
+  return `POST ${host}${path}${safeFriendly} captionLen=${captionLen === null ? 'missing' : captionLen}`
 }
 
 /** The kinds of request an owner's window makes in the background that can sign an account out or in (a fetch, a form post, a beacon). */
@@ -50,13 +134,19 @@ function ghost(win: BaseWindow): void {
   win.showInactive()
 }
 
-/** The window as the owner is meant to see it (the AI shown at work): opaque, in front of nothing it should not be in front of, and theirs to click. */
-function seen(win: BaseWindow): void {
+/** The window as the owner is meant to see it (the AI shown at work): opaque, theirs to click, and brought forward with focus when asked. */
+function seen(win: BaseWindow, focus = false): void {
   win.setOpacity(1)
   win.setIgnoreMouseEvents(false)
   win.setFocusable(true)
   win.setHiddenInMissionControl(false)
-  win.showInactive()
+  if (focus) {
+    win.show()
+    win.moveTop()
+    win.focus()
+  } else {
+    win.showInactive()
+  }
 }
 
 /**
@@ -117,7 +207,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
   /** A page for one call or one mission of the AI: its window is made when the page is first used and closed with it. */
   private newAgentPage(entry: AccountBrowser, label: string): ElectronRawPage {
     const page: ElectronRawPage = new ElectronRawPage(
-      () => this.createAgentSurface(entry.partition, label),
+      (visible) => this.createAgentSurface(entry.partition, label, visible),
       () => entry.agentPages.delete(page)
     )
     entry.agentPages.add(page)
@@ -307,7 +397,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
    * A page in a window of its own that starts out of sight (`ghost`). BaseWindow (not BrowserWindow) keeps it out of
    * BrowserWindow.getAllWindows(), which the main process uses to tell whether an application window is open.
    */
-  private createAgentSurface(partition: string, label: string): AgentSurface {
+  private createAgentSurface(partition: string, label: string, visible = false): AgentSurface {
     this.configureSession(partition)
     const win = new BaseWindow({ show: false, title: `${label} — account browser`, ...AGENT_VIEWPORT })
     const view = new WebContentsView({
@@ -315,27 +405,51 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     })
     win.contentView.addChildView(view)
     view.setBounds({ x: 0, y: 0, ...AGENT_VIEWPORT })
-    ghost(win)
+    // On macOS Electron 45, calling setOpacity(0)+showInactive() and then setOpacity(1) on the same tick leaves
+    // the BaseWindow permanently stuck at opacity 0. When a task creates its surface directly via reveal(), skip
+    // ghost() so seen() shows it cleanly at opacity 1.
+    if (!visible) ghost(win)
 
     const contents = view.webContents
+    let revealTimer: ReturnType<typeof setTimeout> | null = null
     const dispose = (): void => {
+      if (revealTimer) {
+        clearTimeout(revealTimer)
+        revealTimer = null
+      }
       if (!contents.isDestroyed()) contents.close()
       if (!win.isDestroyed()) win.destroy()
     }
     // The owner may close the window they watch the AI in: it only goes out of sight (it keeps drawing), the page and the AI's work go on.
     win.on('close', (event: { preventDefault(): void }) => {
       event.preventDefault()
+      if (revealTimer) {
+        clearTimeout(revealTimer)
+        revealTimer = null
+      }
       ghost(win)
     })
     const reveal = (focus: boolean, title?: string): void => {
       if (win.isDestroyed()) return
       win.setTitle(`${label} — ${title ?? 'the AI is working here'}`)
-      seen(win)
-      if (focus) {
-        win.moveTop()
-        win.focus()
-        if (!contents.isDestroyed()) contents.focus()
-      }
+      seen(win, focus)
+      if (focus && !contents.isDestroyed()) contents.focus()
+      // If the window was previously ghosted and re-revealed, macOS AppKit can drop a same-tick setOpacity(1);
+      // re-assert opacity 1 (and focus if lost) after a tick so the window can never stay invisible.
+      if (revealTimer) clearTimeout(revealTimer)
+      revealTimer = setTimeout(() => {
+        revealTimer = null
+        if (win.isDestroyed()) return
+        const stuckHidden = typeof win.getOpacity === 'function' && win.getOpacity() < 1
+        if (stuckHidden) win.setOpacity(1)
+        const needsFocus = focus && (stuckHidden || (typeof win.isFocused === 'function' && !win.isFocused()))
+        if (needsFocus && !contents.isDestroyed()) {
+          win.moveTop()
+          win.focus()
+          contents.focus()
+        }
+      }, 60)
+      revealTimer.unref?.()
     }
     contents.setAudioMuted(true)
     const recorder = this.recorders.get(partition)
@@ -364,6 +478,29 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     // Also a notification (it cannot change a request): what the owner's windows ask the site for in the background, so a sign-out or an
     // account switch that is a request and not a page is seen as well (DEC-038). The AI's own page is not listened to.
     ses.webRequest.onSendHeaders((details: RequestDetails) => this.ownerRequest(partition, details))
+    // Read-only structural diagnostics for Instagram publish POSTs (only numeric captionLen, never user text).
+    if (typeof ses.webRequest.onBeforeRequest === 'function') {
+      ses.webRequest.onBeforeRequest(
+        { urls: ['https://*.instagram.com/api/v1/media/configure/*', 'https://*.instagram.com/api/v1/web/create/*', 'https://*.instagram.com/api/graphql*', 'https://*.instagram.com/graphql*'] },
+        (details: RequestDetails, callback: (resp: Record<string, unknown>) => void) => {
+          try {
+            const note = describeInstagramPublishRequest(details.url, details.method, details.uploadData)
+            const accountId = note ? this.accountIdForPartition(partition) : null
+            if (note && accountId) this.onPageNote?.(accountId, note)
+          } catch {
+            // Never block or interfere with network requests.
+          }
+          callback({})
+        }
+      )
+    }
+  }
+
+  private accountIdForPartition(partition: string): string | null {
+    for (const [id, entry] of this.accounts) {
+      if (entry.partition === partition) return id
+    }
+    return null
   }
 
   private ownerRequest(partition: string, details: RequestDetails): void {

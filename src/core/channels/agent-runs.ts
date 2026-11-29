@@ -472,7 +472,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       // Everything after the claim is inside the try: whatever throws here ends the run as failed, and never leaves it "running".
       this.core.log.info('accounts', `The AI started to ${spec.doing} ${account.label} on ${request.hosts[0] ?? 'the platform'} (${engine.label}).`)
       this.core.events.changed('accounts')
-      const task = await this.openTask(account, live, 'agent-post', 'publishing the approved post', true)
+      const task = await this.openTask(account, live, 'agent-post', 'publishing the approved post')
       toolbox = new BrowserToolbox({
         withPage: (work) => task.withAgentControl(work),
         hosts: request.hosts,
