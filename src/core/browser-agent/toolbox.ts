@@ -553,6 +553,8 @@ export class BrowserToolbox implements McpToolHost {
   private requiredSeen: string | null = null
   /** Why the approved topic could not be put into the form at the last browser_submit, in the application's own words; null when that was not what stopped it. */
   private topicProblemSeen: string | null = null
+  /** Safe structural diagnostics of the last text field submitted (method, counter, placeholder, DOM role/focus — never user text). */
+  private lastSubmitDiag: string | null = null
   private last: PageSnapshot | null = null
   /** What the AI was last shown by browser_snapshot: the only labels it can name in browser_submit, and what each of them was. */
   private shown: PageSnapshot | null = null
@@ -595,6 +597,11 @@ export class BrowserToolbox implements McpToolHost {
    */
   get steps(): string | null {
     return this.trace?.summary() ?? null
+  }
+
+  /** Safe structural diagnostics of the last text field handled by browser_submit (never user text). */
+  get submitDiag(): string | null {
+    return this.lastSubmitDiag
   }
 
   /** What a call is about, for the record: an address, or the label of a control the AI was shown. A field that takes text is never named (its name can be what it holds). */
@@ -1584,6 +1591,7 @@ export class BrowserToolbox implements McpToolHost {
   /** The part of a submission that holds the ticket: type, read back, look again, press. Returns why it stopped before the press, or nothing. */
   private async typeAndPress(page: BrowserPage, parts: Part[], submitRef: string, label: string, lease: SubmitLease): Promise<{ refused?: string; unclear?: string }> {
     const hosts = this.deps.hosts
+    let textMethod = ''
     for (const part of parts) {
       await this.pace()
       // The owner may have pressed Stop, or the mission may have ended, while this waited: nothing more is typed.
@@ -1591,7 +1599,11 @@ export class BrowserToolbox implements McpToolHost {
       if (over) return { refused: over }
       const typed = await page.publishStep({ do: 'type', ref: part.ref, text: part.value }, hosts, lease.ticket)
       this.touched()
-      if (typed.status !== 'done') return { refused: `the ${part.name} could not be typed (${typed.detail}). The form may hold part of it; do not click anything: look again, or open the page again with browser_navigate.` }
+      if (typed.status !== 'done') {
+        if (part.name === 'text') this.lastSubmitDiag = `type_failed(${typed.status}): ${typed.detail}`
+        return { refused: `the ${part.name} could not be typed (${typed.detail}). The form may hold part of it; do not click anything: look again, or open the page again with browser_navigate.` }
+      }
+      if (part.name === 'text') textMethod = typed.detail
       this.deps.say(`Typed the approved ${part.name} into "${this.labelOf(part.ref)}"`)
     }
     // The pointer goes to the control and rests on it BEFORE the last look, the way a hand does and the owner can watch: the press that follows
@@ -1607,13 +1619,18 @@ export class BrowserToolbox implements McpToolHost {
       const held = await page.read<unknown>(fieldValueScript(part.ref))
       if (!sameContent(held, part.value)) {
         if (part.name === 'topic') this.topicProblemSeen = 'the site changed what was typed into its topic field.'
+        if (part.name === 'text') this.lastSubmitDiag = `readback_mismatch method="${textMethod}"`
         return { refused: `the ${part.name} field does not hold exactly the approved text (the site may change what is typed into it). Do not fix it by hand: report needs_owner and say what the field does.` }
       }
       if (part.name === 'text' && part.value.trim().length > 0) {
-        const counter = await page.read<{ counterZero?: boolean; counter?: string | null; diag?: string } | null>(captionCounterScript(part.ref)).catch(() => null)
-        if (counter?.counterZero) {
+        const counter = await page.read<{ counterZero?: boolean; counter?: string | null; placeholderVisible?: boolean; diag?: string } | null>(captionCounterScript(part.ref)).catch(() => null)
+        this.lastSubmitDiag = `method="${textMethod}" counter=${counter?.counter ?? 'none'} placeholder=${String(Boolean(counter?.placeholderVisible))} ${counter?.diag ?? 'no-diag'}`
+        if (counter?.counterZero || counter?.placeholderVisible) {
+          const why = counter.counterZero
+            ? `the site's caption counter still shows ${counter.counter ?? '0/2,200'}`
+            : 'the caption box still shows its empty placeholder ("Add a caption...")'
           return {
-            refused: `the site's caption counter still shows ${counter.counter ?? '0/2,200'} (${counter.diag ?? 'unknown'}), so the site did not register the typed text. Nothing was submitted; report needs_owner.`
+            refused: `${why} (${counter.diag ?? 'unknown'}), so the site did not register the typed text. Nothing was submitted; report needs_owner.`
           }
         }
       }

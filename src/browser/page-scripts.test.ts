@@ -576,5 +576,11 @@ describe('Lexical and rich contenteditable typing scripts', () => {
     ;(noRoleDialog.ctx.document as unknown as { body: { innerText: string } }).body = { innerText: 'Create new post Add a caption... 0/2,200 Share' }
     noRoleDialog.setState('Caption text', false)
     expect(runInNewContext(typedScript('e7', 'Caption text'), noRoleDialog.ctx)).toEqual({ ok: false })
+
+    // Even when el.closest('[role="dialog"]') matches a smaller inner dialog without 0/2,200, document.body's 0/2,200 is still caught.
+    const nestedDialog = makeLexicalEnv({ lexical: false, acceptPaste: false, dialogText: 'Inner wrapper without counter' })
+    ;(nestedDialog.ctx.document as unknown as { body: { innerText: string } }).body = { innerText: 'Create new post Add a caption... 0/2,200 Share' }
+    nestedDialog.setState('Caption text', false)
+    expect(runInNewContext(typedScript('e7', 'Caption text'), nestedDialog.ctx)).toEqual({ ok: false })
   })
 })

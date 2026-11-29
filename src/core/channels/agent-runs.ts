@@ -472,7 +472,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       // Everything after the claim is inside the try: whatever throws here ends the run as failed, and never leaves it "running".
       this.core.log.info('accounts', `The AI started to ${spec.doing} ${account.label} on ${request.hosts[0] ?? 'the platform'} (${engine.label}).`)
       this.core.events.changed('accounts')
-      const task = await this.openTask(account, live, 'agent-post')
+      const task = await this.openTask(account, live, 'agent-post', 'publishing the approved post', true)
       toolbox = new BrowserToolbox({
         withPage: (work) => task.withAgentControl(work),
         hosts: request.hosts,
@@ -513,6 +513,9 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     }
     // The AI's own words are shown to the owner in the run; the log keeps a fixed phrase and the status it reported.
     this.core.log.info('accounts', `The AI ${committed ? 'pressed the button that publishes' : 'did not publish'} for ${account.label}${reported ? ` (it reported "${reported.status}")` : ''}.`)
+    if (toolbox?.submitDiag) {
+      this.core.log.info('send', `Submit diagnostics (${account.label}): ${toolbox.submitDiag}`)
+    }
     return { ended, committed, reported, humanCheck: observed.humanCheck, warning: observed.warning, required: observed.required, topic: observed.topic, error, steps: toolbox?.steps ?? null }
   }
 
@@ -1015,11 +1018,11 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     this.core.events.changed('accounts', 'attention')
   }
 
-  /** Gives the mission its own page and window (the owner watches the AI work in it; it is shown without taking the focus). */
-  private async openTask(account: Account, live: Live, owner: string, title?: string): Promise<AgentTask> {
+  /** Gives the mission its own page and window (the owner watches the AI work in it; publishing brings it forward with focus so rich editors work natively). */
+  private async openTask(account: Account, live: Live, owner: string, title?: string, focus = false): Promise<AgentTask> {
     const task = this.core.browser.session(account).task(owner)
     live.task = task
-    await task.show(title)
+    await task.show(title, focus)
     return task
   }
 

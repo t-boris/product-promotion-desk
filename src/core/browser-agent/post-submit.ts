@@ -165,9 +165,9 @@ export function fieldValueScript(ref: string): string {
 }
 
 /**
- * Read-only pre-submit check for Instagram's live `0/2,200` caption counter: detects when the page/dialog still
- * reports 0 characters right before pressing Share (e.g. if React/Lexical ignored typing or cleared state on blur),
- * along with safe structural metadata of the field (never user text).
+ * Read-only pre-submit check for Instagram's live `0/2,200` caption counter and empty caption placeholder:
+ * checks BOTH the nearest dialog and `document.body` so a nested dialog wrapper can never mask `0/2,200` or
+ * `"Add a caption..."`, and returns safe structural metadata of the field (never user text).
  */
 export function captionCounterScript(ref: string): string {
   if (!REF.test(ref)) throw new Error('A field is named by a label like e12.')
@@ -181,17 +181,29 @@ export function captionCounterScript(ref: string): string {
   };
   const el = find(document);
   if (!el) return null;
-  const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
-  const scopeText = scope ? (scope.innerText || '') : '';
-  const match = /\\b(\\d{1,4})\\s*\\/\\s*2[,.]?200\\b/.exec(scopeText);
+  const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
+  const dialogText = dialog ? (dialog.innerText || '') : '';
+  const bodyText = document.body ? (document.body.innerText || '') : '';
+  const counterRe = /\\b(\\d{1,4})\\s*\\/\\s*2[,.]?200\\b/;
+  const zeroRe = /\\b0\\s*\\/\\s*2[,.]?200\\b/;
+  const match = counterRe.exec(dialogText) || counterRe.exec(bodyText);
+  const counterZero = zeroRe.test(dialogText) || zeroRe.test(bodyText);
+  const onInstagram = /(?:^|\\.)instagram\\.com$/i.test((typeof location !== 'undefined' && location.hostname) || '');
+  const placeholderRe = /(?:^|[\\s\\n])(?:Add|Write)\\s+a\\s+caption\\.\\.\\./i;
+  const placeholderVisible = Boolean((onInstagram || match) && (placeholderRe.test(dialogText) || placeholderRe.test(bodyText)));
   const tag = el.tagName ? el.tagName.toLowerCase() : 'el';
   const role = el.getAttribute ? (el.getAttribute('role') || '') : '';
   const isLexical = Boolean((el.hasAttribute && el.hasAttribute('data-lexical-editor')) || (el.closest && el.closest('[data-lexical-editor]')));
   const hasLexText = Boolean(el.querySelector && el.querySelector('[data-lexical-text="true"]'));
+  const hasFocus = typeof document.hasFocus === 'function' ? document.hasFocus() : false;
+  let active = document.activeElement;
+  while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+  const activeMatch = active === el || Boolean(el.contains && active && el.contains(active));
   return {
-    counterZero: Boolean(match && match[1] === '0'),
-    counter: match ? match[0] : null,
-    diag: tag + (role ? ' role=' + role : '') + ' ce=' + String(Boolean(el.isContentEditable)) + ' lex=' + String(isLexical) + ' lexText=' + String(hasLexText)
+    counterZero,
+    counter: counterZero ? '0/2,200' : match ? match[0] : null,
+    placeholderVisible,
+    diag: tag + (role ? ' role=' + role : '') + ' ce=' + String(Boolean(el.isContentEditable)) + ' lex=' + String(isLexical) + ' lexText=' + String(hasLexText) + ' hasFocus=' + String(hasFocus) + ' active=' + String(activeMatch)
   };
 })()`
 }

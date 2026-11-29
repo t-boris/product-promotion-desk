@@ -136,9 +136,9 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
     return chooseInDropDown(driver, step.ref, step.text, located, alive)
   }
 
-  // Rich contenteditable editors (Instagram/Facebook/Threads Lexical, Draft.js, Slate) often ignore script-only
-  // focus() + insertText until a real trusted pointer/mouse click activates their internal selection.
-  if (located.editable) {
+  // Rich contenteditable editors (Instagram/Facebook/Threads Lexical, Draft.js, Slate) and multi-line textareas
+  // often need a real trusted pointer/mouse click to activate their internal React/editor selection before typing.
+  if (located.editable || (located.tag === 'textarea' && located.hit)) {
     await clickElement(driver, step.ref, located, alive)
   }
   const prepared = await driver.read<ActionResult>(prepareTypingScript(step.ref))
@@ -154,8 +154,8 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
   }
   await driver.insertText(step.text)
   if (!(await driver.read<ActionResult>(typedScript(step.ref, step.text))).ok) {
-    // Rich editors like Instagram's Lexical caption box sometimes ignore bulk insertText() in an unfocused window
-    // while accepting character-by-character trusted key events. Try real keystrokes before script fallbacks.
+    // Rich editors like Instagram's Lexical caption box can ignore bulk insertText() when state is out of sync;
+    // try trusted CDP key events and script paste/beforeinput fallbacks before refusing.
     if (driver.typeKeys) {
       if (located.editable) {
         await clickElement(driver, step.ref, located, alive)

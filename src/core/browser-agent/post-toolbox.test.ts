@@ -2286,6 +2286,33 @@ describe('the steps of a publishing mission are kept for the log (DEC-051)', () 
     expect(res.isError).toBe(true)
     expect(res.text).toContain('0/2,200')
     expect(res.text).toContain('div role=textbox')
+    expect(t.toolbox.submitDiag).toContain('counter=0/2,200')
+    expect(t.authority.committed).toBe(false)
+    expect(t.page.posted).toEqual([])
+  })
+
+  it('refuses to press Share when Instagram still displays its empty "Add a caption..." placeholder', async () => {
+    const t = setup(
+      { kind: 'post', title: null, text: 'Every year I forget how early it gets dark.', link: null, destination: 'https://www.instagram.com/boris_chart_notebook/' },
+      { hosts: ['instagram.com'] }
+    )
+    t.page.currentUrl = 'https://www.instagram.com/boris_chart_notebook/'
+    t.page.items = [
+      { ref: 'e2', role: 'textbox', name: 'Add a caption...' },
+      { ref: 'e3', role: 'button', name: 'Share' }
+    ]
+    const origRead = t.page.read.bind(t.page)
+    t.page.read = async <T>(script: string): Promise<T> => {
+      if (script.includes('/* ppd-caption-counter ')) {
+        return { counterZero: false, counter: null, placeholderVisible: true, diag: 'div role=textbox ce=true lex=true lexText=false hasFocus=true active=true' } as T
+      }
+      return origRead<T>(script)
+    }
+    await look(t)
+    const res = await t.toolbox.call('browser_submit', { text_ref: 'e2', submit_ref: 'e3' })
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain('Add a caption...')
+    expect(t.toolbox.submitDiag).toContain('placeholder=true')
     expect(t.authority.committed).toBe(false)
     expect(t.page.posted).toEqual([])
   })

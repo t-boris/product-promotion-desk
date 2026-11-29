@@ -289,9 +289,10 @@ export function locateScript(ref: string): string {
   const within = (node, root) => { for (let c = node, n = 0; c && n < 300; n++) { if (c === root) return true; c = c.parentNode || (c.getRootNode && c.getRootNode().host) || null; } return false; };
   let top = inView ? document.elementFromPoint(x, y) : null;
   for (let i = 0; top && top.shadowRoot && i < 12; i++) { const inner = top.shadowRoot.elementFromPoint(x, y); if (!inner || inner === top) break; top = inner; }
-  const hit = !!top && (top === el || within(top, el) || within(el, top));
   const tag = el.tagName.toLowerCase();
   const editable = el.isContentEditable === true && tag !== 'input' && tag !== 'textarea';
+  const siblingPlaceholder = editable && !!top && !!el.parentElement && within(top, el.parentElement) && !/^(a|button|input|select|textarea)$/i.test(top.tagName || '');
+  const hit = !!top && (top === el || within(top, el) || within(el, top) || siblingPlaceholder);
   return { ok: true, x: x, y: y, hit: hit, inView: inView, vw: vw, vh: vh, disabled: !!el.disabled, tag: tag, editable: editable };
 })()`
 }
@@ -436,10 +437,12 @@ export function typedScript(ref: string, text: string): string {
     .replace(/\\s+/g, ' ')
     .trim();
   // Instagram's Create new post dialog shows a live 0/2,200 caption counter: if it is still 0/2,200 after typing
-  // non-empty text, Instagram's React/Lexical state did NOT receive the caption (check dialog or full body in case
-  // Instagram omits role="dialog" on the modal wrapper).
-  const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
-  if (scope && norm(expected).length > 0 && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(scope.innerText || '')) {
+  // non-empty text, Instagram's React/Lexical state did NOT receive the caption. Check BOTH the nearest dialog
+  // and document.body so a nested [role="dialog"] wrapper can never hide the modal's 0/2,200 counter.
+  const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
+  const dialogText = dialog ? (dialog.innerText || '') : '';
+  const bodyText = document.body ? (document.body.innerText || '') : '';
+  if (norm(expected).length > 0 && (/\\b0\\s*\\/\\s*2[,.]?200\\b/.test(dialogText) || /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(bodyText))) {
     return { ok: false };
   }
   if (el.isContentEditable) {
@@ -483,8 +486,10 @@ export function setValueScript(ref: string, text: string): string {
     );
     const counterZero = () => {
       if (norm(text).length === 0) return false;
-      const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
-      return Boolean(scope && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(scope.innerText || ''));
+      const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
+      const dialogText = dialog ? (dialog.innerText || '') : '';
+      const bodyText = document.body ? (document.body.innerText || '') : '';
+      return /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(dialogText) || /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(bodyText);
     };
     const committed = () => {
       const held = el.innerText || el.textContent || '';
@@ -569,8 +574,10 @@ export function setValueScript(ref: string, text: string): string {
     if (el._valueTracker && typeof el._valueTracker.setValue === 'function') el._valueTracker.setValue(prev);
     el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-    const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
-    if (scope && text.trim().length > 0 && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(scope.innerText || '')) {
+    const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
+    const dialogText = dialog ? (dialog.innerText || '') : '';
+    const bodyText = document.body ? (document.body.innerText || '') : '';
+    if (text.trim().length > 0 && (/\\b0\\s*\\/\\s*2[,.]?200\\b/.test(dialogText) || /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(bodyText))) {
       return { ok: false, reason: 'caption_counter_zero:' + (el.tagName ? el.tagName.toLowerCase() : 'input') };
     }
   } else {

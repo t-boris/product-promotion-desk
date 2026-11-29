@@ -131,12 +131,12 @@ export class ControlledSession implements BrowserSession {
     this.tasks.add(handle)
     return {
       withAgentControl: (work) => this.turn(owner, work, open),
-      show: async (given?: string) => {
+      show: async (given?: string, focus = false) => {
         title = given
         // The window is for the owner to watch, and a window that cannot be shown does not stop the AI working in it: showing it goes on in the
         // background (a browser that has to be started first takes a moment), and nothing waits for it.
         const made = await open()
-        void (async () => made.reveal?.(false, title))().catch(() => undefined)
+        void (async () => made.reveal?.(focus, title))().catch(() => undefined)
       },
       close: handle.close
     }
