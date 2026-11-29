@@ -85,6 +85,7 @@ const MISSIONS: Record<MissionKind, MissionSpec> = {
   profile: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the profile page.', doing: 'fill in the profile of' },
   signin: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the sign-in page.', doing: 'sign in to' },
   join: { startedBy: 'owner', timeoutMs: JOIN_TIMEOUT_MS, maxCalls: JOIN_MAX_CALLS, opening: 'The AI is opening the community page.', doing: 'join a community with' },
+  create_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening Facebook’s Create a Page form.', doing: 'create a Facebook Page with' },
   post: { startedBy: 'send_flow', timeoutMs: POST_TIMEOUT_MS, maxCalls: POST_MAX_CALLS, opening: 'The AI is opening the page to publish.', doing: 'publish for' },
   watch: { startedBy: 'watch_flow', timeoutMs: WATCH_TIMEOUT_MS, maxCalls: WATCH_MAX_CALLS, opening: 'The AI is opening the page to look at.', doing: 'watch a channel of' },
   research: { startedBy: 'quick_help', timeoutMs: RESEARCH_TIMEOUT_MS, maxCalls: RESEARCH_MAX_CALLS, opening: 'The AI is opening the search to look at.', doing: 'search for trends with' }
@@ -210,11 +211,11 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
   }
 
   /** Whether a run can start now; the same checks as `start`, with the reason in words instead of an error, and nothing done. */
-  async canStart(args: { accountId: string; kind: AgentTaskKind | 'watch'; channelId?: string }): Promise<AgentReadiness> {
+  async canStart(args: { accountId: string; kind: AgentTaskKind | 'watch'; channelId?: string; sourceAccountId?: string }): Promise<AgentReadiness> {
     try {
       const account = this.accounts.account(args.accountId)
       if (args.kind === 'watch') await this.watchPrerequisites(account)
-      else await this.prerequisites(account, args.kind, args.channelId)
+      else await this.prerequisites(account, args.kind, args.channelId, args.sourceAccountId)
       return { ready: true, reason: null }
     } catch (error) {
       if (error instanceof ApiError) return { ready: false, reason: error.message }
@@ -227,18 +228,81 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
    * profile the owner approved (DEC-019): the AI invents no personal detail, it types the owner's decision. Nothing here asks the keychain:
    * that the password is saved is a lookup in the vault file, and `mission()` reads it, which only `start` calls (BUG-041).
    */
-  private async prerequisites(account: Account, kind: AgentTaskKind, channelId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
+  private async prerequisites(account: Account, kind: AgentTaskKind, channelId?: string, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
     // Only a kind the owner starts: `post` is the send flow's, and anything else is not a kind at all.
     const spec = Object.hasOwn(MISSIONS, kind) ? MISSIONS[kind] : undefined
     if (!spec || spec.startedBy !== 'owner') throw new ApiError('invalid_input', 'This kind of task is not known.')
     if (kind === 'join') return this.joinPrerequisites(account, channelId)
     if (channelId !== undefined) throw new ApiError('invalid_input', 'Only a task of joining a community is about a channel.')
+    if (kind === 'create_page') return this.createPagePrerequisites(account, sourceAccountId)
+    if (sourceAccountId !== undefined) throw new ApiError('invalid_input', 'sourceAccountId is only used when creating a Facebook Page.')
     const engine = await this.readyEngine(account)
 
     if (kind === 'signup') return { engine, mission: this.signUpMission(account) }
     if (kind === 'signin') return { engine, mission: this.signInMission(account) }
     const mission = this.profileMission(account)
     return { engine, mission: async () => mission }
+  }
+
+  /** Creates a Facebook Page using an already signed-in personal Facebook browser account and brand details from a Business profile or product. */
+  private async createPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
+    if (account.platform !== 'facebook' || account.access !== 'browser') {
+      throw new ApiError('invalid_input', 'Choose a signed-in personal Facebook browser account to create a Facebook Page.')
+    }
+    if (account.status !== 'ready') {
+      throw new ApiError('not_ready', `${account.label} is not signed in. Sign in to Facebook in that account’s browser first, then create the Page.`)
+    }
+    const source = sourceAccountId ? this.accounts.account(sourceAccountId) : account
+    const profile = source.profileId ? this.profiles.get(source.profileId) : null
+    const productId = profile?.productId ?? source.productId ?? account.productId
+    const product = productId ? found(() => this.core.repos.product(productId), 'The product') : null
+    const pageName = profile?.displayName.trim() || product?.name.trim() || ''
+    if (!pageName) {
+      throw new ApiError('profile_incomplete', 'Fill in the Business profile’s brand name (or link a product) first so the AI knows what Page name to enter.')
+    }
+    const engine = await this.readyEngine(account)
+    const mission = this.createPageMission(account, source, profile, product, pageName)
+    return { engine, mission: async () => mission }
+  }
+
+  private createPageMission(
+    account: Account,
+    source: Account,
+    profile: Profile | null,
+    product: { name: string; websiteUrl: string | null; description: string | null } | null,
+    pageName: string
+  ): Mission {
+    const bio = profile?.about.trim() || product?.description?.trim() || ''
+    const website = profile?.website.trim() || product?.websiteUrl?.trim() || ''
+    const place = profile?.place.trim() || ''
+    const facts = [
+      `Personal Facebook account managing the new Page: "${account.label}"${account.identity ? ` (${account.identity})` : ''}.`,
+      `Page name to enter: ${pageName}`
+    ]
+    if (profile?.purpose) facts.push(`What this Page is for: ${profile.purpose}`)
+    if (bio) facts.push(`Bio / About description: ${bio.slice(0, MAX_FACT)}`)
+    if (website) facts.push(`Website: ${website}`)
+    if (place) facts.push(`Location / region: ${place}`)
+    if (product && product.name !== pageName) facts.push(`Product: ${product.name}`)
+    const files = profile ? this.pictureFiles(source, profile) : undefined
+    return {
+      goal: `Create a Facebook Page for "${pageName}" under the already signed-in personal Facebook account "${account.label}". Open https://www.facebook.com/pages/create, enter the Page name, pick the closest matching Category from Facebook’s autocomplete dropdown, enter the Bio/About text, Website (when the wizard shows it) and upload the brand avatar/logo if provided. Record the created Page name and public URL with note_value.`,
+      facts,
+      startUrl: 'https://www.facebook.com/pages/create',
+      hosts: ['facebook.com', 'fb.com'],
+      values: {},
+      files,
+      lessons: this.lessons.forPlatform('facebook').map((l) => l.rule),
+      rules: [
+        'If Facebook shows a sign-in screen, checkpoint, or security check instead of the Create a Page form, report needs_owner right away.',
+        'Use ONLY the brand values in the facts above. Never invent phone numbers, street addresses, business hours, credentials, or unsupported claims.',
+        'For Category, type a short descriptive category fitting the product (for example Software, Mobile App, Website, Art, Consulting) and pick the closest match from Facebook’s dropdown suggestions.',
+        'Skip optional steps such as phone number, WhatsApp, inviting friends, or promotional notifications unless explicitly provided in the facts.',
+        'If a brand avatar file is provided and the Page wizard shows a profile photo file input (input:file), upload it through browser_upload. Never click a button that opens a native file chooser.',
+        'NEVER publish any post on the new Page, and NEVER change any personal Facebook profile settings.',
+        'When the Page is created and visible (or if Facebook needs the owner to confirm the final step or solve a check), record the Page name and URL with note_value and report done (or needs_owner if the owner must finish a step).'
+      ]
+    }
   }
 
   /**
@@ -333,9 +397,9 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
   }
 
   /** Starts a mission and returns at once; it goes on in the background and is read with `state`. */
-  async start(args: { accountId: string; kind: AgentTaskKind; channelId?: string }): Promise<AgentRun> {
+  async start(args: { accountId: string; kind: AgentTaskKind; channelId?: string; sourceAccountId?: string }): Promise<AgentRun> {
     const account = this.accounts.account(args.accountId)
-    const { engine, mission: buildMission } = await this.prerequisites(account, args.kind, args.channelId)
+    const { engine, mission: buildMission } = await this.prerequisites(account, args.kind, args.channelId, args.sourceAccountId)
     // The one place a password is read from the keychain; a refusal stops the start before anything is recorded.
     const mission = await buildMission()
     const kind = args.kind
@@ -864,6 +928,18 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (reported?.status === 'needs_owner') {
       this.core.log.info('accounts', `The AI stopped on ${account.label}: ${reported.reason}`)
       return this.finish(live, 'needs_owner', reported.reason || 'The AI needs you.')
+    }
+    // Creating a Facebook Page leaves the new Page open in the personal Facebook browser so the owner can inspect it without navigating away.
+    if (kind === 'create_page') {
+      if (reported?.status === 'done') {
+        this.core.log.info('accounts', `The AI created a Facebook Page using ${account.label}.`)
+        return this.finish(live, 'done', reported.reason || 'The Facebook Page was created. Open the Facebook browser to check it, then continue the steps below to get its Page access token.')
+      }
+      if (reported) {
+        this.core.log.info('accounts', `The AI stopped on ${account.label}: ${reported.reason}`)
+        return this.finish(live, reported.status, reported.reason || 'The AI could not finish creating the Page.')
+      }
+      return this.finish(live, 'needs_owner', 'The AI ended without confirming the new Page. Open the Facebook browser to check or finish creating the Page.')
     }
     // `signInAgain: false`: the check is part of this mission, it must not start the automatic sign-in with the saved password.
     const checked = await this.accounts.checkLogin(account.id, { signInAgain: false })

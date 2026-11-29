@@ -1044,3 +1044,52 @@ textarea.input.short {
 .guide-steps li > .row {
   margin-top: var(--space-1);
 }
+
+/* Guided Facebook Page creation helper inside Facebook Page API setup. */
+.fb-page-helper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.fb-page-helper-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+}
+.fb-page-helper-head p {
+  margin: 0;
+}
+.fb-page-fields {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+}
+.fb-page-fields dt {
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+.fb-page-fields dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.fb-page-field-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fb-page-run {
+  width: 100%;
+  margin-top: var(--space-2);
+}

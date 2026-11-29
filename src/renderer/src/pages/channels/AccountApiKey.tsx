@@ -1,20 +1,67 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { keyNameOf, type Account, type PlatformInfo, type VaultUnavailable } from '../../../../shared/types'
 import { vaultUnavailableText } from '../../../../shared/vault-message'
 import { call, useAction } from '../../hooks'
 import { Button, ErrorNote, Field, formatTime, useMainVariant, useOpenForm } from '../../ui'
 import { AccountBlock } from './AccountBlock'
 import { GuideSteps } from './ConnectionGuide'
+import { FacebookPageHelper } from './FacebookPageHelper'
+import { ACCOUNT_STATUS_LABEL } from './model'
+
+/** Existing browser accounts that can open setup/developer pages for an API account so the owner stays signed in. */
+function setupBrowserCandidates(account: Account, accounts: readonly Account[]): Account[] {
+  const allowedPlatforms =
+    account.platform === 'instagram' || account.platform === 'threads'
+      ? new Set([account.platform, 'facebook'])
+      : new Set([account.platform])
+  return accounts
+    .filter((a) => a.id !== account.id && a.access === 'browser' && allowedPlatforms.has(a.platform))
+    .sort((a, b) => {
+      const aReady = a.status === 'ready' ? 0 : 1
+      const bReady = b.status === 'ready' ? 0 : 1
+      if (aReady !== bReady) return aReady - bReady
+      const aSame = a.platform === account.platform ? 0 : 1
+      const bSame = b.platform === account.platform ? 0 : 1
+      if (aSame !== bSame) return aSame - bSame
+      return a.label.localeCompare(b.label)
+    })
+}
 
 /**
  * The key of an account that works through its platform's API (a Telegram bot's token, DEC-055): what the owner does on the platform's side,
  * and the one field the key is pasted into. The key goes to the keychain's vault and is never shown again; saving it checks it at once.
  */
-export function AccountApiKey({ account, api, unavailable, hasKey, endsAt }: { account: Account; api: NonNullable<PlatformInfo['api']>; unavailable: VaultUnavailable | null; hasKey: boolean; endsAt?: string | null }) {
+export function AccountApiKey({
+  account,
+  api,
+  unavailable,
+  hasKey,
+  endsAt,
+  accounts = []
+}: {
+  account: Account
+  api: NonNullable<PlatformInfo['api']>
+  unavailable: VaultUnavailable | null
+  hasKey: boolean
+  endsAt?: string | null
+  accounts?: Account[]
+}) {
   const [editing, setEditing] = useState(!hasKey)
   const [key, setKey] = useState('')
   const [secret, setSecret] = useState('')
   const [keyId, setKeyId] = useState('')
+  const candidates = useMemo(() => setupBrowserCandidates(account, accounts), [account.id, account.platform, accounts])
+  const [pickedBrowserId, setPickedBrowserId] = useState<string | null>(null)
+  // Default to the best signed-in existing browser account (especially personal Facebook for Facebook Page setup).
+  const activeBrowserId =
+    pickedBrowserId !== null
+      ? candidates.some((c) => c.id === pickedBrowserId)
+        ? pickedBrowserId
+        : ''
+      : (candidates[0]?.id ?? '')
+  const chosenBrowser = candidates.find((c) => c.id === activeBrowserId) ?? null
+  const setupBrowser = chosenBrowser ?? account
+  const personalFacebookBrowser = account.platform === 'facebook' && chosenBrowser?.platform === 'facebook' ? chosenBrowser : null
   const saveVariant = useOpenForm(editing)
   const main = useMainVariant()
   const [save, saving] = useAction(async () => {
@@ -98,7 +145,34 @@ export function AccountApiKey({ account, api, unavailable, hasKey, endsAt }: { a
       )}
       {editing && (
         <form onSubmit={submit} className="stack" data-testid={`api-key-form-${account.id}`}>
-          <GuideSteps account={account} steps={api.steps} testId={`api-key-steps-${account.id}`} />
+          {candidates.length > 0 && (
+            <Field
+              label="Open setup pages in"
+              hint={
+                account.platform === 'facebook'
+                  ? 'A Facebook Page has no separate login — setup links open in your personal Facebook browser so you stay signed in.'
+                  : 'Reuse an existing signed-in browser session when opening setup pages below.'
+              }
+            >
+              <select
+                className="input"
+                value={activeBrowserId}
+                onChange={(e) => setPickedBrowserId(e.target.value)}
+                data-testid={`api-setup-browser-${account.id}`}
+              >
+                {candidates.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} ({ACCOUNT_STATUS_LABEL[c.status]})
+                  </option>
+                ))}
+                <option value="">This account’s own browser (separate session)</option>
+              </select>
+            </Field>
+          )}
+          {account.platform === 'facebook' && (
+            <FacebookPageHelper account={account} browserAccount={setupBrowser} personalBrowser={personalFacebookBrowser} />
+          )}
+          <GuideSteps account={account} browserAccount={setupBrowser} steps={api.steps} testId={`api-key-steps-${account.id}`} />
           {api.keyId && (
             <Field label={api.keyId.label} hint={api.keyId.hint}>
               <input className="input" value={keyId} onChange={(e) => setKeyId(e.target.value)} autoComplete="off" spellCheck={false} data-testid={`api-key-id-${account.id}`} />

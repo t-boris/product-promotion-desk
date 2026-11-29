@@ -10,7 +10,8 @@ import './channels.css'
  * The steps of a connection, numbered (DEC-074). A step with an address has a button that opens that page in the account's own browser, signed
  * in as the account: the owner only fills in what the site asks. Nothing is filled in or pressed for the owner.
  */
-export function GuideSteps({ account, steps, testId }: { account: Account; steps: GuideStep[]; testId: string }) {
+export function GuideSteps({ account, browserAccount, steps, testId }: { account: Account; browserAccount?: Account; steps: GuideStep[]; testId: string }) {
+  const target = browserAccount ?? account
   return (
     <ol className="guide-steps" data-testid={testId}>
       {steps.map((step, index) => (
@@ -18,7 +19,7 @@ export function GuideSteps({ account, steps, testId }: { account: Account; steps
           <span>{step.text}</span>
           {step.url && (
             <div className="row">
-              <OpenAccountBrowser account={account} label={step.link ?? 'Open the page'} open={() => call('accounts.openBrowser', { accountId: account.id, url: step.url })} testId={`${testId}-open-${index}`} />
+              <OpenAccountBrowser account={target} label={step.link ?? 'Open the page'} open={() => call('accounts.openBrowser', { accountId: target.id, url: step.url })} testId={`${testId}-open-${index}`} />
             </div>
           )}
         </li>

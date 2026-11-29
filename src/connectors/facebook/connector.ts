@@ -116,7 +116,12 @@ const API: ApiAccess = {
   keyLabel: 'Page access token',
   steps: [
     {
-      text: 'This way is for a Facebook Page only: a personal profile and a group have no API. Sign in to Facebook as the person who manages the Page and register as a developer. It is free.',
+      text: 'A Facebook Page has no separate email or password — you create and manage it from your own personal Facebook account (one personal account can manage Pages for all your products). If you do not have a Page for this product yet, create it here first.',
+      url: 'https://www.facebook.com/pages/create',
+      link: 'Open “Create a Page”'
+    },
+    {
+      text: 'This API works for a Facebook Page only: a personal profile and a group have no API. Sign in to Facebook as the person who manages the Page and register as a developer. It is free.',
       url: `${DEVELOPERS}/async/registration`,
       link: 'Open Meta for Developers'
     },

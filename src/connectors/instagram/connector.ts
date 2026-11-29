@@ -128,7 +128,7 @@ const API: ApiAccess = {
   keyName: 'Instagram access token',
   steps: [
     {
-      text: 'The Instagram account must be a professional one (Business or Creator) and public. In Instagram’s settings look for “For professionals”, then “Account type and tools”: if it offers “Switch to professional account”, press it. It is free.',
+      text: 'Unlike a Facebook Page, an Instagram brand account is its own @handle (with its own login/email — you can use a +alias of your Gmail). The Instagram account must be a professional one (Business or Creator) and public. In Instagram’s settings look for “For professionals”, then “Account type and tools”: if it offers “Switch to professional account”, press it. It is free.',
       url: 'https://www.instagram.com/accounts/edit/',
       link: 'Open Instagram’s settings'
     },

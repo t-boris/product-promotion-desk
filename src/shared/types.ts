@@ -503,7 +503,7 @@ export interface SignInResult {
  * `signup`: create the account on the platform. `profile`: fill in the profile of an account that exists (about-text, place, website, picture).
  * `join` (DEC-029): press the Join control of one community, for one channel; the only click the mission may make.
  */
-export type AgentTaskKind = 'signup' | 'profile' | 'signin' | 'join'
+export type AgentTaskKind = 'signup' | 'profile' | 'signin' | 'join' | 'create_page'
 /**
  * What a run of the browser agent is. The first four are started by the owner (`agent.start`); `post` is started only by the send flow,
  * for one approved publication, `watch` (DEC-042) only by the monitor, to look at a channel the app has no connector for, and `research` (REQ-004) only by

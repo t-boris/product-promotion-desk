@@ -83,7 +83,7 @@ export function AccountDetail({
     signin: viaApi ? (
       <>
         {accessSwitch}
-        {info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasPassword} endsAt={vault.apiKeyEnds[account.id] ?? null} /> : null}
+        {info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasPassword} endsAt={vault.apiKeyEnds[account.id] ?? null} accounts={accounts.data ?? []} /> : null}
       </>
     ) : (
       <>

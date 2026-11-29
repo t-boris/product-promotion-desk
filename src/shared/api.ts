@@ -360,9 +360,9 @@ export interface ApiMethods {
    * of its console. Only when asked. `null` when the account has no page open. A form field's value is never read.
    */
   'accounts.pageReport': [{ accountId: Id }, PageReport | null]
-  /** `channelId` names the channel of a `join` task (required for it, refused for the other kinds). */
-  'agent.canStart': [{ accountId: Id; kind: AgentTaskKind | 'watch'; channelId?: Id }, AgentReadiness]
-  'agent.start': [{ accountId: Id; kind: AgentTaskKind; channelId?: Id }, AgentRun]
+  /** `channelId` names the channel of a `join` task; `sourceAccountId` names the brand/Page account for a `create_page` task. */
+  'agent.canStart': [{ accountId: Id; kind: AgentTaskKind | 'watch'; channelId?: Id; sourceAccountId?: Id }, AgentReadiness]
+  'agent.start': [{ accountId: Id; kind: AgentTaskKind; channelId?: Id; sourceAccountId?: Id }, AgentRun]
   'agent.state': [{ accountId: Id }, AgentRun | null]
   'agent.stop': [{ accountId: Id }, AgentRun | null]
   /** The owner answers the AI's question (the pop-up): a text, or "done" for "I did it". */

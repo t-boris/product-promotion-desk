@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentRun } from '../../shared/types'
 import { AiError } from '../ports'
+import { UniversalConnector } from '../../connectors/universal/connector'
 import type { McpToolHost } from '../mcp/protocol'
 import { OWNER_HAS_BROWSER } from '../browser-agent/toolbox'
 import { makeReadyWorld, type World } from './test-helpers'
@@ -572,5 +573,63 @@ describe('stopping and failing', () => {
     })
     await start(w)
     expect(await finished(w)).toMatchObject({ status: 'needs_owner', summary: expect.stringContaining('half an hour') })
+  })
+})
+
+describe('creating a Facebook Page through a signed-in personal Facebook browser (0.110.0)', () => {
+  it('refuses non-facebook or unsigned-in accounts, and runs create_page using brand details from the Business profile without overwriting the new Page tab', async () => {
+    const w = await makeReadyWorld({ extra: [new UniversalConnector() as never] })
+    // Non-facebook account is refused cleanly.
+    expect(await w.call('agent.canStart', { accountId: w.account.id, kind: 'create_page' })).toMatchObject({ ready: false, reason: expect.stringContaining('personal Facebook browser account') })
+
+    // Create a personal Facebook browser account (not signed in yet) + a Business profile with brand info + a Facebook Page API account.
+    const fbPersonal = await w.call('accounts.create', { productId: w.productId, platform: 'facebook', label: 'Boris On Facebook', access: 'browser', kind: 'profile' })
+    const biz = await w.call('profiles.create', { kind: 'business', label: 'Natal Mystic', productId: w.productId, platforms: ['facebook'] })
+    await w.call('profiles.save', {
+      id: biz.id,
+      kind: 'business',
+      profile: {
+        firstName: '',
+        lastName: '',
+        displayName: 'Natal Mystic',
+        username: 'natalmystic.official',
+        birthDate: '',
+        gender: 'other',
+        place: 'Austin, TX',
+        about: 'Clear natal chart readings and practical sky guides.',
+        website: 'https://natal.example',
+        pictureIdea: 'Golden crescent emblem'
+      }
+    })
+    const fbPage = await w.call('accounts.create', { productId: w.productId, platform: 'facebook', label: 'Natal Mystic · Facebook', profileId: biz.id, access: 'browser' })
+
+    // Unsigned-in personal Facebook is refused.
+    expect(await w.call('agent.canStart', { accountId: fbPersonal.id, kind: 'create_page', sourceAccountId: fbPage.id })).toMatchObject({ ready: false, reason: expect.stringContaining('not signed in') })
+
+    // Mark personal Facebook as signed in -> ready!
+    w.core.db.prepare("UPDATE accounts SET status = 'ready', identity = 'Boris Velnarov' WHERE id = ?").run(fbPersonal.id)
+    expect(await w.call('agent.canStart', { accountId: fbPersonal.id, kind: 'create_page', sourceAccountId: fbPage.id })).toEqual({ ready: true, reason: null })
+
+    w.t.engine.on('agent.create_page', async () => {
+      await w.t.bridge.host.call('report_result', { status: 'done', reason: 'Created Facebook Page Natal Mystic at https://www.facebook.com/natalmystic' })
+      return 'Page created.'
+    })
+
+    await w.call('agent.start', { accountId: fbPersonal.id, kind: 'create_page', sourceAccountId: fbPage.id })
+    let run = await w.call('agent.state', { accountId: fbPersonal.id })
+    for (let i = 0; i < 60 && run?.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+      run = await w.call('agent.state', { accountId: fbPersonal.id })
+    }
+    expect(run).toMatchObject({
+      kind: 'create_page',
+      status: 'done',
+      summary: 'Created Facebook Page Natal Mystic at https://www.facebook.com/natalmystic'
+    })
+    const prompt = w.t.engine.calls.find((c) => c.label === 'agent.create_page')?.prompt ?? ''
+    expect(prompt).toContain('https://www.facebook.com/pages/create')
+    expect(prompt).toContain('Page name to enter: Natal Mystic')
+    expect(prompt).toContain('Clear natal chart readings and practical sky guides.')
+    expect(prompt).toContain('Website: https://natal.example')
   })
 })
