@@ -23,6 +23,18 @@ import { CaptchaRequiredError, LoginRequiredError } from '../errors'
 import { gateProbeScript, sessionProbeScript, type GateProbe, type SessionProbe } from '../page-scripts'
 import { createdMs, earliestCreation } from '../reconcile'
 import { comparableText, errorMessage, sameText } from '../text'
+import {
+  BROWSER_VERIFY_PLATFORMS,
+  browserFeedVerifyScript,
+  instagramPostVerifyScript,
+  instagramProfileLinksScript,
+  parseExactTimestampMs,
+  pickFreshBrowserPost,
+  postNeedles,
+  type BrowserFeedProbe,
+  type InstagramPostProbe,
+  type InstagramProfileLinksProbe
+} from './browser-verify'
 import { describeProfileFormat, summarizeProfile } from './format'
 import { hostBelongsTo, matchGlob, matchesAnyGlob } from './glob'
 import type { ItemReader, PublishFlow, SiteProfile, Step } from './profile'
@@ -174,6 +186,15 @@ export class UniversalConnector implements Connector {
     }
   }
 
+  /**
+   * Browser-only social channels (Facebook profiles/groups, Instagram profiles, browser Threads/X/LinkedIn) have no CSS site profile
+   * for monitoring, yet the application can open the destination page read-only in the account browser to check whether an approved
+   * standalone post appeared after it was sent.
+   */
+  findsOwnPosts(channel: Channel): boolean {
+    return BROWSER_VERIFY_PLATFORMS.has(channel.platform)
+  }
+
   // ───────────────────────────── Profile lookup ─────────────────────────────
 
   private lookup(ctx: ConnectorContext): { valid: StoredProfile | null; latest: StoredProfile | null } {
@@ -259,11 +280,24 @@ export class UniversalConnector implements Connector {
       const what = profile ? 'page' : 'site'
       const unread = `${why} The app does not read this ${what}, so nothing is observed and no reply is prepared here. A validated site profile (addresses, selectors, navigation steps) would let it read.`
       // The reason is told once, on the first row; the others say only that it is so.
+      const canVerifyOwn = this.findsOwnPosts(ctx.channel)
       return b
         .set('read_posts', 'unavailable', unread)
         .set('publish_reply', 'unavailable', `No reply is prepared here: the app does not read this ${what}.`)
-        .set('publish_post', 'needs_check', `Your own posts: the AI makes them in the account's browser when you press Send. ${OWN_POST_CONFIRMED_BY_OWNER}`)
-        .set('verify_send', 'needs_check', `The app does not read this ${what}, so it cannot confirm a post by itself: you confirm it.`)
+        .set(
+          'publish_post',
+          'needs_check',
+          canVerifyOwn
+            ? "Your own posts: the AI makes them in the account's browser when you press Send, and the app checks the page afterwards."
+            : `Your own posts: the AI makes them in the account's browser when you press Send. ${OWN_POST_CONFIRMED_BY_OWNER}`
+        )
+        .set(
+          'verify_send',
+          'needs_check',
+          canVerifyOwn
+            ? 'After a post is sent, the app checks the destination page in the account browser to confirm it is up.'
+            : `The app does not read this ${what}, so it cannot confirm a post by itself: you confirm it.`
+        )
         .fillRemaining('unavailable', `The app does not read this ${what}.`)
         .build()
     }
@@ -593,6 +627,10 @@ export class UniversalConnector implements Connector {
   }
 
   async findPublished(ctx: ConnectorContext, request: PublishRequest): Promise<PublishedRef | null> {
+    const { valid } = this.lookup(ctx)
+    if ((!valid?.profile || !this.readsChannel(ctx.channel)) && this.findsOwnPosts(ctx.channel)) {
+      return this.findPublishedInBrowser(ctx, request)
+    }
     const profile = this.requireProfile(ctx)
     if (!profile.ownContent) {
       // Not being able to look is different from "not published": throw so the outcome stays unresolved.
@@ -618,6 +656,165 @@ export class UniversalConnector implements Connector {
       const hit = hits[0]
       return hit ? { url: this.trustedUrl(profile, hit.permalink) ? hit.permalink : ctx.channel.url, externalId: hit.id } : null
     })
+  }
+
+  /**
+   * Read-only, profile-free verification for standalone posts on browser social channels (Facebook, Instagram, Threads, X, LinkedIn).
+   * Throws on login/CAPTCHA walls, blank/unloaded pages, replies, or posts without distinctive text so "cannot check" never becomes "not published".
+   */
+  private async findPublishedInBrowser(ctx: ConnectorContext, request: PublishRequest): Promise<PublishedRef | null> {
+    const floor = earliestCreation(request)
+    if (request.kind !== 'post') {
+      throw new Error('Without a site profile, only standalone posts can be checked on the page; check this reply manually.')
+    }
+    const needles = postNeedles(request)
+    if (needles.length === 0) {
+      throw new Error('This post has no distinctive caption text to look for on the page; check the page manually.')
+    }
+    let baseHost: string
+    try {
+      const dest = new URL(request.destination)
+      if (dest.protocol !== 'https:' && dest.protocol !== 'http:') throw new Error('unsupported protocol')
+      baseHost = dest.hostname.replace(/^www\./, '').toLowerCase()
+    } catch {
+      throw new Error(`The post destination is not a valid web address (${request.destination}); check the page manually.`)
+    }
+
+    return ctx.session.withAgentControl(`find:${ctx.channel.id}`, async (page) => {
+      if (baseHost === 'instagram.com' || baseHost.endsWith('.instagram.com')) {
+        return this.findInstagramPostInBrowser(page, request.destination, baseHost, needles, floor, ctx.clock)
+      }
+      return this.findFeedPostInBrowser(page, request.destination, baseHost, needles, floor, ctx.clock)
+    })
+  }
+
+  private async checkBrowserWall(page: BrowserPage, platformLabel: string): Promise<SessionProbe> {
+    const gate = await page.read<GateProbe>(gateProbeScript())
+    if (gate.captcha) {
+      throw new CaptchaRequiredError(`${platformLabel} shows a human check. Complete it in the account browser, then check again.`)
+    }
+    return page.read<SessionProbe>(sessionProbeScript())
+  }
+
+  /**
+   * Instagram profile pages render a thumbnail grid without full captions. Load the profile, take the newest 1-4 post links
+   * (non-pinned first), and inspect each post page for both a caption match and an authoritative timestamp at or after `floor`.
+   */
+  private async findInstagramPostInBrowser(
+    page: BrowserPage,
+    destination: string,
+    baseHost: string,
+    needles: string[],
+    floor: number,
+    clock: Clock
+  ): Promise<PublishedRef | null> {
+    const lookWaitMs = this.pollMs * 2
+    await page.goto(destination, { timeoutMs: 30_000 })
+    let links: { url: string; pinned: boolean }[] = []
+    let maxBodyLength = 0
+    let signedOutStreak = 0
+    // Instagram renders the profile header before the GraphQL post grid hydrates, so keep polling up to 5 looks until links appear.
+    for (let look = 0; look < 5; look++) {
+      const session = await this.checkBrowserWall(page, 'Instagram')
+      if (session.signedOut) {
+        signedOutStreak += 1
+        if (signedOutStreak >= 2) throw new LoginRequiredError('the account is not signed in on Instagram. Sign in in the account browser, then check again.')
+      } else {
+        signedOutStreak = 0
+      }
+      const probe = await page.read<InstagramProfileLinksProbe>(instagramProfileLinksScript())
+      if (probe.bodyLength > maxBodyLength) maxBodyLength = probe.bodyLength
+      if (probe.links.length > 0) {
+        links = probe.links
+        break
+      }
+      if (look < 4) await this.sleep(lookWaitMs)
+    }
+    if (signedOutStreak > 0) throw new LoginRequiredError('the account is not signed in on Instagram. Sign in in the account browser, then check again.')
+    if (links.length === 0) {
+      if (maxBodyLength < SESSION_MIN_TEXT) throw new Error('Instagram stayed blank while checking the profile; check the page manually.')
+      return null
+    }
+
+    let checkedPosts = 0
+    for (const candidate of links) {
+      await page.goto(candidate.url, { timeoutMs: 30_000 })
+      let postProbe: InstagramPostProbe = { bodyLength: 0, matchedNeedle: null, isoTimes: [], timeLabels: [] }
+      let postSignedOut = 0
+      // On /p/<code>/, Instagram's sidebar + footer already exceed 250 chars before the post caption and <time> hydrate;
+      // only break early once the post caption or <time datetime> actually appears.
+      for (let look = 0; look < 5; look++) {
+        const session = await this.checkBrowserWall(page, 'Instagram')
+        if (session.signedOut) {
+          postSignedOut += 1
+          if (postSignedOut >= 2) throw new LoginRequiredError('the account is not signed in on Instagram. Sign in in the account browser, then check again.')
+        } else {
+          postSignedOut = 0
+        }
+        postProbe = await page.read<InstagramPostProbe>(instagramPostVerifyScript(needles))
+        if (postProbe.matchedNeedle || postProbe.isoTimes.length > 0) break
+        if (look < 4) await this.sleep(lookWaitMs)
+      }
+      if (postSignedOut > 0) throw new LoginRequiredError('the account is not signed in on Instagram. Sign in in the account browser, then check again.')
+      if (postProbe.bodyLength >= SESSION_MIN_TEXT || postProbe.matchedNeedle || postProbe.isoTimes.length > 0) checkedPosts += 1
+
+      if (postProbe.matchedNeedle) {
+        const hit = pickFreshBrowserPost(
+          [{ index: 0, matchedNeedle: postProbe.matchedNeedle, isoTimes: postProbe.isoTimes, timeLabels: postProbe.timeLabels, permalink: candidate.url }],
+          floor,
+          clock.now().getTime(),
+          destination,
+          baseHost
+        )
+        if (hit) return hit
+      } else if (!candidate.pinned) {
+        const exactMs = postProbe.isoTimes.map(parseExactTimestampMs).filter((ms): ms is number => ms !== null)
+        // Non-pinned Instagram posts appear newest-first, so once one is older than the attempt there is no newer match behind it.
+        if (exactMs.length > 0 && Math.min(...exactMs) < floor) break
+      }
+    }
+    if (checkedPosts === 0) throw new Error('Instagram post pages stayed blank while checking; check the page manually.')
+    return null
+  }
+
+  /**
+   * Scans visible feed articles on Facebook / Threads / X / LinkedIn profiles and groups for a fresh post matching the approved caption.
+   */
+  private async findFeedPostInBrowser(
+    page: BrowserPage,
+    destination: string,
+    baseHost: string,
+    needles: string[],
+    floor: number,
+    clock: Clock
+  ): Promise<PublishedRef | null> {
+    const lookWaitMs = this.pollMs * 2
+    await page.goto(destination, { timeoutMs: 30_000 })
+    let maxBodyLength = 0
+    let loadedFeedLooks = 0
+    let signedOutStreak = 0
+    // Facebook/Threads/X render profile headers before feed articles hydrate, so only exit early once articles actually appeared.
+    for (let look = 0; look < 6; look++) {
+      const session = await this.checkBrowserWall(page, baseHost)
+      if (session.signedOut) {
+        signedOutStreak += 1
+        if (signedOutStreak >= 2) throw new LoginRequiredError(`the account is not signed in on ${baseHost}. Sign in in the account browser, then check again.`)
+      } else {
+        signedOutStreak = 0
+      }
+      const probe = await page.read<BrowserFeedProbe>(browserFeedVerifyScript(needles))
+      if (probe.bodyLength > maxBodyLength) maxBodyLength = probe.bodyLength
+      const hit = pickFreshBrowserPost(probe.hits, floor, clock.now().getTime(), destination, baseHost)
+      if (hit) return hit
+      if (!session.signedOut && probe.articleCount > 0) {
+        loadedFeedLooks += 1
+        if (loadedFeedLooks >= 2) return null
+      }
+      if (look < 5) await this.sleep(lookWaitMs)
+    }
+    if (signedOutStreak > 0) throw new LoginRequiredError(`the account is not signed in on ${baseHost}. Sign in in the account browser, then check again.`)
+    if (maxBodyLength < SESSION_MIN_TEXT) throw new Error(`The page on ${baseHost} stayed blank while checking; check the page manually.`)
+    return null
   }
 }
 

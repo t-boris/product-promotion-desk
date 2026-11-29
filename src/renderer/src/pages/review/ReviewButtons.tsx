@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DraftInput } from '../../../../shared/api'
 import type { OpportunityCard } from '../../../../shared/types'
+import { call, useAction } from '../../hooks'
 import { Button, ConfirmAction, useMainVariant } from '../../ui'
 import { ApproveCheck } from './ApproveCheck'
 import { fingerprint, hasContent, heldFor, needsCheck, type Approving, type Held } from './approve-check'
 import { approveLabels } from './approve-labels'
-import { PREPARABLE_STATES } from './labels'
+import { PREPARABLE_STATES, isHttpUrl } from './labels'
 import { mainActionOf } from './main-action'
 import { removalWords } from './removal-words'
 import { ResolveUnknown } from './ResolveUnknown'
@@ -59,12 +60,27 @@ export function ReviewButtons({ card, actions, dirty, input, blocked = null, app
     setHeld((current) => (current !== null && current.fingerprint !== now ? null : current))
   }, [now])
 
+  const destination = card.lastAction?.destination ?? card.approval?.destination ?? card.discussion?.url ?? null
+  const canOpenPage = isHttpUrl(destination)
+  const [openPage, openingPage] = useAction(async () => {
+    if (destination) await call('accounts.openAddress', { url: destination, channelId: opp.channelId })
+  })
+
   if (main === 'reconcile') {
+    const itemWord = opp.kind === 'standalone' ? 'post' : 'reply'
     return (
       <div className="review-unknown">
         <div className="review-actions">
-          <span className="muted small review-actions-note">Looks for the reply on the platform. It is never sent a second time before the result is known.</span>
+          <span className="muted small review-actions-note">
+            Looks for the {itemWord} on the platform. It is never sent a second time before the result is known.
+            {openingPage.error ? ` ${openingPage.error}` : ''}
+          </span>
           <div className="review-actions-main">
+            {canOpenPage && (
+              <Button variant="secondary" onClick={() => void openPage()} disabled={busy || openingPage.busy} data-testid="reconcile-open-page">
+                Open page
+              </Button>
+            )}
             <Button variant={mainVariant} onClick={() => void actions.reconcile(id)} disabled={busy} {...mainIds('reconcile')}>
               Check the platform
             </Button>
