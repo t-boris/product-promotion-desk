@@ -2,7 +2,7 @@
 // held to the same rules. It returns the problem in words instead of throwing; the owner's screen shows it, the AI gets it back to repair.
 
 import { ageOn } from '../../shared/profile'
-import type { ProfileFields, ProfileGender } from '../../shared/types'
+import type { ProfileFields, ProfileGender, ProfileKind } from '../../shared/types'
 
 export { ageOn }
 
@@ -24,6 +24,7 @@ const hasControl = (text: string): boolean => [...text].some((char) => char.char
 const PERSON_NAME = /^[\p{L}][\p{L}\p{M}' -]*$/u
 const USERNAME = /^[A-Za-z0-9._-]{3,30}$/
 const OFFICIAL_LOOK = /official|admin|moderator|verified/i
+const STAFF_LOOK = /admin|moderator|verified/i
 
 function text(source: Record<string, unknown>, key: keyof ProfileFields, max: number, label: string): { ok: true; value: string } | { ok: false; error: string } {
   const raw = source[key]
@@ -35,15 +36,15 @@ function text(source: Record<string, unknown>, key: keyof ProfileFields, max: nu
   return { ok: true, value }
 }
 
-/** Reads the personal values of a profile. Empty values stay empty (a proposal may be incomplete); `requireIdentity` is for approving. */
-export function readProfileFields(input: unknown, now: Date): Read {
+/** Reads the values of a profile. Empty values stay empty (a proposal may be incomplete); `missingIdentity` is for approving. */
+export function readProfileFields(input: unknown, now: Date, kind: ProfileKind = 'personal'): Read {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return { ok: false, error: 'The profile must be an object.' }
   const source = input as Record<string, unknown>
   const out: Record<string, string> = {}
   const specs: [keyof ProfileFields, number, string][] = [
     ['firstName', MAX_NAME, 'The first name'],
     ['lastName', MAX_NAME, 'The last name'],
-    ['displayName', MAX_DISPLAY, 'The display name'],
+    ['displayName', MAX_DISPLAY, kind === 'business' ? 'The brand name' : 'The display name'],
     ['username', 30, 'The user name'],
     ['place', MAX_PLACE, 'The place'],
     ['about', MAX_ABOUT, 'The about-text'],
@@ -60,7 +61,11 @@ export function readProfileFields(input: unknown, now: Date): Read {
   }
   if (out.username) {
     if (!USERNAME.test(out.username)) return { ok: false, error: 'The user name is 3 to 30 characters: letters, digits, dot, dash and underscore.' }
-    if (OFFICIAL_LOOK.test(out.username)) return { ok: false, error: 'The user name must not look official (no "official", "admin", "moderator", "verified").' }
+    if (kind === 'business') {
+      if (STAFF_LOOK.test(out.username)) return { ok: false, error: 'The user name must not imitate platform staff (no "admin", "moderator", "verified").' }
+    } else if (OFFICIAL_LOOK.test(out.username)) {
+      return { ok: false, error: 'The user name must not look official (no "official", "admin", "moderator", "verified").' }
+    }
   }
   if (out.website) {
     let url: URL | null
@@ -98,9 +103,14 @@ export function readProfileFields(input: unknown, now: Date): Read {
   }
 }
 
-/** What is still missing for the profile to be approved: the identity every sign-up needs. Empty when it is complete. */
-export function missingIdentity(fields: ProfileFields): string[] {
+/** What is still missing for the profile to be approved. Empty when it is complete. */
+export function missingIdentity(fields: ProfileFields, kind: ProfileKind = 'personal'): string[] {
   const missing: string[] = []
+  if (kind === 'business') {
+    if (!fields.displayName) missing.push('brand name')
+    if (!fields.username) missing.push('user name')
+    return missing
+  }
   if (!fields.firstName) missing.push('first name')
   if (!fields.lastName) missing.push('last name')
   if (!fields.displayName) missing.push('display name')

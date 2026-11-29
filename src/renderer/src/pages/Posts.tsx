@@ -75,6 +75,7 @@ function PostsScreen({ product }: { product: Product }) {
   const channelsQuery = useQuery('channels.list', { productId: product.id }, ['channels', 'products'])
   const channels: Channel[] = channelsQuery.data ?? []
   const accounts = useQuery('accounts.list', undefined, ['accounts'])
+  const profiles = useQuery('profiles.list', undefined, ['accounts'])
   const cardsQuery = useQuery('opportunities.list', { productId: product.id, kind: 'standalone' }, ['opportunities'])
   // Scheduled replies/comments (including scheduled Feed answers) are also listed in Posts and placed on the calendar (DEC-098).
   const repliesQuery = useQuery('opportunities.list', { productId: product.id, kind: 'reply' }, ['opportunities'])
@@ -166,7 +167,8 @@ function PostsScreen({ product }: { product: Product }) {
   const isPersonalChannel = (channel: Channel | undefined): boolean => {
     if (!channel) return false
     const acc = accounts.data?.find((a) => a.id === channel.accountId)
-    return isPersonalHumanAccount(acc) || channel.settings.mix.some((m) => m.kind === 'personal_post' && m.enabled)
+    const profileKind = acc?.profileId ? (profiles.data?.find((p) => p.id === acc.profileId)?.kind ?? null) : null
+    return isPersonalHumanAccount(acc, profileKind) || channel.settings.mix.some((m) => m.kind === 'personal_post' && m.enabled)
   }
   const suggestBusy = suggesting.busy || suggestingPersonal.busy
 

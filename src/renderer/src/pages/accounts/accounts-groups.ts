@@ -75,7 +75,7 @@ export function personaRow(profile: Profile, accounts: number, now: Date): Perso
   const state = !hasPerson ? 'new' : profile.status === 'approved' ? 'approved' : 'proposed'
   return {
     title: profile.label,
-    line: hasPerson ? profileLine(profile, now) : 'No person yet',
+    line: hasPerson ? profileLine(profile, now) : profile.kind === 'business' ? 'No brand identity yet' : 'No person yet',
     state,
     tone: state === 'proposed' ? 'warn' : state === 'approved' ? 'good' : '',
     accounts: accounts === 0 ? 'no accounts' : `${accounts} ${accounts === 1 ? 'account' : 'accounts'}`

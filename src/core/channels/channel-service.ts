@@ -91,7 +91,8 @@ export class ChannelService {
     this.requireFreeRole(account, product)
     this.noteSharedUse(account, product)
     const initialSettings = structuredClone(DEFAULT_CHANNEL_SETTINGS)
-    initialSettings.mix = withDefaultPersonalMix(initialSettings.mix, account)
+    const profileKind = account.profileId ? (this.store.profile(account.profileId)?.profile.kind ?? null) : null
+    initialSettings.mix = withDefaultPersonalMix(initialSettings.mix, account, profileKind)
     const connected = this.store.insertChannel({
       productId,
       accountId: account.id,

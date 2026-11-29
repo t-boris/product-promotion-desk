@@ -1,6 +1,6 @@
 // Small pure helpers about an account profile (DEC-019), shared by the core (the age rule) and the screen (the one-line summary).
 
-import type { Profile, ProfileFields } from './types'
+import type { Profile, ProfileFields, ProfileKind } from './types'
 
 /** Whole years between a YYYY-MM-DD birth date and `now`; null when the text is not a real date. */
 export function ageOn(birthDate: string, now: Date): number | null {
@@ -14,10 +14,14 @@ export function ageOn(birthDate: string, now: Date): number | null {
   return age
 }
 
-/** "Selena Marlowe, 37, Lisbon": who the profile is, in one line. Parts that are empty are left out. */
-export function profileLine(profile: Pick<ProfileFields, 'displayName' | 'firstName' | 'lastName' | 'birthDate' | 'place'>, now: Date): string {
-  const name = profile.displayName || `${profile.firstName} ${profile.lastName}`.trim()
-  const age = ageOn(profile.birthDate, now)
+/** "Selena Marlowe, 37, Lisbon" (personal) or "Natal Mystic, Lisbon" (business): who the profile is, in one line. Parts that are empty are left out. */
+export function profileLine(
+  profile: Pick<ProfileFields, 'displayName' | 'firstName' | 'lastName' | 'birthDate' | 'place'> & { kind?: ProfileKind },
+  now: Date
+): string {
+  const isBusiness = profile.kind === 'business'
+  const name = profile.displayName || (isBusiness ? '' : `${profile.firstName} ${profile.lastName}`.trim())
+  const age = isBusiness ? null : ageOn(profile.birthDate, now)
   const city = profile.place.split(',')[0]?.trim() ?? ''
   return [name, age === null ? '' : String(age), city].filter(Boolean).join(', ')
 }

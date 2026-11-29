@@ -11,6 +11,22 @@ const ACCESS_LABEL: Record<AccountAccess, string> = {
   api: 'Platform API'
 }
 
+/** Platform-specific rules explaining when official Platform API applies vs when Web browser is required. */
+export function platformAccessGuidance(platform: string): string | null {
+  switch (platform) {
+    case 'facebook':
+      return 'Facebook API works only for Facebook Pages (Business profiles). Personal Facebook profiles and Groups have no Meta API — keep those in Web browser mode.'
+    case 'instagram':
+      return 'Instagram API works only for Professional (Business or Creator) public accounts (no Facebook Page needed). Personal Instagram accounts must use Web browser mode.'
+    case 'threads':
+      return 'Threads API works for both personal and business Threads profiles — no Facebook Page or Instagram browser login is required.'
+    case 'linkedin':
+      return 'LinkedIn API posts directly to a personal LinkedIn profile (post-only, no comment reading). For reading/replying or browsing, use Web browser mode.'
+    default:
+      return null
+  }
+}
+
 /**
  * Switches an account between its own browser session and the platform's official API
  * for platforms that support both (Instagram, Threads, Facebook, Pinterest, X, LinkedIn, Telegram).
@@ -92,6 +108,11 @@ export function AccountAccess({
       <p className="muted small" data-testid={`account-access-note-${account.id}`}>
         Saved browser sessions, passwords, and API keys stay in your vault, so you can switch back any time. Connected channels with compatible addresses are kept and marked for re-assessment.
       </p>
+      {platformAccessGuidance(account.platform) && (
+        <p className="muted small" data-testid={`account-access-platform-note-${account.id}`}>
+          {platformAccessGuidance(account.platform)}
+        </p>
+      )}
       <ErrorNote error={applying.error} />
     </AccountBlock>
   )

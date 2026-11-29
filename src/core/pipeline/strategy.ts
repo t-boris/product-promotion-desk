@@ -24,7 +24,7 @@ import {
   type StrategyApplyResult,
   type StrategyId
 } from '../../shared/promotion-strategies'
-import type { Id } from '../../shared/types'
+import type { Id, ProfileKind } from '../../shared/types'
 import { prepareAssist } from '../assist/gate'
 import { appLanguageRule, askWithRepair, fence, isRecord, oneLine, plainText, productBlock, unsafe, type Parsed } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
@@ -339,7 +339,10 @@ export class PromotionStrategyService {
       for (const ch of channels) {
         const existingPersonal = ch.settings.mix.find((m) => m.kind === 'personal_post')
         const account = this.core.repos.listAccounts().find((a) => a.id === ch.accountId)
-        const combinedMix = existingPersonal ? [...presetMix, existingPersonal] : withDefaultPersonalMix(presetMix, account)
+        const profileKind = account?.profileId
+          ? ((this.core.db.prepare('SELECT kind FROM profiles WHERE id = ?').get(account.profileId) as { kind?: ProfileKind } | undefined)?.kind ?? null)
+          : null
+        const combinedMix = existingPersonal ? [...presetMix, existingPersonal] : withDefaultPersonalMix(presetMix, account, profileKind)
         const nextSettings = { ...ch.settings, mix: combinedMix }
         this.core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?').run(toJson(nextSettings), ch.id)
         channelsUpdated += 1

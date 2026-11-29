@@ -128,7 +128,7 @@ function AccountsScreen() {
   return (
     <Page
       title="Accounts"
-      subtitle={`${current ? `${current.name} · ` : ''}The people who post for it and their logins on the platforms: a profile has one login per platform.`}
+      subtitle={`${current ? `${current.name} · ` : ''}Business and personal profiles and their logins on the platforms: a profile has one login per platform.`}
       fill
       actions={
         <>

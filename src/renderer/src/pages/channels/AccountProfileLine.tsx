@@ -13,7 +13,16 @@ export function AccountProfileLine({ account, onOpenProfile }: { account: Accoun
   const accounts = useQuery('accounts.list', undefined, ['accounts'])
   const [choose, choosing] = useAction((profileId: string | null) => call('accounts.setProfile', { accountId: account.id, profileId }))
   const [makeFrom, making] = useAction(async () => {
-    const made = await call('profiles.create', { label: account.label, platforms: [account.platform], accountIds: [account.id] })
+    const isBusinessAccount =
+      account.kind === 'page' ||
+      account.kind === 'professional' ||
+      (account.access === 'api' && ['facebook', 'instagram'].includes(account.platform))
+    const made = await call('profiles.create', {
+      kind: isBusinessAccount ? 'business' : 'personal',
+      label: account.label,
+      platforms: [account.platform],
+      accountIds: [account.id]
+    })
     onOpenProfile(made.id)
   })
   const list = profiles.data ?? []
@@ -23,6 +32,7 @@ export function AccountProfileLine({ account, onOpenProfile }: { account: Accoun
 
   const summary = current ? (
     <span data-testid={`account-profile-state-${account.id}`}>
+      <Badge tone={current.kind === 'business' ? 'info' : 'neutral'}>{current.kind === 'business' ? 'Business' : 'Personal'}</Badge>{' '}
       <Badge tone={current.status === 'approved' ? 'neutral' : 'warn'}>{current.status === 'approved' ? 'Approved' : 'Proposed'}</Badge> <strong>{current.label}</strong>
       {current.displayName && <span className="muted"> · {profileLine(current, new Date())}</span>}
     </span>
@@ -33,7 +43,7 @@ export function AccountProfileLine({ account, onOpenProfile }: { account: Accoun
     </span>
   ) : (
     <span className="muted" data-testid={`account-profile-state-${account.id}`}>
-      This login has no profile. A profile is the person behind it (name, age, place, picture); the AI fills in registrations and profiles from it.
+      This login has no profile. A profile is the brand or person behind it; the AI uses its approved identity across platforms.
     </span>
   )
 
@@ -63,7 +73,7 @@ export function AccountProfileLine({ account, onOpenProfile }: { account: Accoun
           <option value="">{current ? 'No profile' : 'Choose a profile…'}</option>
           {free.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label}
+              {p.label} ({p.kind === 'business' ? 'Business' : 'Personal'})
             </option>
           ))}
         </select>

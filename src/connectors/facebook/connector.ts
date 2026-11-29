@@ -126,12 +126,12 @@ const API: ApiAccess = {
       link: 'Open “Create an app”'
     },
     {
-      text: 'In the app open “Use cases”, press “Customize” beside “Manage everything on your Page” and add five permissions: pages_manage_posts, pages_read_engagement, pages_manage_engagement, pages_read_user_content and read_insights (the last one is for the views of each post).',
+      text: 'In the app open “Use cases”, press “Customize” beside “Manage everything on your Page” and add six permissions: pages_show_list, pages_manage_posts, pages_read_engagement, pages_manage_engagement, pages_read_user_content and read_insights (pages_show_list lets me/accounts list your Pages; read_insights is for post views).',
       url: `${DEVELOPERS}/apps/`,
       link: 'Open your apps'
     },
     {
-      text: 'In the Graph API Explorer choose your app, add the same five permissions and get a token for yourself (“User Token”). Facebook asks which Page to allow: choose yours. Copy the token it shows.',
+      text: 'In the Graph API Explorer choose your app, add the same six permissions (including pages_show_list) and get a token for yourself (“User Token”). Facebook asks which Page to allow: choose yours. Copy the token it shows.',
       url: `${DEVELOPERS}/tools/explorer/`,
       link: 'Open the Graph API Explorer'
     },
@@ -141,7 +141,7 @@ const API: ApiAccess = {
       link: 'Open the Access Token Debugger'
     },
     {
-      text: 'Back in the Graph API Explorer paste the long token into “Access Token”, type me/accounts as the request and press “Submit”. The answer lists your Pages: copy the access_token of your Page. That one does not end.',
+      text: 'Back in the Graph API Explorer paste the long token into “Access Token”, type me/accounts as the request and press “Submit”. The answer lists your Pages: copy the access_token of your Page (that one does not end). If me/accounts returns an empty list, make sure you created a Facebook Page (personal profiles never appear there) — and if the Page is inside a Meta Business Portfolio, add business_management and generate a new User Token.',
       url: `${DEVELOPERS}/tools/explorer/`,
       link: 'Open the Graph API Explorer'
     },

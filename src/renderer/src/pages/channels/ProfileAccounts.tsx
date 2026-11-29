@@ -1,3 +1,4 @@
+import { defaultProfileAccountOptions } from '../../../../shared/personal-account'
 import type { Account, PlatformInfo, Profile } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ErrorNote } from '../../ui'
@@ -19,8 +20,14 @@ export function ProfileAccounts({ profile, accounts, platforms, onOpenAccount, m
   const free = (everyAccount.data ?? []).filter((a) => a.profileId === null)
   const keys = [...new Set([...profile.platforms, ...accounts.map((a) => a.platform)])]
   const firstMissing = keys.find((key) => !accounts.some((a) => a.platform === key))
+  const isBusiness = profile.kind === 'business'
   return (
     <Card title="Accounts of this profile">
+      <p className="muted small" data-testid={`profile-accounts-mode-${profile.id}`}>
+        {isBusiness
+          ? 'Business profile · New accounts connect via Platform API (Pages / Professional accounts) where supported, and Web browser otherwise. You can switch any account’s mode inside its page.'
+          : 'Personal profile · Threads connects via Platform API directly; personal Facebook, Instagram, and other accounts use Web browser and schedule non-promotional personal posts on the calendar.'}
+      </p>
       {keys.length === 0 ? (
         <p className="muted" data-testid={`profile-accounts-empty-${profile.id}`}>
           Choose the platforms of this profile above (and save), and an account for each shows here.
@@ -31,6 +38,7 @@ export function ProfileAccounts({ profile, accounts, platforms, onOpenAccount, m
             <PlatformRow
               key={key}
               profile={profile}
+              profileAccounts={accounts}
               platform={platforms.find((p) => p.platform === key)}
               platformKey={key}
               account={accounts.find((a) => a.platform === key)}
@@ -47,6 +55,7 @@ export function ProfileAccounts({ profile, accounts, platforms, onOpenAccount, m
 
 function PlatformRow({
   profile,
+  profileAccounts,
   platform,
   platformKey,
   account,
@@ -55,6 +64,7 @@ function PlatformRow({
   filled
 }: {
   profile: Profile
+  profileAccounts: Account[]
   platform: PlatformInfo | undefined
   platformKey: string
   account: Account | undefined
@@ -64,19 +74,34 @@ function PlatformRow({
   filled: boolean
 }) {
   const name = platform?.label ?? platformKey
+  const defaults = defaultProfileAccountOptions(profile.kind, platform, profileAccounts)
   const [create, creating] = useAction(async () => {
-    const made = await call('accounts.create', { platform: platformKey, label: `${profile.label} · ${name}`, profileId: profile.id, ...(profile.productId ? { productId: profile.productId } : {}) })
+    const made = await call('accounts.create', {
+      platform: platformKey,
+      label: `${profile.label} · ${name}`,
+      profileId: profile.id,
+      ...(profile.productId ? { productId: profile.productId } : {}),
+      ...defaults
+    })
     onOpenAccount(made.id)
   })
   const [adopt, adopting] = useAction((accountId: string) => call('accounts.setProfile', { accountId, profileId: profile.id }))
   const [unlink, unlinking] = useAction((accountId: string) => call('accounts.setProfile', { accountId, profileId: null }))
+  const defaultModeHint =
+    defaults.access === 'api'
+      ? platform?.api?.accountKind === 'Page'
+        ? 'via Page API'
+        : platform?.api?.accountKind === 'bot'
+          ? 'via Bot API'
+          : 'via Platform API'
+      : 'via Web browser'
   return (
     <div className="platform-row" data-testid={`profile-platform-row-${platformKey}-${profile.id}`}>
       <div className="platform-row-head">
         <div className="platform-row-main">
           <strong>{name}</strong>{' '}
           {account && platform?.api && <Badge tone="neutral">{account.access === 'api' ? 'API' : 'Browser'}</Badge>}{' '}
-          {account ? <AccountStatusLine status={account.status} /> : <span className="muted">no account yet</span>}
+          {account ? <AccountStatusLine status={account.status} /> : <span className="muted">no account yet · {defaultModeHint}</span>}
           {account && <div className="muted small">{contactLine(account, platform?.signsInWith !== undefined)}</div>}
         </div>
         <div className="platform-row-actions">

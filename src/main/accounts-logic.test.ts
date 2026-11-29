@@ -49,6 +49,7 @@ function account(id: string, seed: { platform?: string; label?: string; profileI
 function profile(id: string, seed: Partial<Profile> = {}): Profile {
   return {
     id,
+    kind: 'personal',
     label: `Profile ${id}`,
     productId: null,
     role: null,
@@ -221,6 +222,22 @@ describe('what a profile row says', () => {
 
   it('does not call a profile with an approved status but no person approved', () => {
     expect(personaRow(profile('p1', { status: 'approved' }), 0, now).state).toBe('new')
+  })
+
+  it('shows brand identity copy and omits age for a business profile', () => {
+    expect(personaRow(profile('b1', { kind: 'business', label: 'Natal Mystic' }), 0, now)).toEqual({
+      title: 'Natal Mystic',
+      line: 'No brand identity yet',
+      state: 'new',
+      tone: '',
+      accounts: 'no accounts'
+    })
+    const ready = personaRow(
+      profile('b2', { kind: 'business', label: 'Natal Mystic', displayName: 'Natal Mystic', birthDate: '1989-01-02', place: 'Lisbon, Portugal', status: 'approved' }),
+      2,
+      now
+    )
+    expect(ready).toEqual({ title: 'Natal Mystic', line: 'Natal Mystic, Lisbon', state: 'approved', tone: 'good', accounts: '2 accounts' })
   })
 })
 

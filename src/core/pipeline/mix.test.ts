@@ -4,7 +4,7 @@ import { toJson } from '../db/database'
 import { DEFAULT_PERIODIC, PeriodicTasks } from './scheduler-periodic'
 import { RecordingSink } from './scheduler-harness'
 import { DEFAULT_EVERY_DAYS, dueAtMs, MIX_RETRY_GAP_MS, MIX_RETRY_MAX_MS, MIX_WAITING_CAP, mixBlocker, proposalFromPlan, retryAtMs, retryGapMs } from './mix'
-import { DEFAULT_PERSONAL_POST_DAYS, isPersonalHumanAccount } from '../../shared/personal-account'
+import { DEFAULT_PERSONAL_POST_DAYS, defaultProfileAccountOptions, isPersonalHumanAccount } from '../../shared/personal-account'
 import { rhythmMarkers } from '../../renderer/src/pages/posts/posts-calendar'
 import { UPDATE_SYSTEM } from './draft-prompt'
 import { addressesNotInNote, numbersNotInNote } from './update-check'
@@ -944,7 +944,24 @@ describe('personal non-promotional posts for human profiles (0.107.0)', () => {
     expect(isPersonalHumanAccount({ platform: 'facebook', kind: null, profileId: 'p1', access: 'api' })).toBe(false)
     expect(isPersonalHumanAccount({ platform: 'instagram', kind: null, profileId: 'p1', access: 'api' })).toBe(false)
     expect(isPersonalHumanAccount({ platform: 'threads', kind: null, profileId: 'p1', access: 'browser' })).toBe(true)
+    expect(isPersonalHumanAccount({ platform: 'threads', kind: null, profileId: 'p1', access: 'api' }, 'personal')).toBe(true)
+    expect(isPersonalHumanAccount({ platform: 'threads', kind: null, profileId: 'p1', access: 'browser' }, 'business')).toBe(false)
+    expect(isPersonalHumanAccount({ platform: 'threads', kind: null, profileId: 'p1', access: 'api' }, 'business')).toBe(false)
     expect(isPersonalHumanAccount({ platform: 'reddit', kind: null, profileId: null, access: 'browser' })).toBe(false)
+
+    // Default connection modes for Business vs Personal profiles (including Threads API on personal profiles!)
+    const fb = { platform: 'facebook', api: { accountKind: 'Page', keyLabel: 'Page access token', steps: [] }, kinds: [{ id: 'profile', label: 'Personal profile', hint: '' }, { id: 'page', label: 'Page', hint: '' }] }
+    const ig = { platform: 'instagram', api: { accountKind: 'developer app', keyLabel: 'Instagram access token', steps: [] }, kinds: [{ id: 'personal', label: 'Personal', hint: '' }, { id: 'professional', label: 'Professional', hint: '' }] }
+    const th = { platform: 'threads', api: { accountKind: 'developer app', keyLabel: 'Threads access token', steps: [] }, signsInWith: 'instagram' }
+    const rd = { platform: 'reddit' }
+    expect(defaultProfileAccountOptions('business', fb)).toEqual({ access: 'api' })
+    expect(defaultProfileAccountOptions('business', ig)).toEqual({ access: 'api' })
+    expect(defaultProfileAccountOptions('business', th)).toEqual({ access: 'api' })
+    expect(defaultProfileAccountOptions('business', rd)).toEqual({ access: 'browser' })
+    expect(defaultProfileAccountOptions('personal', fb)).toEqual({ access: 'browser', kind: 'profile' })
+    expect(defaultProfileAccountOptions('personal', ig)).toEqual({ access: 'browser', kind: 'personal' })
+    expect(defaultProfileAccountOptions('personal', th)).toEqual({ access: 'api' })
+    expect(defaultProfileAccountOptions('personal', rd)).toEqual({ access: 'browser' })
   })
 
   it('auto-enables personal_post (every 10 days) when linking a profile or connecting a channel, shows on calendar, and drafts without needing product facts', async () => {

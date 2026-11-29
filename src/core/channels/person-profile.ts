@@ -7,7 +7,7 @@ import { cp, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { ApiError } from '../../shared/api'
 import { withDefaultPersonalMix } from '../../shared/personal-account'
-import type { Account, AccountRole, Profile, ProfileFields } from '../../shared/types'
+import type { Account, AccountRole, Profile, ProfileFields, ProfileKind } from '../../shared/types'
 import { sameFields } from '../../shared/profile'
 import { validateAttachments } from '../pipeline/attachments'
 import type { Core } from '../core'
@@ -65,27 +65,28 @@ export class PersonProfileService {
     return profile
   }
 
-  /** A new, empty profile. The AI proposes the person afterwards, from the purpose. */
-  create(args: { label: string; productId?: string | null; platforms?: string[]; purpose?: string; accountIds?: string[] }): Profile {
+  /** A new, empty profile. The AI proposes the person or brand identity afterwards, from the purpose. */
+  create(args: { label: string; kind?: ProfileKind; productId?: string | null; platforms?: string[]; purpose?: string; accountIds?: string[] }): Profile {
     const label = requireText(args.label, 'The profile name').replace(/\s+/g, ' ')
     if (label.length > MAX_LABEL) throw new ApiError('invalid_input', `The profile name is too long (limit ${MAX_LABEL} characters).`)
+    const kind = parseProfileKind(args.kind, 'personal')
     const productId = this.knownProduct(args.productId)
-    // Accounts the person already has become its accounts: they are checked first, so a refusal leaves nothing half made.
+    // Accounts the profile already has become its accounts: they are checked first, so a refusal leaves nothing half made.
     const existing = this.freeAccounts(args.accountIds)
     const platforms = [...new Set([...this.knownPlatforms(args.platforms), ...existing.map((a) => a.platform)])]
-    const created = this.store.insertProfile({ label, productId, platforms, purpose: cleanPurpose(args.purpose) })
+    const created = this.store.insertProfile({ kind, label, productId, platforms, purpose: cleanPurpose(args.purpose) })
     let mixAdded = false
     for (const account of existing) {
       const updated = this.store.setAccountProfile(account.id, created.id)
       for (const ch of this.store.channelsOfAccount(updated.id)) {
-        const nextMix = withDefaultPersonalMix(ch.settings.mix, updated)
+        const nextMix = withDefaultPersonalMix(ch.settings.mix, updated, created.kind)
         if (nextMix.length !== ch.settings.mix.length) {
           this.store.updateChannel(ch.id, { settings: { ...ch.settings, mix: nextMix } })
           mixAdded = true
         }
       }
     }
-    this.core.log.info('accounts', `Profile created: ${label}${existing.length > 0 ? `, with ${existing.length} account${existing.length === 1 ? '' : 's'} it already had` : ''}.`)
+    this.core.log.info('accounts', `${kind === 'business' ? 'Business profile' : 'Profile'} created: ${label}${existing.length > 0 ? `, with ${existing.length} account${existing.length === 1 ? '' : 's'} it already had` : ''}.`)
     this.core.events.changed(...(mixAdded ? (['accounts', 'channels'] as const) : (['accounts'] as const)))
     return created
   }
@@ -140,6 +141,7 @@ export class PersonProfileService {
       .map((p) => ({ displayName: p.displayName, gender: p.gender, birthYear: p.birthDate.slice(0, 4), place: p.place, about: p.about }))
     try {
       const proposal = await this.ai.proposeProfile(engine, {
+        kind: current.kind,
         purpose,
         product: product?.product ?? null,
         claims: product?.claims ?? [],
@@ -156,6 +158,7 @@ export class PersonProfileService {
         subject: current.id
       })
       const saved = this.store.saveProfile(current.id, {
+        kind: current.kind,
         label: current.label,
         productId: current.productId,
         role: current.role,
@@ -189,18 +192,20 @@ export class PersonProfileService {
   }
 
   /** The owner's own edits. A change to an approved profile makes it a proposal again: it is approved again on purpose. */
-  save(args: { id: string; profile: unknown; label?: string; purpose?: string; role?: AccountRole | null; platforms?: string[]; productId?: string | null }): Profile {
+  save(args: { id: string; profile: unknown; kind?: ProfileKind; label?: string; purpose?: string; role?: AccountRole | null; platforms?: string[]; productId?: string | null }): Profile {
     const { profile: current, pictureFile } = this.existing(args.id)
-    const read = readProfileFields(args.profile, this.core.clock.now())
+    const kind = args.kind === undefined ? current.kind : parseProfileKind(args.kind, current.kind)
+    const read = readProfileFields(args.profile, this.core.clock.now(), kind)
     if (!read.ok) throw new ApiError('invalid_profile', read.error)
     const label = args.label === undefined ? current.label : requireText(args.label, 'The profile name').replace(/\s+/g, ' ').slice(0, MAX_LABEL)
     const purpose = args.purpose === undefined ? current.purpose : cleanPurpose(args.purpose)
     const role = args.role === undefined ? current.role : parseRole(args.role)
     const platforms = args.platforms === undefined ? current.platforms : this.knownPlatforms(args.platforms)
     const productId = args.productId === undefined ? current.productId : this.knownProduct(args.productId)
-    // What the person is: a change here needs a new approval. A new name for the owner's own list, or the list of platforms, does not.
-    const changed = purpose !== current.purpose || !sameFields(current, read.value) || role?.name !== current.role?.name || role?.voice !== current.role?.voice
+    // What the person or brand is: a change here needs a new approval. A new name for the owner's own list, or the list of platforms, does not.
+    const changed = kind !== current.kind || purpose !== current.purpose || !sameFields(current, read.value) || role?.name !== current.role?.name || role?.voice !== current.role?.voice
     const saved = this.store.saveProfile(current.id, {
+      kind,
       label,
       productId,
       role,
@@ -212,13 +217,25 @@ export class PersonProfileService {
       status: changed ? 'proposed' : current.status,
       pictureFile
     })
-    this.core.events.changed('accounts')
+    let mixAdded = false
+    if (current.kind !== 'personal' && kind === 'personal') {
+      for (const account of this.store.accountsOfProfile(saved.id)) {
+        for (const ch of this.store.channelsOfAccount(account.id)) {
+          const nextMix = withDefaultPersonalMix(ch.settings.mix, account, saved.kind)
+          if (nextMix.length !== ch.settings.mix.length) {
+            this.store.updateChannel(ch.id, { settings: { ...ch.settings, mix: nextMix } })
+            mixAdded = true
+          }
+        }
+      }
+    }
+    this.core.events.changed(...(mixAdded ? (['accounts', 'channels'] as const) : (['accounts'] as const)))
     return saved
   }
 
   approve(args: { id: string }): Profile {
     const { profile: current, pictureFile } = this.existing(args.id)
-    const missing = missingIdentity(current)
+    const missing = missingIdentity(current, current.kind)
     if (missing.length > 0) throw new ApiError('profile_incomplete', `Fill in the ${missing.join(', ')} before approving.`)
     const saved = this.store.saveProfile(current.id, { ...this.carry(current), fields: current, status: 'approved', pictureFile })
     this.core.log.info('accounts', `The profile "${saved.label}" was approved (${saved.displayName}).`)
@@ -251,7 +268,7 @@ export class PersonProfileService {
   async makePicture(args: { id: string }): Promise<Profile> {
     const { profile } = this.existing(args.id)
     if (!profile.pictureIdea) throw new ApiError('no_picture_idea', 'Describe the picture first: what it shows and how it looks.')
-    return withMadeImage(this.core, { label: 'accounts.picture', subject: profile.id, prompt: picturePrompt(profile), folder: this.folder(profile.id) }, async (made, engineLabel) => {
+    return withMadeImage(this.core, { label: 'accounts.picture', subject: profile.id, prompt: picturePrompt(profile, profile.kind), folder: this.folder(profile.id) }, async (made, engineLabel) => {
       const [image] = await this.checkedImage(made)
       const file = await this.keep(profile.id, image.path)
       return this.afterPicture(profile, file, `${engineLabel} made a picture`)
@@ -289,8 +306,8 @@ export class PersonProfileService {
   // ───────────── helpers ─────────────
 
   /** The parts of a profile that stay as they are when only its status or picture changes. */
-  private carry(profile: Profile): { label: string; productId: string | null; role: AccountRole | null; platforms: string[]; purpose: string; strategy: string; reasons: Profile['reasons'] } {
-    return { label: profile.label, productId: profile.productId, role: profile.role, platforms: profile.platforms, purpose: profile.purpose, strategy: profile.strategy, reasons: profile.reasons }
+  private carry(profile: Profile): { kind: ProfileKind; label: string; productId: string | null; role: AccountRole | null; platforms: string[]; purpose: string; strategy: string; reasons: Profile['reasons'] } {
+    return { kind: profile.kind, label: profile.label, productId: profile.productId, role: profile.role, platforms: profile.platforms, purpose: profile.purpose, strategy: profile.strategy, reasons: profile.reasons }
   }
 
   private async checkedImage(path: string) {
@@ -323,6 +340,12 @@ export class PersonProfileService {
 
 const cleanPurpose = (purpose: unknown): string => (typeof purpose === 'string' ? purpose.trim().slice(0, MAX_PURPOSE) : '')
 
+function parseProfileKind(raw: unknown, fallback: ProfileKind = 'personal'): ProfileKind {
+  if (raw === undefined || raw === null || raw === '') return fallback
+  if (raw === 'personal' || raw === 'business') return raw
+  throw new ApiError('invalid_input', 'Profile kind must be "personal" or "business".')
+}
+
 /** The reasons the AI gave stay only for the values it proposed: a value the owner changed has no reason any more (it would explain the old value). */
 function keptReasons(before: Profile, after: ProfileFields): Profile['reasons'] {
   const kept: Profile['reasons'] = {}
@@ -333,7 +356,15 @@ function keptReasons(before: Profile, after: ProfileFields): Profile['reasons'] 
 }
 
 /** What the engine is told to make: the owner-approved description and the rules that keep the picture clean. */
-export function picturePrompt(profile: ProfileFields): string {
+export function picturePrompt(profile: ProfileFields, kind: ProfileKind = 'personal'): string {
+  if (kind === 'business') {
+    return [
+      'Use your image generation tool to create ONE square brand avatar / emblem (about 1024 x 1024 pixels).',
+      `What it shows: ${profile.pictureIdea}`,
+      'Rules: clean, crisp minimalist emblem readable inside a small circle; no text, no letters, no watermarks, no logos of other companies, no likeness of a real or famous person.',
+      'Save the finished image as picture.png in the current directory (PNG). Do not do anything else. Then reply with one word: done.'
+    ].join('\n')
+  }
   return [
     'Use your image generation tool to create ONE square profile picture (about 1024 x 1024 pixels).',
     `What it shows: ${profile.pictureIdea}`,

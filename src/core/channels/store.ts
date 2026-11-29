@@ -1,6 +1,6 @@
 // Persistence for accounts and channels. Rows are mapped by the shared mappers in ../repos.
 
-import type { Account, AccountAccess, Profile, AccountRole, Mailbox, MailboxImapStatus, ProfileFields, ProfileGender, ProfileStatus, AccountStatus, Capability, Channel, ChannelMode, ChannelPlan, ChannelSettings, ChannelStatus } from '../../shared/types'
+import type { Account, AccountAccess, Profile, ProfileKind, AccountRole, Mailbox, MailboxImapStatus, ProfileFields, ProfileGender, ProfileStatus, AccountStatus, Capability, Channel, ChannelMode, ChannelPlan, ChannelSettings, ChannelStatus } from '../../shared/types'
 import { newId, toJson, type Db } from '../db/database'
 import type { Clock } from '../ports'
 import { mapMailbox, type Repos } from '../repos'
@@ -213,6 +213,7 @@ export class ChannelsStore {
       pictureFile,
       profile: {
         id: String(row.id),
+        kind: row.kind === 'business' ? 'business' : 'personal',
         label: String(row.label),
         productId: (row.product_id as string | null) ?? null,
         role: row.role_name ? { name: String(row.role_name), voice: String(row.role_voice ?? '') } : null,
@@ -248,27 +249,27 @@ export class ChannelsStore {
     return (this.db.prepare('SELECT * FROM profiles ORDER BY created_at').all() as Record<string, unknown>[]).map((row) => this.readProfile(row).profile)
   }
 
-  /** A new, empty profile: the owner names it; the person is proposed afterwards. */
-  insertProfile(data: { label: string; productId: string | null; platforms: string[]; purpose: string }): Profile {
+  /** A new, empty profile: the owner names it; the person or brand identity is proposed afterwards. */
+  insertProfile(data: { kind: ProfileKind; label: string; productId: string | null; platforms: string[]; purpose: string }): Profile {
     const id = newId()
     const now = this.clock.now().toISOString()
     this.db
-      .prepare("INSERT INTO profiles (id, label, product_id, platforms_json, purpose, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?)")
-      .run(id, data.label, data.productId, JSON.stringify(data.platforms), data.purpose, now, now)
+      .prepare("INSERT INTO profiles (id, kind, label, product_id, platforms_json, purpose, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'proposed', ?, ?)")
+      .run(id, data.kind, data.label, data.productId, JSON.stringify(data.platforms), data.purpose, now, now)
     return (this.profile(id) as { profile: Profile }).profile
   }
 
   saveProfile(
     id: string,
-    data: { label: string; productId: string | null; role: AccountRole | null; platforms: string[]; purpose: string; strategy: string; fields: ProfileFields; reasons: Profile['reasons']; status: ProfileStatus; pictureFile: string | null }
+    data: { kind: ProfileKind; label: string; productId: string | null; role: AccountRole | null; platforms: string[]; purpose: string; strategy: string; fields: ProfileFields; reasons: Profile['reasons']; status: ProfileStatus; pictureFile: string | null }
   ): Profile {
     const f = data.fields
     this.db
       .prepare(
-        `UPDATE profiles SET label = ?, product_id = ?, role_name = ?, role_voice = ?, platforms_json = ?, purpose = ?, strategy = ?, first_name = ?, last_name = ?, display_name = ?, username = ?,
+        `UPDATE profiles SET kind = ?, label = ?, product_id = ?, role_name = ?, role_voice = ?, platforms_json = ?, purpose = ?, strategy = ?, first_name = ?, last_name = ?, display_name = ?, username = ?,
            birth_date = ?, gender = ?, place = ?, about = ?, website = ?, picture_idea = ?, reasons_json = ?, picture_file = ?, status = ?, updated_at = ? WHERE id = ?`
       )
-      .run(data.label, data.productId, data.role?.name ?? null, data.role?.voice ?? null, JSON.stringify(data.platforms), data.purpose, data.strategy, f.firstName, f.lastName, f.displayName, f.username, f.birthDate, f.gender, f.place, f.about, f.website, f.pictureIdea, JSON.stringify(data.reasons), data.pictureFile, data.status, this.clock.now().toISOString(), id)
+      .run(data.kind, data.label, data.productId, data.role?.name ?? null, data.role?.voice ?? null, JSON.stringify(data.platforms), data.purpose, data.strategy, f.firstName, f.lastName, f.displayName, f.username, f.birthDate, f.gender, f.place, f.about, f.website, f.pictureIdea, JSON.stringify(data.reasons), data.pictureFile, data.status, this.clock.now().toISOString(), id)
     return (this.profile(id) as { profile: Profile }).profile
   }
 

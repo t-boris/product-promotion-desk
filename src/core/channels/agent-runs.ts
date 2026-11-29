@@ -974,10 +974,15 @@ function sizeInKb(path: string): number {
 
 /** The approved profile as facts for the AI: exactly what it types, and why the profile is what it is. */
 function profileFacts(profile: Profile): string[] {
-  const facts = ['THE PROFILE (the owner approved it; type exactly these values and never invent another personal detail):']
+  const facts = ['THE PROFILE (the owner approved it; type exactly these values and never invent another detail):']
   if (profile.purpose) facts.push(`What the profile is for: ${profile.purpose}`)
-  facts.push(`First name: ${profile.firstName}. Last name: ${profile.lastName}. Display name: ${profile.displayName}. User name: ${profile.username}.`)
-  facts.push(`Birth date: ${profile.birthDate} (day, month and year as the form asks). Gender: ${profile.gender}.`)
+  if (profile.kind === 'business') {
+    facts.push('Profile type: Business / brand profile.')
+    facts.push(`Brand / display name: ${profile.displayName}. Handle / user name: ${profile.username}.`)
+  } else {
+    facts.push(`First name: ${profile.firstName}. Last name: ${profile.lastName}. Display name: ${profile.displayName}. User name: ${profile.username}.`)
+    facts.push(`Birth date: ${profile.birthDate} (day, month and year as the form asks). Gender: ${profile.gender}.`)
+  }
   if (profile.place) facts.push(`Place: ${profile.place}.`)
   if (profile.about) facts.push(`About-text: ${profile.about}`)
   if (profile.website) facts.push(`Website: ${profile.website}`)

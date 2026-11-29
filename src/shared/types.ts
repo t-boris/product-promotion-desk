@@ -571,6 +571,7 @@ export interface AgentLesson {
   lastUsedAt: IsoTime | null
 }
 
+export type ProfileKind = 'personal' | 'business'
 export type ProfileGender = 'female' | 'male' | 'other'
 export type ProfileStatus = 'proposed' | 'approved'
 
@@ -601,7 +602,9 @@ export interface ProfileFields {
  */
 export interface Profile extends ProfileFields {
   id: Id
-  /** The owner's own name for it ("Mara, Natal Mystic"). */
+  /** Whether this profile is an individual human ('personal') or an official product/brand identity ('business'). */
+  kind: ProfileKind
+  /** The owner's own name for it ("Mara, Natal Mystic" or "Natal Mystic"). */
   label: string
   /** The product the person speaks for, if any: its passport feeds the proposal. */
   productId: Id | null

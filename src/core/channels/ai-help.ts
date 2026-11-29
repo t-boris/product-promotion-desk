@@ -15,7 +15,7 @@
 // AiError, draftSiteProfile turns them into manual instructions. A cancel is always rethrown.
 
 import type { ActiveStrategyBrief } from '../../shared/promotion-strategies'
-import type { AccountRole, ChannelPlan, ChannelPlanStep, ChannelSuggestion, GoalIdea, PassportSection, PlanFormat, PlatformInfo, ProfileFields, RoleSuggestion, SiteProfileDraft } from '../../shared/types'
+import type { AccountRole, ChannelPlan, ChannelPlanStep, ChannelSuggestion, GoalIdea, PassportSection, PlanFormat, PlatformInfo, ProfileFields, ProfileKind, RoleSuggestion, SiteProfileDraft } from '../../shared/types'
 import { AiError, type AiEngine, type AiRunOptions, type AiTask } from '../ports'
 import { appLanguageRule, askWithRepair, describeParseError, fence, isRecord, languageRule, oneLine, plainText, productBlock, repairPrompt, unsafe, type Parsed } from '../assist/kit'
 import { extractJson } from '../passports/ai-json'
@@ -709,6 +709,8 @@ export async function planChannel(engine: AiEngine, input: PlanInput, options: A
 // ───────────────────────────── account profile (DEC-019) ─────────────────────────────
 
 export interface ProfileProposeInput {
+  /** Whether this profile is an individual human ('personal', default) or an official product/brand identity ('business'). */
+  kind?: ProfileKind
   /** What the account is for, in the owner's words; may be empty, then the AI states the purpose itself from the product and the role. */
   purpose: string
   product: { name: string; websiteUrl: string | null; description: string | null } | null
@@ -749,26 +751,62 @@ const PROFILE_PROPOSE_SYSTEM = [
 
 const REASON_KEYS: (keyof ProfileFields)[] = ['firstName', 'lastName', 'displayName', 'username', 'birthDate', 'gender', 'place', 'about', 'website', 'pictureIdea']
 
+const BUSINESS_REASON_KEYS: (keyof ProfileFields)[] = ['displayName', 'username', 'place', 'about', 'website', 'pictureIdea']
+
 function profilePurposeBlock(input: ProfileProposeInput): string {
+  const isBusiness = input.kind === 'business'
+  const subjectNoun = isBusiness ? 'brand profile' : 'person'
   const existing = input.accounts.slice(0, 12).map((a) => `- ${oneLine(a.platform, 40)}: called "${oneLine(a.label, 60)}" by the owner${a.identity ? `; shows the name/user name "${oneLine(a.identity, 60)}"` : ''}${a.email ? `; e-mail address ${oneLine(a.email, 80)}` : ''}`)
   const others = input.others.slice(0, 12).map((o) => `- ${oneLine(o.displayName, 60)}; ${o.gender}; born ${o.birthYear || '?'}; ${oneLine(o.place, 60)}; ${oneLine(o.about, 120)}`)
   return [
     input.product ? productBlock(input.product, input.claims) : fence('product_data', 'The profile is not tied to a product yet.'),
     '',
-    `Platforms the person is meant for: ${input.platforms.length > 0 ? input.platforms.map((p) => oneLine(p.label, 40)).join(', ') : 'not chosen: think of the platforms where this purpose is served best'}`,
-    `Role (the voice of the person): ${input.role ? `${oneLine(input.role.name, 60)}: ${oneLine(input.role.voice, 280)}` : 'none chosen'}`,
-    `What the owner says this person is for: ${input.purpose ? oneLine(input.purpose, 400) : '(not said: state it yourself from the product, the platforms and the role)'}`,
+    `Platforms the ${subjectNoun} is meant for: ${input.platforms.length > 0 ? input.platforms.map((p) => oneLine(p.label, 40)).join(', ') : 'not chosen: think of the platforms where this purpose is served best'}`,
+    `Role (the voice of the ${subjectNoun}): ${input.role ? `${oneLine(input.role.name, 60)}: ${oneLine(input.role.voice, 280)}` : 'none chosen'}`,
+    `What the owner says this ${subjectNoun} is for: ${input.purpose ? oneLine(input.purpose, 400) : '(not said: state it yourself from the product, the platforms and the role)'}`,
     `Today: ${input.today}`,
     '',
-    'Accounts this person ALREADY has (they exist and are used as they are; the person must fit them):',
+    `Accounts this ${subjectNoun} ALREADY has (they exist and are used as they are; the ${subjectNoun} must fit them):`,
     existing.length > 0 ? existing.join('\n') : '(none)',
     '',
-    'Profiles that already exist (the new person must clearly differ from every one of them):',
+    `Profiles that already exist (the new ${subjectNoun} must clearly differ from every one of them):`,
     others.length > 0 ? others.join('\n') : '(none)'
   ].join('\n')
 }
 
 function profileProposePrompt(input: ProfileProposeInput): AiTask {
+  if (input.kind === 'business') {
+    return {
+      label: 'accounts.profile',
+      subject: input.subject,
+      system: PROFILE_PROPOSE_SYSTEM,
+      timeoutMs: PERSONA_TIMEOUT_MS,
+      prompt: [
+        profilePurposeBlock(input),
+        '',
+        'Task: propose an official Business / Brand Profile for this product (for official brand Pages, Professional accounts, and Platform API accounts across the chosen platforms).',
+        'First decide who the product must reach on the platforms named above and how the brand should introduce itself cleanly and honestly.',
+        'Then propose the brand identity: brand display name, clean handle (username), optional region/place, concise bio (about), product website, and brand avatar/emblem description. Do NOT invent a fictional human name, age, birth date, or gender.',
+        'Rules:',
+        '- This is the official business/brand profile of the product itself (not a fictional human persona). Speak honestly as the brand/team behind the product.',
+        '- Do not claim credentials, certifications, awards or results that the approved statements above do not support. Do not present the brand as an independent customer or neutral bystander.',
+        '- "displayName", "username", "place" and "website" are typed onto platforms exactly as you give them: only the brand name, handle, city/region (or "") or address itself, with no notes, labels, separators or comments, and never the words fictional, persona, invented or AI.',
+        '- Leave "firstName", "lastName" and "birthDate" as empty strings "" and set "gender" to "other".',
+        '- "username" is 3 to 30 characters (letters, digits, dot, dash, underscore), clean and fitting the product/brand. Never include "admin", "moderator" or "verified".',
+        '- Differ clearly from the profiles that already exist (do not reuse an existing profile\'s display name).',
+        '- The accounts listed as already existing are real and keep their names. Make the brand profile consistent with them.',
+        `- "purpose" is one sentence (at most ${MAX_PURPOSE} characters): what this official brand profile is for. "strategy" is at most ${MAX_STRATEGY} characters: the target audience, brand positioning, and why this brand presence fits the chosen platforms (Pages / Professional / API channels).`,
+        '- "about" is the brand bio, at most 500 characters, plain clear words grounded only in the approved product facts. "website" is the product website address (http/https) or "".',
+        '- "pictureIdea" describes a clean, recognizable square brand avatar or emblem in one or two sentences (shapes, colors, mood, minimalism) suitable for small profile circles. Do not include text, watermarks, logos of other companies, or a real person\'s likeness.',
+        `- "reasons" has one short sentence (at most ${MAX_REASON_TEXT} characters) for each of: ${BUSINESS_REASON_KEYS.join(', ')}.`,
+        '- Never include passwords, keys or other credentials.',
+        appLanguageRule('every text of the answer, the about-text of the profile included'),
+        '',
+        'Answer with JSON of exactly this shape:',
+        '{"purpose":"...","strategy":"...","firstName":"","lastName":"","displayName":"...","username":"...","birthDate":"","gender":"other","place":"","about":"...","website":"https://...","pictureIdea":"...","reasons":{"displayName":"...","username":"...","place":"...","about":"...","website":"...","pictureIdea":"..."}}'
+      ].join('\n')
+    }
+  }
   return {
     label: 'accounts.profile',
     subject: input.subject,
@@ -804,14 +842,18 @@ function profileProposePrompt(input: ProfileProposeInput): AiTask {
 
 function readProfileProposal(raw: unknown, input: ProfileProposeInput): Parsed<ProfileProposal> {
   if (!isRecord(raw)) return { ok: false, error: 'the answer must be a JSON object' }
+  const kind: ProfileKind = input.kind === 'business' ? 'business' : 'personal'
   const purpose = typeof raw.purpose === 'string' ? plainText(raw.purpose, MAX_PURPOSE) : ''
   const strategy = typeof raw.strategy === 'string' ? plainText(raw.strategy, MAX_STRATEGY) : ''
-  if (!strategy) return { ok: false, error: '"strategy" is missing: say who the audience is and why this person fits it' }
-  const fields = readProfileFields(raw, new Date(`${input.today}T12:00:00Z`))
+  if (!strategy) return { ok: false, error: `"strategy" is missing: say who the audience is and why this ${kind === 'business' ? 'brand profile' : 'person'} fits it` }
+  const fields = readProfileFields(raw, new Date(`${input.today}T12:00:00Z`), kind)
   if (!fields.ok) return { ok: false, error: fields.error }
-  const missing = missingIdentity(fields.value)
+  const missing = missingIdentity(fields.value, kind)
   if (missing.length > 0) return { ok: false, error: `missing: ${missing.join(', ')}` }
-  const value = fields.value
+  const value: ProfileFields =
+    kind === 'business'
+      ? { ...fields.value, firstName: '', lastName: '', birthDate: '', gender: 'other' }
+      : fields.value
   // The same backstops as for roles: nothing that claims what the statements do not support, nothing that looks like an outside voice or a secret.
   for (const [key, text] of Object.entries({ about: value.about, strategy, pictureIdea: value.pictureIdea })) {
     if (unsafe(text)) return { ok: false, error: `"${key}" contains something that must not be offered (a secret, a promise or an automation instruction)` }
@@ -822,14 +864,15 @@ function readProfileProposal(raw: unknown, input: ProfileProposeInput): Parsed<P
   }
   if (NEUTRAL_THIRD_PARTY.test(value.about)) return { ok: false, error: 'the about-text presents the login as an independent third party' }
   const reasons: ProfileProposal['reasons'] = {}
+  const reasonKeys = kind === 'business' ? BUSINESS_REASON_KEYS : REASON_KEYS
   if (isRecord(raw.reasons)) {
-    for (const key of REASON_KEYS) {
+    for (const key of reasonKeys) {
       const reason = raw.reasons[key]
       if (typeof reason === 'string' && reason.trim()) reasons[key] = plainText(reason, MAX_REASON_TEXT)
     }
   }
   const sameName = input.others.some((o) => normalizeForCompare(o.displayName) === normalizeForCompare(value.displayName))
-  if (sameName) return { ok: false, error: 'the display name is already used by another profile; choose a different person' }
+  if (sameName) return { ok: false, error: `the display name is already used by another profile; choose a different ${kind === 'business' ? 'name' : 'person'}` }
   return { ok: true, value: { purpose: purpose || oneLine(input.purpose, MAX_PURPOSE), strategy, fields: value, reasons } }
 }
 

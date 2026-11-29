@@ -54,6 +54,7 @@ export function AccountsList({
               >
                 <span className="accounts-row-top">
                   <span className="accounts-row-title">{persona.title}</span>
+                  <Badge tone={profile.kind === 'business' ? 'info' : 'neutral'}>{profile.kind === 'business' ? 'Business' : 'Personal'}</Badge>
                   {/* Only a proposal waiting for the owner is a tag; a new or an approved profile is a dot and its word. */}
                   {persona.state === 'proposed' && <Badge tone="warn">Proposed</Badge>}
                 </span>

@@ -48,4 +48,20 @@ describe('readProfileFields', () => {
     expect(readProfileFields({ ...good, about: 'x'.repeat(501) }, NOW)).toMatchObject({ ok: false, error: expect.stringContaining('too long') })
     expect(readProfileFields('nope', NOW).ok).toBe(false)
   })
+
+  it('supports business profiles without first/last name or birth date and allows official brand handles', () => {
+    const biz = readProfileFields(
+      { displayName: 'Natal Mystic', username: 'natalmystic.official', about: 'Official natal chart tool.', website: 'https://natal.example' },
+      NOW,
+      'business'
+    )
+    expect(biz.ok).toBe(true)
+    if (biz.ok) {
+      expect(missingIdentity(biz.value, 'business')).toEqual([])
+      expect(biz.value.firstName).toBe('')
+      expect(biz.value.birthDate).toBe('')
+    }
+    expect(missingIdentity({ ...good, gender: 'other', displayName: '', username: '' }, 'business')).toEqual(['brand name', 'user name'])
+    expect(readProfileFields({ displayName: 'Natal Mystic', username: 'admin_natal' }, NOW, 'business').ok).toBe(false)
+  })
 })

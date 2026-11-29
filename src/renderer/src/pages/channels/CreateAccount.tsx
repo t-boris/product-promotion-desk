@@ -1,9 +1,11 @@
 import { KIND_NOT_SAID } from '../../../../shared/connection-guide'
+import { defaultProfileAccountOptions } from '../../../../shared/personal-account'
 import { useState, type FormEvent } from 'react'
 import { keyNameOf, type Account, type AccountRole, type Mailbox, type PlatformInfo, type Profile, type AccountAccess } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { Button, ErrorNote, Field, Hint, useOpenForm } from '../../ui'
 import { chosenVia, eligibleVia, viaBlocker, viaOption } from './account-link'
+import { platformAccessGuidance } from './AccountAccess'
 import { afterCreateNote } from './next-step'
 import { ROLE_NAME_LIMIT, ROLE_VOICE_LIMIT } from './RoleEditor'
 
@@ -124,7 +126,19 @@ export function CreateAccount({
         </Field>
       </div>
       {info?.api && (
-        <Field label="How the app works with it" hint={viaApi ? `The app posts, reads comments and answers through a ${info.api.accountKind} of yours, by itself and with no browser. You paste its ${keyNameOf(info.api)} on the account's page.` : `In the account's own browser, signed in as you. Choose the ${info.api.accountKind} to post on a schedule and read comments without a browser.`}>
+        <Field
+          label="How the app works with it"
+          hint={
+            [
+              viaApi
+                ? `The app posts, reads comments and answers through a ${info.api.accountKind} of yours, by itself and with no browser. You paste its ${keyNameOf(info.api)} on the account's page.`
+                : `In the account's own browser, signed in as you. Choose the ${info.api.accountKind} to post on a schedule and read comments without a browser.`,
+              platformAccessGuidance(platform)
+            ]
+              .filter(Boolean)
+              .join(' ')
+          }
+        >
           <select className="input" value={viaApi ? 'api' : 'browser'} onChange={(e) => setAccess(e.target.value === 'api' ? 'api' : 'browser')} data-testid="account-access">
             <option value="browser">In the account's browser</option>
             <option value="api">{`Through a ${info.api.accountKind} (${info.label}${info.label.endsWith('s') ? '’' : '’s'} own API)`}</option>
@@ -188,12 +202,27 @@ export function CreateAccount({
         </div>
       )}
       {profiles.length > 0 && (
-        <Field label="Profile (optional)" hint="The person behind this login. It speaks with the profile's role; a profile has one login per platform.">
-          <select className="input" value={profile?.id ?? ''} onChange={(e) => setProfileId(e.target.value)} disabled={platform === ''} data-testid="account-profile">
+        <Field label="Profile (optional)" hint="The business brand or human person behind this login. It speaks with the profile's role; a profile has one login per platform.">
+          <select
+            className="input"
+            value={profile?.id ?? ''}
+            onChange={(e) => {
+              const nextId = e.target.value
+              setProfileId(nextId)
+              const picked = freeProfiles.find((p) => p.id === nextId)
+              if (picked && info) {
+                const defaults = defaultProfileAccountOptions(picked.kind, info)
+                setAccess(defaults.access)
+                setKind(defaults.kind ?? '')
+              }
+            }}
+            disabled={platform === ''}
+            data-testid="account-profile"
+          >
             <option value="">{platform === '' ? 'Choose a platform first' : 'No profile'}</option>
             {freeProfiles.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.label}
+                {p.label} ({p.kind === 'business' ? 'Business' : 'Personal'})
               </option>
             ))}
           </select>

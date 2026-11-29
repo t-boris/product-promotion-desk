@@ -82,7 +82,7 @@ describe('a Facebook account that works through a Page\'s access token (DEC-076)
     const steps = guideSteps(info, { kind: null, access: 'api' })
     expect(steps.length).toBe(8)
     expect(steps.filter((s) => s.url).every((s) => s.url?.startsWith('https://developers.facebook.com/') && s.link)).toBe(true)
-    expect(steps.map((s) => s.text).join(' ')).toMatch(/pages_manage_posts.*me\/accounts.*Go live/s)
+    expect(steps.map((s) => s.text).join(' ')).toMatch(/pages_show_list.*pages_manage_posts.*me\/accounts.*business_management.*Go live/s)
     // A browser account of Facebook keeps its browser and the steps of its kind.
     const browser = await w.call('accounts.create', { productId: w.productId, platform: 'facebook', label: 'My profile', kind: 'profile' })
     expect(browser).toMatchObject({ access: 'browser', kind: 'profile' })

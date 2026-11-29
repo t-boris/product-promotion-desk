@@ -301,3 +301,65 @@ describe('the picture', () => {
     expect(await w.call('profiles.picture', { id: w.profileId })).toBeNull()
   })
 })
+
+describe('business profile for a product (0.108.0)', () => {
+  it('creates, proposes, saves and approves a business profile without fictional human fields and never auto-enables personal_post', async () => {
+    const w = await makeReadyWorld()
+    w.t.engine.on('accounts.profile', () =>
+      JSON.stringify({
+        purpose: 'Official brand presence for Natal Mystic across Facebook Page, Instagram Professional and Threads',
+        strategy: 'Speak directly as the official Natal Mystic product team to reach astrology learners across Pages and API channels.',
+        firstName: '',
+        lastName: '',
+        displayName: 'Natal Mystic',
+        username: 'natalmystic.official',
+        birthDate: '',
+        gender: 'other',
+        place: '',
+        about: 'Natal Mystic — clear natal chart readings and sky guides.',
+        website: 'https://natal.example/',
+        pictureIdea: 'Minimalist golden crescent and star constellation emblem on deep indigo background',
+        reasons: { displayName: 'Matches the product name directly.', username: 'Clean brand handle.' }
+      })
+    )
+
+    const biz = await w.call('profiles.create', {
+      kind: 'business',
+      label: 'Natal Mystic Brand',
+      productId: w.productId,
+      platforms: [w.fake.platform],
+      accountIds: [w.account.id]
+    })
+    expect(biz).toMatchObject({ kind: 'business', label: 'Natal Mystic Brand', productId: w.productId, status: 'proposed' })
+
+    // Invalid profile kind is refused cleanly.
+    expect(await w.refusal('profiles.create', { kind: 'robot' as never, label: 'Bad' })).toBe('invalid_input')
+
+    // Business profile requires only brand name + handle to approve.
+    expect(await w.refusal('profiles.approve', { id: biz.id })).toBe('profile_incomplete')
+
+    const proposed = await w.call('profiles.propose', { id: biz.id, purpose: 'Official product pages and API publishing' })
+    expect(proposed).toMatchObject({
+      kind: 'business',
+      displayName: 'Natal Mystic',
+      username: 'natalmystic.official',
+      firstName: '',
+      lastName: '',
+      birthDate: ''
+    })
+    expect(w.t.engine.calls[0]?.prompt).toContain('official Business / Brand Profile')
+
+    const approved = await w.call('profiles.approve', { id: biz.id })
+    expect(approved.status).toBe('approved')
+
+    // A channel connected on a business profile account must NOT auto-enable personal_post.
+    const ch = await w.call('channels.connect', { productId: w.productId, accountId: w.account.id, target: 'https://fake.test/astro' })
+    expect(ch.settings.mix.some((m) => m.kind === 'personal_post')).toBe(false)
+
+    // Switching the business profile to personal flips status to proposed and auto-enables personal_post on existing channels.
+    const switched = await w.call('profiles.save', { id: biz.id, kind: 'personal', profile: { ...approved, username: 'natal.mystic' } })
+    expect(switched).toMatchObject({ kind: 'personal', status: 'proposed' })
+    const channelsAfter = await w.call('channels.list', { productId: w.productId })
+    expect(channelsAfter.find((c) => c.id === ch.id)?.settings.mix.some((m) => m.kind === 'personal_post' && m.enabled)).toBe(true)
+  })
+})

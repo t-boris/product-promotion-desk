@@ -237,5 +237,14 @@ CREATE TABLE product_strategies (
   proposed_at TEXT
 );
 `
+  },
+  {
+    id: 413,
+    name: 'profiles: personal vs business profile kind',
+    sql: `
+-- Distinguishes individual human profiles ('personal', default for all existing profiles) from official
+-- product/brand profiles ('business') that use Platform APIs / brand Pages without fictional personal details.
+ALTER TABLE profiles ADD COLUMN kind TEXT NOT NULL DEFAULT 'personal';
+`
   }
 ]

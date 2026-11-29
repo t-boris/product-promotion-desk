@@ -139,10 +139,11 @@ export class AccountsService {
 
   /** Enables the default non-promotional personal-post rhythm on channels of a newly-personal account when not yet configured. */
   private ensurePersonalMixOnChannels(account: Account): boolean {
-    if (!isPersonalHumanAccount(account)) return false
+    const profileKind = account.profileId ? (this.store.profile(account.profileId)?.profile.kind ?? null) : null
+    if (!isPersonalHumanAccount(account, profileKind)) return false
     let updatedAny = false
     for (const ch of this.store.channelsOfAccount(account.id)) {
-      const nextMix = withDefaultPersonalMix(ch.settings.mix, account)
+      const nextMix = withDefaultPersonalMix(ch.settings.mix, account, profileKind)
       if (nextMix.length !== ch.settings.mix.length) {
         this.store.updateChannel(ch.id, { settings: { ...ch.settings, mix: nextMix } })
         updatedAny = true
