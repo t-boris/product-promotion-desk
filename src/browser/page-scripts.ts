@@ -269,6 +269,8 @@ export interface LocatedElement {
   vh?: number
   disabled?: boolean
   tag?: string
+  /** True for non-input contenteditable rich editors (Lexical, Draft.js, Slate, ProseMirror), which need a real pointer click before typing. */
+  editable?: boolean
 }
 
 /**
@@ -288,7 +290,9 @@ export function locateScript(ref: string): string {
   let top = inView ? document.elementFromPoint(x, y) : null;
   for (let i = 0; top && top.shadowRoot && i < 12; i++) { const inner = top.shadowRoot.elementFromPoint(x, y); if (!inner || inner === top) break; top = inner; }
   const hit = !!top && (top === el || within(top, el) || within(el, top));
-  return { ok: true, x: x, y: y, hit: hit, inView: inView, vw: vw, vh: vh, disabled: !!el.disabled, tag: el.tagName.toLowerCase() };
+  const tag = el.tagName.toLowerCase();
+  const editable = el.isContentEditable === true && tag !== 'input' && tag !== 'textarea';
+  return { ok: true, x: x, y: y, hit: hit, inView: inView, vw: vw, vh: vh, disabled: !!el.disabled, tag: tag, editable: editable };
 })()`
 }
 
@@ -429,6 +433,10 @@ export function typedScript(ref: string, text: string): string {
     if (isLexical && norm(expected).length > 0 && !el.querySelector('[data-lexical-text="true"]')) {
       return { ok: false };
     }
+    const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
+    if (dialog && norm(expected).length > 0 && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(dialog.innerText || '')) {
+      return { ok: false };
+    }
     return { ok: norm(held) === norm(expected) };
   }
   const held = String(el.value === undefined ? '' : el.value);
@@ -462,11 +470,23 @@ export function setValueScript(ref: string, text: string): string {
       (el.classList && (el.classList.contains('ProseMirror') || el.classList.contains('public-DraftEditor-content'))) ||
       el.querySelector('[data-lexical-text], [data-slate-string], [data-text="true"]')
     );
+    const counterZero = () => {
+      if (norm(text).length === 0) return false;
+      const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
+      return Boolean(dialog && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(dialog.innerText || ''));
+    };
     const committed = () => {
       const held = el.innerText || el.textContent || '';
       if (norm(held) !== norm(text)) return false;
       if (isLexical && norm(text).length > 0 && !el.querySelector('[data-lexical-text="true"]')) return false;
+      if (counterZero()) return false;
       return true;
+    };
+    const diag = () => {
+      const tag = el.tagName ? el.tagName.toLowerCase() : 'el';
+      const role = el.getAttribute ? (el.getAttribute('role') || '') : '';
+      const ce = el.getAttribute ? (el.getAttribute('contenteditable') || '') : '';
+      return tag + (role ? ' role=' + role : '') + ' ce=' + (ce || 'true') + ' lex=' + String(isLexical) + ' zero=' + String(counterZero());
     };
     const placeCaret = () => {
       el.focus();
@@ -524,8 +544,9 @@ export function setValueScript(ref: string, text: string): string {
       } catch (e) {}
     }
 
-    // Never clobber a rich editor's DOM via textContent: that hides an empty framework state and publishes without a caption.
-    if (isRich) return { ok: false, reason: 'rich_editor_rejected' };
+    // Never clobber a rich editor's DOM via textContent or allow a zero caption counter: that publishes without a caption.
+    if (counterZero()) return { ok: false, reason: 'caption_counter_zero:' + diag() };
+    if (isRich) return { ok: false, reason: 'rich_editor_rejected:' + diag() };
 
     el.textContent = text;
     el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));

@@ -134,6 +134,11 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
     return chooseInDropDown(driver, step.ref, step.text, located, alive)
   }
 
+  // Rich contenteditable editors (Instagram/Facebook/Threads Lexical, Draft.js, Slate) often ignore script-only
+  // focus() + insertText until a real trusted pointer/mouse click activates their internal selection.
+  if (located.editable) {
+    await clickElement(driver, step.ref, located, alive)
+  }
   const prepared = await driver.read<ActionResult>(prepareTypingScript(step.ref))
   if (!prepared.ok) return { status: 'refused', detail: prepared.reason === 'disabled' ? `${step.ref} is disabled.` : `${step.ref} does not take text.` }
   await driver.focus()
@@ -148,7 +153,7 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
   await driver.insertText(step.text)
   if (!(await driver.read<ActionResult>(typedScript(step.ref, step.text))).ok) {
     const fallback = await driver.read<ActionResult>(setValueScript(step.ref, step.text))
-    if (!fallback.ok) return { status: 'refused', detail: `${step.ref} did not take the text.` }
+    if (!fallback.ok) return { status: 'refused', detail: `${step.ref} did not take the text${fallback.reason ? ` (${fallback.reason})` : ''}.` }
     await settle()
     return { status: 'done', detail: `Typed into ${step.ref} by script (real typing did not take).` }
   }

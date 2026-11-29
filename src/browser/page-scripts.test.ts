@@ -395,15 +395,22 @@ describe('typingGuardScript (asked right before text is typed)', () => {
 describe('Lexical and rich contenteditable typing scripts', () => {
   const REF = '[data-ppd-ref="e7"]'
 
-  function makeLexicalEnv(opts: { acceptPaste?: boolean; acceptBeforeInput?: boolean; lexical?: boolean } = {}) {
+  function makeLexicalEnv(opts: { acceptPaste?: boolean; acceptBeforeInput?: boolean; lexical?: boolean; dialogText?: string } = {}) {
     const lexical = opts.lexical ?? true
     let text = ''
     let hasLexicalText = false
     let rawTextContentWrites = 0
+    let dialogText = opts.dialogText ?? ''
     const events: string[] = []
     const pNode = { tagName: 'P' }
     const rangeOps: string[] = []
+    const dialogNode = {
+      get innerText() {
+        return dialogText
+      }
+    }
     const el: Record<string, unknown> = {
+      tagName: 'DIV',
       isContentEditable: true,
       disabled: false,
       readOnly: false,
@@ -418,8 +425,9 @@ describe('Lexical and rich contenteditable typing scripts', () => {
         rawTextContentWrites += 1
         text = v
       },
+      getAttribute: (name: string) => (name === 'role' ? 'textbox' : name === 'contenteditable' ? 'true' : null),
       hasAttribute: (name: string) => lexical && name === 'data-lexical-editor',
-      closest: () => null,
+      closest: (sel: string) => (sel.includes('dialog') && dialogText ? dialogNode : null),
       querySelector: (sel: string) => {
         if (sel.includes('data-lexical-text')) return hasLexicalText ? { tagName: 'SPAN' } : null
         if (sel.includes('p')) return pNode
@@ -435,6 +443,7 @@ describe('Lexical and rich contenteditable typing scripts', () => {
           setTimeout(() => {
             text = pasted
             hasLexicalText = true
+            if (dialogText.includes('0/2,200')) dialogText = dialogText.replace('0/2,200', `${pasted.length}/2,200`)
           }, 5)
         }
         if (e.type === 'beforeinput' && e.inputType === 'insertText' && opts.acceptBeforeInput) {
@@ -442,6 +451,7 @@ describe('Lexical and rich contenteditable typing scripts', () => {
           setTimeout(() => {
             text = inserted
             hasLexicalText = true
+            if (dialogText.includes('0/2,200')) dialogText = dialogText.replace('0/2,200', `${inserted.length}/2,200`)
           }, 5)
         }
         return true
@@ -542,7 +552,23 @@ describe('Lexical and rich contenteditable typing scripts', () => {
   it('setValueScript refuses instead of clobbering textContent when a Lexical editor rejects paste and beforeinput', async () => {
     const env = makeLexicalEnv({ acceptPaste: false, acceptBeforeInput: false })
     const res = await (runInNewContext(setValueScript('e7', 'Caption text'), env.ctx) as Promise<{ ok: boolean; reason?: string }>)
-    expect(res).toEqual({ ok: false, reason: 'rich_editor_rejected' })
+    expect(res.ok).toBe(false)
+    expect(res.reason).toMatch(/^rich_editor_rejected:div role=textbox/)
     expect(env.rawTextContentWrites).toBe(0)
+  })
+
+  it('refuses to confirm typing when an Instagram dialog caption counter stays at 0/2,200, and passes once the counter updates', async () => {
+    // Non-Lexical contenteditable inside an Instagram dialog where DOM text appeared but React state stayed at 0/2,200.
+    const stuck = makeLexicalEnv({ lexical: false, acceptPaste: false, dialogText: 'Create new post\n0/2,200\nShare' })
+    stuck.setState('Caption text', false)
+    expect(runInNewContext(typedScript('e7', 'Caption text'), stuck.ctx)).toEqual({ ok: false })
+    const refused = await (runInNewContext(setValueScript('e7', 'Caption text'), stuck.ctx) as Promise<{ ok: boolean; reason?: string }>)
+    expect(refused.ok).toBe(false)
+    expect(refused.reason).toMatch(/^caption_counter_zero:/)
+
+    // When paste updates Instagram's counter from 0/2,200 to 12/2,200, setValueScript succeeds.
+    const working = makeLexicalEnv({ lexical: true, acceptPaste: true, dialogText: 'Create new post\n0/2,200\nShare' })
+    const ok = await (runInNewContext(setValueScript('e7', 'Caption text'), working.ctx) as Promise<{ ok: boolean }>)
+    expect(ok).toEqual({ ok: true })
   })
 })

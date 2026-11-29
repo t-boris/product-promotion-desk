@@ -2242,4 +2242,25 @@ describe('the steps of a publishing mission are kept for the log (DEC-051)', () 
     expect(steps).toContain('30. opened fake.test/r/test/comments/abc/slug/29')
     expect(steps.split(' | ')).toHaveLength(25)
   })
+
+  it('refuses auxiliary fields like Add location, Add collaborators, or Write alt text as text_ref', async () => {
+    for (const badName of ['Add location', 'Add collaborators', 'Write alt text...', 'Search']) {
+      const t = setup(
+        { kind: 'post', title: null, text: 'Every year I forget how early it gets dark.', link: null, destination: 'https://www.instagram.com/boris_chart_notebook/' },
+        { hosts: ['instagram.com'] }
+      )
+      t.page.currentUrl = 'https://www.instagram.com/boris_chart_notebook/'
+      t.page.items = [
+        { ref: 'e1', role: 'input:text', name: badName },
+        { ref: 'e2', role: 'textbox', name: 'Write a caption...' },
+        { ref: 'e3', role: 'button', name: 'Share' }
+      ]
+      await look(t)
+      const res = await t.toolbox.call('browser_submit', { text_ref: 'e1', submit_ref: 'e3' })
+      expect(res.isError).toBe(true)
+      expect(res.text).toContain('not the caption/post text field')
+      expect(t.authority.leases).toBe(0)
+      expect(t.page.posted).toEqual([])
+    }
+  })
 })

@@ -186,6 +186,22 @@ describe('typing', () => {
     expect(result.status).toBe('done')
     expect(result.detail).toContain('by script')
   })
+
+  it('clicks a rich contenteditable editor before typing and reports the fallback reason on refusal', async () => {
+    const f = fake()
+    on(f, locateScript('e1'), { ok: true, x: 400, y: 300, hit: true, inView: true, editable: true })
+    on(f, cursorAtScript(), { x: 400, y: 300, vw: 800, vh: 600 })
+    on(f, mouseWatchScript(), { ok: true })
+    on(f, mouseSeenScript(), { ok: true })
+    on(f, prepareTypingScript('e1'), { ok: true })
+    on(f, typingGuardScript('e1', HOSTS), { ok: true })
+    on(f, typedScript('e1', 'Caption'), { ok: false })
+    on(f, setValueScript('e1', 'Caption'), { ok: false, reason: 'caption_counter_zero:div' })
+    const result = await run(f, { do: 'type', ref: 'e1', text: 'Caption' })
+    expect(result.status).toBe('refused')
+    expect(result.detail).toContain('caption_counter_zero:div')
+    expect(f.calls.some((c) => c.startsWith('mouse:'))).toBe(true)
+  })
 })
 
 describe('typing is guarded in the page, right before the first character', () => {

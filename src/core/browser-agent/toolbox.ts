@@ -481,6 +481,8 @@ const MULTI_LINE_ROLE = /^(?:textarea|textbox)$/
  * Threads is known to use; it must be checked on the real composer.
  */
 const TOPIC_FIELD = /(?<![\p{L}\p{N}])(?:topics?|тем[аыуе])(?![\p{L}\p{N}])/iu
+/** Auxiliary inputs inside a post composer that are never the post caption/body (e.g. Instagram's "Add location", "Add collaborators", "Write alt text..."). */
+const NON_POST_TEXT_FIELD = /^(?:(?:add|enter|write|choose|edit)\s+)?(?:a\s+)?(?:location|collaborators?|alt\s*text|search)(?:\s*\.\.\.|\s*…)?$|\b(?:add\s+location|add\s+collaborators?|alt\s*text|search\s+for|местоположен\p{L}*|соавтор\p{L}*|альт\s*текст)\b/iu
 const LINE_BREAK = /[\r\n\u0085\u2028\u2029]/
 /** The name of a control that edits something the account wrote: only the author of a post or a comment is offered one. */
 const EDIT_CONTROL = /(?<![\p{L}\p{N}])(?:edit|редактировать|изменить)(?![\p{L}\p{N}])/iu
@@ -1478,10 +1480,14 @@ export class BrowserToolbox implements McpToolHost {
       // The topic goes into the field the page itself calls a topic, and the other parts into fields it does not: a label given for the wrong part would
       // publish the topic as the text. Judged at the first look only, as the profile's words are.
       for (const part of parts) {
-        const named = TOPIC_FIELD.test(element(snapshot, part.ref)?.name ?? '')
+        const fieldName = element(snapshot, part.ref)?.name ?? ''
+        const named = TOPIC_FIELD.test(fieldName)
         if (part.name === 'topic' && !named) this.topicProblemSeen = 'the field the AI named for it is not one the page calls a topic.'
-        if (part.name === 'topic' && !named) return `"${element(snapshot, part.ref)?.name || part.ref}" is not the topic field of the form (a field named like "Add a topic"). Nothing was typed. Look at the page again and name that field as topic_ref; when the form has none, call report_result with needs_owner and say so.`
+        if (part.name === 'topic' && !named) return `"${fieldName || part.ref}" is not the topic field of the form (a field named like "Add a topic"). Nothing was typed. Look at the page again and name that field as topic_ref; when the form has none, call report_result with needs_owner and say so.`
         if (part.name !== 'topic' && named && parts.some((p) => p.name === 'topic')) return `${part.ref} is the topic field, and you named it for the ${part.name}. Nothing was typed. Name it as topic_ref and the field of the ${part.name} as ${part.name}_ref.`
+        if ((part.name === 'text' || part.name === 'title') && NON_POST_TEXT_FIELD.test(fieldName.trim())) {
+          return `"${fieldName}" is not the ${part.name === 'title' ? 'title' : 'caption/post text'} field of the form. Nothing was typed. Look at the page again and pass the caption or post text box (e.g. "Write a caption...") as ${part.name}_ref.`
+        }
       }
       if (profileNamed(control)) return profileProblem(`"${control?.name}"`)
       // A form that holds such a field next to the one the text goes into is a profile form, whatever the field is called.

@@ -154,7 +154,7 @@ export function snapshotScript(): string {
     if (childTitle) return childTitle;
     return '';
   };
-  const selector = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=switch],[role=combobox],[role=option],[contenteditable=true],[onclick]';
+  const selector = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=switch],[role=combobox],[role=option],[role=textbox],[contenteditable=true],[contenteditable=""],[contenteditable="plaintext-only"],[onclick]';
   let counter = window.__ppdRefCounter || 0;
   const elements = [];
   let links = 0;
