@@ -391,3 +391,158 @@ describe('typingGuardScript (asked right before text is typed)', () => {
     expect(sandbox.pwned).toBeUndefined()
   })
 })
+
+describe('Lexical and rich contenteditable typing scripts', () => {
+  const REF = '[data-ppd-ref="e7"]'
+
+  function makeLexicalEnv(opts: { acceptPaste?: boolean; acceptBeforeInput?: boolean; lexical?: boolean } = {}) {
+    const lexical = opts.lexical ?? true
+    let text = ''
+    let hasLexicalText = false
+    let rawTextContentWrites = 0
+    const events: string[] = []
+    const pNode = { tagName: 'P' }
+    const rangeOps: string[] = []
+    const el: Record<string, unknown> = {
+      isContentEditable: true,
+      disabled: false,
+      readOnly: false,
+      shadowRoot: null,
+      get innerText() {
+        return text
+      },
+      get textContent() {
+        return text.replace(/\n+/g, '')
+      },
+      set textContent(v: string) {
+        rawTextContentWrites += 1
+        text = v
+      },
+      hasAttribute: (name: string) => lexical && name === 'data-lexical-editor',
+      closest: () => null,
+      querySelector: (sel: string) => {
+        if (sel.includes('data-lexical-text')) return hasLexicalText ? { tagName: 'SPAN' } : null
+        if (sel.includes('p')) return pNode
+        return null
+      },
+      scrollIntoView: () => undefined,
+      click: () => events.push('click'),
+      focus: () => events.push('focus'),
+      dispatchEvent: (e: { type: string; clipboardData?: { getData: (t: string) => string }; inputType?: string; data?: string }) => {
+        events.push(e.type)
+        if (e.type === 'paste' && opts.acceptPaste) {
+          const pasted = e.clipboardData?.getData('text/plain') ?? ''
+          setTimeout(() => {
+            text = pasted
+            hasLexicalText = true
+          }, 5)
+        }
+        if (e.type === 'beforeinput' && e.inputType === 'insertText' && opts.acceptBeforeInput) {
+          const inserted = e.data ?? ''
+          setTimeout(() => {
+            text = inserted
+            hasLexicalText = true
+          }, 5)
+        }
+        return true
+      }
+    }
+    const document = {
+      ...makeRoot({ [REF]: el }),
+      createRange: () => ({
+        selectNodeContents: () => rangeOps.push('selectNodeContents'),
+        setStart: (target: unknown, offset: number) => rangeOps.push(`setStart:${target === pNode ? 'p' : 'el'}:${offset}`),
+        collapse: (toStart: boolean) => rangeOps.push(`collapse:${String(toStart)}`)
+      }),
+      dispatchEvent: (e: { type: string }) => events.push(`doc:${e.type}`)
+    }
+    const window = {
+      getSelection: () => ({ removeAllRanges: () => undefined, addRange: () => undefined })
+    }
+    class FakeDataTransfer {
+      private readonly map = new Map<string, string>()
+      setData(k: string, v: string): void {
+        this.map.set(k, v)
+      }
+      getData(k: string): string {
+        return this.map.get(k) ?? ''
+      }
+    }
+    class FakeClipboardEvent {
+      readonly clipboardData?: FakeDataTransfer
+      constructor(readonly type: string, init?: { clipboardData?: FakeDataTransfer }) {
+        this.clipboardData = init?.clipboardData
+      }
+    }
+    class FakeInputEvent {
+      readonly inputType?: string
+      readonly data?: string
+      constructor(readonly type: string, init?: { inputType?: string; data?: string }) {
+        this.inputType = init?.inputType
+        this.data = init?.data
+      }
+    }
+    class FakeMouseEvent {
+      constructor(readonly type: string) {}
+    }
+    const ctx = {
+      document,
+      window,
+      Event: FakeEvent,
+      MouseEvent: FakeMouseEvent,
+      InputEvent: FakeInputEvent,
+      ClipboardEvent: FakeClipboardEvent,
+      DataTransfer: FakeDataTransfer,
+      setTimeout
+    }
+    return {
+      el,
+      ctx,
+      events,
+      rangeOps,
+      setState: (t: string, reconciled: boolean) => {
+        text = t
+        hasLexicalText = reconciled
+      },
+      get rawTextContentWrites() {
+        return rawTextContentWrites
+      }
+    }
+  }
+
+  it('activates an empty Lexical editor with click/focus and a collapsed caret inside <p>', async () => {
+    const env = makeLexicalEnv()
+    const res = await (runInNewContext(prepareTypingScript('e7'), env.ctx) as Promise<{ ok: boolean }>)
+    expect(res).toEqual({ ok: true })
+    expect(env.events).toContain('mousedown')
+    expect(env.events).toContain('click')
+    expect(env.events).toContain('focus')
+    expect(env.events).toContain('doc:selectionchange')
+    expect(env.rangeOps).toEqual(['setStart:p:0', 'collapse:true'])
+  })
+
+  it('typedScript accepts normalized multi-line text only when Lexical actually reconciled [data-lexical-text="true"]', () => {
+    const env = makeLexicalEnv()
+    env.setState('Line 1\n\nLine 2\u200b', true)
+    expect(runInNewContext(typedScript('e7', 'Line 1\n\nLine 2'), env.ctx)).toEqual({ ok: true })
+
+    // Raw DOM text without [data-lexical-text="true"] must NOT pass on a Lexical editor.
+    env.setState('Line 1\n\nLine 2', false)
+    expect(runInNewContext(typedScript('e7', 'Line 1\n\nLine 2'), env.ctx)).toEqual({ ok: false })
+  })
+
+  it('setValueScript pastes into Lexical asynchronously and verifies reconciliation without ever writing textContent', async () => {
+    const env = makeLexicalEnv({ acceptPaste: true })
+    const res = await (runInNewContext(setValueScript('e7', 'Every year I forget how early it gets dark in Chicago.'), env.ctx) as Promise<{ ok: boolean }>)
+    expect(res).toEqual({ ok: true })
+    expect(env.events).toContain('paste')
+    expect(env.rawTextContentWrites).toBe(0)
+  })
+
+  it('setValueScript refuses instead of clobbering textContent when a Lexical editor rejects paste and beforeinput', async () => {
+    const env = makeLexicalEnv({ acceptPaste: false, acceptBeforeInput: false })
+    const res = await (runInNewContext(setValueScript('e7', 'Caption text'), env.ctx) as Promise<{ ok: boolean; reason?: string }>)
+    expect(res).toEqual({ ok: false, reason: 'rich_editor_rejected' })
+    expect(env.rawTextContentWrites).toBe(0)
+  })
+})

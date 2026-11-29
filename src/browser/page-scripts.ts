@@ -352,17 +352,41 @@ export function cursorScript(x: number, y: number, state: 'move' | 'down' | 'up'
 }
 
 /** Focuses a field and selects what it holds, so the typing that follows replaces it. */
+/**
+ * Prepares an input, textarea or contenteditable for browser text insertion.
+ * On rich contenteditable editors (Meta Lexical on Instagram/Facebook/Threads, Draft.js, Slate, ProseMirror):
+ * activates the box with pointer/click/focus events, places a collapsed caret inside the first empty block (<p>)
+ * instead of selecting the root wrapper (which Lexical rejects on beforeinput), and yields briefly so the editor
+ * registers its internal selection before insertText arrives.
+ */
 export function prepareTypingScript(ref: string): string {
-  return `(() => {${FIND_REF(ref)}
+  return `(async () => {${FIND_REF(ref)}
   if (el.disabled || el.readOnly) return { ok: false, reason: 'disabled' };
-  el.focus();
   if (el.isContentEditable) {
-    const range = document.createRange();
-    range.selectNodeContents(el);
+    if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    }
+    if (typeof el.click === 'function') el.click();
+    el.focus();
+    const cur = String(el.innerText || el.textContent || '').replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, '').trim();
     const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
+    if (selection) {
+      const range = document.createRange();
+      if (cur.length > 0) {
+        range.selectNodeContents(el);
+      } else {
+        const target = el.querySelector('p, div, span') || el;
+        range.setStart(target, 0);
+        range.collapse(true);
+      }
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    }
+    await new Promise((r) => setTimeout(r, 60));
   } else if ('value' in el && typeof el.select === 'function') {
+    el.focus();
     el.select();
   } else {
     return { ok: false, reason: 'not_text' };
@@ -386,23 +410,126 @@ export function typingGuardScript(ref: string, hosts: string[]): string {
 })()`
 }
 
-/** Whether the field now holds exactly the text (checked in the page, so the text is never sent back). */
+/**
+ * Whether the field now holds the typed text (checked in the page, so the text is never sent back).
+ * For contenteditable editors, compares normalized innerText (preserving paragraph breaks and ignoring zero-width
+ * characters) and, on Meta Lexical editors, verifies Lexical itself reconciled a [data-lexical-text="true"] node.
+ */
 export function typedScript(ref: string, text: string): string {
   return `(() => {${FIND_REF(ref)}
-  const held = el.isContentEditable ? el.textContent : String(el.value === undefined ? '' : el.value);
-  return { ok: held === ${JSON.stringify(text)} };
+  const expected = ${JSON.stringify(text)};
+  if (el.isContentEditable) {
+    const norm = (s) => String(s || '')
+      .replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, '')
+      .replace(/[\\u00a0\\u2000-\\u200a\\u202f\\u205f\\u3000]/g, ' ')
+      .replace(/\\s+/g, ' ')
+      .trim();
+    const held = el.innerText || el.textContent || '';
+    const isLexical = el.hasAttribute('data-lexical-editor') || Boolean(el.closest && el.closest('[data-lexical-editor]'));
+    if (isLexical && norm(expected).length > 0 && !el.querySelector('[data-lexical-text="true"]')) {
+      return { ok: false };
+    }
+    return { ok: norm(held) === norm(expected) };
+  }
+  const held = String(el.value === undefined ? '' : el.value);
+  return { ok: held === expected };
 })()`
 }
 
-/** The fallback when real typing did not take: the native setter, then input and change, the way a framework expects. */
+/**
+ * The fallback when real typing did not take:
+ * - On inputs/textareas: native value setter + input/change events.
+ * - On rich contenteditable editors (Lexical on Instagram/Facebook/Threads, Draft.js, Slate, ProseMirror):
+ *   never clobbers `el.textContent` (which leaves framework state empty while fooling read-back checks). Instead,
+ *   yields once in case insertText flushed asynchronously, then tries ClipboardEvent('paste') and beforeinput('insertText'),
+ *   verifying Lexical's own [data-lexical-text="true"] node before returning ok.
+ */
 export function setValueScript(ref: string, text: string): string {
-  return `(() => {${FIND_REF(ref)}
+  return `(async () => {${FIND_REF(ref)}
   if (el.disabled || el.readOnly) return { ok: false, reason: 'disabled' };
   el.focus();
   const text = ${JSON.stringify(text)};
   if (el.isContentEditable) {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const norm = (s) => String(s || '')
+      .replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, '')
+      .replace(/[\\u00a0\\u2000-\\u200a\\u202f\\u205f\\u3000]/g, ' ')
+      .replace(/\\s+/g, ' ')
+      .trim();
+    const isLexical = el.hasAttribute('data-lexical-editor') || Boolean(el.closest && el.closest('[data-lexical-editor]'));
+    const isRich = isLexical || Boolean(
+      el.hasAttribute('data-slate-editor') ||
+      (el.classList && (el.classList.contains('ProseMirror') || el.classList.contains('public-DraftEditor-content'))) ||
+      el.querySelector('[data-lexical-text], [data-slate-string], [data-text="true"]')
+    );
+    const committed = () => {
+      const held = el.innerText || el.textContent || '';
+      if (norm(held) !== norm(text)) return false;
+      if (isLexical && norm(text).length > 0 && !el.querySelector('[data-lexical-text="true"]')) return false;
+      return true;
+    };
+    const placeCaret = () => {
+      el.focus();
+      const cur = norm(el.innerText || el.textContent || '');
+      const sel = window.getSelection();
+      if (!sel) return;
+      const range = document.createRange();
+      if (cur.length > 0) {
+        range.selectNodeContents(el);
+      } else {
+        const target = el.querySelector('p, div, span') || el;
+        range.setStart(target, 0);
+        range.collapse(true);
+      }
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    };
+
+    // Wait briefly in case browser insertText already flushed into the rich editor asynchronously.
+    await wait(50);
+    if (committed()) return { ok: true };
+
+    // 1) Synthetic paste ClipboardEvent: Meta Lexical (Instagram/Facebook/Threads) handles PASTE_COMMAND natively,
+    //    creating real ParagraphNode + TextNode ([data-lexical-text="true"]) and updating React form state.
+    placeCaret();
+    await wait(30);
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+      await wait(80);
+      if (committed()) return { ok: true };
+    } catch (e) {}
+
+    // 2) Synthetic beforeinput ('insertText'): handled natively by Lexical/Slate/ProseMirror.
+    placeCaret();
+    await wait(30);
+    try {
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+      await wait(80);
+      if (committed()) return { ok: true };
+    } catch (e) {}
+
+    // 3) For non-Lexical contenteditable editors, try execCommand('insertText').
+    if (!isLexical) {
+      placeCaret();
+      try {
+        if (typeof document.execCommand === 'function') {
+          if (norm(el.innerText || el.textContent || '').length > 0) document.execCommand('selectAll', false, null);
+          document.execCommand('insertText', false, text);
+          await wait(60);
+          if (committed()) return { ok: true };
+        }
+      } catch (e) {}
+    }
+
+    // Never clobber a rich editor's DOM via textContent: that hides an empty framework state and publishes without a caption.
+    if (isRich) return { ok: false, reason: 'rich_editor_rejected' };
+
     el.textContent = text;
-    el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    return committed() ? { ok: true } : { ok: false, reason: 'value_rejected' };
   } else if ('value' in el) {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
