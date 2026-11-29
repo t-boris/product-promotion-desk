@@ -1257,9 +1257,20 @@ export interface VercelBlobFilePlace {
 
 export type FilePlace = S3FilePlace | VercelBlobFilePlace
 
+export interface PublishedLegalPages {
+  appName: string
+  contactEmail: string
+  websiteUrl: string
+  privacyPolicyUrl: string
+  dataDeletionUrl: string
+  publishedAt: string
+}
+
 export interface FilePlaceState {
   place: FilePlace | null
   hasSecret: boolean
+  /** Published Privacy Policy and User Data Deletion URLs (for Meta / Facebook / Instagram / Threads / LinkedIn app setup). */
+  legal?: PublishedLegalPages
 }
 
 export interface AppInfo {

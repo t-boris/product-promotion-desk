@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApiError, type ApiArgs } from '../../shared/api'
 import { ALLOWED_FILE_PLACE_GUIDE_URLS } from '../../shared/file-place-guides'
-import type { Account, FilePlace, FilePlaceState, S3FilePlace, VercelBlobFilePlace } from '../../shared/types'
+import { buildDataDeletionText, buildPrivacyPolicyText } from '../../shared/legal-pages'
+import type { Account, FilePlace, FilePlaceState, PublishedLegalPages, S3FilePlace, VercelBlobFilePlace } from '../../shared/types'
 import type { Core } from '../core'
 import { newId } from '../db/database'
 import { HttpNoAnswerError } from '../net/http'
@@ -13,7 +14,11 @@ import type { HttpFile, PublicFile, PublicFiles } from '../ports'
 
 /** The setting that holds the place (everything but the secret key/token), and the vault entry of the secret. */
 export const FILE_PLACE_SETTING = 'filePlace'
+export const FILE_PLACE_LEGAL_SETTING = 'filePlaceLegal'
 export const FILE_PLACE_SECRET = 'fileplace:secret'
+/** Stable pathnames inside Vercel Blob for Privacy Policy & Data Deletion pages. */
+export const LEGAL_PRIVACY_PATH = 'legal/privacy-policy.txt'
+export const LEGAL_DELETION_PATH = 'legal/data-deletion.txt'
 /** How long the S3 presigned address of a put file works: the platform reads the file within minutes of being given it. */
 export const PUBLIC_ADDRESS_SECONDS = 3600
 
@@ -68,8 +73,17 @@ export class PublicFileService {
     return this.core.settings.getRaw<FilePlace | null>(FILE_PLACE_SETTING, null)
   }
 
+  private legal(): PublishedLegalPages | null {
+    return this.core.settings.getRaw<PublishedLegalPages | null>(FILE_PLACE_LEGAL_SETTING, null)
+  }
+
   state(): FilePlaceState {
-    return { place: this.place(), hasSecret: this.core.secrets.has(FILE_PLACE_SECRET) }
+    const legal = this.legal()
+    return {
+      place: this.place(),
+      hasSecret: this.core.secrets.has(FILE_PLACE_SECRET),
+      ...(legal ? { legal } : {})
+    }
   }
 
   /** Whether a file can be put: the place and its secret key/token are both saved. Asks the vault file only, never the keychain. */
@@ -138,16 +152,133 @@ export class PublicFileService {
 
   remove(): FilePlaceState {
     this.core.settings.setRaw(FILE_PLACE_SETTING, null)
+    this.core.settings.setRaw(FILE_PLACE_LEGAL_SETTING, null)
     this.core.secrets.delete(FILE_PLACE_SECRET)
     this.core.log.info('settings', 'The place for files was removed.')
     this.core.events.changed('settings')
     return this.state()
   }
 
-  /** Opens one of the curated provider setup pages (Vercel, Cloudflare R2, AWS S3, Backblaze) in a dedicated Chrome window. */
+  /**
+   * Publishes permanent plain-text Privacy Policy & User Data Deletion pages to the connected
+   * Vercel Blob store (served inline with HTTP 200 OK — ready for Meta / LinkedIn App Dashboard)
+   * and verifies both URLs are publicly readable before saving them.
+   */
+  async publishLegal(args: { appName: string; contactEmail: string; websiteUrl?: string }): Promise<FilePlaceState> {
+    const place = this.place()
+    if (!isVercelBlob(place) || !this.core.secrets.has(FILE_PLACE_SECRET)) {
+      throw new ApiError(
+        'invalid_state',
+        'Connect a Public Vercel Blob store first to publish permanent Privacy Policy & Data Deletion URLs directly (private S3 buckets only issue expiring links; copy the HTML version below for your own website instead).'
+      )
+    }
+    const appName = text(args.appName).replace(/\s+/g, ' ')
+    if (appName.length < 2 || appName.length > 100) {
+      throw new ApiError('invalid_input', 'Enter an app or publisher name (2 to 100 characters).')
+    }
+    const contactEmail = text(args.contactEmail).toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail) || contactEmail.length > 254) {
+      throw new ApiError('invalid_input', 'Enter a valid contact e-mail address for privacy and data-deletion inquiries.')
+    }
+    let websiteUrl = text(args.websiteUrl)
+    if (websiteUrl !== '') {
+      if (!/^https?:\/\//i.test(websiteUrl)) websiteUrl = `https://${websiteUrl}`
+      try {
+        const parsed = new URL(websiteUrl)
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('scheme')
+        if (parsed.username || parsed.password) throw new Error('creds')
+        websiteUrl = parsed.toString()
+      } catch {
+        throw new ApiError('invalid_input', 'The website URL must be a valid https:// address (or leave it empty).')
+      }
+    }
+
+    const secret = await this.core.secrets.get(FILE_PLACE_SECRET)
+    if (!secret) throw new ApiError('invalid_state', 'The saved Vercel Blob token could not be opened. Save it again.')
+    const store = new VercelBlobStore(this.core.http, secret)
+    const now = this.core.clock.now()
+    const updatedDate = now.toISOString().slice(0, 10)
+    const input = { appName, contactEmail, ...(websiteUrl ? { websiteUrl } : {}), updatedDate }
+    const privacyText = buildPrivacyPolicyText(input)
+    const deletionText = buildDataDeletionText(input)
+
+    const dir = mkdtempSync(join(tmpdir(), 'ppd-legal-'))
+    try {
+      const privacyFile = join(dir, 'privacy-policy.txt')
+      const deletionFile = join(dir, 'data-deletion.txt')
+      writeFileSync(privacyFile, privacyText, 'utf8')
+      writeFileSync(deletionFile, deletionText, 'utf8')
+
+      const opts = { randomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 3600 }
+      const uploadedPrivacy = await store.put(
+        LEGAL_PRIVACY_PATH,
+        { path: privacyFile, name: 'privacy-policy.txt', mime: 'text/plain; charset=utf-8' },
+        opts
+      )
+      const uploadedDeletion = await store.put(
+        LEGAL_DELETION_PATH,
+        { path: deletionFile, name: 'data-deletion.txt', mime: 'text/plain; charset=utf-8' },
+        opts
+      )
+
+      // Verify both published pages are publicly readable with HTTP 200 OK (as Meta's crawler expects).
+      for (const [label, url, expected] of [
+        ['Privacy Policy', uploadedPrivacy.url, privacyText],
+        ['Data Deletion', uploadedDeletion.url, deletionText]
+      ] as const) {
+        const res = await this.core.http.request({ method: 'GET', url })
+        if (res.status !== 200 || !res.text.includes(expected.slice(0, 40))) {
+          throw new ApiError('invalid_state', `The ${label} page was uploaded, but its public URL returned HTTP ${res.status}. Make sure your Vercel Blob store is set to Public.`)
+        }
+      }
+
+      const published: PublishedLegalPages = {
+        appName,
+        contactEmail,
+        websiteUrl,
+        privacyPolicyUrl: uploadedPrivacy.url,
+        dataDeletionUrl: uploadedDeletion.url,
+        publishedAt: now.toISOString()
+      }
+      this.core.settings.setRaw(FILE_PLACE_LEGAL_SETTING, published)
+      this.core.log.info('settings', `Published Privacy Policy and Data Deletion pages to Vercel Blob (${uploadedPrivacy.url}).`)
+      this.core.events.changed('settings')
+      return this.state()
+    } catch (error) {
+      if (error instanceof ApiError) throw error
+      throw new ApiError(
+        'publish_failed',
+        error instanceof HttpNoAnswerError ? `Vercel Blob did not answer (${error.message}).` : error instanceof Error ? error.message : String(error)
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  /** Removes the published Privacy Policy & Data Deletion blobs from Vercel Blob and clears the saved URLs. */
+  async removeLegal(): Promise<FilePlaceState> {
+    const legal = this.legal()
+    const place = this.place()
+    if (legal && isVercelBlob(place) && this.core.secrets.has(FILE_PLACE_SECRET)) {
+      const secret = await this.core.secrets.get(FILE_PLACE_SECRET)
+      if (secret) {
+        const store = new VercelBlobStore(this.core.http, secret)
+        await store.remove(legal.privacyPolicyUrl).catch(() => undefined)
+        await store.remove(legal.dataDeletionUrl).catch(() => undefined)
+      }
+    }
+    this.core.settings.setRaw(FILE_PLACE_LEGAL_SETTING, null)
+    this.core.log.info('settings', 'Published Privacy Policy and Data Deletion pages were removed.')
+    this.core.events.changed('settings')
+    return this.state()
+  }
+
+  /** Opens one of the curated provider setup pages (or the owner's own published legal page URL) in a dedicated Chrome window. */
   async openGuide(args: { url: string }): Promise<{ tabId: string }> {
     const url = text(args?.url)
-    if (!ALLOWED_FILE_PLACE_GUIDE_URLS.has(url)) {
+    const legal = this.legal()
+    const isOwnLegal = legal !== null && (url === legal.privacyPolicyUrl || url === legal.dataDeletionUrl)
+    if (!ALLOWED_FILE_PLACE_GUIDE_URLS.has(url) && !isOwnLegal) {
       throw new ApiError('invalid_input', 'That setup link is not in the list of supported storage provider pages.')
     }
     const account = guideBrowserAccount(this.core.clock.now().toISOString())

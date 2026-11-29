@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ALLOWED_FILE_PLACE_GUIDE_URLS, awsS3PolicyJson } from '../../shared/file-place-guides'
+import { buildDataDeletionHtml, buildPrivacyPolicyHtml } from '../../shared/legal-pages'
 import { FAKE_STORE_PLACE, FAKE_STORE_SECRET, FakeStore } from '../net/fake-s3'
 import { VERCEL_BLOB_API_BASE } from '../net/vercel-blob'
 import type { HttpPort, HttpRequest, HttpResponse } from '../ports'
 import { makeTestCore, type TestCore } from '../testing/fakes'
-import { FILE_PLACE_SECRET } from './public-files'
+import { FILE_PLACE_SECRET, LEGAL_DELETION_PATH, LEGAL_PRIVACY_PATH } from './public-files'
 
 const FAKE_VERCEL_TOKEN = 'vercel_blob_rw_abc123STORE_secretTokenValue987654321'
 
@@ -25,7 +26,8 @@ class FakeVercelBlobHttp implements HttpPort {
         return { status: 400, headers: {}, text: JSON.stringify({ error: { code: 'bad_request', message: 'Cannot use public access on a private store' } }) }
       }
       const pathname = new URL(req.url).searchParams.get('pathname') ?? 'file'
-      const publicUrl = `https://abc123STORE.public.blob.vercel-storage.com/${pathname}-rand123`
+      const suffix = req.headers?.['x-add-random-suffix'] === '0' ? '' : '-rand123'
+      const publicUrl = `https://abc123STORE.public.blob.vercel-storage.com/${pathname}${suffix}`
       this.blobs.set(publicUrl, req.file ? readFileSync(req.file.path, 'utf8') : '')
       return { status: 200, headers: {}, text: JSON.stringify({ url: publicUrl, pathname }) }
     }
@@ -172,5 +174,56 @@ describe('a place for files on a public address', () => {
 
     expect(awsS3PolicyJson('my-media-bucket')).toContain('arn:aws:s3:::my-media-bucket/ppd/*')
     expect(awsS3PolicyJson('Bad Name!')).toContain('arn:aws:s3:::YOUR-BUCKET-NAME/ppd/*')
+  })
+
+  it('publishes stable plain-text Privacy Policy & Data Deletion pages to Vercel Blob, verifies HTTP 200, opens them, and deletes them cleanly', async () => {
+    const http = new FakeVercelBlobHttp()
+    t = makeTestCore({ http })
+    const core = t.core
+    const call = core.router.call.bind(core.router) as typeof core.router.call
+
+    // Requires Vercel Blob to publish directly
+    await expect(call('filePlace.publishLegal', { appName: 'Natal Mystic', contactEmail: 'owner@gmail.com' })).rejects.toThrow(/Public Vercel Blob/)
+
+    await call('filePlace.save', { kind: 'vercel_blob', label: 'ppd-media', secret: FAKE_VERCEL_TOKEN })
+    await expect(call('filePlace.publishLegal', { appName: 'A', contactEmail: 'owner@gmail.com' })).rejects.toThrow(/2 to 100/)
+    await expect(call('filePlace.publishLegal', { appName: 'Natal Mystic', contactEmail: 'not-an-email' })).rejects.toThrow(/valid contact e-mail/)
+
+    const state = await call('filePlace.publishLegal', {
+      appName: 'Natal Mystic',
+      contactEmail: 'natalmystic.dev@gmail.com',
+      websiteUrl: 'natalmystic.com'
+    })
+    expect(state.legal).toMatchObject({
+      appName: 'Natal Mystic',
+      contactEmail: 'natalmystic.dev@gmail.com',
+      websiteUrl: 'https://natalmystic.com/',
+      privacyPolicyUrl: `https://abc123STORE.public.blob.vercel-storage.com/${LEGAL_PRIVACY_PATH}`,
+      dataDeletionUrl: `https://abc123STORE.public.blob.vercel-storage.com/${LEGAL_DELETION_PATH}`
+    })
+    // Uploaded with stable paths (no random suffix), overwrite enabled, and text/plain inline MIME type.
+    const puts = http.requests.filter((r) => r.method === 'PUT')
+    expect(puts).toHaveLength(2)
+    for (const req of puts) {
+      expect(req.headers?.['x-add-random-suffix']).toBe('0')
+      expect(req.headers?.['x-allow-overwrite']).toBe('1')
+      expect(req.headers?.['x-content-type']).toBe('text/plain; charset=utf-8')
+    }
+    expect(http.blobs.get(state.legal!.privacyPolicyUrl)).toContain('PRIVACY POLICY — Natal Mystic')
+    expect(http.blobs.get(state.legal!.dataDeletionUrl)).toContain('USER DATA DELETION INSTRUCTIONS — Natal Mystic')
+
+    // Published legal URLs are allowed in filePlace.openGuide
+    expect((await call('filePlace.openGuide', { url: state.legal!.privacyPolicyUrl })).tabId).toBeTruthy()
+
+    // Removing deletes both blobs and clears saved legal state
+    const afterRemove = await call('filePlace.removeLegal', undefined)
+    expect(afterRemove.legal).toBeUndefined()
+    expect(http.blobs.size).toBe(0)
+
+    // Standalone HTML generator escapes user inputs safely
+    const html = buildPrivacyPolicyHtml({ appName: 'A & <B>', contactEmail: 'a@b.com', updatedDate: '2026-11-28' })
+    expect(html).toContain('A &amp; &lt;B&gt;')
+    expect(html).not.toContain('<B>')
+    expect(buildDataDeletionHtml({ appName: 'Test', contactEmail: 'a@b.com', updatedDate: '2026-11-28' })).toContain('User Data Deletion')
   })
 })

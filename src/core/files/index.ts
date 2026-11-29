@@ -10,6 +10,8 @@ export function register(core: Core): void {
     'filePlace.save': (args) => files.save(args),
     'filePlace.check': () => files.check(),
     'filePlace.remove': () => files.remove(),
-    'filePlace.openGuide': (args) => files.openGuide(args)
+    'filePlace.openGuide': (args) => files.openGuide(args),
+    'filePlace.publishLegal': (args) => files.publishLegal(args),
+    'filePlace.removeLegal': () => files.removeLegal()
   })
 }

@@ -421,6 +421,10 @@ export interface ApiMethods {
   'filePlace.remove': [void, FilePlaceState]
   /** Opens a curated storage-provider setup URL (Vercel, Cloudflare R2, AWS S3, Backblaze) in a dedicated Chrome profile. */
   'filePlace.openGuide': [{ url: string }, { tabId: string }]
+  /** Publishes permanent plain-text Privacy Policy & User Data Deletion pages to Vercel Blob for Meta / LinkedIn app setup. */
+  'filePlace.publishLegal': [{ appName: string; contactEmail: string; websiteUrl?: string }, FilePlaceState]
+  /** Deletes the published Privacy Policy & Data Deletion pages from Vercel Blob and clears their URLs. */
+  'filePlace.removeLegal': [void, FilePlaceState]
   /** Saves the login name and the password of an account. The password goes only to the vault, encrypted by the system keychain. */
   'vault.savePassword': [{ accountId: Id; loginName: string; password: string }, Account]
   /** Saves the key of an account that works through its platform's API (DEC-055) and checks it; the key is never returned. */

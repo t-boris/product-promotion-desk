@@ -60,6 +60,15 @@ function vercelRefusalOf(status: number, text: string): string {
   return `HTTP ${status}`
 }
 
+export interface VercelBlobPutOptions {
+  /** Adds a random suffix to prevent URL guessing/collisions (default: true for temporary media; false for stable pages). */
+  randomSuffix?: boolean
+  /** Allows replacing an existing blob at the exact same pathname (default: false; true for stable pages). */
+  allowOverwrite?: boolean
+  /** Cache-Control max-age in seconds (default: 3600). */
+  cacheControlMaxAge?: number
+}
+
 export class VercelBlobStore {
   readonly storeId: string
 
@@ -81,19 +90,21 @@ export class VercelBlobStore {
     }
   }
 
-  /** Uploads a file as a public temporary blob with a random cryptographic suffix and returns its HTTPS URL. */
-  async put(key: string, file: HttpFile): Promise<{ url: string }> {
+  /** Uploads a file as a public blob and returns its HTTPS URL. */
+  async put(key: string, file: HttpFile, options: VercelBlobPutOptions = {}): Promise<{ url: string }> {
     const query = new URLSearchParams({ pathname: key }).toString()
+    const headers: Record<string, string> = {
+      ...this.commonHeaders(),
+      'x-vercel-blob-access': 'public',
+      'x-content-type': file.mime,
+      'x-add-random-suffix': options.randomSuffix === false ? '0' : '1',
+      'x-cache-control-max-age': String(options.cacheControlMaxAge ?? 3600)
+    }
+    if (options.allowOverwrite) headers['x-allow-overwrite'] = '1'
     const answer = await this.http.request({
       method: 'PUT',
       url: `${this.apiBase}/?${query}`,
-      headers: {
-        ...this.commonHeaders(),
-        'x-vercel-blob-access': 'public',
-        'x-content-type': file.mime,
-        'x-add-random-suffix': '1',
-        'x-cache-control-max-age': '3600'
-      },
+      headers,
       file
     })
     if (answer.status < 200 || answer.status >= 300) {
