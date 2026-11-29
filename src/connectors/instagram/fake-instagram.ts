@@ -3,9 +3,17 @@ import { HttpNoAnswerError } from '../../core/net/http'
 import type { HttpPort, HttpRequest, HttpResponse } from '../../core/ports'
 
 export const FAKE_IG_TOKEN = 'IGAAfakeLongLivedTokenOfTheDashboard0123456789abcdefghijklmnopqrstuvwxyz'
+export const FAKE_UNIFIED_IG_TOKEN = 'EAAZfakeUnifiedLoginTokenOfTheDashboard0123456789abcdefghijklmnopqrstuvwxyz'
 /** The id of the professional account (`user_id`), and the id of the same person inside the app (`id`). */
 export const IG_ACCOUNT_ID = '17841400000000009'
 export const IG_APP_SCOPED_ID = '9900000000000001'
+
+export interface FakeUnifiedIgAccount {
+  id: string
+  username: string
+  name: string
+  followers_count: number
+}
 
 const DAY = 24 * 3_600_000
 
@@ -46,7 +54,14 @@ interface FakeContainer {
 }
 
 export class FakeInstagram implements HttpPort {
+  host: 'graph.instagram.com' | 'graph.facebook.com' = 'graph.instagram.com'
   profile = { id: IG_APP_SCOPED_ID, user_id: IG_ACCOUNT_ID, username: 'natalmystic', name: 'Natal Mystic', account_type: 'Business', followers_count: 340 }
+  /** Unified Login accounts returned by `GET me/assigned_instagram_accounts` on `graph.facebook.com`. */
+  assignedAccounts: FakeUnifiedIgAccount[] | null = null
+  /** Fallback Page-linked accounts returned by `GET me/accounts?fields=instagram_business_account{...}` on `graph.facebook.com`. */
+  pageLinkedAccounts: FakeUnifiedIgAccount[] = []
+  /** Optional refusal returned by `GET me/assigned_instagram_accounts` (e.g. classic Facebook User token). */
+  assignedEndpointError: { code: number; message: string } | null = null
   /** Every token Instagram knows, and when each ends. */
   readonly tokens = new Map<string, { expiresAt: number }>()
   /** True gives the profile inside a `data` list, as one of Meta's pages shows it. */
@@ -70,14 +85,17 @@ export class FakeInstagram implements HttpPort {
   private minted = 0
   nowMs = Date.parse('2026-12-01T10:00:00.000Z')
 
-  constructor() {
-    this.tokens.set(FAKE_IG_TOKEN, { expiresAt: this.nowMs + 60 * DAY })
+  constructor(options?: { host?: 'graph.instagram.com' | 'graph.facebook.com' }) {
+    if (options?.host) this.host = options.host
+    const initialToken = this.host === 'graph.facebook.com' ? FAKE_UNIFIED_IG_TOKEN : FAKE_IG_TOKEN
+    this.tokens.set(initialToken, { expiresAt: this.nowMs + 60 * DAY })
   }
 
   /** Moves Instagram's clock, and the prepared token with it. */
   startAt(ms: number): void {
     this.nowMs = ms
-    this.tokens.set(FAKE_IG_TOKEN, { expiresAt: ms + 60 * DAY })
+    const initialToken = this.host === 'graph.facebook.com' ? FAKE_UNIFIED_IG_TOKEN : FAKE_IG_TOKEN
+    this.tokens.set(initialToken, { expiresAt: ms + 60 * DAY })
   }
 
   /** The owner posts on Instagram by hand. */
@@ -149,7 +167,7 @@ export class FakeInstagram implements HttpPort {
 
   async request(req: HttpRequest): Promise<HttpResponse> {
     const url = new URL(req.url)
-    if (url.host !== 'graph.instagram.com') throw new Error(`Not an address of the fake Instagram: ${url.host}`)
+    if (url.host !== this.host) throw new Error(`Not an address of the fake Instagram (${this.host}): ${url.host}`)
     const query = Object.fromEntries(url.searchParams.entries())
     const path = url.pathname.replace(/^\/(v\d+\.\d+\/)?/, '')
     const versioned = /^\/v\d+\.\d+\//.test(url.pathname)
@@ -161,11 +179,16 @@ export class FakeInstagram implements HttpPort {
     const known = token ? this.tokens.get(token) : undefined
     if (!known || known.expiresAt <= this.nowMs) return this.error(400, 190, 'Error validating access token: Session has expired.')
     const fields = String(query.fields ?? '').split(/,(?![^{]*\})/).map((f) => f.replace(/\{.*$/, '')).filter(Boolean)
-    const mine = (id: string | undefined): boolean => id === IG_ACCOUNT_ID
+    const knownIds = new Set<string>([
+      this.profile.user_id,
+      ...(this.assignedAccounts ?? []).map((a) => a.id),
+      ...this.pageLinkedAccounts.map((a) => a.id)
+    ])
+    const mine = (id: string | undefined): boolean => Boolean(id && knownIds.has(id))
 
     if (req.method === 'GET') {
       if (path === 'refresh_access_token') {
-        if (versioned || query.grant_type !== 'ig_refresh_token') return this.error(400, 100, 'Unsupported request')
+        if (this.host !== 'graph.instagram.com' || versioned || query.grant_type !== 'ig_refresh_token') return this.error(400, 100, 'Unsupported request')
         const made = `IGAAfakeRenewedToken${String(++this.minted).padStart(3, '0')}0123456789abcdefghijklmnopqrstuvwxyzABCDEF`
         this.tokens.set(made, { expiresAt: this.nowMs + 60 * DAY })
         return this.ok({ access_token: made, token_type: 'bearer', expires_in: 60 * 24 * 3600 })
@@ -173,8 +196,25 @@ export class FakeInstagram implements HttpPort {
       if (!versioned) return this.error(400, 100, 'Unsupported get request')
       const [first, second] = path.split('/') as [string, string | undefined]
       if (first === 'me' && second === undefined) {
+        if (this.host === 'graph.facebook.com' && fields.includes('username')) {
+          return this.error(400, 12, '(#12) cannot_access_user_username_field is not available')
+        }
         const said = Object.fromEntries(Object.entries(this.profile).filter(([name]) => fields.includes(name)))
         return this.ok(this.profileInList ? { data: [said] } : said)
+      }
+      if (this.host === 'graph.facebook.com' && first === 'me' && second === 'assigned_instagram_accounts') {
+        if (this.assignedEndpointError) return this.error(400, this.assignedEndpointError.code, this.assignedEndpointError.message)
+        const list = this.assignedAccounts ?? [
+          { id: this.profile.user_id, username: this.profile.username, name: this.profile.name, followers_count: this.profile.followers_count }
+        ]
+        return this.ok({
+          data: list.map((item) => Object.fromEntries(Object.entries(item).filter(([name]) => fields.includes(name))))
+        })
+      }
+      if (this.host === 'graph.facebook.com' && first === 'me' && second === 'accounts') {
+        return this.ok({
+          data: this.pageLinkedAccounts.map((item, idx) => ({ id: `page-${idx + 1}`, instagram_business_account: item }))
+        })
       }
       if (mine(first) && second === 'media') return this.ok({ data: this.media.filter((m) => !m.story).map((m) => this.mediaJson(m, fields)), paging: { cursors: { before: 'b', after: 'a' } } })
       if (mine(first) && second === 'stories') return this.ok({ data: this.media.filter((m) => m.story).map((m) => this.mediaJson(m, fields)) })

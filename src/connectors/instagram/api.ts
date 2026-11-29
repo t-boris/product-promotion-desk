@@ -3,9 +3,13 @@
 // put into an error, a log line or a result.
 import type { HttpPort, HttpResponse } from '../../core/ports'
 
-/** The host and the version the examples of Meta's Instagram pages use (read 2026-11-27). The token call has no version in its address. */
+/** Hosts used by Meta's Instagram API: legacy Instagram Login uses graph.instagram.com; Unified Login (EAA tokens) uses graph.facebook.com. */
 export const INSTAGRAM = 'https://graph.instagram.com'
+export const FACEBOOK_GRAPH = 'https://graph.facebook.com'
 export const VERSION = 'v27.0'
+
+/** Unified Login / Facebook Login for Business tokens begin with "EAA" and talk to graph.facebook.com. */
+export const isUnifiedInstagramToken = (token: string): boolean => token.startsWith('EAA')
 
 /**
  * `status` is the HTTP status; `code` is the API's own number, 0 when it gave none. Meta's Instagram pages show one whole refusal, in the
@@ -97,23 +101,29 @@ function read<T>(response: HttpResponse, token: string): InstagramAnswer<T> {
 }
 
 export class InstagramApi {
+  readonly unified: boolean
+  private readonly host: string
+
   constructor(
     private readonly http: HttpPort,
     private readonly token: string
-  ) {}
+  ) {
+    this.unified = isUnifiedInstagramToken(token)
+    this.host = this.unified ? FACEBOOK_GRAPH : INSTAGRAM
+  }
 
   /** Reads an object or a list. It throws only when Instagram gave no answer (`HttpNoAnswerError`). */
   async get<T>(path: string, params: Record<string, string> = {}): Promise<InstagramAnswer<T>> {
     const query = new URLSearchParams({ ...params, access_token: this.token })
-    return read<T>(await this.http.request({ method: 'GET', url: `${INSTAGRAM}/${VERSION}/${path}?${query.toString()}` }), this.token)
+    return read<T>(await this.http.request({ method: 'GET', url: `${this.host}/${VERSION}/${path}?${query.toString()}` }), this.token)
   }
 
   /** Makes something: a JSON body, the token in the Authorization header. */
   async post<T>(path: string, body: Record<string, unknown>): Promise<InstagramAnswer<T>> {
-    return read<T>(await this.http.request({ method: 'POST', url: `${INSTAGRAM}/${VERSION}/${path}`, headers: { authorization: `Bearer ${this.token}` }, json: body }), this.token)
+    return read<T>(await this.http.request({ method: 'POST', url: `${this.host}/${VERSION}/${path}`, headers: { authorization: `Bearer ${this.token}` }, json: body }), this.token)
   }
 
-  /** Makes a token of 60 days last 60 days from now. Instagram does it for a token at least a day old that has not ended; no secret is needed. */
+  /** Makes a 60-day Instagram Login token last 60 days from now. Only applies to non-unified (graph.instagram.com) tokens. */
   async refresh(): Promise<InstagramAnswer<InstagramToken>> {
     const query = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: this.token })
     return read<InstagramToken>(await this.http.request({ method: 'GET', url: `${INSTAGRAM}/refresh_access_token?${query.toString()}` }), this.token)

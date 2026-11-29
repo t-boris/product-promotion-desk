@@ -27,6 +27,7 @@ import { earliestCreation } from '../reconcile'
 import { sameText } from '../text'
 import {
   InstagramApi,
+  isUnifiedInstagramToken,
   looksLikeInstagramToken,
   type InstagramAnswer,
   type InstagramComment,
@@ -43,6 +44,7 @@ export const INSTAGRAM_API_CONNECTOR_ID = 'instagram-api'
 /** How many posts of the account one reading looks at. */
 const FEED_LIMIT = 25
 const PROFILE_FIELDS = 'user_id,username,name,account_type,followers_count'
+const UNIFIED_PROFILE_FIELDS = 'id,username,name,followers_count'
 const POST_FIELDS = 'id,caption,media_type,permalink,timestamp,username,comments_count,like_count'
 const REPLY_FIELDS = 'id,text,username,timestamp,from,parent_id,hidden'
 const COMMENT_FIELDS = `${REPLY_FIELDS},replies{${REPLY_FIELDS}}`
@@ -143,12 +145,12 @@ const API: ApiAccess = {
       link: 'Open “Create an app”'
     },
     {
-      text: 'In the app open “Instagram”, then “API setup with Instagram login” (Meta also writes it “API setup with Instagram business login”). Press “Add all required permissions” and see that these four are there: instagram_business_basic, instagram_business_content_publish, instagram_business_manage_comments and instagram_business_manage_insights.',
+      text: 'In the app open “Instagram”, then “API setup with Unified login” (newer Meta apps) or “API setup with Instagram login” (older apps). For Unified login, pick an “Instagram Login Compatible” configuration and save your own product website (https://…, NOT instagram.com) as the Redirect URL; ensure permissions include instagram_basic / instagram_business_basic, instagram_content_publish / instagram_business_content_publish, instagram_manage_comments / instagram_business_manage_comments and (optionally) insights.',
       url: `${DEVELOPERS}/apps/`,
       link: 'Open your apps'
     },
     {
-      text: 'On the same page, under “Generate access tokens”, press “Add account” and log in to the Instagram account. Then press “Generate token” beside it and copy the token. It lasts 60 days, and the application renews it by itself.',
+      text: 'Scroll down to “Generate access tokens”, press “Add account” and log in to the professional Instagram account. Then press “Generate token” beside it and copy the token (both Unified Login EAA… tokens and Instagram Login IGAA… tokens work here).',
       url: `${DEVELOPERS}/apps/`,
       link: 'Open your apps'
     },
@@ -219,6 +221,8 @@ export class InstagramApiConnector implements Connector {
    * token is renewed a day after it was saved (Instagram renews only one that is at least a day old), and a week after each renewal.
    */
   async renewKey(http: HttpPort, key: string, now: Date, times: KeyTimes): Promise<KeptKey | null> {
+    // Unified Login System User tokens (EAA…) talk to graph.facebook.com and do not use ig_refresh_token.
+    if (isUnifiedInstagramToken(key)) return null
     const changedMs = times.changedAt ? Date.parse(times.changedAt) : Number.NaN
     // A key saved before the application remembered such times is taken as old enough.
     if (!Number.isNaN(changedMs) && now.getTime() - changedMs < DAY_MS) return null
@@ -243,21 +247,61 @@ export class InstagramApiConnector implements Connector {
     return api
   }
 
-  private async ask(api: InstagramApi): Promise<InstagramAnswer<InstagramProfile>> {
-    const me = await api.get<InstagramProfile & { data?: InstagramProfile[] }>('me', { fields: PROFILE_FIELDS })
-    return me.ok ? { ok: true, result: profileOf(me.result) } : me
+  private pickAssigned(list: InstagramProfile[], preferredHandle?: string | null): InstagramProfile | null {
+    if (list.length === 0) return null
+    const wanted = preferredHandle?.replace(/^@/, '').trim().toLowerCase()
+    if (wanted) {
+      const exact = list.find((item) => item.username?.toLowerCase() === wanted)
+      if (exact) return exact
+    }
+    return list[0] ?? null
+  }
+
+  private async ask(api: InstagramApi, preferredHandle?: string | null): Promise<InstagramAnswer<InstagramProfile>> {
+    if (!api.unified) {
+      const me = await api.get<InstagramProfile & { data?: InstagramProfile[] }>('me', { fields: PROFILE_FIELDS })
+      return me.ok ? { ok: true, result: profileOf(me.result) } : me
+    }
+    const assigned = await api.get<InstagramList<InstagramProfile>>('me/assigned_instagram_accounts', { fields: UNIFIED_PROFILE_FIELDS })
+    if (!assigned.ok && tokenRefused(assigned)) return assigned
+    if (assigned.ok) {
+      const hit = this.pickAssigned(assigned.result.data ?? [], preferredHandle)
+      if (hit) return { ok: true, result: hit }
+    }
+    // Fallback for classic Facebook Login tokens whose Instagram account is linked to a Facebook Page.
+    const pages = await api.get<InstagramList<{ instagram_business_account?: InstagramProfile }>>('me/accounts', {
+      fields: `instagram_business_account{${UNIFIED_PROFILE_FIELDS}}`
+    })
+    if (!pages.ok && tokenRefused(pages)) return pages
+    if (pages.ok) {
+      const linked = (pages.result.data ?? []).flatMap((p) => (p.instagram_business_account ? [p.instagram_business_account] : []))
+      const hit = this.pickAssigned(linked, preferredHandle)
+      if (hit) return { ok: true, result: hit }
+    }
+    if (!assigned.ok && !pages.ok) return assigned
+    return {
+      ok: false,
+      status: 404,
+      code: 0,
+      message: 'This token has no assigned Instagram professional account. In Meta for Developers open your Instagram use case, add your professional Instagram account, and generate a token for it.'
+    }
   }
 
   /** Whose token it is: asked from Instagram, and remembered until the next sign-in check. */
   private async profile(ctx: ConnectorContext, api: InstagramApi): Promise<InstagramProfile & { accountId: string }> {
-    const kept = this.profiles.get(ctx.account.id) ?? (await this.fresh(ctx, api))
+    const wanted = ctx.channel.url ? handleOf(ctx.channel.url) : ctx.account.identity?.replace(/^@/, '') ?? null
+    const cached = this.profiles.get(ctx.account.id)
+    const kept =
+      cached && (!wanted || !cached.username || cached.username.toLowerCase() === wanted)
+        ? cached
+        : await this.fresh(ctx, api, wanted)
     const accountId = accountIdOf(kept)
     if (!accountId) throw new Error('Instagram named no id for the account of this token.')
     return { ...kept, accountId }
   }
 
-  private async fresh(ctx: ConnectorContext, api: InstagramApi): Promise<InstagramProfile> {
-    const me = await this.ask(api)
+  private async fresh(ctx: ConnectorContext, api: InstagramApi, preferredHandle?: string | null): Promise<InstagramProfile> {
+    const me = await this.ask(api, preferredHandle)
     if (!me.ok) throw unreadable(me)
     this.profiles.set(ctx.account.id, me.result)
     return me.result
@@ -271,7 +315,7 @@ export class InstagramApiConnector implements Connector {
     this.profiles.delete(ctx.account.id)
     const api = await this.client(ctx)
     if (!api) return { loggedIn: false, identity: null, captcha: false, signal: 'no Instagram access token is saved' }
-    const me = await this.ask(api)
+    const me = await this.ask(api, ctx.account.identity?.replace(/^@/, '') ?? null)
     if (!me.ok) return { loggedIn: false, identity: null, captcha: false, signal: tokenRefused(me) ? 'Instagram does not accept the token (it ended or was withdrawn)' : refusal(me) }
     this.profiles.set(ctx.account.id, me.result)
     return { loggedIn: true, identity: me.result.username ? `@${me.result.username}` : (me.result.name ?? accountIdOf(me.result) ?? 'Instagram account'), captcha: false }
@@ -300,14 +344,15 @@ export class InstagramApiConnector implements Connector {
     const feed = await api.get<InstagramList<InstagramMedia>>(`${profile.accountId}/media`, { fields: POST_FIELDS })
     const newest = feed.ok ? (feed.result.data ?? [])[0] : undefined
     const talk = newest ? await api.get<InstagramList<InstagramComment>>(`${newest.id}/comments`, { fields: COMMENT_FIELDS }) : null
+    const scope = (suffix: string): string => (api.unified ? `instagram_${suffix}` : `instagram_business_${suffix}`)
     const reads: [CapabilityStatus, string] = !feed.ok ? ['needs_user', refusal(feed)] : ['verified', `The posts of ${name} are read from Instagram.`]
     const talks: [CapabilityStatus, string] = !feed.ok
       ? ['needs_user', refusal(feed)]
       : !talk
         ? ['needs_check', 'The account has no post yet, so reading comments was not tried.']
         : talk.ok
-          ? ['verified', `Comments under the account's posts are read from Instagram: the ${MOST_COMMENTS} newest of each post, with their replies. It needs the permission instagram_business_manage_comments.`]
-          : ['needs_user', `${refusal(talk)} Reading comments needs the permission instagram_business_manage_comments.`]
+          ? ['verified', `Comments under the account's posts are read from Instagram: the ${MOST_COMMENTS} newest of each post, with their replies. It needs the permission ${scope('manage_comments')}.`]
+          : ['needs_user', `${refusal(talk)} Reading comments needs the permission ${scope('manage_comments')}.`]
     return [
       cap('read_posts', ...reads),
       cap('read_comments', ...talks),
@@ -315,11 +360,11 @@ export class InstagramApiConnector implements Connector {
       cap(
         'publish_post',
         'verified',
-        `Posts go out as ${name}: one picture, one video (a reel, shown in the feed as well), a 24-hour Story (one picture or video), or up to ${MOST_FILES} items in a carousel, with optional caption, picture alt text and people tags. Every file goes through your place for files (Settings): Instagram takes one only from an address on the internet, and a picture only as JPEG, so the application sends a JPEG copy of a PNG. It needs the permission instagram_business_content_publish. Until the app is published in Meta's dashboard (“Go live”), only the people of the app may see what it posts.`
+        `Posts go out as ${name}: one picture, one video (a reel, shown in the feed as well), a 24-hour Story (one picture or video), or up to ${MOST_FILES} items in a carousel, with optional caption, picture alt text and people tags. Every file goes through your place for files (Settings): Instagram takes one only from an address on the internet, and a picture only as JPEG, so the application sends a JPEG copy of a PNG. It needs the permission ${scope('content_publish')}. Until the app is published in Meta's dashboard (“Go live”), only the people of the app may see what it posts.`
       ),
-      cap('publish_reply', 'verified', 'A reply goes under a comment, and a comment under the account\'s own post, as the account. It needs the permission instagram_business_manage_comments.'),
+      cap('publish_reply', 'verified', `A reply goes under a comment, and a comment under the account's own post, as the account. It needs the permission ${scope('manage_comments')}.`),
       cap('verify_send', 'verified', 'Instagram returns the post or the comment it made.'),
-      cap('metrics', 'verified', 'The number of followers; under each post, likes and comments, and views with the permission instagram_business_manage_insights (Instagram counts them with a delay of up to two days).'),
+      cap('metrics', 'verified', `The number of followers; under each post, likes and comments, and views with the permission ${scope('manage_insights')} (Instagram counts them with a delay of up to two days).`),
       ...notOffered(cap)
     ]
   }
@@ -398,7 +443,7 @@ export class InstagramApiConnector implements Connector {
   async fetchMetrics(ctx: ConnectorContext): Promise<MetricReading[]> {
     const api = await this.requireClient(ctx)
     // Asked anew: the number kept from the last sign-in check may be days old.
-    const me = await this.ask(api)
+    const me = await this.ask(api, handleOf(ctx.channel.url))
     if (!me.ok && tokenRefused(me)) throw unreadable(me)
     const said = me.ok ? me.result.followers_count : undefined
     const value = typeof said === 'number' && Number.isInteger(said) && said >= 0 ? said : null
