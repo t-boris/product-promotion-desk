@@ -2,6 +2,7 @@
 // Passwords are typed by the person on the site's own page; nothing here reads, requests or stores credentials.
 
 import { ApiError } from '../../shared/api'
+import { isPersonalHumanAccount, withDefaultPersonalMix } from '../../shared/personal-account'
 import type { Account, AccountAccess, AccountRole, BrowserChoice, BrowserState, Channel, PageReport } from '../../shared/types'
 import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
 import type { Core } from '../core'
@@ -136,14 +137,29 @@ export class AccountsService {
     return kind.id
   }
 
+  /** Enables the default non-promotional personal-post rhythm on channels of a newly-personal account when not yet configured. */
+  private ensurePersonalMixOnChannels(account: Account): boolean {
+    if (!isPersonalHumanAccount(account)) return false
+    let updatedAny = false
+    for (const ch of this.store.channelsOfAccount(account.id)) {
+      const nextMix = withDefaultPersonalMix(ch.settings.mix, account)
+      if (nextMix.length !== ch.settings.mix.length) {
+        this.store.updateChannel(ch.id, { settings: { ...ch.settings, mix: nextMix } })
+        updatedAny = true
+      }
+    }
+    return updatedAny
+  }
+
   /** Says what kind of account this is on its platform (DEC-074), or takes the answer back (null). It changes the steps shown for the account, nothing else. */
   setKind(args: { accountId: string; kind: string | null }): Account {
     const account = this.account(args.accountId)
     const kind = this.parseKind(account.platform, account.access, args.kind)
     if (kind === account.kind) return account
     const updated = this.store.setAccountKind(account.id, kind)
+    const mixAdded = this.ensurePersonalMixOnChannels(updated)
     this.core.log.info('accounts', `${account.label}: kind of account ${kind ?? 'not said'}.`)
-    this.core.events.changed('accounts')
+    this.core.events.changed(...(mixAdded ? (['accounts', 'channels'] as const) : (['accounts'] as const)))
     return updated
   }
 
@@ -354,8 +370,9 @@ export class AccountsService {
     const profileId = args.profileId ? this.profileFor(args.profileId, account.platform, account.id) : null
     if (profileId === account.profileId) return account
     const updated = this.store.setAccountProfile(account.id, profileId)
+    const mixAdded = this.ensurePersonalMixOnChannels(updated)
     this.core.log.info('accounts', profileId ? `${account.label} now belongs to the profile "${this.store.profile(profileId)?.profile.label}".` : `${account.label} no longer belongs to a profile.`)
-    this.core.events.changed('accounts')
+    this.core.events.changed(...(mixAdded ? (['accounts', 'channels'] as const) : (['accounts'] as const)))
     return updated
   }
 

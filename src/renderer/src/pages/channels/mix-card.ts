@@ -4,8 +4,8 @@
 
 import type { Channel, ChannelMode, ChannelPlan, MixCard, MixKind, MixKindCard, MixSetting, ProductUpdate } from '../../../../shared/types'
 
-/** The three kinds, in the order the card shows them (the core returns them in this order, too). */
-export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'showcase']
+/** The four kinds, in the order the card shows them (the core returns them in this order, too). */
+export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'showcase', 'personal_post']
 
 export const MIX_DAYS_MIN = 1
 export const MIX_DAYS_MAX = 90
@@ -17,12 +17,13 @@ export const NOTE_COUNT_FROM = 400
 export const USED_NOTES_SHOWN = 3
 
 /** What a kind shows when the core sent no entry for it (it always does; this only keeps the form total). */
-const FALLBACK_DAYS: Record<MixKind, number> = { product_post: 14, own_update: 7, showcase: 30 }
+const FALLBACK_DAYS: Record<MixKind, number> = { product_post: 14, own_update: 7, showcase: 30, personal_post: 10 }
 
 export const KIND_WORDS: Record<MixKind, { label: string; about: string }> = {
   product_post: { label: 'Post about the product', about: 'Written from your approved facts.' },
   own_update: { label: 'My update, from your notes', about: 'Written only from one of your notes, never invented.' },
-  showcase: { label: 'Showcase of one feature', about: 'One concrete thing the product does.' }
+  showcase: { label: 'Showcase of one feature', about: 'One concrete thing the product does.' },
+  personal_post: { label: 'Personal post (non-promotional)', about: 'Natural human post from this profile’s persona, with no product promotion or links.' }
 }
 
 export const REPLIES_TITLE = 'Replies to threads'

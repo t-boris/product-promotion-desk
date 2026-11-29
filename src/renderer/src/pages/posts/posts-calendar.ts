@@ -91,7 +91,7 @@ export function rhythmDays(nextAt: IsoTime | null, everyDays: number, first: str
  * run on now (observe-only, paused: `blocked`) or already holds as many unapproved drafts as the cap allows would prepare nothing, so it has no markers.
  */
 export function rhythmMarkers(cards: MixCard[], first: string, last: string, offsetMinutes: number): Map<string, string[]> {
-  const names: Record<string, string> = { product_post: 'Product post', own_update: 'My update', showcase: 'Showcase' }
+  const names: Record<string, string> = { product_post: 'Product post', own_update: 'My update', showcase: 'Showcase', personal_post: 'Personal post' }
   const markers = new Map<string, string[]>()
   for (const card of cards) {
     if (card.blocked !== null || card.waiting >= card.cap) continue

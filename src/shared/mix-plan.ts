@@ -5,8 +5,8 @@
 import type { MixKind } from './types'
 
 /** The kinds of own post the content mix prepares drafts of, and how often each is prepared when the owner never set it. */
-export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'showcase']
-export const DEFAULT_EVERY_DAYS: Record<MixKind, number> = { product_post: 14, own_update: 7, showcase: 30 }
+export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'showcase', 'personal_post']
+export const DEFAULT_EVERY_DAYS: Record<MixKind, number> = { product_post: 14, own_update: 7, showcase: 30, personal_post: 10 }
 
 export const PLAN_MOVES = ['more', 'less', 'pause'] as const
 export type PlanMove = (typeof PLAN_MOVES)[number]

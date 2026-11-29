@@ -19,10 +19,14 @@ import { hasTopicField } from '../../shared/topic-tag'
 import { assertInstagramMediaFits, assertQuickPlatformFits, assertTopicFits, assertVideoAsFits, normalizeDraftInput, isHttpUrl } from './draft-input'
 import { takesInstagramMedia, takesReel } from './send-ways'
 import {
+  buildPersonalPostPrompt,
   buildPublicationPrompt,
   buildUpdatePrompt,
+  parsePersonalPostProposal,
   parsePublicationProposal,
   parseUpdateProposal,
+  PERSONAL_POST_LABEL,
+  PERSONAL_POST_SYSTEM,
   PUBLICATION_LABEL,
   PUBLICATION_SYSTEM,
   UPDATE_LABEL,
@@ -236,6 +240,112 @@ export class PublicationsFlow {
         created.id,
         { title: proposal.title, text: proposal.text, link: proposal.link, attachments: [], topicTag: topicFor(channel.platform, proposal) },
         { knowledgeVersionId: knowledge.versionId, usedClaimLineageIds: [], rationale: withRole(proposal.rationale, role), author: 'ai' }
+      )
+      return created
+    })()
+    this.store.notify()
+    return opp
+  }
+
+  /**
+   * A natural, non-promotional personal post for an individual human profile (Facebook personal profile,
+   * Instagram personal, etc.) so the account stays alive and authentic between promotional posts.
+   * Requires NO approved product facts, forbids mentioning the product or including any links, and
+   * always saves as a draft waiting for owner review and approval.
+   */
+  async suggestPersonal(channelId: Id, options: { origin?: string } = {}): Promise<Opportunity> {
+    const channel = this.store.requireChannel(channelId)
+    const product = this.core.repos.product(channel.productId)
+    const account = this.core.repos.account(channel.accountId)
+    const knowledge = loadKnowledge(this.core, channel.productId)
+    const role = roleView(account)
+    const profile = account.profileId
+      ? (this.core.db
+          .prepare('SELECT display_name, label, place, about, purpose FROM profiles WHERE id = ?')
+          .get(account.profileId) as { display_name: string; label: string; place: string; about: string; purpose: string } | undefined)
+      : undefined
+
+    let raw: string
+    try {
+      raw = await this.core.engines.require().run({
+        label: PERSONAL_POST_LABEL,
+        system: PERSONAL_POST_SYSTEM,
+        prompt: buildPersonalPostPrompt({
+          channel: postChannelView(channel),
+          avoidProduct: { name: product.name, website: product.websiteUrl },
+          role,
+          persona: profile
+            ? {
+                name: profile.display_name || profile.label,
+                place: profile.place,
+                about: profile.about,
+                purpose: profile.purpose
+              }
+            : null,
+          prohibited: knowledge.prohibited,
+          previousPosts: this.previousPosts(channelId),
+          today: this.core.clock.now().toISOString().slice(0, 10)
+        }),
+        timeoutMs: AI_TIMEOUT_MS
+      })
+    } catch (error) {
+      const why = error instanceof AiError ? error.message : errorMessage(error)
+      throw new ApiError('ai_unavailable', `The AI could not prepare a personal post: ${why} You can write one yourself.`)
+    }
+
+    let proposal
+    try {
+      proposal = parsePersonalPostProposal(raw)
+    } catch (error) {
+      throw new ApiError('ai_invalid', `The AI returned an unusable personal post (${errorMessage(error)}). Try again or write one yourself.`)
+    }
+
+    const combined = `${proposal.title}\n${proposal.text}`
+    const report = checkDraftSafety({
+      title: proposal.title,
+      text: proposal.text,
+      link: null,
+      usedClaimIds: [],
+      approved: knowledge.approved,
+      prohibited: knowledge.prohibited,
+      allowedHosts: []
+    })
+    const violations = [...report.violations]
+    if (proposal.mentionsProduct) violations.push('a personal post must not promote or mention the product')
+    const cleanProductName = product.name.trim()
+    if (cleanProductName.length >= 3) {
+      const escaped = cleanProductName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(combined)) {
+        violations.push(`a personal post must not mention "${cleanProductName}"`)
+      }
+    }
+    const siteHost = product.websiteUrl ? hostOf(product.websiteUrl) : null
+    if (siteHost && combined.toLowerCase().includes(siteHost.toLowerCase())) {
+      violations.push(`a personal post must not mention ${siteHost}`)
+    }
+    if (linksIn(combined).hosts.length > 0 || /\bwww\.[a-z0-9.-]+\.[a-z]{2,}\b/i.test(combined)) {
+      violations.push('a personal post must not include links')
+    }
+    if (holdsCredential(combined)) violations.push('it holds a credential')
+    if (violations.length > 0) {
+      throw new ApiError('blocked', `The personal post was blocked by the safety checks: ${violations.join('; ')}.`)
+    }
+
+    const opp = this.core.db.transaction(() => {
+      const created = this.store.createStandalone(
+        channel,
+        'draft',
+        `${options.origin ? `${options.origin}. ` : 'Personal post (non-promotional). '}Topic: ${proposal.topic}`
+      )
+      this.store.insertDraft(
+        created.id,
+        { title: proposal.title, text: proposal.text, link: null, attachments: [], topicTag: topicFor(channel.platform, proposal) },
+        {
+          knowledgeVersionId: knowledge.versionId,
+          usedClaimLineageIds: [],
+          rationale: withRole(proposal.rationale, role),
+          author: 'ai'
+        }
       )
       return created
     })()

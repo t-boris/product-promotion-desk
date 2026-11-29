@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { localDay } from '../../../shared/local-day'
+import { isPersonalHumanAccount } from '../../../shared/personal-account'
 import type { Channel, Id, IsoTime, Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
 import { useCurrentProduct } from '../product-context'
@@ -159,6 +160,15 @@ function PostsScreen({ product }: { product: Product }) {
   const [suggest, suggesting] = useAction(async (forChannel: Id) => {
     await call('publications.suggest', { channelId: forChannel })
   })
+  const [suggestPersonal, suggestingPersonal] = useAction(async (forChannel: Id) => {
+    await call('publications.suggestPersonal', { channelId: forChannel })
+  })
+  const isPersonalChannel = (channel: Channel | undefined): boolean => {
+    if (!channel) return false
+    const acc = accounts.data?.find((a) => a.id === channel.accountId)
+    return isPersonalHumanAccount(acc) || channel.settings.mix.some((m) => m.kind === 'personal_post' && m.enabled)
+  }
+  const suggestBusy = suggesting.busy || suggestingPersonal.busy
 
   const openRow = (id: Id): void => {
     // A post the filters hide is shown by clearing them: the owner asked for that post.
@@ -190,26 +200,68 @@ function PostsScreen({ product }: { product: Product }) {
 
   const suggestControl =
     channels.length > 1 && channelId === null ? (
-      <RowMenu label={suggesting.busy ? 'Asking the AI…' : 'Suggest with AI'} testId="suggest-publication">
+      <RowMenu label={suggestBusy ? 'Asking the AI…' : 'Suggest with AI'} testId="suggest-publication">
         {(close) =>
-          channels.filter(canPost).map((channel) => (
+          channels.filter(canPost).flatMap((channel) => {
+            const items = [
+              <MenuItem
+                key={channel.id}
+                onClick={() => {
+                  close()
+                  void suggest(channel.id)
+                }}
+                disabled={suggestBusy}
+              >
+                {channel.target}
+              </MenuItem>
+            ]
+            if (isPersonalChannel(channel)) {
+              items.push(
+                <MenuItem
+                  key={`${channel.id}:personal`}
+                  onClick={() => {
+                    close()
+                    void suggestPersonal(channel.id)
+                  }}
+                  disabled={suggestBusy}
+                >
+                  {channel.target} · Personal post (no promo)
+                </MenuItem>
+              )
+            }
+            return items
+          })
+        }
+      </RowMenu>
+    ) : target && isPersonalChannel(target) ? (
+      <RowMenu label={suggestBusy ? 'Asking the AI…' : 'Suggest with AI'} testId="suggest-publication">
+        {(close) => (
+          <>
             <MenuItem
-              key={channel.id}
               onClick={() => {
                 close()
-                void suggest(channel.id)
+                void suggest(target.id)
               }}
-              disabled={suggesting.busy}
+              disabled={suggestBusy}
             >
-              {channel.target}
+              Product post
             </MenuItem>
-          ))
-        }
+            <MenuItem
+              onClick={() => {
+                close()
+                void suggestPersonal(target.id)
+              }}
+              disabled={suggestBusy}
+            >
+              Personal post (non-promotional)
+            </MenuItem>
+          </>
+        )}
       </RowMenu>
     ) : (
       // An AI helper is never the filled button: the owner's own way ("Write one myself") is as near as the AI's.
-      <Button icon="sparkles" onClick={() => target && void suggest(target.id)} disabled={!target || suggesting.busy} data-testid="suggest-publication">
-        {suggesting.busy ? 'Asking the AI…' : 'Suggest with AI'}
+      <Button icon="sparkles" onClick={() => target && void suggest(target.id)} disabled={!target || suggestBusy} data-testid="suggest-publication">
+        {suggestBusy ? 'Asking the AI…' : 'Suggest with AI'}
       </Button>
     )
 
@@ -240,7 +292,7 @@ function PostsScreen({ product }: { product: Product }) {
         </>
       }
     >
-      <ErrorNote error={error ?? suggesting.error} />
+      <ErrorNote error={error ?? suggesting.error ?? suggestingPersonal.error} />
       {note && (
         <div className="note warn" data-testid="posts-note">
           <div>{note}</div>

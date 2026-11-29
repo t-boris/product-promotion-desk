@@ -134,7 +134,7 @@ export class MixFlow implements MixService {
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
-    private readonly publications: Pick<PublicationsFlow, 'suggest' | 'suggestUpdate'>
+    private readonly publications: Pick<PublicationsFlow, 'suggest' | 'suggestUpdate' | 'suggestPersonal'>
   ) {}
 
   // ───────────── what the owner sees ─────────────
@@ -310,6 +310,8 @@ export class MixFlow implements MixService {
     if (kind === 'own_update') {
       if (!note) throw new ApiError('no_note', 'There is no note to write from.')
       await this.publications.suggestUpdate(channel.id, note.id, { origin: ORIGIN })
+    } else if (kind === 'personal_post') {
+      await this.publications.suggestPersonal(channel.id, { origin: `${ORIGIN} (personal post, non-promotional)` })
     } else if (kind === 'showcase') {
       await this.publications.suggest(channel.id, { origin: `${ORIGIN} (showcase)`, focus: SHOWCASE_FOCUS })
     } else {

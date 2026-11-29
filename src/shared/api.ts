@@ -664,6 +664,8 @@ export interface ApiMethods {
    */
   'quick.trends': [QuickTrendsArgs, QuickTrendsResult]
   'publications.suggest': [{ channelId: Id }, OpportunityCard]
+  /** AI-suggested non-promotional personal post for a human profile account (no product mention, no links; draft only). */
+  'publications.suggestPersonal': [{ channelId: Id }, OpportunityCard]
   'publications.create': [{ channelId: Id; draft: DraftInput }, OpportunityCard]
 
   // content mix and the owner's own updates (DEC-033). The mix itself is saved with channels.updateSettings({ mix }).

@@ -591,7 +591,7 @@ const MAX_STEP_FREQUENCY = 80
 const MAX_WATCH = 200
 const PLAN_FORMATS: PlanFormat[] = ['text', 'image', 'video', 'link', 'other']
 /** What a step can be for the content mix (DEC-033); anything else is not a kind of post the application prepares. */
-const PLAN_KINDS = ['replies', 'product_post', 'own_update', 'showcase'] as const
+const PLAN_KINDS = ['replies', 'product_post', 'own_update', 'showcase', 'personal_post'] as const
 
 const PLAN_SYSTEM = [
   'You help a product owner decide what to do on one online channel where the owner promotes their own product.',
@@ -637,7 +637,7 @@ function planPrompt(input: PlanInput): AiTask {
       `- "format" is one of ${PLAN_FORMATS.join(', ')}. Use only formats a post on this platform can contain ("other" is for things that are not a post, such as reading the rules or answering comments).`,
       '- "youPrepare" says what the owner must make or gather first (a photo, a short video, a text), or null when nothing. The application does not create images or video; the owner brings them.',
       '- "frequency" is a short rhythm such as "once a week", or null.',
-      `- "kind" says what the step is for the content mix: ${PLAN_KINDS.join(', ')}, or null for anything else. product_post is a post about what the product does, from the approved facts; own_update is the login's own news ("I did this"), which the owner tells the application in a note; showcase shows one concrete thing the product does; replies is answering comments. The application only prepares drafts of the three kinds of post, for the owner to read and approve.`,
+      `- "kind" says what the step is for the content mix: ${PLAN_KINDS.join(', ')}, or null for anything else. product_post is a post about what the product does, from the approved facts; own_update is the login's own news ("I did this"), which the owner tells the application in a note; showcase shows one concrete thing the product does; personal_post is a natural non-promotional post from a personal profile's own voice (no product mention, no links — recommended once every 7 to 14 days for personal human profiles); replies is answering comments. The application only prepares drafts of the four kinds of post, for the owner to read and approve.`,
       '- "everyDays" is how often the step repeats, as a whole number of days from 1 to 90, or null when it has no rhythm.',
       '- Be honest: anything that mentions the product comes from someone connected with it and says so. No fake accounts, no pretending to be an independent customer, no bought followers, likes or reviews, no mass messages, no dodging the platform\'s limits or checks.',
       '- Do not promise results. Do not include passwords, keys or other credentials. Do not tell the owner to automate posting or replying.',

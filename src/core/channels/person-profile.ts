@@ -6,6 +6,7 @@
 import { cp, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { ApiError } from '../../shared/api'
+import { withDefaultPersonalMix } from '../../shared/personal-account'
 import type { Account, AccountRole, Profile, ProfileFields } from '../../shared/types'
 import { sameFields } from '../../shared/profile'
 import { validateAttachments } from '../pipeline/attachments'
@@ -73,9 +74,19 @@ export class PersonProfileService {
     const existing = this.freeAccounts(args.accountIds)
     const platforms = [...new Set([...this.knownPlatforms(args.platforms), ...existing.map((a) => a.platform)])]
     const created = this.store.insertProfile({ label, productId, platforms, purpose: cleanPurpose(args.purpose) })
-    for (const account of existing) this.store.setAccountProfile(account.id, created.id)
+    let mixAdded = false
+    for (const account of existing) {
+      const updated = this.store.setAccountProfile(account.id, created.id)
+      for (const ch of this.store.channelsOfAccount(updated.id)) {
+        const nextMix = withDefaultPersonalMix(ch.settings.mix, updated)
+        if (nextMix.length !== ch.settings.mix.length) {
+          this.store.updateChannel(ch.id, { settings: { ...ch.settings, mix: nextMix } })
+          mixAdded = true
+        }
+      }
+    }
     this.core.log.info('accounts', `Profile created: ${label}${existing.length > 0 ? `, with ${existing.length} account${existing.length === 1 ? '' : 's'} it already had` : ''}.`)
-    this.core.events.changed('accounts')
+    this.core.events.changed(...(mixAdded ? (['accounts', 'channels'] as const) : (['accounts'] as const)))
     return created
   }
 

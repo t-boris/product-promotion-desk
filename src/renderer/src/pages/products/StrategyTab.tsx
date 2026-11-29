@@ -6,11 +6,12 @@ import {
   STRATEGY_FAMILY_LABEL,
   strategyById,
   type DemandType,
+  type PromoMixKind,
   type PromotionStrategy,
   type StrategyFamily,
   type StrategyId
 } from '../../../../shared/promotion-strategies'
-import type { MixKind, Product } from '../../../../shared/types'
+import type { Product } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ConfirmAction, ErrorNote, Field, Hint, More, SegmentedControl, formatTime, type Tone } from '../../ui'
 
@@ -26,7 +27,7 @@ const DEMAND_TONE: Record<DemandType, Tone> = {
   hybrid: 'neutral'
 }
 
-const MIX_LABELS: Record<MixKind, string> = {
+const MIX_LABELS: Record<PromoMixKind, string> = {
   product_post: 'Product post',
   own_update: 'Own update',
   showcase: 'Showcase'

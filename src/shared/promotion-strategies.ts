@@ -4,7 +4,9 @@
 // April Dunford's positioning, and 2025-2026 distribution practices (GEO/AI search, community trust,
 // founder-led media, visual search, shareable product outputs).
 
-import type { MixKind, MixSetting } from './types'
+import type { MixSetting } from './types'
+
+export type PromoMixKind = 'product_post' | 'own_update' | 'showcase'
 
 export const STRATEGY_FAMILIES = ['trust', 'pull', 'loops', 'external'] as const
 export type StrategyFamily = (typeof STRATEGY_FAMILIES)[number]
@@ -66,7 +68,7 @@ export interface PromotionStrategy {
   /** True when the strategy benefits from enabling the Launch Venues checklist. */
   recommendedSoftware: boolean
   /** Draft-only content mix cadence suggested when applying this strategy to channels. */
-  mixPreset: Record<MixKind, { enabled: boolean; everyDays: number }>
+  mixPreset: Record<PromoMixKind, { enabled: boolean; everyDays: number }>
   /** Concrete editorial rules fed into AI post drafting and channel planning. */
   postingGuidance: string
   /** How comments and threads should be handled under this strategy. */

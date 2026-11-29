@@ -1,6 +1,7 @@
 // Channels: connecting an address, assessing what the account can do there, settings and modes (REQ-002, REQ-003).
 
 import { ApiError, type PublishingQuotaInfo } from '../../shared/api'
+import { withDefaultPersonalMix } from '../../shared/personal-account'
 import type { Account, CapabilityKey, Channel, ChannelMode, ChannelSettings, Product } from '../../shared/types'
 import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
 import { connectorForPlatform } from './platforms'
@@ -89,6 +90,8 @@ export class ChannelService {
     }
     this.requireFreeRole(account, product)
     this.noteSharedUse(account, product)
+    const initialSettings = structuredClone(DEFAULT_CHANNEL_SETTINGS)
+    initialSettings.mix = withDefaultPersonalMix(initialSettings.mix, account)
     const connected = this.store.insertChannel({
       productId,
       accountId: account.id,
@@ -96,7 +99,7 @@ export class ChannelService {
       connectorId: connector.id,
       target,
       url: normalized.url,
-      settings: structuredClone(DEFAULT_CHANNEL_SETTINGS),
+      settings: initialSettings,
       capabilities: blankCapabilities(),
       statusDetail: 'Not assessed yet. Assess the channel to see what this account can do here.'
     })

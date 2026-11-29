@@ -8,6 +8,7 @@
 // - Nothing here ever creates posts without approval, approves, schedules, or publishes anything.
 
 import { ApiError } from '../../shared/api'
+import { withDefaultPersonalMix } from '../../shared/personal-account'
 import {
   IN_APP_STRATEGIES,
   MAX_STRATEGY_ALTERNATIVES,
@@ -336,7 +337,10 @@ export class PromotionStrategyService {
       const presetMix = mixSettingsForStrategy(strategy)
       const channels = this.core.repos.listChannels().filter((c) => c.productId === productId)
       for (const ch of channels) {
-        const nextSettings = { ...ch.settings, mix: presetMix }
+        const existingPersonal = ch.settings.mix.find((m) => m.kind === 'personal_post')
+        const account = this.core.repos.listAccounts().find((a) => a.id === ch.accountId)
+        const combinedMix = existingPersonal ? [...presetMix, existingPersonal] : withDefaultPersonalMix(presetMix, account)
+        const nextSettings = { ...ch.settings, mix: combinedMix }
         this.core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?').run(toJson(nextSettings), ch.id)
         channelsUpdated += 1
       }

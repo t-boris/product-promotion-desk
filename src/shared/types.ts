@@ -789,7 +789,7 @@ export interface ChannelSettings {
 }
 
 /** What kind of own post a draft of the content mix is. Replies are what the monitor does and are not part of the mix. */
-export type MixKind = 'product_post' | 'own_update' | 'showcase'
+export type MixKind = 'product_post' | 'own_update' | 'showcase' | 'personal_post'
 
 export interface MixSetting {
   kind: MixKind

@@ -2134,28 +2134,30 @@ describe('"Where to post": the ticks and what Save does with them (DEC-032)', ()
 describe('the content mix card of a channel (DEC-033)', () => {
   const NOW = Date.parse('2026-11-15T12:00:00.000Z')
   const kind = (patch: Partial<MixKindCard> & Pick<MixKindCard, 'kind'>): MixKindCard => ({ enabled: false, everyDays: 14, review: null, lastDraftAt: null, nextAt: null, problem: null, ...patch })
-  /** What the core sends for a channel that never had a mix: all three kinds, off, each with its usual rhythm. */
-  const emptyCard = (): Pick<MixCard, 'kinds'> => ({ kinds: [kind({ kind: 'product_post', everyDays: 14 }), kind({ kind: 'own_update', everyDays: 7 }), kind({ kind: 'showcase', everyDays: 30 })] })
+  /** What the core sends for a channel that never had a mix: all four kinds, off, each with its usual rhythm. */
+  const emptyCard = (): Pick<MixCard, 'kinds'> => ({ kinds: [kind({ kind: 'product_post', everyDays: 14 }), kind({ kind: 'own_update', everyDays: 7 }), kind({ kind: 'showcase', everyDays: 30 }), kind({ kind: 'personal_post', everyDays: 10 })] })
   const saved = formFromCard(emptyCard())
   const options = { locale: 'en-US', timeZone: 'UTC' }
 
   describe('the form', () => {
-    it('has the three kinds in the card order, off, with the rhythm the core gives each', () => {
-      expect(MIX_KINDS).toEqual(['product_post', 'own_update', 'showcase'])
+    it('has the four kinds in the card order, off, with the rhythm the core gives each', () => {
+      expect(MIX_KINDS).toEqual(['product_post', 'own_update', 'showcase', 'personal_post'])
       expect(saved).toEqual([
         { kind: 'product_post', enabled: false, days: '14' },
         { kind: 'own_update', enabled: false, days: '7' },
-        { kind: 'showcase', enabled: false, days: '30' }
+        { kind: 'showcase', enabled: false, days: '30' },
+        { kind: 'personal_post', enabled: false, days: '10' }
       ])
     })
 
     it('shows the saved kinds as they are, whatever order the core lists them in', () => {
-      const form = formFromCard({ kinds: [kind({ kind: 'showcase', enabled: true, everyDays: 21 }), kind({ kind: 'product_post', enabled: true, everyDays: 3 }), kind({ kind: 'own_update', everyDays: 7 })] })
-      expect(form.map((r) => r.kind)).toEqual(['product_post', 'own_update', 'showcase'])
+      const form = formFromCard({ kinds: [kind({ kind: 'showcase', enabled: true, everyDays: 21 }), kind({ kind: 'product_post', enabled: true, everyDays: 3 }), kind({ kind: 'own_update', everyDays: 7 }), kind({ kind: 'personal_post', enabled: true, everyDays: 10 })] })
+      expect(form.map((r) => r.kind)).toEqual(['product_post', 'own_update', 'showcase', 'personal_post'])
       expect(form).toEqual([
         { kind: 'product_post', enabled: true, days: '3' },
         { kind: 'own_update', enabled: false, days: '7' },
-        { kind: 'showcase', enabled: true, days: '21' }
+        { kind: 'showcase', enabled: true, days: '21' },
+        { kind: 'personal_post', enabled: true, days: '10' }
       ])
     })
 
@@ -2202,7 +2204,8 @@ describe('the content mix card of a channel (DEC-033)', () => {
       expect(settingsFromForm(form)).toEqual<MixSetting[]>([
         { kind: 'product_post', enabled: true, everyDays: 10 },
         { kind: 'own_update', enabled: true, everyDays: 7 },
-        { kind: 'showcase', enabled: false, everyDays: 30 }
+        { kind: 'showcase', enabled: false, everyDays: 30 },
+        { kind: 'personal_post', enabled: false, everyDays: 10 }
       ])
       expect(settingsFromForm(withRow(form, 'showcase', { days: '0' }))).toBeNull()
     })
@@ -2224,8 +2227,8 @@ describe('the content mix card of a channel (DEC-033)', () => {
 
     it('withRow changes one kind and leaves the rest and the order alone', () => {
       const next = withRow(saved, 'own_update', { enabled: true })
-      expect(next.map((r) => r.enabled)).toEqual([false, true, false])
-      expect(next.map((r) => r.kind)).toEqual(['product_post', 'own_update', 'showcase'])
+      expect(next.map((r) => r.enabled)).toEqual([false, true, false, false])
+      expect(next.map((r) => r.kind)).toEqual(['product_post', 'own_update', 'showcase', 'personal_post'])
       expect(saved[1].enabled).toBe(false)
     })
   })
@@ -2241,7 +2244,8 @@ describe('the content mix card of a channel (DEC-033)', () => {
       expect(applyProposal(start, proposal)).toEqual([
         { kind: 'product_post', enabled: true, days: '10' },
         { kind: 'own_update', enabled: false, days: '5' },
-        { kind: 'showcase', enabled: true, days: '21' }
+        { kind: 'showcase', enabled: true, days: '21' },
+        { kind: 'personal_post', enabled: false, days: '10' }
       ])
     })
 
@@ -2353,7 +2357,7 @@ describe('the content mix card of a channel (DEC-033)', () => {
     })
 
     it('has plain words for each kind, none of them a setting of replies', () => {
-      expect(MIX_KINDS.map((k) => KIND_WORDS[k].label)).toEqual(['Post about the product', 'My update, from your notes', 'Showcase of one feature'])
+      expect(MIX_KINDS.map((k) => KIND_WORDS[k].label)).toEqual(['Post about the product', 'My update, from your notes', 'Showcase of one feature', 'Personal post (non-promotional)'])
       for (const k of MIX_KINDS) expect(KIND_WORDS[k].about).toMatch(/\.$/)
     })
 

@@ -14,7 +14,7 @@ const MAX_STYLE = 2000
 const MAX_LIST_ITEMS = 50
 const MAX_ITEM_CHARS = 120
 export const AUTO_CATEGORIES: readonly AutoCategory[] = ['thanks', 'faq']
-export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'showcase']
+export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'showcase', 'personal_post']
 export const MIN_MIX_DAYS = 1
 export const MAX_MIX_DAYS = 90
 
