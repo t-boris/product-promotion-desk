@@ -109,7 +109,7 @@ export function describeFailure(action: string, selector: string, result: Action
  * hints (`type`, `autocomplete`, `name`), and open shadow roots are searched too.
  */
 export function signInScript(form: { username: string; password: string; hosts: string[] }): string {
-  return `(() => {
+  return `(async () => {
   const hosts = ${JSON.stringify(form.hosts)};
   const username = ${JSON.stringify(form.username)};
   const password = ${JSON.stringify(form.password)};
@@ -128,10 +128,13 @@ export function signInScript(form: { username: string; password: string; hosts: 
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
   };
   const usable = (el) => shown(el) && !el.disabled && !el.readOnly;
+  const enabledButton = (el) => usable(el) && el.getAttribute('aria-disabled') !== 'true';
   const set = (el, value) => {
     el.scrollIntoView({ block: 'center' });
     el.focus();
+    const prev = el.value;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value);
+    if (el._valueTracker && typeof el._valueTracker.setValue === 'function') el._valueTracker.setValue(prev);
     el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return el.value === value;
@@ -152,31 +155,42 @@ export function signInScript(form: { username: string; password: string; hosts: 
   }
   const user = candidates.find(named) || candidates[candidates.length - 1];
 
-  const submit = (container) => {
+  const findSubmit = (container) => {
+    const buttons = all('button, input[type=submit], [role=button]', container || document).filter(shown);
+    const label = (b) => ((b.innerText || b.value || b.getAttribute('aria-label') || '') + '').trim();
+    return buttons.find((b) => b.type === 'submit' && !/google|apple|facebook|microsoft|forgot|sign ?up|register|create/i.test(label(b)))
+      || buttons.find((b) => /^(log ?in|sign ?in|continue|next|submit)\\b/i.test(label(b)) && !/google|apple|facebook|microsoft/i.test(label(b)))
+      || null;
+  };
+
+  const submit = async (container) => {
     // A form the browser itself would refuse to send (a required or malformed field) is left to the owner.
     if (container && container.checkValidity && !container.checkValidity()) return false;
-    const buttons = all('button, input[type=submit], [role=button]', container || document).filter(usable);
-    const label = (b) => ((b.innerText || b.value || b.getAttribute('aria-label') || '') + '').trim();
-    const wanted = buttons.find((b) => b.type === 'submit' && !/google|apple|facebook|microsoft|forgot|sign ?up|register|create/i.test(label(b)))
-      || buttons.find((b) => /^(log ?in|sign ?in|continue|next|submit)\\b/i.test(label(b)) && !/google|apple|facebook|microsoft/i.test(label(b)));
-    if (wanted) {
-      wanted.click();
-    } else if (container && container.requestSubmit) {
-      container.requestSubmit();
-    } else {
-      return false;
+    // Wait briefly for React/SPA frameworks to flush input state and remove disabled / aria-disabled="true" from the submit button.
+    let wanted = findSubmit(container);
+    for (let wait = 0; wait < 16 && wanted && !enabledButton(wanted); wait++) {
+      await new Promise((r) => setTimeout(r, 50));
+      wanted = findSubmit(container);
     }
-    return true;
+    if (wanted && enabledButton(wanted)) {
+      wanted.click();
+      return true;
+    }
+    if (container && container.requestSubmit) {
+      container.requestSubmit();
+      return true;
+    }
+    return false;
   };
 
   if (!pass) {
     if (!user || !named(user)) return { status: 'no_form' };
     if (!set(user, username)) return { status: 'no_form' };
-    return { status: submit(user.form) ? 'next_step' : 'no_form' };
+    return { status: (await submit(user.form)) ? 'next_step' : 'no_form' };
   }
   if (user && !set(user, username)) return { status: 'no_form' };
   if (!set(pass, password)) return { status: 'no_form' };
-  return { status: submit(pass.form) ? 'submitted' : 'no_form' };
+  return { status: (await submit(pass.form)) ? 'submitted' : 'no_form' };
 })()`
 }
 

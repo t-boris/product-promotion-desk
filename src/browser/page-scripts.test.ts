@@ -188,6 +188,12 @@ describe('signInScript (DEC-014)', () => {
     expect(answers.length).toBeGreaterThan(0)
     for (const answer of answers) expect(answer).toMatch(/^status: /)
   })
+
+  it('waits for React/SPA buttons to clear aria-disabled before clicking and resets _valueTracker', () => {
+    const script = signInScript(form)
+    expect(script).toContain('_valueTracker')
+    expect(script).toContain("getAttribute('aria-disabled') !== 'true'")
+  })
 })
 
 describe('pageReadingScript: what a person can read, never what they typed', () => {

@@ -10,12 +10,16 @@ import type { Core } from '../core'
 import { TakeoverError, type SignInStatus } from '../ports'
 import type { AccountsService } from './accounts'
 import { browserError } from './errors'
+import { hostMatches } from './presets'
 import type { ChannelsStore } from './store'
 import type { VaultService } from './vault'
 
 const AUTOMATIC_INTERVAL_MS = 60 * 60 * 1000
 /** A form may ask for the name first and the password on the next step: at most this many passes. */
 const MAX_STEPS = 3
+/** After submitting the sign-in form, poll briefly so we capture redirects (2FA/challenge) or inline error alerts before any login check navigates away. */
+const POST_SUBMIT_POLLS = 10
+const POST_SUBMIT_POLL_MS = 500
 
 const STOPPED: Record<Exclude<SignInStatus, 'submitted' | 'next_step'>, string> = {
   no_form: 'The sign-in form was not found or did not accept the values. Sign in in the account browser.',
@@ -29,11 +33,110 @@ export interface SignInOptions {
   fresh?: boolean
 }
 
+interface SignInFeedback {
+  alerts?: string[]
+  hasCodeInput?: boolean
+}
+
+interface FillOutcome {
+  stopped: string | null
+  afterUrl: string
+  alerts: string[]
+  hasCodeInput: boolean
+}
+
+/**
+ * Read-only probe run immediately after submitting a sign-in form, before checkLogin navigates away:
+ * reads visible error/alert text and detects whether a 2FA / verification code field appeared. Never reads `.value`.
+ */
+export function signInFeedbackScript(): string {
+  return `(() => {
+  /* sign-in-feedback */
+  const all = (selector, root) => {
+    const found = [...root.querySelectorAll(selector)];
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) found.push(...all(selector, el.shadowRoot));
+    return found;
+  };
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const s = getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+    }
+    return true;
+  };
+  const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+  const seen = new Set();
+  const alerts = [];
+  const push = (t) => {
+    if (alerts.length >= 4 || t.length < 6 || t.length > 220 || seen.has(t)) return;
+    seen.add(t);
+    alerts.push(t);
+  };
+  for (const el of all('[role=alert],[aria-live=assertive],[aria-live=polite],[data-error],[class*=error i],[id*=error i]', document)) {
+    if (!shown(el)) continue;
+    push(clean(el.innerText));
+  }
+  if (alerts.length === 0) {
+    const errRe = /incorrect|wrong password|problem logging|couldn.?t find|doesn.?t belong|try again|security code|verification code|two-factor|confirm it.?s you|unusual login|suspicious|suspended|locked|temporarily blocked/i;
+    for (const el of all('form p, form span, form div, main p, main span', document)) {
+      if (alerts.length >= 2) break;
+      if (el.children.length > 2 || !shown(el)) continue;
+      const t = clean(el.innerText);
+      if (errRe.test(t)) push(t);
+    }
+  }
+  const hasCodeInput = all('input', document).some((i) => {
+    if (!shown(i) || i.type === 'password' || i.type === 'hidden') return false;
+    const hint = (i.autocomplete || '') + ' ' + (i.name || '') + ' ' + (i.id || '') + ' ' + (i.getAttribute('aria-label') || '') + ' ' + (i.getAttribute('placeholder') || '');
+    return /one-time-code|otp|verification|security.?code|2fa|totp|confirmation.?code/i.test(hint);
+  });
+  return { alerts, hasCodeInput };
+})()`
+}
+
 const sameIdentity = (a: string | null | undefined, b: string | null | undefined): boolean => {
   const clean = (s: string | null | undefined): string => (s ?? '').trim().replace(/^@/, '').toLowerCase()
   const ca = clean(a)
   const cb = clean(b)
   return ca !== '' && cb !== '' && ca === cb
+}
+
+const samePagePath = (a: string, b: string): boolean => {
+  try {
+    const ua = new URL(a)
+    const ub = new URL(b)
+    return ua.origin === ub.origin && ua.pathname.replace(/\/+$/, '') === ub.pathname.replace(/\/+$/, '')
+  } catch {
+    return a === b
+  }
+}
+
+const isSafeHandoffUrl = (url: string, loginUrl: string, hosts: string[]): boolean => {
+  if (!url || samePagePath(url, loginUrl)) return false
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' && hostMatches(parsed.hostname.replace(/^www\./, ''), hosts)
+  } catch {
+    return false
+  }
+}
+
+const sanitizeAlerts = (raw: string[] | undefined, password: string): string[] => {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '')
+    .map((entry) => (password ? entry.replaceAll(password, '[hidden]') : entry).trim().slice(0, 220))
+}
+
+const failureDetail = (captcha: boolean, fill: FillOutcome): string => {
+  if (captcha) return 'The site asks for a CAPTCHA. Solve it in the account browser.'
+  if (fill.alerts.length > 0) return `The site did not confirm the sign-in — it said: “${fill.alerts[0]}” Open the account browser to finish.`
+  if (fill.hasCodeInput || /challenge|two_factor|checkpoint|verify|otp/i.test(fill.afterUrl)) {
+    return 'The site did not confirm the sign-in yet because it asks for a verification or 2FA code. Complete it in the opened browser window (you can use “Check verification code” under E-mail).'
+  }
+  return 'The site did not confirm the sign-in: the password may be wrong, or it wants a code or manual sign-in in the opened browser window (use Copy on E-mail and Password).'
 }
 
 export class SignInService {
@@ -84,12 +187,13 @@ export class SignInService {
     this.running.add(account.id)
     // Counted before the attempt: a crash in the middle must not allow an immediate second try.
     this.store.markLoginAttempt(account.id, this.core.clock.now().toISOString())
+    let outcome: FillOutcome
     try {
       if (options.fresh) {
         await this.accounts.resetBrowserSession(account.id)
       }
-      let stopped = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
-      if (stopped === STOPPED.no_form && options.openBrowser && !options.fresh) {
+      outcome = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
+      if (outcome.stopped === STOPPED.no_form && options.openBrowser && !options.fresh) {
         // No login form on the login page usually means the partition is already signed in.
         // Check who is signed in; if a different account is stuck in this partition, wipe and sign in fresh.
         const currentBrowser = await this.accounts.checkBrowserLogin(account.id).catch(() => null)
@@ -98,7 +202,7 @@ export class SignInService {
           if (wrongPerson) {
             this.core.log.info('accounts', `Browser of ${account.label} was signed in as ${currentBrowser.identity} instead of ${account.identity}; resetting its session to sign in fresh.`)
             await this.accounts.resetBrowserSession(account.id)
-            stopped = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
+            outcome = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
           } else {
             const refreshed = account.access === 'api' ? this.accounts.account(account.id) : await this.accounts.checkLogin(account.id, { signInAgain: false })
             await this.openWindow(refreshed, this.accounts.postSignInUrl(refreshed, options.url))
@@ -106,11 +210,10 @@ export class SignInService {
           }
         }
       }
-      if (stopped) {
+      if (outcome.stopped) {
         if (options.openBrowser) await this.openWindow(account, target.url)
-        return this.needsYou(account, stopped)
+        return this.needsYou(account, outcome.stopped)
       }
-      await this.core.sleep(4000)
     } catch (error) {
       if (error instanceof ApiError) throw error
       if (error instanceof TakeoverError) throw new ApiError('user_window_open', 'You took control of this account\'s browser. Give control back first, then sign in with the saved password.')
@@ -121,6 +224,8 @@ export class SignInService {
       this.running.delete(account.id)
     }
 
+    const handoffUrl = isSafeHandoffUrl(outcome.afterUrl, target.url, target.hosts) ? outcome.afterUrl : target.url
+
     // For API accounts, verify the web browser session without altering the API connection's status or identity.
     if (account.access === 'api') {
       const browser = await this.accounts.checkBrowserLogin(account.id)
@@ -130,10 +235,9 @@ export class SignInService {
         if (options.openBrowser) await this.openWindow(current, this.accounts.postSignInUrl(current, options.url))
         return { account: current, outcome: 'signed_in', detail: browser.detail }
       }
-      if (options.openBrowser) await this.openWindow(current, target.url)
-      const why = browser.captcha
-        ? 'The site asks for a CAPTCHA. Solve it in the account browser.'
-        : 'The site did not confirm the browser sign-in: the password may be wrong, or it wants a code or another check. Open the account browser to finish.'
+      const why = failureDetail(browser.captcha, outcome)
+      this.core.log.info('accounts', `Browser sign-in of ${account.label} needs attention: ${why}`)
+      if (options.openBrowser) await this.openWindow(current, handoffUrl)
       return { account: current, outcome: 'needs_you', detail: why }
     }
 
@@ -144,25 +248,46 @@ export class SignInService {
       if (options.openBrowser) await this.openWindow(checked, this.accounts.postSignInUrl(checked, options.url))
       return { account: checked, outcome: 'signed_in', detail: checked.identity ? `Signed in as ${checked.identity}.` : 'Signed in.' }
     }
-    if (options.openBrowser) await this.openWindow(checked, target.url)
-    const why = checked.status === 'captcha' ? 'The site asks for a CAPTCHA. Solve it in the account browser.' : 'The site did not confirm the sign-in: the password may be wrong, or it wants a code or another check. Open the account browser to finish.'
+    const why = failureDetail(checked.status === 'captcha', outcome)
+    this.core.log.info('accounts', `Sign-in of ${account.label} needs attention: ${why}`)
+    if (options.openBrowser) await this.openWindow(checked, handoffUrl)
     return { account: checked, outcome: 'needs_you', detail: why }
   }
 
-  /** Runs the form step(s) on the account's own page; returns the reason it stopped, or null when the form was submitted. */
-  private async fill(account: Account, form: { username: string; password: string; hosts: string[] }, url: string): Promise<string | null> {
+  /**
+   * Runs the form step(s) on the account's own page. After submission, briefly observes the page before
+   * returning so redirects (2FA/challenge) and inline error alerts are captured before checkLogin navigates away.
+   */
+  private async fill(account: Account, form: { username: string; password: string; hosts: string[] }, url: string): Promise<FillOutcome> {
     return this.core.browser.session(account).withAgentControl('sign-in', async (page) => {
       await page.goto(url)
+      let submitted = false
       for (let step = 0; step < MAX_STEPS; step++) {
         const { status } = await page.signIn(form)
-        if (status === 'submitted') return null
+        if (status === 'submitted') {
+          submitted = true
+          break
+        }
         if (status === 'next_step') {
           await this.core.sleep(2500)
           continue
         }
-        return STOPPED[status]
+        return { stopped: STOPPED[status], afterUrl: url, alerts: [], hasCodeInput: false }
       }
-      return STOPPED.no_form
+      if (!submitted) return { stopped: STOPPED.no_form, afterUrl: url, alerts: [], hasCodeInput: false }
+
+      let afterUrl = url
+      let alerts: string[] = []
+      let hasCodeInput = false
+      for (let poll = 0; poll < POST_SUBMIT_POLLS; poll += 1) {
+        await this.core.sleep(POST_SUBMIT_POLL_MS)
+        afterUrl = (await page.url().catch(() => '')) || url
+        const feedback = await page.read<SignInFeedback | null | undefined>(signInFeedbackScript()).catch(() => null)
+        alerts = sanitizeAlerts(feedback?.alerts, form.password)
+        hasCodeInput = feedback?.hasCodeInput === true
+        if (!samePagePath(afterUrl, url) || alerts.length > 0 || hasCodeInput) break
+      }
+      return { stopped: null, afterUrl, alerts, hasCodeInput }
     })
   }
 

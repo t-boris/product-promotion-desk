@@ -689,4 +689,38 @@ describe('parallel browser access and saved credentials on API accounts', () => 
     const switched = await w.call('accounts.setAccess', { accountId: bizTh.id, access: 'browser' })
     expect(switched).toMatchObject({ access: 'browser', signsInVia: bizIg.id })
   })
+
+  it('surfaces inline error alerts from the site and opens 2FA/challenge URLs directly instead of blank login pages', async () => {
+    const apiConn = new FakeApiConnector()
+    apiConn.login = { loggedIn: true, identity: '@natalmystic.official', captcha: false }
+    const w = await makeReadyWorld({ extra: [apiConn] })
+    const apiAcc = await w.call('accounts.create', { productId: w.productId, platform: 'fake', label: 'Brand API', access: 'api' })
+    await w.call('vault.saveApiKey', { accountId: apiAcc.id, key: 'valid-api-key-1234567890' })
+    await w.call('vault.savePassword', { accountId: apiAcc.id, loginName: 'brand@example.com', password: 'SecretPassword!42' })
+
+    // 1) Inline error message is captured before checkBrowserLogin navigates away, and password is sanitized out if ever echoed.
+    w.fake.login = { loggedIn: false, identity: null, captcha: false }
+    const apiPage = w.t.browser.page(apiAcc.id)
+    apiPage.responses.push({
+      match: 'sign-in-feedback',
+      value: { alerts: ['Sorry, your password SecretPassword!42 was incorrect.'], hasCodeInput: false }
+    })
+    const errRes = await w.call('accounts.signIn', { accountId: apiAcc.id, openBrowser: true })
+    expect(errRes.outcome).toBe('needs_you')
+    expect(errRes.detail).toContain('Sorry, your password [hidden] was incorrect.')
+    expect(errRes.detail).not.toContain('SecretPassword!42')
+
+    // 2) Redirect to a 2FA/challenge page opens the user's browser window right on the challenge URL!
+    apiPage.responses.length = 0
+    apiPage.signIn = async (form) => {
+      apiPage.signIns.push(form)
+      apiPage.currentUrl = 'https://fake.test/challenge/two_factor'
+      return { status: 'submitted' }
+    }
+    apiPage.responses.push({ match: 'sign-in-feedback', value: { alerts: [], hasCodeInput: true } })
+    const challengeRes = await w.call('accounts.signIn', { accountId: apiAcc.id, openBrowser: true })
+    expect(challengeRes.outcome).toBe('needs_you')
+    expect(challengeRes.detail).toMatch(/verification or 2FA code/i)
+    expect(w.t.browser.opened.at(-1)).toMatchObject({ accountId: apiAcc.id, url: 'https://fake.test/challenge/two_factor' })
+  })
 })
