@@ -13,6 +13,7 @@
 // Nothing here approves or sends by itself: this file is not reached from the scheduler.
 
 import { ApiError, type DraftInput } from '../../shared/api'
+import { channelDisplayName } from '../../shared/channel-name'
 import { mixedKindReasonOfType, postTypeOfPlatform, type PostType } from '../../shared/quick-post'
 import { hasTopicField } from '../../shared/topic-tag'
 import { characterCount, formOf, judgedForFit, kindsOf, platformLabel, renderForPlatform, siteLinkFor, type PostContent, type SendWays } from '../../shared/post-format'
@@ -86,7 +87,7 @@ const sameMaster = (draft: Draft, master: PostMaster, siteLink: string | null): 
 /** The owner changed this version by hand: the latest draft is theirs and is not the master any more. */
 export const editedByHand = (draft: Draft | null, master: PostMaster, siteLink: string | null = null): boolean => draft !== null && draft.author === 'user' && !sameMaster(draft, master, siteLink)
 
-const labelOf = (channel: Channel): string => `${platformLabel(channel.platform)} ${channel.target}`
+const labelOf = (channel: Channel): string => `${platformLabel(channel.platform)} ${channelDisplayName(channel)}`
 
 /**
  * Where the master came from, copied into every version made from it: a post the AI proposed from approved facts keeps the facts it stands on,
@@ -244,7 +245,7 @@ export class PostGroupsFlow {
       options.push({
         channelId: channel.id,
         platform: channel.platform,
-        target: channel.target,
+        target: channelDisplayName(channel),
         accountLabel: account.label,
         fits,
         reason: fits ? this.fitReason(channel.platform, rendered.text, content) : (unavailable ?? problems[0] ?? ''),

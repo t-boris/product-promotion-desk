@@ -1,3 +1,4 @@
+import { channelDisplayName } from '../../../../shared/channel-name'
 import { useQuery } from '../../hooks'
 import { Badge, Card, EmptyState, ErrorNote, Loading, formatTime } from '../../ui'
 import { RUN_KIND_LABEL, RUN_STATUS_LABEL, RUN_STATUS_TONE, durationText } from './labels'
@@ -6,7 +7,7 @@ import { RUN_KIND_LABEL, RUN_STATUS_LABEL, RUN_STATUS_TONE, durationText } from 
 export function RunsTab() {
   const runs = useQuery('runs.list', { limit: 200 }, ['logs'])
   const channels = useQuery('channels.list', undefined, ['channels'])
-  const targets = new Map(channels.data?.map((c) => [c.id, c.target]))
+  const targets = new Map(channels.data?.map((c) => [c.id, channelDisplayName(c)]))
 
   return (
     <div className="log-tab" data-testid="runs-tab">

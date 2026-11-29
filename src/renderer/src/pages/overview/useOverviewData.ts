@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { channelDisplayName } from '../../../../shared/channel-name'
 import type { Channel, Id, OverviewView, ResultsHistory } from '../../../../shared/types'
 import { useQuery } from '../../hooks'
 import { useProductChannels } from '../review/product-channels'
@@ -35,7 +36,10 @@ export function useOverviewData(productId: Id, days: number): OverviewData {
             dayList,
             offset,
             channels.map((c) => c.id),
-            (id) => channels.find((c) => c.id === id)?.target ?? 'Channel'
+            (id) => {
+              const found = channels.find((c) => c.id === id)
+              return found ? channelDisplayName(found) : 'Channel'
+            }
           )
         : null,
     [history.data, dayList, offset, channels]

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { channelDisplayName } from '../../../shared/channel-name'
 import { localDay } from '../../../shared/local-day'
 import { isPersonalHumanAccount } from '../../../shared/personal-account'
 import type { Channel, Id, IsoTime, Product } from '../../../shared/types'
@@ -214,7 +215,7 @@ function PostsScreen({ product }: { product: Product }) {
                 }}
                 disabled={suggestBusy}
               >
-                {channel.target}
+                {channelDisplayName(channel)}
               </MenuItem>
             ]
             if (isPersonalChannel(channel)) {
@@ -227,7 +228,7 @@ function PostsScreen({ product }: { product: Product }) {
                   }}
                   disabled={suggestBusy}
                 >
-                  {channel.target} · Personal post (no promo)
+                  {channelDisplayName(channel)} · Personal post (no promo)
                 </MenuItem>
               )
             }
@@ -306,7 +307,7 @@ function PostsScreen({ product }: { product: Product }) {
             <strong>Posting not available</strong>
           </div>
           <div>
-            Publishing posts is {postAbility?.status} in {target.target}
+            Publishing posts is {postAbility?.status} in {channelDisplayName(target)}
             {postAbility?.detail ? `: ${postAbility.detail}` : ''}. You can still prepare drafts.
           </div>
         </div>
@@ -328,7 +329,7 @@ function PostsScreen({ product }: { product: Product }) {
                 <option value="">All channels</option>
                 {channels.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.target}
+                    {channelDisplayName(c)}
                   </option>
                 ))}
               </select>
@@ -377,7 +378,7 @@ function PostsScreen({ product }: { product: Product }) {
             productId={product.id}
             channelId={writing.channelId}
             platform={(channels.find((c) => c.id === writing.channelId) ?? target).platform}
-            author={{ name: authorName, target: (channels.find((c) => c.id === writing.channelId) ?? target).target }}
+            author={{ name: authorName, target: channelDisplayName(channels.find((c) => c.id === writing.channelId) ?? target) }}
             plannedAt={writing.plannedAt}
             onCreated={(_created, saveNote) => {
               // The post just made is shown among all of them, wherever the filters were.

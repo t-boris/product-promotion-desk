@@ -811,6 +811,8 @@ export interface Channel {
   connectorId: string
   /** Channel address: e.g. "r/astrology" for Reddit. */
   target: string
+  /** Optional display name chosen by the owner (shown in lists, headers, Feed, Posts, Calendar); null shows `target`. */
+  name?: string | null
   url: string
   mode: ChannelMode
   settings: ChannelSettings

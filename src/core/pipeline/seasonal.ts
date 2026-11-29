@@ -2,6 +2,7 @@
 // it is time to prepare for (weeks ahead for a search-like surface, days ahead for a feed). The dates are computed or listed by the application
 // (src/shared/seasonal.ts), never by the AI. "Prepare a post" makes a draft for one date and one channel; the owner approves it like any other.
 import { ApiError } from '../../shared/api'
+import { channelDisplayName } from '../../shared/channel-name'
 import { CALENDAR_KINDS, LOOK_AHEAD_DAYS, daysUntil, dueNow, eventsBetween, leadDays, type CalendarKind, type OwnDate, type SeasonalEvent } from '../../shared/seasonal'
 import type { AttentionItem, Channel, Id, OpportunityCard, SeasonalView } from '../../shared/types'
 import { oneLine } from '../assist/kit'
@@ -93,7 +94,7 @@ export class SeasonalCalendar {
         skipped: skipped.has(event.key),
         channels: channels.map((channel) => ({
           channelId: channel.id,
-          target: channel.target,
+          target: channelDisplayName(channel),
           platform: channel.platform,
           leadDays: leadDays(channel.platform),
           due: dueNow(event.atMs, nowMs, channel.platform),

@@ -1,3 +1,4 @@
+import { channelDisplayName } from '../../../../shared/channel-name'
 import type { Channel, Id } from '../../../../shared/types'
 import { Button, MenuItem, RowMenu } from '../../ui'
 
@@ -42,7 +43,7 @@ export function ChannelAction({
             disabled={disabled}
             data-testid={`${testId}-${channel.id}`}
           >
-            {channel.target}
+            {channelDisplayName(channel)}
           </MenuItem>
         ))
       }

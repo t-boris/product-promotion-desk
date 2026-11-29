@@ -3,6 +3,7 @@
 // stored, nothing is predicted, and nothing here changes a row.
 
 import { ApiError } from '../../shared/api'
+import { channelDisplayName } from '../../shared/channel-name'
 import type { AttentionItem, Id, OverviewChannel, OverviewDay, OverviewFunnel, OverviewView } from '../../shared/types'
 import { localDay } from '../../shared/local-day'
 import type { Core } from '../core'
@@ -145,7 +146,7 @@ export function buildOverview(core: Core, args: { productId: Id; days: number; u
       return {
         channelId: channel.id,
         platform: channel.platform,
-        target: channel.target,
+        target: channelDisplayName(channel),
         status: channel.status,
         waiting: count(core, `SELECT COUNT(*) AS n FROM opportunities WHERE channel_id = ? AND finding_id IS NULL AND state IN (${marks})`, channel.id, ...WAITING_STATES),
         sent: sentByChannel.get(channel.id) ?? 0,

@@ -1,6 +1,7 @@
 // The Channels page: the list (rows, search, platform chips, arrow keys) and the add-a-channel flow's rules.
 
 import { describe, expect, it } from 'vitest'
+import { channelDisplayName, channelRenameProblem } from '../shared/channel-name'
 import type { Account, Channel, ChannelSuggestion, PlatformInfo } from '../shared/types'
 import { accountsFor, addressLabel, chosenAccount, connectReason, ideasForPlatform, needsSiteProfile, platformChoices, platformLine } from '../renderer/src/pages/channels/add-channel'
 import { channelRows, filterRows, neighbour, platformChips, rowLine, shownChannelId } from '../renderer/src/pages/channels/channels-list'
@@ -42,6 +43,22 @@ describe('the rows of the list', () => {
     expect(rows.find((r) => r.id === 'c3')).toMatchObject({ statusLabel: 'Needs you', tone: 'warn' })
     expect(rows.find((r) => r.id === 'c5')).toMatchObject({ statusLabel: 'Paused', tone: 'neutral' })
     expect(rows.find((r) => r.id === 'c1')).toMatchObject({ statusLabel: 'Active', tone: 'good' })
+  })
+
+  it('shows a renamed channel by its custom display name while still matching searches by original address', () => {
+    const named = channel('c9', 'instagram', 'instagram.com/group_29841273', { name: 'Astrology Beginners Club' })
+    const [row] = channelRows([named], new Map(), PLATFORMS)
+    expect(row.target).toBe('Astrology Beginners Club')
+    expect(row.address).toBe('instagram.com/group_29841273')
+    expect(filterRows([row], null, 'beginners')).toHaveLength(1)
+    expect(filterRows([row], null, '29841273')).toHaveLength(1)
+    expect(channelDisplayName(named)).toBe('Astrology Beginners Club')
+    expect(channelDisplayName({ target: 'r/test', name: null })).toBe('r/test')
+    expect(channelRenameProblem(null, 'r/test', 'r/test')).toBe('unchanged')
+    expect(channelRenameProblem(null, 'r/test', '  ')).toBe('unchanged')
+    expect(channelRenameProblem('Custom', 'r/test', '')).toBeNull()
+    expect(channelRenameProblem('Custom', 'r/test', 'New Name')).toBeNull()
+    expect(channelRenameProblem('Custom', 'r/test', 'a'.repeat(81))).toBe('too_long')
   })
 })
 

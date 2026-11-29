@@ -4,6 +4,7 @@
 // Nothing is posted, approved or scheduled by this. An accepted change proposed by the AI may also carry steps for the plan of drafts (the content
 // mix): which kind of post is prepared more often, less often or not at all on which channel, for the same two weeks (owner's answer of 2026-11-28).
 import { ApiError } from '../../shared/api'
+import { channelDisplayName } from '../../shared/channel-name'
 import { DEFAULT_EVERY_DAYS, MAX_PLAN_STEPS, MIX_KINDS, PLAN_MOVES, moved, parsePlan, stepApplies, type PlanMove, type PlanStep, type Rhythm } from '../../shared/mix-plan'
 import type { ActiveStrategyBrief } from '../../shared/promotion-strategies'
 import type { Channel, Id, MixKind, WeeklyChange, WeeklyPost, WeeklyReviewView, WeeklyWords } from '../../shared/types'
@@ -321,7 +322,7 @@ export class WeeklyReview {
     const channels: WeeklyReviewView['channels'] = {}
     for (const c of numbers.channels) {
       const channel = this.core.repos.channel(c.channelId)
-      channels[c.channelId] = { target: channel.target, platform: channel.platform }
+      channels[c.channelId] = { target: channelDisplayName(channel), platform: channel.platform }
     }
     const earlierRows = this.core.db.prepare('SELECT week_key, change_text, change_state FROM weekly_reviews WHERE product_id = ? AND week_key < ? ORDER BY week_key DESC LIMIT ?').all(productId, key, EARLIER_WEEKS) as { week_key: string; change_text: string; change_state: string }[]
     const earlier: WeeklyReviewView['earlier'] = earlierRows.flatMap((r) => {
@@ -356,7 +357,7 @@ export class WeeklyReview {
     const channels = new Map(this.core.repos.listChannels().map((c) => [c.id, c]))
     return parsePlan(parseJson(String(row.plan_json ?? '[]'))).flatMap((step) => {
       const channel = channels.get(step.channelId)
-      return channel ? [{ ...step, target: channel.target, applies: stepApplies(ownRhythm(channel, step.kind), step) }] : []
+      return channel ? [{ ...step, target: channelDisplayName(channel), applies: stepApplies(ownRhythm(channel, step.kind), step) }] : []
     })
   }
 
@@ -365,7 +366,10 @@ export class WeeklyReview {
     const channels = this.core.repos.listChannels().filter((c) => c.productId === productId)
     const steps: PlanStep[] = []
     for (const entry of answered) {
-      const channel = channels.find((c) => c.target === entry.channel) ?? channels.find((c) => c.target.toLowerCase() === entry.channel.toLowerCase())
+      const wanted = entry.channel.toLowerCase()
+      const channel =
+        channels.find((c) => c.target === entry.channel || channelDisplayName(c) === entry.channel) ??
+        channels.find((c) => c.target.toLowerCase() === wanted || channelDisplayName(c).toLowerCase() === wanted)
       if (!channel) continue
       const from = ownRhythm(channel, entry.kind)
       const to = moved(from, entry.move)

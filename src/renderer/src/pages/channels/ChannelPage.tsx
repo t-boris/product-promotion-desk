@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { CHANNEL_NAME_LIMIT, channelDisplayName, channelRenameProblem, normalizeChannelName } from '../../../../shared/channel-name'
 import { platformLabel } from '../../../../shared/post-format'
 import type { Account, Channel, PlatformInfo, Product } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { CHANNEL_TABS, channelHref, type ChannelTab } from '../../route'
 import { tabAfterKey } from '../../tab-keys'
-import { Button, ErrorNote, Hint, ObjectHeader } from '../../ui'
+import { Button, ErrorNote, Hint, ObjectHeader, useOpenForm } from '../../ui'
 import { isWatchable } from '../feed/watching-line'
 import { CapabilityCard } from './CapabilityCard'
 import { ChannelMixCard } from './ChannelMixCard'
@@ -51,11 +52,41 @@ export function ChannelPage({
 }) {
   const account = accounts.find((a) => a.id === channel.accountId)
   const platform = platforms.find((p) => p.platform === channel.platform)
+  const displayName = channelDisplayName(channel)
   const [lastCheck, setLastCheck] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState(false)
+  const renameSaveVariant = useOpenForm(renaming)
+  const [nameDraft, setNameDraft] = useState(displayName)
+  const renameInput = useRef<HTMLInputElement>(null)
   const [checkNow, checking] = useAction(async () => {
     const run = await call('channels.checkNow', { channelId: channel.id })
     setLastCheck(`${run.status}: ${run.summary}`)
   })
+  const [saveName, savingName] = useAction(async (nextName: string | null) => {
+    await call('channels.rename', { channelId: channel.id, name: nextName })
+    setRenaming(false)
+  })
+  const renameProblem = channelRenameProblem(channel.name, channel.target, nameDraft)
+
+  useEffect(() => {
+    setRenaming(false)
+    setNameDraft(channelDisplayName(channel))
+  }, [channel.id])
+
+  useEffect(() => {
+    if (renaming) renameInput.current?.select()
+  }, [renaming])
+
+  function openRename(): void {
+    setNameDraft(displayName)
+    setRenaming(true)
+  }
+  function submitRename(event: FormEvent): void {
+    event.preventDefault()
+    if (renameProblem !== null) return
+    const cleaned = normalizeChannelName(nameDraft)
+    void saveName(cleaned === '' || cleaned === channel.target ? null : cleaned)
+  }
 
   return (
     <div className="pane" data-testid={`channel-detail-${channel.id}`}>
@@ -65,11 +96,20 @@ export function ChannelPage({
         </a>
       )}
       <ObjectHeader
-        title={channel.target}
-        meta={`${platformLabel(channel.platform)} · ${account?.label ?? 'Unknown account'}`}
+        title={displayName}
+        meta={
+          channel.name
+            ? `${platformLabel(channel.platform)} · ${account?.label ?? 'Unknown account'} · ${channel.target}`
+            : `${platformLabel(channel.platform)} · ${account?.label ?? 'Unknown account'}`
+        }
         testId="channel-header"
         actions={
           <>
+            {!renaming && (
+              <Button onClick={openRename} data-testid={`channel-rename-${channel.id}`}>
+                Rename
+              </Button>
+            )}
             {/* The channel's own page in the browser of its account, to look around signed in as it (DEC-028). */}
             {account && <OpenAccountBrowser key={account.id} account={account} open={() => call('accounts.openBrowser', { accountId: account.id, url: channel.url })} testId="channel-browse" />}
             {/* A check is for a channel the app looks at: through a connector or, where it has none, in the browser (DEC-042). */}
@@ -81,7 +121,36 @@ export function ChannelPage({
           </>
         }
       />
-      <ErrorNote error={checking.error} />
+      {renaming && (
+        <form className="pick-row" onSubmit={submitRename} data-testid={`channel-rename-form-${channel.id}`}>
+          <input
+            ref={renameInput}
+            className="input"
+            value={nameDraft}
+            maxLength={CHANNEL_NAME_LIMIT}
+            placeholder={channel.target}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setRenaming(false)
+            }}
+            aria-label="Name of this channel"
+            autoComplete="off"
+            data-testid={`channel-rename-input-${channel.id}`}
+          />
+          <Button variant={renameSaveVariant} type="submit" disabled={renameProblem !== null || savingName.busy} data-testid={`channel-rename-save-${channel.id}`}>
+            {savingName.busy ? 'Saving…' : 'Save name'}
+          </Button>
+          {channel.name && (
+            <Button variant="quiet" onClick={() => void saveName(null)} disabled={savingName.busy} data-testid={`channel-rename-reset-${channel.id}`}>
+              Use address
+            </Button>
+          )}
+          <Button onClick={() => setRenaming(false)} disabled={savingName.busy} data-testid={`channel-rename-cancel-${channel.id}`}>
+            Cancel
+          </Button>
+        </form>
+      )}
+      <ErrorNote error={savingName.error ?? checking.error} />
       {lastCheck && <Hint data-testid="check-result">Last check: {lastCheck}</Hint>}
       <div className="tabs" role="tablist" aria-label="Channel sections">
         {CHANNEL_TABS.map((id) => (

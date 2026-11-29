@@ -1,3 +1,4 @@
+import { channelDisplayName } from '../../../../shared/channel-name'
 import type { Channel, Id } from '../../../../shared/types'
 import { Icon } from '../../icons'
 import { Hint, More } from '../../ui'
@@ -57,7 +58,7 @@ export function ReadingNotes({ channels, source, channelId, watching }: { channe
               <ul className="feed-watching-list" data-testid="feed-watching-channels">
                 {own.map((channel) => (
                   <li key={channel.id} data-testid={`feed-watching-${channel.id}`}>
-                    <strong>{channel.target}</strong> · {watchingLine(channel, watching).text}
+                    <strong>{channelDisplayName(channel)}</strong> · {watchingLine(channel, watching).text}
                   </li>
                 ))}
               </ul>
@@ -78,7 +79,7 @@ export function ReadingNotes({ channels, source, channelId, watching }: { channe
         (channelId !== null ? (
           <Hint data-testid="own-posts-no-check">{OWN_POSTS_NO_CHECK}</Hint>
         ) : (
-          <Hint data-testid="feed-unread">Not read by the app: {unread.map((channel) => channel.target).join(', ')}. They are for your own posts, which are in Posts.</Hint>
+          <Hint data-testid="feed-unread">Not read by the app: {unread.map((channel) => channelDisplayName(channel)).join(', ')}. They are for your own posts, which are in Posts.</Hint>
         ))}
     </div>
   )

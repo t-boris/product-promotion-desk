@@ -1,13 +1,16 @@
 // What the list of channels shows and how it is searched, kept apart from the component so it is tested on its own (visual-system: a list, never tiles).
 
+import { channelDisplayName } from '../../../../shared/channel-name'
 import type { Channel, PlatformInfo } from '../../../../shared/types'
 import type { Tone } from '../../tone'
 import { CHANNEL_STATUS_LABEL, CHANNEL_STATUS_TONE, platformLabel } from './model'
 
 export interface ChannelRow {
   id: string
-  /** The address as the channel is named: "r/astrology", "@natalmystic". */
+  /** Display title shown in the list: the owner's custom name when set, otherwise the channel address ("r/astrology", "@natalmystic"). */
   target: string
+  /** Original channel address/target, kept so searching finds a renamed channel by either its name or its URL/address. */
+  address?: string
   platform: string
   /** The platform's name for people. */
   label: string
@@ -23,30 +26,34 @@ export interface ChannelRow {
 /** A note for a status that is not "working"; a working channel that nothing reads, in a connector or in the browser, says that it is for the owner's own posts. */
 const STATUS_NOTE: Partial<Record<Channel['status'], string>> = { paused: 'paused', needs_user: 'needs you', error: 'a problem', setup: 'setting up' }
 
-/** One row for each channel, in the order the owner looks for them in: by platform, then by address. */
+/** One row for each channel, in the order the owner looks for them in: by platform, then by display name. */
 export function channelRows(channels: readonly Channel[], waiting: ReadonlyMap<string, number>, platforms: readonly PlatformInfo[]): ChannelRow[] {
-  const rows = channels.map((channel) => ({
-    id: channel.id,
-    target: channel.target,
-    platform: channel.platform,
-    label: platformLabel(channel.platform, platforms as PlatformInfo[]),
-    note: STATUS_NOTE[channel.status] ?? (channel.reads || channel.watchedInBrowser ? null : 'your own posts'),
-    tone: CHANNEL_STATUS_TONE[channel.status],
-    statusLabel: CHANNEL_STATUS_LABEL[channel.status],
-    waiting: waiting.get(channel.id) ?? 0
-  }))
+  const rows = channels.map((channel) => {
+    const shown = channelDisplayName(channel)
+    return {
+      id: channel.id,
+      target: shown,
+      ...(shown !== channel.target ? { address: channel.target } : {}),
+      platform: channel.platform,
+      label: platformLabel(channel.platform, platforms as PlatformInfo[]),
+      note: STATUS_NOTE[channel.status] ?? (channel.reads || channel.watchedInBrowser ? null : 'your own posts'),
+      tone: CHANNEL_STATUS_TONE[channel.status],
+      statusLabel: CHANNEL_STATUS_LABEL[channel.status],
+      waiting: waiting.get(channel.id) ?? 0
+    }
+  })
   return rows.sort((a, b) => a.label.localeCompare(b.label) || a.target.localeCompare(b.target))
 }
 
 /** What the row says under its address: the platform, and the note when there is one. */
 export const rowLine = (row: Pick<ChannelRow, 'label' | 'note'>): string => (row.note ? `${row.label} · ${row.note}` : row.label)
 
-/** Rows that match the search words (every word, in the address or the platform's name) and the platform chosen on the chips (null: all). */
+/** Rows that match the search words (every word, in the name, address or the platform's name) and the platform chosen on the chips (null: all). */
 export function filterRows(rows: readonly ChannelRow[], platform: string | null, search: string): ChannelRow[] {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean)
   return rows.filter((row) => {
     if (platform !== null && row.platform !== platform) return false
-    const text = `${row.target} ${row.label}`.toLowerCase()
+    const text = `${row.target} ${row.address ?? ''} ${row.label}`.toLowerCase()
     return words.every((word) => text.includes(word))
   })
 }

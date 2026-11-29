@@ -11,6 +11,7 @@ export interface NewChannel {
   platform: string
   connectorId: string
   target: string
+  name?: string | null
   url: string
   settings: ChannelSettings
   capabilities: Capability[]
@@ -28,6 +29,7 @@ export interface ChannelPatch {
   plan?: ChannelPlan | null
   reads?: boolean
   target?: string
+  name?: string | null
   /** Only the settings change moves it (a shorter interval): the scheduler and the monitor own it otherwise. */
   nextCheckAt?: string
 }
@@ -331,10 +333,10 @@ export class ChannelsStore {
     const id = newId()
     this.db
       .prepare(
-        `INSERT INTO channels (id, product_id, account_id, platform, connector_id, target, url, mode, settings_json, capabilities_json, status, status_detail, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'observe', ?, ?, 'setup', ?, ?)`
+        `INSERT INTO channels (id, product_id, account_id, platform, connector_id, target, name, url, mode, settings_json, capabilities_json, status, status_detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'observe', ?, ?, 'setup', ?, ?)`
       )
-      .run(id, input.productId, input.accountId, input.platform, input.connectorId, input.target, input.url, toJson(input.settings), toJson(input.capabilities), input.statusDetail, this.clock.now().toISOString())
+      .run(id, input.productId, input.accountId, input.platform, input.connectorId, input.target, input.name ?? null, input.url, toJson(input.settings), toJson(input.capabilities), input.statusDetail, this.clock.now().toISOString())
     return this.repos.channel(id)
   }
 
@@ -355,6 +357,7 @@ export class ChannelsStore {
     if (patch.plan !== undefined) add('plan_json', patch.plan === null ? null : toJson(patch.plan))
     if (patch.reads !== undefined) add('reads', patch.reads ? 1 : 0)
     if (patch.target !== undefined) add('target', patch.target)
+    if (patch.name !== undefined) add('name', patch.name)
     if (patch.nextCheckAt !== undefined) add('next_check_at', patch.nextCheckAt)
     if (sets.length > 0) this.db.prepare(`UPDATE channels SET ${sets.join(', ')} WHERE id = ?`).run(...values, id)
     return this.repos.channel(id)

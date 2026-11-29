@@ -381,3 +381,41 @@ describe('connector storage', () => {
     expect(bound[0]).toMatchObject({ db: t.core.db, clock: t.core.clock })
   })
 })
+
+describe('channels.rename (0.109.0)', () => {
+  it('supports optional name on connect, renames a channel without altering target/url, validates length, and clears back to address', async () => {
+    const w = await makeReadyWorld()
+    const created = await w.call('channels.connect', {
+      productId: w.productId,
+      accountId: w.account.id,
+      target: 'https://fake.test/astrology-beginners',
+      name: '  Astrology   Beginners  '
+    })
+    expect(created).toMatchObject({
+      target: 'r/astrology-beginners',
+      url: 'https://fake.test/r/astrology-beginners',
+      name: 'Astrology Beginners'
+    })
+
+    // Rename updates display name while preserving target & url untouched
+    const renamed = await w.call('channels.rename', { channelId: created.id, name: 'Main Astrology Group' })
+    expect(renamed).toMatchObject({
+      target: 'r/astrology-beginners',
+      url: 'https://fake.test/r/astrology-beginners',
+      name: 'Main Astrology Group'
+    })
+
+    // Refuses over-length or control chars or unknown channel
+    expect(await w.refusal('channels.rename', { channelId: created.id, name: 'x'.repeat(81) })).toBe('invalid_input')
+    expect(await w.refusal('channels.rename', { channelId: created.id, name: 'bad\u0007name' })).toBe('invalid_input')
+    expect(await w.refusal('channels.rename', { channelId: 'nope', name: 'Valid' })).toBe('not_found')
+
+    // Clearing via null or empty string resets back to default address
+    const cleared = await w.call('channels.rename', { channelId: created.id, name: null })
+    expect(cleared).toMatchObject({ target: 'r/astrology-beginners', name: null })
+
+    // Setting name identical to target normalizes to null (no redundant custom name)
+    const sameAsTarget = await w.call('channels.rename', { channelId: created.id, name: 'r/astrology-beginners' })
+    expect(sameAsTarget.name).toBeNull()
+  })
+})

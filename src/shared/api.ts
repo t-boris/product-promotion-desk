@@ -449,7 +449,9 @@ export interface ApiMethods {
    * Connects a channel of the product through any account of the platform (DEC-015). Fails with `role_exists` when another
    * login of this product on the platform already plays the same role.
    */
-  'channels.connect': [{ productId: Id; accountId: Id; target: string }, Channel]
+  'channels.connect': [{ productId: Id; accountId: Id; target: string; name?: string | null }, Channel]
+  /** Sets or clears (null / empty) the owner's display name for a channel; `target` and `url` stay untouched. */
+  'channels.rename': [{ channelId: Id; name: string | null }, Channel]
   /** AI ideas for channels of this product, from its approved passport. Unverified; nothing is connected. */
   'channels.preparePlan': [{ channelId: Id }, Channel]
   /** `platform`: ideas for that platform only (the add-a-channel flow), a key of `platforms.list` or "other"; without it the AI may name any. */

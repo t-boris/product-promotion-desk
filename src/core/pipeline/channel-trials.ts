@@ -4,6 +4,7 @@
 // starts one and never gives a verdict.
 import { readsNumbersInBrowser } from './browser-post-numbers'
 import { ApiError } from '../../shared/api'
+import { channelDisplayName } from '../../shared/channel-name'
 import { DEFAULT_TRIAL_HOURS, DEFAULT_TRIAL_WEEKS, EXTEND_WEEKS, TRIAL_WEEKS, metricName, metricsFor, thresholdLine, trialProgress, type ChannelTrial, type TrialMetric } from '../../shared/channel-trial'
 import { shortCount } from '../../shared/post-numbers'
 import type { AttentionItem, Channel, Id, TrialProposal, TrialView } from '../../shared/types'
@@ -79,7 +80,7 @@ export function trialItems(core: Core): AttentionItem[] {
       {
         id: `trial:${trial.channelId}`,
         kind: 'question' as const,
-        title: `The trial of ${channel.target} is over: keep, stop or extend?`,
+        title: `The trial of ${channelDisplayName(channel)} is over: keep, stop or extend?`,
         detail: `${thresholdLine(trial, progress, channel.platform)}. ${progress.posts} post${progress.posts === 1 ? '' : 's'} and ${progress.replies} repl${progress.replies === 1 ? 'y' : 'ies'} went out in ${trial.weeks} weeks.`,
         refType: 'channel' as const,
         refId: trial.channelId,

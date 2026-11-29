@@ -1,5 +1,6 @@
 // Account health (DEC-064): counted by the application from what the account sent and what was read under its posts. Nothing is stored.
 import { ApiError } from '../../shared/api'
+import { channelDisplayName } from '../../shared/channel-name'
 import { HEALTH_DAYS, carriesOwnLink, reachOf, warmUpOf, type WarmUp } from '../../shared/account-health'
 import type { AccountHealthView, Id } from '../../shared/types'
 import { found, requireText } from '../channels/errors'
@@ -63,7 +64,7 @@ export function accountHealth(core: Core, args: { accountId: Id }): AccountHealt
           )
           .all(channel.id, since) as { likes: number | null; comments: number | null; views: number | null }[]
       ).map((r) => ({ likes: r.likes, comments: r.comments, views: r.views }))
-      return { channelId: channel.id, target: channel.target, platform: channel.platform, posts: numbers.length, ...reachOf(numbers) }
+      return { channelId: channel.id, target: channelDisplayName(channel), platform: channel.platform, posts: numbers.length, ...reachOf(numbers) }
     })
   }
 }

@@ -1,3 +1,4 @@
+import { channelDisplayName } from '../../../../shared/channel-name'
 import type { Account, Channel } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Button, ErrorNote, Hint } from '../../ui'
@@ -39,7 +40,7 @@ export function JoinChannel({ channel, account, canJoin }: { channel: Channel; a
             aria-describedby={state.reason ? 'channel-join-reason' : undefined}
             data-testid="channel-join"
           >
-            {joining.busy ? 'Starting…' : joinLabel(channel.target)}
+            {joining.busy ? 'Starting…' : joinLabel(channelDisplayName(channel))}
           </Button>
           {state.reason && (
             <Hint className="row-note" id="channel-join-reason" data-testid="channel-join-reason">

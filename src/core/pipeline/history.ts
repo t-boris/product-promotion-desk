@@ -1,6 +1,7 @@
 // Action history (REQ-006): what was sent, where, when and on what basis, newest first. Built from send_actions
 // joined with the opportunity, draft, channel and account they refer to, so every row explains itself.
 
+import { channelDisplayName } from '../../shared/channel-name'
 import type { HistoryEntry } from '../../shared/types'
 import type { Core } from '../core'
 import { mapAction } from '../repos'
@@ -24,7 +25,7 @@ export function listHistory(core: Core, limit?: number): HistoryEntry[] {
       } catch {
         // The account was removed after the send; the row stays as evidence.
       }
-      entries.push({ action, opportunity, draft, channelTarget: channel.target, accountLabel })
+      entries.push({ action, opportunity, draft, channelTarget: channelDisplayName(channel), accountLabel })
     } catch (error) {
       core.log.warn('history', `Skipped action ${action.id}: ${error instanceof Error ? error.message : String(error)}`)
     }

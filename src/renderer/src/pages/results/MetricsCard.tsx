@@ -1,3 +1,4 @@
+import { channelDisplayName } from '../../../../shared/channel-name'
 import type { ResultsView } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { Badge, Button, Card, ErrorNote, formatTime, Hint } from '../../ui'
@@ -16,7 +17,7 @@ export function MetricsCard({ entry }: { entry: ChannelResults }) {
   // A channel the app does not read has no metrics to refresh (DEC-034): one line says so, and there is no button that could only fail.
   if (!channel.reads) {
     return (
-      <Card title={`${channel.target} (${channel.platform})`} className="metrics-card">
+      <Card title={`${channelDisplayName(channel)} (${channel.platform})`} className="metrics-card">
         <p className="muted metrics-empty" data-testid={`no-metrics-${channel.id}`}>
           {OWN_POSTS_NO_METRICS}
         </p>
@@ -26,7 +27,7 @@ export function MetricsCard({ entry }: { entry: ChannelResults }) {
 
   return (
     <Card
-      title={`${channel.target} (${channel.platform})`}
+      title={`${channelDisplayName(channel)} (${channel.platform})`}
       className="metrics-card"
       actions={
         <Button onClick={() => void refresh()} disabled={state.busy} data-testid={`refresh-${channel.id}`}>

@@ -246,5 +246,14 @@ CREATE TABLE product_strategies (
 -- product/brand profiles ('business') that use Platform APIs / brand Pages without fictional personal details.
 ALTER TABLE profiles ADD COLUMN kind TEXT NOT NULL DEFAULT 'personal';
 `
+  },
+  {
+    id: 414,
+    name: 'channels: optional display name chosen by the owner',
+    sql: `
+-- Owner-chosen display name for a channel (e.g. a readable name instead of a raw URL).
+-- NULL falls back to channel.target; target and url stay untouched for connectors and duplicate checks.
+ALTER TABLE channels ADD COLUMN name TEXT;
+`
   }
 ]

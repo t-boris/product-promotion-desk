@@ -1,6 +1,7 @@
 // Channels: connecting an address, assessing what the account can do there, settings and modes (REQ-002, REQ-003).
 
 import { ApiError, type PublishingQuotaInfo } from '../../shared/api'
+import { CHANNEL_NAME_LIMIT, channelDisplayName, normalizeChannelName } from '../../shared/channel-name'
 import { withDefaultPersonalMix } from '../../shared/personal-account'
 import type { Account, CapabilityKey, Channel, ChannelMode, ChannelSettings, Product } from '../../shared/types'
 import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
@@ -48,7 +49,7 @@ export class ChannelService {
 
   // ───────────── connect ─────────────
 
-  connect(args: { productId: string; accountId: string; target: string }): Channel {
+  connect(args: { productId: string; accountId: string; target: string; name?: string | null }): Channel {
     const productId = requireText(args.productId, 'The product')
     const product = found(() => this.core.repos.product(productId), 'The product')
     const account = this.accounts.account(args.accountId)
@@ -93,21 +94,34 @@ export class ChannelService {
     const initialSettings = structuredClone(DEFAULT_CHANNEL_SETTINGS)
     const profileKind = account.profileId ? (this.store.profile(account.profileId)?.profile.kind ?? null) : null
     initialSettings.mix = withDefaultPersonalMix(initialSettings.mix, account, profileKind)
+    const name = parseChannelName(args.name, target)
     const connected = this.store.insertChannel({
       productId,
       accountId: account.id,
       platform: account.platform,
       connectorId: connector.id,
       target,
+      name,
       url: normalized.url,
       settings: initialSettings,
       capabilities: blankCapabilities(),
       statusDetail: 'Not assessed yet. Assess the channel to see what this account can do here.'
     })
     const channel = refreshReads(this.core, this.store, connected)
-    this.core.log.info('channels', `Channel connected: ${channel.target} with ${account.label}. Nothing was posted.`, channel.id)
+    this.core.log.info('channels', `Channel connected: ${channelDisplayName(channel)} with ${account.label}. Nothing was posted.`, channel.id)
     this.core.events.changed('channels', 'attention')
     return channel
+  }
+
+  /** Sets or clears (null / empty) the owner's display name for a channel. The underlying address (`target` / `url`) stays untouched. */
+  rename(args: { channelId: string; name: string | null }): Channel {
+    const channel = this.channel(args.channelId)
+    const name = parseChannelName(args.name, channel.target)
+    if (name === (channel.name ?? null)) return channel
+    const updated = this.store.updateChannel(channel.id, { name })
+    this.core.log.info('channels', name ? `Channel ${channel.target} renamed to "${name}".` : `Channel ${channel.target} custom name cleared.`, channel.id)
+    this.core.events.changed('channels', 'opportunities', 'attention', 'results')
+    return updated
   }
 
   /** Two logins of one product on one platform may not play the same role (DEC-010, checked here since DEC-015). */
@@ -309,4 +323,18 @@ export class ChannelService {
     this.core.log.info('channels', `Channel removed: ${channel.target}. Its discussions, drafts and history were deleted with it.`)
     this.core.events.changed('channels', 'attention', 'opportunities', 'results')
   }
+}
+
+function parseChannelName(raw: unknown, target: string): string | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'string') throw new ApiError('invalid_input', 'The channel name must be text.')
+  const cleaned = normalizeChannelName(raw)
+  if ([...cleaned].some((char) => char.charCodeAt(0) < 32)) {
+    throw new ApiError('invalid_input', 'The channel name must not contain control characters.')
+  }
+  if (cleaned.length > CHANNEL_NAME_LIMIT) {
+    throw new ApiError('invalid_input', `The channel name is too long (limit ${CHANNEL_NAME_LIMIT} characters).`)
+  }
+  if (cleaned === '' || cleaned === target) return null
+  return cleaned
 }

@@ -3,6 +3,7 @@
 // empty. Pure, so it is tested from src/main/feed-logic.test.ts. The state of an item comes from its opportunity and nothing else: the
 // screen never invents one.
 
+import { channelDisplayName } from '../../../../shared/channel-name'
 import { localDay } from '../../../../shared/local-day'
 import type { CapabilityKey, CapabilityStatus, Channel, Id, IsoTime, OpportunityCard, OpportunitySource, OpportunityState } from '../../../../shared/types'
 import { CAPABILITY_LABEL, CAPABILITY_STATUS_LABEL } from '../channels/capability-words'
@@ -328,10 +329,11 @@ export function unreadChannels(channels: readonly Channel[], channelId: Id | nul
   return channelId === null && unread.length === channels.length ? [] : unread
 }
 
-/** The channel as the channel pop-up names it: its address, and how the app looks at it where that is not through a connector. */
-export const channelOptionLabel = (channel: Pick<Channel, 'target'> & ReadingWays): string => {
-  if (channel.reads) return channel.target
-  return `${channel.target}${isWatchedInBrowser(channel) ? ' (in the browser)' : ' (not read)'}`
+/** The channel as the channel pop-up names it: its display name (or address), and how the app looks at it where that is not through a connector. */
+export const channelOptionLabel = (channel: Pick<Channel, 'target' | 'name'> & ReadingWays): string => {
+  const label = channelDisplayName(channel)
+  if (channel.reads) return label
+  return `${label}${isWatchedInBrowser(channel) ? ' (in the browser)' : ' (not read)'}`
 }
 
 /** No channel of the product is read through a connector, and the AI watches at least one in the browser: nothing there is replied to. */
@@ -373,7 +375,7 @@ export function readingProblems(channels: readonly Channel[], scope: { source: F
     for (const key of SOURCE_ABILITIES[scope.source]) {
       const capability = channel.capabilities.find((c) => c.key === key)
       if (!capability || !BLOCKING.includes(capability.status)) continue
-      problems.push({ channelId: channel.id, target: channel.target, key, ability: CAPABILITY_LABEL[key], status: CAPABILITY_STATUS_LABEL[capability.status], detail: capability.detail })
+      problems.push({ channelId: channel.id, target: channelDisplayName(channel), key, ability: CAPABILITY_LABEL[key], status: CAPABILITY_STATUS_LABEL[capability.status], detail: capability.detail })
     }
   }
   return problems

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { CHANNEL_NAME_LIMIT } from '../../../../shared/channel-name'
 import type { Account, Channel, ChannelSuggestion, PlatformInfo, Product } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { accountsNewHref } from '../../route'
@@ -58,10 +59,11 @@ export function AddChannel({
   const [platformKey, setPlatformKey] = useState<string | null>(startPlatform)
   const [accountId, setAccountId] = useState<string | null>(firstAccountId)
   const [target, setTarget] = useState(startTarget ?? '')
+  const [name, setName] = useState('')
   const [fromIdea, setFromIdea] = useState<string | null>(null)
   const [ideas, setIdeas] = useState<ChannelSuggestion[] | null>(null)
   const targetRef = useRef<HTMLInputElement>(null)
-  const [connect, state] = useAction((args: { productId: string; accountId: string; target: string }) => call('channels.connect', args))
+  const [connect, state] = useAction((args: { productId: string; accountId: string; target: string; name?: string | null }) => call('channels.connect', args))
   const [find, finding] = useAction((platform: string) => call('channels.suggest', { productId: product.id, platform }))
 
   const info = platforms.find((p) => p.platform === platformKey)
@@ -105,7 +107,7 @@ export function AddChannel({
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
     if (reason !== null || !account) return
-    const channel = await connect({ productId: product.id, accountId: account.id, target: target.trim() })
+    const channel = await connect({ productId: product.id, accountId: account.id, target: target.trim(), ...(name.trim() ? { name: name.trim() } : {}) })
     if (channel) onConnected(channel)
   }
 
@@ -211,6 +213,17 @@ export function AddChannel({
             placeholder={apiAddress?.example ?? addressExample(info)}
             disabled={!info || !account}
             data-testid="connect-target"
+          />
+        </Field>
+        <Field label="Display name (optional)" hint="Only for you, e.g. Astrology Beginners Group. Leave empty to show the address; you can rename it anytime.">
+          <input
+            className="input"
+            value={name}
+            maxLength={CHANNEL_NAME_LIMIT}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Readable name for lists and calendar"
+            disabled={!info || !account}
+            data-testid="connect-name"
           />
         </Field>
         <div className="row">

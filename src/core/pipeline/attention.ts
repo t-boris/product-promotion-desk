@@ -1,6 +1,7 @@
 // Aggregates everything that needs the user into one list (SRC-001 screen "Требует внимания").
 // Items are derived from the database on demand, never stored, so the list can not drift from the real state.
 
+import { channelDisplayName } from '../../shared/channel-name'
 import { keyNameOf, type Account, type AttentionItem, type ChannelStatus, type Id, type Opportunity, type SendAction } from '../../shared/types'
 import { keyTimesOf } from '../channels/key-renewal'
 import type { Core } from '../core'
@@ -135,15 +136,16 @@ function channelItems(core: Core, store: ScheduleStore): AttentionItem[] {
       // The account item already explains a login/CAPTCHA problem; a second item for the channel would only duplicate it.
       if (channel.status === 'needs_user' && blockedAccounts.has(channel.accountId)) continue
       const detail = channel.statusDetail || 'The channel needs your attention.'
-      if (channel.status === 'needs_user') items.push({ id: `connection:${channel.id}`, kind: 'connection', title: `${channel.target} needs you`, detail, ...base })
-      else items.push({ id: `error:${channel.id}`, kind: 'error', title: `Problem with ${channel.target}`, detail, ...base })
+      const label = channelDisplayName(channel)
+      if (channel.status === 'needs_user') items.push({ id: `connection:${channel.id}`, kind: 'connection', title: `${label} needs you`, detail, ...base })
+      else items.push({ id: `error:${channel.id}`, kind: 'error', title: `Problem with ${label}`, detail, ...base })
     } else if (channel.status === 'active') {
       const state = failing.get(channel.id)
       if (!state) continue
       items.push({
         id: `connection:${channel.id}`,
         kind: 'connection',
-        title: `${channel.target} keeps failing`,
+        title: `${channelDisplayName(channel)} keeps failing`,
         detail: `${state.consecutiveFailures} checks in a row failed (${excerpt(state.lastError)}). Retrying with growing pauses.`,
         ...base
       })

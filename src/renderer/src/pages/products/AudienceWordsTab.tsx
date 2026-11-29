@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { channelDisplayName } from '../../../../shared/channel-name'
 import { WORD_KINDS, WORD_KIND_LABEL, type WordKind } from '../../../../shared/positioning'
 import type { AudienceWord, Product } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
@@ -52,7 +53,7 @@ export function AudienceWordsTab({ product }: { product: Product }) {
           </div>
           <ul className="words-list" data-testid="words-list">
             {shown.map((entry) => (
-              <WordRow key={entry.id} entry={entry} channels={active.map((c) => ({ id: c.id, target: c.target }))} />
+              <WordRow key={entry.id} entry={entry} channels={active.map((c) => ({ id: c.id, target: channelDisplayName(c) }))} />
             ))}
           </ul>
         </>

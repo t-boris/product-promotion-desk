@@ -132,6 +132,7 @@ export const mapChannel = (r: Row, hasBrowser = true): Channel => ({
   platform: r.platform as string,
   connectorId: r.connector_id as string,
   target: r.target as string,
+  name: typeof r.name === 'string' && r.name.trim() !== '' ? r.name : null,
   url: r.url as string,
   mode: r.mode as Channel['mode'],
   settings: { ...DEFAULT_CHANNEL_SETTINGS, ...parseJson<Partial<ChannelSettings>>(r.settings_json as string, {}) },

@@ -543,7 +543,7 @@ export class FindingStore {
     const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, asked))
     const rows = this.db
       .prepare(
-        `SELECT f.*, c.target AS channel_target, c.platform AS channel_platform
+        `SELECT f.*, COALESCE(NULLIF(c.name, ''), c.target) AS channel_target, c.platform AS channel_platform
            FROM findings f JOIN channels c ON c.id = f.channel_id
           WHERE ${where.join(' AND ')}
           ORDER BY COALESCE(f.posted_at, f.created_at) DESC, f.rowid DESC LIMIT ?`

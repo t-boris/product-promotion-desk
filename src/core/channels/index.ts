@@ -142,6 +142,7 @@ export function register(core: Core): void {
     'vault.copyPassword': (args) => vault.copy(args.accountId),
     'channels.list': (args) => channels.list(args),
     'channels.connect': (args) => channels.connect(args),
+    'channels.rename': (args) => channels.rename(args),
     'channels.assess': (args) => channels.assess(args.channelId),
     'channels.publishingQuota': (args) => channels.publishingQuota(args.channelId),
     'channels.updateSettings': (args) => channels.updateSettings(args),

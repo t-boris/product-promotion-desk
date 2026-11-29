@@ -1,5 +1,6 @@
 // Builds what the review UI needs about one opportunity or publication.
 
+import { channelDisplayName } from '../../shared/channel-name'
 import type { Comment, Opportunity, OpportunityCard } from '../../shared/types'
 import type { Core } from '../core'
 import { mapComment } from '../repos'
@@ -27,7 +28,7 @@ export function buildCard(core: Core, store: FlowStore, opp: Opportunity): Oppor
 
   return {
     opportunity: opp,
-    channelTarget: channel.target,
+    channelTarget: channelDisplayName(channel),
     channelPlatform: channel.platform,
     channelReads: channel.reads,
     channelPostingSlots: channel.settings.postingSlots.length,
