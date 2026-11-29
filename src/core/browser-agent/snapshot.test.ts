@@ -27,6 +27,8 @@ interface NodeSpec {
   within?: { tag: string; attrs?: Record<string, string>; key?: string; heading?: string }[]
   /** A heading this container holds (what `querySelector('h1,h2,...')` finds in it). */
   heading?: string
+  /** Optional inner icon/image child matched by `querySelector` when computing the accessible name of an icon-only control. */
+  inner?: { selector: string; attrs?: Record<string, string>; textContent?: string }[]
 }
 class FakeNode {
   /** The containers of one page by key, so that two elements can sit in one form. */
@@ -83,7 +85,19 @@ class FakeNode {
       return role ? this.getAttribute('role') === role[1] : part.trim().toLowerCase() === this.spec.tag.toLowerCase()
     })
   }
-  querySelector(): { innerText: string } | null { return this.spec.heading ? { innerText: this.spec.heading } : null }
+  querySelector(selector: string): { innerText?: string; textContent?: string; getAttribute?: (name: string) => string | null } | null {
+    if (this.spec.inner) {
+      const hit = this.spec.inner.find((child) => selector.includes(child.selector))
+      if (hit) {
+        return {
+          textContent: hit.textContent ?? '',
+          getAttribute: (name: string) => hit.attrs?.[name] ?? null
+        }
+      }
+    }
+    if (selector.includes('h1') && this.spec.heading) return { innerText: this.spec.heading }
+    return null
+  }
   contains(other: FakeNode): boolean {
     for (let n: FakeNode | null = other; n; n = n.parentElement) if (n === this) return true
     return false
@@ -235,6 +249,30 @@ describe('snapshotScript: the page as a list of labelled elements', () => {
       ]
     })
     expect(s.elements.map((e) => e.name)).toEqual(['Next'])
+  })
+
+  it('reads accessible names from inner SVG aria-label, SVG title, and image alt on icon-only controls (Instagram Create menu), and keeps hash/role action anchors past the 25-link cap', () => {
+    const manyLinks: NodeSpec[] = Array.from({ length: 26 }, (_, i) => ({
+      tag: 'a',
+      attrs: { href: `/p/post-${i}/` },
+      text: `Post ${i}`
+    }))
+    const s = runSnapshot({
+      interactive: [
+        ...manyLinks,
+        { tag: 'a', attrs: { href: '#', role: 'link' }, inner: [{ selector: 'svg[aria-label]', attrs: { 'aria-label': 'New post' } }] },
+        { tag: 'a', attrs: { role: 'link' }, inner: [{ selector: 'svg title', textContent: 'Notifications' }] },
+        { tag: 'div', attrs: { role: 'button' }, inner: [{ selector: 'img[alt]', attrs: { alt: "boris's profile picture" } }] },
+        { tag: 'button', inner: [{ selector: '[title]', attrs: { title: 'Add emoji' } }] }
+      ]
+    })
+    const tail = s.elements.slice(-4)
+    expect(tail.map((e) => [e.role, e.name, e.to])).toEqual([
+      ['link', 'New post', undefined],
+      ['link', 'Notifications', undefined],
+      ['button', "boris's profile picture", undefined],
+      ['button', 'Add emoji', undefined]
+    ])
   })
 
   it('lists a file input even when the site hides it behind a button, because a file goes into the input itself', () => {

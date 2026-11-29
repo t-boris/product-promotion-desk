@@ -137,6 +137,23 @@ export function snapshotScript(): string {
   const clean = (value, max) => String(value || '').replace(/\\s+/g, ' ').trim().slice(0, max);
   // A site often repeats the label for screen readers ("Password Password"): the name is the text once.
   const once = (text) => { const w = text.split(' '); const h = w.length / 2; return w.length > 1 && w.length % 2 === 0 && w.slice(0, h).join(' ') === w.slice(h).join(' ') ? w.slice(0, h).join(' ') : text; };
+  // Icon-only controls (like Instagram's sidebar <a role="link"><svg aria-label="New post"><title>New post</title></svg></a>)
+  // put their accessible name on a non-interactive child SVG, image or icon span rather than on the outer control itself.
+  const innerName = (el) => {
+    const pick = (sel) => (el.querySelector && el.querySelector(sel)) || (el.shadowRoot && el.shadowRoot.querySelector && el.shadowRoot.querySelector(sel)) || null;
+    const attr = (node, name) => (node && typeof node.getAttribute === 'function' ? clean(node.getAttribute(name), ${MAX_NAME}) : '');
+    const iconAria = attr(pick('svg[aria-label], [role=img][aria-label]'), 'aria-label');
+    if (iconAria) return iconAria;
+    const svgTitle = pick('svg title');
+    if (svgTitle && typeof svgTitle.textContent === 'string' && clean(svgTitle.textContent, ${MAX_NAME})) return clean(svgTitle.textContent, ${MAX_NAME});
+    const childAria = attr(pick('[aria-label]:not(a):not(button):not([role=button]):not([role=link]):not(input):not(textarea):not(select)'), 'aria-label');
+    if (childAria) return childAria;
+    const imgAlt = attr(pick('img[alt]:not([alt=""])'), 'alt');
+    if (imgAlt) return imgAlt;
+    const childTitle = attr(pick('[title]:not(a):not(button):not([role=button]):not([role=link]):not(input):not(textarea):not(select)'), 'title');
+    if (childTitle) return childTitle;
+    return '';
+  };
   const selector = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=switch],[role=combobox],[role=option],[contenteditable=true],[onclick]';
   let counter = window.__ppdRefCounter || 0;
   const elements = [];
@@ -163,7 +180,9 @@ export function snapshotScript(): string {
     // A site hides its file input behind a nice button: it is listed anyway, because a file goes into the input itself.
     if (!shown(el) && !(tag === 'input' && type === 'file')) continue;
     if (tag === 'input' && type === 'hidden') continue;
-    if (tag === 'a' && ++links > 25) continue;
+    const rawHref = tag === 'a' ? (el.getAttribute('href') || '').trim() : '';
+    const isActionAnchor = tag === 'a' && (rawHref === '' || rawHref === '#');
+    if (tag === 'a' && !isActionAnchor && ++links > 25) continue;
     if (el.getAttribute('role') === 'option' && ++options > ${MAX_OPTION_ELEMENTS}) continue;
     let ref = el.getAttribute('data-ppd-ref');
     if (!ref) { ref = 'e' + (++counter); el.setAttribute('data-ppd-ref', ref); }
@@ -174,10 +193,10 @@ export function snapshotScript(): string {
     const role = tag === 'input' ? 'input:' + (type || 'text') : tag === 'textarea' || tag === 'select' ? tag : editable && (!roleAttr || roleAttr === 'textbox') ? 'textbox' : roleAttr || (tag === 'a' ? 'link' : tag);
     const labelledBy = (el.getAttribute('aria-labelledby') || '').split(' ').map((id) => { const t = id && document.getElementById(id); return t ? t.innerText : ''; }).join(' ');
     const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';
-    const name = once(clean(el.getAttribute('aria-label') || labelledBy || label || el.innerText || el.placeholder || el.title || el.name || (type === 'submit' || type === 'button' ? el.value : ''), ${MAX_NAME}));
+    const name = once(clean(el.getAttribute('aria-label') || labelledBy || label || el.innerText || el.placeholder || el.title || el.name || (type === 'submit' || type === 'button' ? el.value : '') || innerName(el), ${MAX_NAME}));
     const item = { ref: ref, role: role, name: name };
-    if (tag === 'a') {
-      try { const u = new URL(el.getAttribute('href'), location.href); item.to = u.host === location.host ? u.pathname.slice(0, 40) : u.host; if (u.href.length <= ${MAX_HREF}) item.href = u.href; } catch (e) { /* not a link we can describe */ }
+    if (tag === 'a' && !isActionAnchor) {
+      try { const u = new URL(rawHref, location.href); item.to = u.host === location.host ? u.pathname.slice(0, 40) : u.host; if (u.href.length <= ${MAX_HREF}) item.href = u.href; } catch (e) { /* not a link we can describe */ }
     }
     if (type === 'checkbox' || type === 'radio' || roleAttr === 'checkbox' || roleAttr === 'radio' || roleAttr === 'switch') item.checked = el.checked === true || el.getAttribute('aria-checked') === 'true';
     else if ((tag === 'input' || tag === 'textarea') && type !== 'password' && type !== 'submit' && type !== 'button' && el.value) item.value = clean(el.value, ${MAX_VALUE});
