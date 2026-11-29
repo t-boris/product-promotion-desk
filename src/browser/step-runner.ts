@@ -30,6 +30,8 @@ export interface StepDriver {
   wheel(x: number, y: number, dy: number): Promise<void>
   /** Puts the page in front for the input that follows and types the text into the focused element, as the browser's own text insertion. */
   insertText(text: string): Promise<void>
+  /** Optional fallback: dispatches real trusted keyDown/keyUp events character-by-character for rich editors (e.g. Instagram Lexical) that ignore bulk insertText. */
+  typeKeys?(text: string): Promise<void>
   /** Brings the page's window to a state that takes input (focus); called before a click or typing. */
   focus(): Promise<void>
   /** Sets the files of the <input type=file> that `expression` evaluates to, all of them at once (a script cannot do this). */
@@ -152,6 +154,26 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
   }
   await driver.insertText(step.text)
   if (!(await driver.read<ActionResult>(typedScript(step.ref, step.text))).ok) {
+    // Rich editors like Instagram's Lexical caption box sometimes ignore bulk insertText() in an unfocused window
+    // while accepting character-by-character trusted key events. Try real keystrokes before script fallbacks.
+    if (driver.typeKeys) {
+      if (located.editable) {
+        await clickElement(driver, step.ref, located, alive)
+      }
+      await driver.read<ActionResult>(prepareTypingScript(step.ref))
+      const retryGuard = await driver.read<ActionResult & { host?: string }>(typingGuardScript(step.ref, hosts))
+      if (retryGuard.ok) {
+        try {
+          await driver.typeKeys(step.text)
+          if ((await driver.read<ActionResult>(typedScript(step.ref, step.text))).ok) {
+            await settle()
+            return { status: 'done', detail: `Typed into ${step.ref} with keystrokes.` }
+          }
+        } catch {
+          // Fall through to script fallback if the debugger cannot attach or keystroke dispatch fails.
+        }
+      }
+    }
     const fallback = await driver.read<ActionResult>(setValueScript(step.ref, step.text))
     if (!fallback.ok) return { status: 'refused', detail: `${step.ref} did not take the text${fallback.reason ? ` (${fallback.reason})` : ''}.` }
     await settle()

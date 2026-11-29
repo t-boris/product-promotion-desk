@@ -11,7 +11,7 @@
 import { stat } from 'node:fs/promises'
 import { SessionChangedError, TakeoverError, type BrowserPage, type PageStep } from '../ports'
 import type { McpTool, McpToolHost, McpToolResult } from '../mcp/protocol'
-import { DOCUMENT_TOKEN_SCRIPT, approvedFileProblem, describeHeld, changesPostSettings, changesProfile, communitiesShown, communityOf, destinationMatches, fieldValueScript, filesHeldScript, fileInputProblem, formTextScript, isAttachControl, looksLikeProgress, looksLikeSubmit, neverClicked, opensFileChooser, onComposePage, composePageOf, parseHeldFiles, parseHeldText, replyTarget, platformWarning, sameContent, usesComposerDialog, type HeldText, type PostSetup, type SubmitLease } from './post-submit'
+import { DOCUMENT_TOKEN_SCRIPT, approvedFileProblem, captionCounterScript, describeHeld, changesPostSettings, changesProfile, communitiesShown, communityOf, destinationMatches, fieldValueScript, filesHeldScript, fileInputProblem, formTextScript, isAttachControl, looksLikeProgress, looksLikeSubmit, neverClicked, opensFileChooser, onComposePage, composePageOf, parseHeldFiles, parseHeldText, replyTarget, platformWarning, sameContent, usesComposerDialog, type HeldText, type PostSetup, type SubmitLease } from './post-submit'
 import { choosesFromList, findConfirm, findExpander, findFlairOption, flairShown, offeredFlairs, openerProblem, requiredUnmet } from './flair'
 import { isJoinControl, joinNamesCommunity, JOIN_AMBIGUOUS, JOIN_CHANGED, JOIN_CLICK_ONLY, JOIN_INSTRUCTIONS, JOIN_PRESSED, JOIN_WRONG_PAGE, type JoinSetup } from './join'
 import { describeScroll, parseSnapshot, renderElements, renderPictures, snapshotScript, snapshotSignature, type PageSnapshot, type SnapshotElement } from './snapshot'
@@ -1486,7 +1486,7 @@ export class BrowserToolbox implements McpToolHost {
         if (part.name === 'topic' && !named) return `"${fieldName || part.ref}" is not the topic field of the form (a field named like "Add a topic"). Nothing was typed. Look at the page again and name that field as topic_ref; when the form has none, call report_result with needs_owner and say so.`
         if (part.name !== 'topic' && named && parts.some((p) => p.name === 'topic')) return `${part.ref} is the topic field, and you named it for the ${part.name}. Nothing was typed. Name it as topic_ref and the field of the ${part.name} as ${part.name}_ref.`
         if ((part.name === 'text' || part.name === 'title') && NON_POST_TEXT_FIELD.test(fieldName.trim())) {
-          return `"${fieldName}" is not the ${part.name === 'title' ? 'title' : 'caption/post text'} field of the form. Nothing was typed. Look at the page again and pass the caption or post text box (e.g. "Write a caption...") as ${part.name}_ref.`
+          return `"${fieldName}" is not the ${part.name === 'title' ? 'title' : 'caption/post text'} field of the form. Nothing was typed. Look at the page again and pass the caption or post text box (e.g. "Add a caption..." or "Write a caption...") as ${part.name}_ref.`
         }
       }
       if (profileNamed(control)) return profileProblem(`"${control?.name}"`)
@@ -1608,6 +1608,14 @@ export class BrowserToolbox implements McpToolHost {
       if (!sameContent(held, part.value)) {
         if (part.name === 'topic') this.topicProblemSeen = 'the site changed what was typed into its topic field.'
         return { refused: `the ${part.name} field does not hold exactly the approved text (the site may change what is typed into it). Do not fix it by hand: report needs_owner and say what the field does.` }
+      }
+      if (part.name === 'text' && part.value.trim().length > 0) {
+        const counter = await page.read<{ counterZero?: boolean; counter?: string | null; diag?: string } | null>(captionCounterScript(part.ref)).catch(() => null)
+        if (counter?.counterZero) {
+          return {
+            refused: `the site's caption counter still shows ${counter.counter ?? '0/2,200'} (${counter.diag ?? 'unknown'}), so the site did not register the typed text. Nothing was submitted; report needs_owner.`
+          }
+        }
       }
     }
     const foreign = await this.foreignText(page, parts)

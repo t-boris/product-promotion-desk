@@ -202,6 +202,18 @@ describe('typing', () => {
     expect(result.detail).toContain('caption_counter_zero:div')
     expect(f.calls.some((c) => c.startsWith('mouse:'))).toBe(true)
   })
+
+  it('falls back to character-by-character trusted keystrokes (typeKeys) when insertText does not commit', async () => {
+    const f = fake()
+    f.driver.typeKeys = async (text) => void f.calls.push(`typeKeys:${text}`)
+    on(f, locateScript('e1'), { ok: true })
+    on(f, prepareTypingScript('e1'), { ok: true })
+    on(f, typingGuardScript('e1', HOSTS), { ok: true })
+    then(f, typedScript('e1', 'Caption'), { ok: false }, { ok: true })
+    const result = await run(f, { do: 'type', ref: 'e1', text: 'Caption' })
+    expect(result).toEqual({ status: 'done', detail: 'Typed into e1 with keystrokes.' })
+    expect(f.calls).toContain('typeKeys:Caption')
+  })
 })
 
 describe('typing is guarded in the page, right before the first character', () => {

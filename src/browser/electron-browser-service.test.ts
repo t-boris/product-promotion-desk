@@ -803,9 +803,18 @@ describe('page steps of the browser agent (DEC-017): real input first, a script 
     expect(agentContents().scripts.some((s) => s.includes('el.select()'))).toBe(true)
   })
 
-  it('falls back to a script when the typed text did not land, and says so', async () => {
+  it('falls back to keystrokes via the debugger when insertText did not land', async () => {
     const { service } = setup()
-    const done = step(service, [{ ok: true, x: 5, y: 5, hit: true }, { ok: true }, { ok: true }, { ok: false }, { ok: true }], (page) => page.pageStep({ do: 'type', ref: 'e1', text: 'Natal' }, hosts))
+    // locate, prepare, guard, typed(false), retry prepare, retry guard, typed(true)
+    const done = step(service, [{ ok: true, x: 5, y: 5, hit: true }, { ok: true }, { ok: true }, { ok: false }, { ok: true }, { ok: true }, { ok: true }], (page) => page.pageStep({ do: 'type', ref: 'e1', text: 'Natal' }, hosts))
+    const result = (await settled(done)) as { status: string; detail: string }
+    expect(result).toEqual({ status: 'done', detail: 'Typed into e1 with keystrokes.' })
+  })
+
+  it('falls back to a script when both insertText and keystrokes did not land, and says so', async () => {
+    const { service } = setup()
+    // locate, prepare, guard, typed(false), retry prepare, retry guard, typedAfterKeys(false), setValue(true)
+    const done = step(service, [{ ok: true, x: 5, y: 5, hit: true }, { ok: true }, { ok: true }, { ok: false }, { ok: true }, { ok: true }, { ok: false }, { ok: true }], (page) => page.pageStep({ do: 'type', ref: 'e1', text: 'Natal' }, hosts))
     const result = (await settled(done)) as { status: string; detail: string }
     expect(result).toMatchObject({ status: 'done' })
     expect(result.detail).toMatch(/by script \(real typing did not take\)/)

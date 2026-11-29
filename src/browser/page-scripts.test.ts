@@ -570,5 +570,11 @@ describe('Lexical and rich contenteditable typing scripts', () => {
     const working = makeLexicalEnv({ lexical: true, acceptPaste: true, dialogText: 'Create new post\n0/2,200\nShare' })
     const ok = await (runInNewContext(setValueScript('e7', 'Caption text'), working.ctx) as Promise<{ ok: boolean }>)
     expect(ok).toEqual({ ok: true })
+
+    // Even when Instagram omits role="dialog" on the modal wrapper (closest returns null), body text 0/2,200 is still caught.
+    const noRoleDialog = makeLexicalEnv({ lexical: false, acceptPaste: false, dialogText: '' })
+    ;(noRoleDialog.ctx.document as unknown as { body: { innerText: string } }).body = { innerText: 'Create new post Add a caption... 0/2,200 Share' }
+    noRoleDialog.setState('Caption text', false)
+    expect(runInNewContext(typedScript('e7', 'Caption text'), noRoleDialog.ctx)).toEqual({ ok: false })
   })
 })

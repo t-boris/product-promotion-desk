@@ -367,13 +367,21 @@ export function prepareTypingScript(ref: string): string {
   return `(async () => {${FIND_REF(ref)}
   if (el.disabled || el.readOnly) return { ok: false, reason: 'disabled' };
   if (el.isContentEditable) {
+    const cur = String(el.innerText || el.textContent || '').replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, '').trim();
+    let active = document.activeElement;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+    // If a real trusted mouse click already focused this empty contenteditable editor, preserve Chromium's native
+    // caret inside the editor instead of overwriting selection with a synthetic Range.
+    if (active === el && cur.length === 0) {
+      await new Promise((r) => setTimeout(r, 60));
+      return { ok: true };
+    }
     if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
       el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
     }
     if (typeof el.click === 'function') el.click();
     el.focus();
-    const cur = String(el.innerText || el.textContent || '').replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, '').trim();
     const selection = window.getSelection();
     if (selection) {
       const range = document.createRange();
@@ -422,19 +430,22 @@ export function typingGuardScript(ref: string, hosts: string[]): string {
 export function typedScript(ref: string, text: string): string {
   return `(() => {${FIND_REF(ref)}
   const expected = ${JSON.stringify(text)};
+  const norm = (s) => String(s || '')
+    .replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, '')
+    .replace(/[\\u00a0\\u2000-\\u200a\\u202f\\u205f\\u3000]/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim();
+  // Instagram's Create new post dialog shows a live 0/2,200 caption counter: if it is still 0/2,200 after typing
+  // non-empty text, Instagram's React/Lexical state did NOT receive the caption (check dialog or full body in case
+  // Instagram omits role="dialog" on the modal wrapper).
+  const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
+  if (scope && norm(expected).length > 0 && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(scope.innerText || '')) {
+    return { ok: false };
+  }
   if (el.isContentEditable) {
-    const norm = (s) => String(s || '')
-      .replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, '')
-      .replace(/[\\u00a0\\u2000-\\u200a\\u202f\\u205f\\u3000]/g, ' ')
-      .replace(/\\s+/g, ' ')
-      .trim();
     const held = el.innerText || el.textContent || '';
     const isLexical = el.hasAttribute('data-lexical-editor') || Boolean(el.closest && el.closest('[data-lexical-editor]'));
     if (isLexical && norm(expected).length > 0 && !el.querySelector('[data-lexical-text="true"]')) {
-      return { ok: false };
-    }
-    const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
-    if (dialog && norm(expected).length > 0 && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(dialog.innerText || '')) {
       return { ok: false };
     }
     return { ok: norm(held) === norm(expected) };
@@ -472,8 +483,8 @@ export function setValueScript(ref: string, text: string): string {
     );
     const counterZero = () => {
       if (norm(text).length === 0) return false;
-      const dialog = el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog');
-      return Boolean(dialog && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(dialog.innerText || ''));
+      const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
+      return Boolean(scope && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(scope.innerText || ''));
     };
     const committed = () => {
       const held = el.innerText || el.textContent || '';
@@ -553,9 +564,15 @@ export function setValueScript(ref: string, text: string): string {
     return committed() ? { ok: true } : { ok: false, reason: 'value_rejected' };
   } else if ('value' in el) {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const prev = el.value;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (el._valueTracker && typeof el._valueTracker.setValue === 'function') el._valueTracker.setValue(prev);
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+    const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
+    if (scope && text.trim().length > 0 && /\\b0\\s*\\/\\s*2[,.]?200\\b/.test(scope.innerText || '')) {
+      return { ok: false, reason: 'caption_counter_zero:' + (el.tagName ? el.tagName.toLowerCase() : 'input') };
+    }
   } else {
     return { ok: false, reason: 'not_text' };
   }

@@ -165,6 +165,7 @@ export class ChromeRawPage extends ScriptedPage {
         await page.mouse.wheel({ deltaY: dy })
       },
       insertText: (text) => page.keyboard.sendCharacter(text),
+      typeKeys: (text) => page.keyboard.type(text, { delay: 5 }),
       attachFile: async (expression, paths, what) => {
         const found = await page.evaluateHandle(expression)
         try {

@@ -120,6 +120,7 @@ export class ElectronRawPage extends ScriptedPage {
       // Chromium counts a wheel turn up as positive; the step runner says positive is down.
       wheel: async (x, y, dy) => void contents.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: -dy, canScroll: true }),
       insertText: (text) => contents.insertText(text).then(() => undefined),
+      typeKeys: (text) => this.typeWithDebugger(contents, text),
       attachFile: (expression, paths, what) => this.attach(contents, expression, paths, what)
     }
   }
@@ -127,6 +128,27 @@ export class ElectronRawPage extends ScriptedPage {
   /** Sets the files of an <input type=file> through the DevTools protocol (a script cannot do this). */
   async uploadFile(selector: string, path: string): Promise<void> {
     await putFile(this.driver(this.live()), fileInputScript(selector), path, selector)
+  }
+
+  /** Dispatches real trusted CDP keyDown/keyUp events per character so Lexical/Draft.js editors update React state even when unfocused. */
+  private async typeWithDebugger(contents: WebContents, text: string): Promise<void> {
+    const debuggerApi = contents.debugger
+    const attachedHere = !debuggerApi.isAttached()
+    if (attachedHere) debuggerApi.attach('1.3')
+    try {
+      for (const ch of text) {
+        if (ch === '\r') continue
+        if (ch === '\n') {
+          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+        } else {
+          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch })
+          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: ch })
+        }
+      }
+    } finally {
+      if (attachedHere && debuggerApi.isAttached()) debuggerApi.detach()
+    }
   }
 
   private async attach(contents: WebContents, expression: string, paths: string[], what: string): Promise<void> {

@@ -165,6 +165,38 @@ export function fieldValueScript(ref: string): string {
 }
 
 /**
+ * Read-only pre-submit check for Instagram's live `0/2,200` caption counter: detects when the page/dialog still
+ * reports 0 characters right before pressing Share (e.g. if React/Lexical ignored typing or cleared state on blur),
+ * along with safe structural metadata of the field (never user text).
+ */
+export function captionCounterScript(ref: string): string {
+  if (!REF.test(ref)) throw new Error('A field is named by a label like e12.')
+  return `(() => {
+  /* ppd-caption-counter ${ref} */
+  const find = (root) => {
+    const hit = root.querySelector('[data-ppd-ref="${ref}"]');
+    if (hit) return hit;
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) { const inner = find(el.shadowRoot); if (inner) return inner; }
+    return null;
+  };
+  const el = find(document);
+  if (!el) return null;
+  const scope = (el.closest && el.closest('[role="dialog"], [aria-modal="true"], dialog')) || document.body;
+  const scopeText = scope ? (scope.innerText || '') : '';
+  const match = /\\b(\\d{1,4})\\s*\\/\\s*2[,.]?200\\b/.exec(scopeText);
+  const tag = el.tagName ? el.tagName.toLowerCase() : 'el';
+  const role = el.getAttribute ? (el.getAttribute('role') || '') : '';
+  const isLexical = Boolean((el.hasAttribute && el.hasAttribute('data-lexical-editor')) || (el.closest && el.closest('[data-lexical-editor]')));
+  const hasLexText = Boolean(el.querySelector && el.querySelector('[data-lexical-text="true"]'));
+  return {
+    counterZero: Boolean(match && match[1] === '0'),
+    counter: match ? match[0] : null,
+    diag: tag + (role ? ' role=' + role : '') + ' ce=' + String(Boolean(el.isContentEditable)) + ' lex=' + String(isLexical) + ' lexText=' + String(hasLexText)
+  };
+})()`
+}
+
+/**
  * The files a labelled file input holds now, as the page reports them (`[{ name, size }]`), or null when the label is not a file input.
  * A site often empties the input once it has read the files, so an empty list is not proof that nothing went in. Read-only.
  */
