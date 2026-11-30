@@ -908,17 +908,22 @@ export function renderForPlatform(content: PostContent, platform: string, option
   const reelNote = platform === 'facebook' && reelProblem(content.attachments) === null ? videoAsNote(content.videoAs, label) : null
   const igStory = platform === 'instagram' && content.postForm === 'story'
   if (content.markup !== 'markdown') {
-    // Written as it is, except where the platform has no field for the link (it is the last line of the text, or left out): nothing could carry it otherwise.
+    // Written as it is, except where a known platform has no field for the link (it is the last line of the text, or left out)
+    // or no field for a title (the title is left out, as on Threads/Instagram/Facebook/X/LinkedIn/Telegram): nothing could carry it otherwise.
     // Nothing else of an older draft is judged here; but a link added to the text can take it over the limit, and that is said (it did not count before).
     const placed = igStory ? { text: content.text, link: null, shown: null, note: null } : placeLink(form, label, content.text, content.link)
+    const knownPlatform = Object.prototype.hasOwnProperty.call(PLATFORM_FORMS, platform.toLowerCase())
+    const droppedTitle = Boolean(content.title && knownPlatform && !form.hasTitle)
+    const title = droppedTitle ? null : content.title
+    const titleNote = droppedTitle ? `${label} has no title: the title is left out.` : null
     // Only what the link caused: a draft that was over the limit without it was never judged here, and is not now.
     const over = placed.text !== content.text && form.textLimit !== null && characterCount(content.text) <= form.textLimit && characterCount(placed.text) > form.textLimit
     // A quick post is judged whole, by the rules of the platform, on the caption as it is written (plus the link where it is placed in the text).
-    const problems = content.postType === 'quick' ? formProblems(form, label, { title: content.title, text: placed.text, link: placed.link, ...kindsOf(content.attachments), quick: true }) : over ? [`The text is ${characterCount(placed.text)} characters; ${label} allows ${form.textLimit}.`] : []
+    const problems = content.postType === 'quick' ? formProblems(form, label, { title, text: placed.text, link: placed.link, ...kindsOf(content.attachments), quick: true }) : over ? [`The text is ${characterCount(placed.text)} characters; ${label} allows ${form.textLimit}.`] : []
     const igNotes = platform === 'instagram' ? instagramMediaNotes(content, placed.text) : []
-    const notes = [placed.note, reelNote, ...igNotes].filter((note): note is string => note !== null)
+    const notes = [placed.note, reelNote, ...igNotes, titleNote].filter((note): note is string => note !== null)
     return {
-      title: content.title,
+      title,
       text: placed.text,
       link: placed.link,
       shownLink: placed.shown,

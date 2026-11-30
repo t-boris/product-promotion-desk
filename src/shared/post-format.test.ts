@@ -76,9 +76,11 @@ describe('pictures placed in the text', () => {
 })
 
 describe('the post as a platform receives it', () => {
-  it('returns a draft that is not markdown exactly as it was written', () => {
+  it('returns a draft that is not markdown with its text as written, and leaves out the title on known platforms that have no title field', () => {
     const legacy = post({ markup: 'legacy', text: '**raw** text', attachments: [picture('p1')] })
-    expect(renderForPlatform(legacy, 'facebook')).toMatchObject({ title: 'A title', text: '**raw** text', notes: [], problems: [] })
+    expect(renderForPlatform(legacy, 'reddit')).toMatchObject({ title: 'A title', text: '**raw** text', notes: [], problems: [] })
+    expect(renderForPlatform(legacy, 'facebook')).toMatchObject({ title: null, text: '**raw** text', notes: ['Facebook has no title: the title is left out.'], problems: [] })
+    expect(renderForPlatform(legacy, 'threads')).toMatchObject({ title: null, text: '**raw** text', notes: ['Threads has no title: the title is left out.'], problems: [] })
     expect(renderForPlatform(legacy, 'facebook').attachments).toBe(legacy.attachments)
   })
 
