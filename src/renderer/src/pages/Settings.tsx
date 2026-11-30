@@ -6,6 +6,7 @@ import { call, useAction, useQuery } from '../hooks'
 import { Icon } from '../icons'
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, Hint, Loading, More, Page, Switch } from '../ui'
 import { AppearanceCard } from './AppearanceCard'
+import { LanguageCard } from './LanguageCard'
 import { MailboxesCard } from './channels/MailboxesCard'
 import { engineChoiceVariant, recommendedEngineId, splitEngineDetail } from './engine-detail'
 import { EngineModelField } from './EngineModelField'
@@ -67,7 +68,7 @@ export function SettingsPage() {
   }
 
   return (
-    <Page title="Settings" subtitle="AI engine, notifications, appearance, publishing, base mailbox, local web access and version">
+    <Page title="Settings" subtitle="AI engine, language, notifications, appearance, publishing, base mailbox, local web access and version">
       <Card
         title="AI engine"
         actions={
@@ -145,6 +146,8 @@ export function SettingsPage() {
           />
         </div>
       </Card>
+
+      <LanguageCard />
 
       <AppearanceCard />
 

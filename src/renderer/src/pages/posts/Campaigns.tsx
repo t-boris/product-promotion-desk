@@ -1,17 +1,19 @@
 import { useState } from 'react'
 import { MAX_THEME_MESSAGE, MAX_THEME_NAME, daysProblem, recapLine, type ThemeState, type ThemeView } from '../../../../shared/post-themes'
 import { call, useAction, useQuery } from '../../hooks'
+import { getLocaleTag, useLanguage } from '../../i18n'
 import { Badge, Button, Card, ErrorNote, Field, Hint } from '../../ui'
 
 const STATE_LABEL: Record<ThemeState, string> = { running: 'Running', ahead: 'Ahead', over: 'Over' }
 const STATE_TONE: Record<ThemeState, 'good' | undefined> = { running: 'good', ahead: undefined, over: undefined }
-const dayOf = (day: string): string => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+const dayOf = (day: string): string => new Date(`${day}T12:00:00`).toLocaleDateString(getLocaleTag(), { month: 'short', day: 'numeric' })
 
 /**
  * Campaigns of a product (DEC-070; "themes" in the code): a named stretch of days in which the posts are about one thing. While one runs, the
  * AI's proposed posts are given its name and what it says. The application adds up what went out in its days. A campaign schedules and posts nothing.
  */
 export function Campaigns({ productId }: { productId: string }) {
+  useLanguage()
   const list = useQuery('themes.list', { productId }, ['products', 'results', 'opportunities'])
   // The id of the campaign in the form, 'new' for a new one, null for none.
   const [open, setOpen] = useState<string | null>(null)

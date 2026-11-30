@@ -59,18 +59,26 @@ async function start(): Promise<void> {
   await gateway.start()
   app.on('quit', () => gateway.stop())
 
+  let readLanguage: () => 'en' | 'ru' = () => 'en'
+  let electronBrowser: ElectronBrowserService | null = null
+
   const core = createCore({
     dbPath: join(dataDir, 'ppd.sqlite'),
     dataDir,
     appVersion: app.getVersion(),
     engines: createEngines(),
     // Facebook accounts work in the owner's installed Chrome, every other platform in the built-in browser (DEC-025).
-    browser: (tickets) =>
-      new RoutingBrowserService(
-        new ElectronBrowserService(tickets, { diagnosticsDir: join(dataDir, 'diagnostics') }),
+    browser: (tickets) => {
+      electronBrowser = new ElectronBrowserService(tickets, {
+        diagnosticsDir: join(dataDir, 'diagnostics'),
+        getLanguage: () => readLanguage()
+      })
+      return new RoutingBrowserService(
+        electronBrowser,
         new ChromeBrowserService(tickets, { dataDir, diagnosticsDir: join(dataDir, 'diagnostics') }),
         { chromeFound: () => findChrome() !== null }
-      ),
+      )
+    },
     connectors: createConnectors(),
     agentBridge: gateway,
     imageShrinker: new ElectronImageShrinker(),
@@ -171,9 +179,24 @@ async function start(): Promise<void> {
     else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'), hash ? { hash } : undefined)
   }
 
+  readLanguage = () => core.settings.app().language
+
   // The application menu written for this app (BUG-048). It is installed here, not right after whenReady(), because "Settings…" opens a window and
   // that needs the core and the window code above; the window itself only appears at the end of this function, so the default menu is never in use.
-  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ appName: APP_NAME, isPackaged: app.isPackaged, openSettings: () => openWindow(SETTINGS_HASH) })))
+  const installAppMenu = (language: 'en' | 'ru'): void => {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ appName: APP_NAME, isPackaged: app.isPackaged, openSettings: () => openWindow(SETTINGS_HASH), language })))
+  }
+  let activeLanguage = core.settings.app().language
+  installAppMenu(activeLanguage)
+  const unsubscribeLanguage = core.events.subscribe((event) => {
+    if (event.type !== 'changed' || event.scope !== 'settings') return
+    const next = core.settings.app().language
+    if (next === activeLanguage) return
+    activeLanguage = next
+    installAppMenu(next)
+    electronBrowser?.refreshLanguage()
+  })
+  core.onShutdown(unsubscribeLanguage)
 
   // Background operation (DEC-003): menu-bar status/pause/Quit, sleep and wake, notifications. Automation itself
   // starts only after the window is up, because its startup recovery may take a while.

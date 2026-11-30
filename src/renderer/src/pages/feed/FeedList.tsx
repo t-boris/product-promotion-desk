@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { getLocaleTag, useLanguage } from '../../i18n'
 import { Badge } from '../../ui'
 import { relativeTime } from '../inbox/inbox-groups'
 import { PROPOSAL_LABEL, SOURCE_LABEL, type FeedDay } from './feed-filter'
@@ -9,7 +10,7 @@ import './feed.css'
 /** The time of day a row is listed at, in the viewer's own way of writing it; the day is the heading above. */
 function timeOfDay(iso: string): string {
   const at = new Date(iso)
-  return Number.isNaN(at.getTime()) ? '—' : at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return Number.isNaN(at.getTime()) ? '—' : at.toLocaleTimeString(getLocaleTag(), { hour: 'numeric', minute: '2-digit' })
 }
 
 /**
@@ -39,6 +40,7 @@ export function FeedList({
   /** Under the last row: the button that shows more of a long list. */
   footer?: ReactNode
 }) {
+  useLanguage()
   const list = useRef<HTMLDivElement>(null)
   // The selection moves with the arrow keys: the focus follows it when it was in the list, and the row is brought into view.
   useEffect(() => {

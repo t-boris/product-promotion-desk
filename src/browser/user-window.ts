@@ -6,6 +6,7 @@
 // a sign-in or sign-out page was used in it.
 
 import { BaseWindow, WebContentsView, type WebContents } from 'electron'
+import type { UiLanguage } from '../shared/language'
 import { normalizeBrowserUrl } from './targets'
 import { initialToolbar, parseToolbarCommand, reduceToolbar, tabTitleFallback, toolbarHtml, toolbarView, type ToolbarCommand, type ToolbarEvent, type ToolbarState, type ToolbarTab } from './toolbar-state'
 
@@ -34,6 +35,8 @@ export interface UserWindowOptions {
   /** The window came to the front: it is the one the owner uses now ("Use the page I'm on" reads this one). */
   onFocused: () => void
   onClosed: () => void
+  /** Active interface language for the toolbar labels. */
+  language?: UiLanguage
 }
 
 export class UserBrowserWindow {
@@ -43,6 +46,7 @@ export class UserBrowserWindow {
   private activeId: string
   private nextTabNumber = 1
   private state: ToolbarState
+  private language: UiLanguage
   private barReady = false
   private closed = false
 
@@ -50,6 +54,7 @@ export class UserBrowserWindow {
     const url = normalizeBrowserUrl(options.url)
     const firstId = `t${this.nextTabNumber++}`
     this.activeId = firstId
+    this.language = options.language ?? 'en'
     this.state = initialToolbar(options.account, url, firstId)
 
     // BaseWindow, not BrowserWindow: the main process counts BrowserWindows to decide whether the app window is open.
@@ -58,7 +63,7 @@ export class UserBrowserWindow {
       height: 840,
       minWidth: 720,
       minHeight: 480,
-      title: `${options.account.label} — account browser`,
+      title: `${options.account.label} — ${this.language === 'ru' ? 'браузер аккаунта' : 'account browser'}`,
       titleBarStyle: 'hiddenInset',
       backgroundColor: '#14161a'
     })
@@ -80,7 +85,7 @@ export class UserBrowserWindow {
     this.win.on('focus', () => this.options.onFocused())
     this.win.on('closed', () => this.afterClosed())
 
-    void this.bar.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(toolbarHtml())}`)
+    void this.bar.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(toolbarHtml(this.language))}`)
     options.onAddress(url)
     void firstTab.view.webContents.loadURL(url).catch(() => undefined) // a failed load is shown by the page itself
   }
@@ -218,9 +223,16 @@ export class UserBrowserWindow {
     this.render()
   }
 
+  /** Updates the toolbar labels live when the owner switches the interface language. */
+  setLanguage(language: UiLanguage): void {
+    if (this.closed || this.language === language) return
+    this.language = language
+    this.render()
+  }
+
   private render(): void {
     if (!this.barReady || this.closed || this.bar.webContents.isDestroyed()) return
-    void this.bar.webContents.executeJavaScript(`window.ppdUpdate(${JSON.stringify(toolbarView(this.state))})`).catch(() => undefined)
+    void this.bar.webContents.executeJavaScript(`window.ppdUpdate(${JSON.stringify(toolbarView(this.state, this.language))})`).catch(() => undefined)
   }
 
   private wireSite(tab: TabEntry): void {

@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { AgentQuestionDialog } from './AgentQuestionDialog'
 import { AiPill } from './AiProgress'
 import { FeedCount } from './FeedCount'
+import { useDomI18n, useLanguage } from './i18n'
+import { LanguageSwitcher } from './LanguageSwitcher'
 import { attentionCountTone } from './pages/attention-tone'
 import { useAutomation, useEvents, useQuery } from './hooks'
 import { Icon, type IconName } from './icons'
@@ -48,6 +50,8 @@ function browserStorage(): MenuStorage | undefined {
 }
 
 export function App() {
+  const lang = useLanguage()
+  useDomI18n(lang)
   const route = useHashRoute()
   const [menuOpen, setMenuOpen] = useState(() => readMenuOpen(browserStorage()))
   const showMenu = (open: boolean): void => {
@@ -75,7 +79,8 @@ export function App() {
   const engine = engines.data?.find((e) => e.id === settings.data?.engineId)
   const attentionCount = currentProduct ? (attention.data?.length ?? 0) : 0
   const accountsBadge = accountsSummary(
-    currentProduct ? peopleOfProduct(currentProduct.id, profiles.data ?? [], accounts.data ?? [], channels.data ?? []).accounts : (accounts.data ?? [])
+    currentProduct ? peopleOfProduct(currentProduct.id, profiles.data ?? [], accounts.data ?? [], channels.data ?? []).accounts : (accounts.data ?? []),
+    lang
   )
   const countTone = currentProduct ? attentionCountTone(attention.data?.map((item) => item.kind) ?? []) : null
 
@@ -135,7 +140,7 @@ export function App() {
             </span>
             {/* Each label and its value are one named group, so a screen reader or a test tool reads "AI engine: Codex" and
                 "Accounts: None connected", not two loose texts. */}
-            <span className="status-group" role="group" aria-label={engineGroupName(engine)}>
+            <span className="status-group" role="group" aria-label={engineGroupName(engine, lang)}>
               <span className="topbar-label">AI engine</span>
               {engine ? (
                 <span className="tb-value">
@@ -149,7 +154,7 @@ export function App() {
                 </a>
               )}
             </span>
-            <span className="status-group" role="group" aria-label={accountsGroupName(accounts.data)}>
+            <span className="status-group" role="group" aria-label={accountsGroupName(accounts.data, lang)}>
               <span className="topbar-label">Accounts</span>
               {accountsBadge ? (
                 <a className="tb-value" href="#/accounts" title={accountsBadge.title} data-testid="accounts-summary">
@@ -169,10 +174,10 @@ export function App() {
             {state?.background && <Badge tone="info">Background</Badge>}
             {/* One text, not "Automation " and "running" as two nodes: the state reads as one statement in the accessibility tree.
                 The dot gives the state a colour (amber while paused) so it does not read as a grey caption. */}
-            <span className="status-pill" title={automationText(state)} data-testid="automation-state-pill">
+            <span className="status-pill" title={automationText(state, lang)} data-testid="automation-state-pill">
               <span className={`dot ${state ? (state.paused ? 'warn' : 'good') : ''}`} aria-hidden="true" />
               <span className="status-words" data-testid="automation-state">
-                {automationText(state)}
+                {automationText(state, lang)}
               </span>
             </span>
             {/* Never the filled button: the page's own main action keeps that, and a paused app must stay resumable. */}
@@ -187,6 +192,7 @@ export function App() {
             >
               {state?.paused ? 'Resume automation' : 'Pause automation'}
             </Button>
+            <LanguageSwitcher />
           </div>
         </header>
         <main className="content">

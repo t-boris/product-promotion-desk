@@ -27,14 +27,14 @@ function CommentBox({ comment, highlight, depth, extra, under }: { comment: Comm
   return (
     <div className={`thread-line${highlight ? ' highlight' : ''}`} style={{ '--depth': Math.min(depth, 4) } as CSSProperties} data-testid={highlight ? 'original-comment' : 'thread-comment'}>
       <div className="thread-meta">
-        <strong>{comment.author}</strong>
+        <strong data-no-i18n>{comment.author}</strong>
         {comment.isOwn && <Badge>Your account</Badge>}
         {comment.hidden && <Badge>Hidden</Badge>}
         {comment.postedAt && <span>{formatTime(comment.postedAt)}</span>}
         {highlight && <ExternalLink url={comment.url}>Open comment in browser</ExternalLink>}
         {extra}
       </div>
-      <div className="thread-line-body">{preview(comment.body)}</div>
+      <div className="thread-line-body" data-no-i18n>{preview(comment.body)}</div>
       {under}
     </div>
   )

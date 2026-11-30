@@ -72,4 +72,22 @@ describe('toolbar commands and markup', () => {
     expect(html).not.toContain(account.label)
     expect(html).toContain("default-src 'none'")
   })
+
+  it('renders Russian toolbar view labels and markup when Russian is active', () => {
+    const view = toolbarView(initialToolbar(account, 'https://www.instagram.com/'), 'ru')
+    expect(view.identity).toBe('вход выполнен как natal_bot')
+    expect(view.labels).toEqual({
+      back: 'Назад',
+      reload: 'Обновить',
+      loading: 'Загрузка…',
+      close: 'Закрыть окно',
+      newTab: 'Новая вкладка',
+      closeTab: 'Закрыть вкладку'
+    })
+    expect(toolbarView(initialToolbar({ label: 'New', identity: null }, 'https://x.test/'), 'ru').identity).toBe('личность ещё не подтверждена')
+    const ruHtml = toolbarHtml('ru')
+    expect(ruHtml).toContain('Закрыть окно')
+    expect(ruHtml).toContain('Назад')
+    expect(ruHtml).toContain('Обновить')
+  })
 })

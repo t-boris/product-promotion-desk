@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { getLocaleTag, useLanguage } from '../../i18n'
 import { Badge, Button, IconButton } from '../../ui'
 import { STATE_LABEL } from './PostsList'
 import { calendarEntries, canWriteOn, monthGrid, monthTitle, shiftMonth, type CalendarDay, type YearMonth } from './posts-calendar'
@@ -12,7 +13,7 @@ const PER_CELL = 2
 /** "Nov 12" for a day key of the grid. */
 function dayName(date: string): string {
   const [year, month, day] = date.split('-').map(Number)
-  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(getLocaleTag(), { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
 /**
@@ -50,6 +51,7 @@ export function PostsCalendar({
   /** Start a post planned for this day. */
   onWrite: (date: string) => void
 }) {
+  useLanguage()
   const weeks = useMemo(() => monthGrid(month, calendarEntries(rows), today, offsetMinutes, 0, rhythm), [rows, month, today, offsetMinutes, rhythm])
   const chosen: CalendarDay | undefined = weeks.flat().find((cell) => cell.date === day)
   const [thisYear, thisMonth] = today.split('-').map(Number)

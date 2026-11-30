@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { EmptyArtwork, type EmptyArt } from './empty-art'
+import { getLocaleTag } from './i18n'
 import { Icon, type IconName } from './icons'
 import { intersect, placeMenu, type Box, type MenuPlacement } from './menu-placement'
 import { closeForm, mainForm, openForm, type OpenFormIds } from './open-forms'
@@ -501,5 +502,5 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(getLocaleTag(), { dateStyle: 'medium', timeStyle: 'short' })
 }

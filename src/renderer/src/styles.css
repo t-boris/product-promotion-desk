@@ -769,10 +769,25 @@ a:any-link {
 .topbar a,
 .topbar button,
 .topbar [title],
+.topbar .lang-switch,
 .ai-pill-panel {
   /* Controls, and items with a tooltip (the version, the automation state: BUG-023 keeps its words in the tooltip): a drag
      region would swallow the pointer, so neither a click nor a tooltip would arrive. */
   -webkit-app-region: no-drag;
+}
+.lang-switch {
+  flex: none;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+}
+.lang-switch .segmented-option {
+  height: 22px;
+  min-width: 28px;
+  padding: 0 7px;
+  font-size: var(--fs-11, 11px);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.03em;
 }
 .tb-lead,
 .tb-trail {
@@ -823,6 +838,21 @@ a:any-link {
 /* The toolbar stays one line (BUG-023). In a narrow column the automation state keeps its coloured dot and the button that says
    what it would do; its words stay in the page for a screen reader or a test tool, and are the dot's tooltip. Narrower still, the
    labels "AI engine" and "Accounts" do the same. */
+html[lang='ru'] .topbar,
+html[lang='ru'] .tb-lead,
+html[lang='ru'] .tb-trail {
+  gap: var(--space-2);
+}
+@container (max-width: 1020px) {
+  html[lang='ru'] .status-pill .status-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 @container (max-width: 840px) {
   .status-pill .status-words {
     position: absolute;

@@ -1,4 +1,5 @@
 import type { AppSettings } from '../shared/types'
+import { DEFAULT_LANGUAGE, languageFromSettings } from '../shared/language'
 import { DEFAULT_SCHEDULE_GRACE_HOURS } from '../shared/schedule'
 import { DEFAULT_THEME, appearanceOf } from '../shared/themes'
 import { DEFAULT_WEB_PORT } from '../shared/web-port'
@@ -14,7 +15,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   startAtLogin: false,
   keepAwake: true,
   theme: DEFAULT_THEME,
-  animatedBackground: false
+  animatedBackground: false,
+  language: DEFAULT_LANGUAGE
 }
 
 /** Key/value settings persisted in SQLite. Also used for small pieces of runtime state (e.g. pause flag). */
@@ -40,7 +42,8 @@ export class SettingsStore {
       webMode: { ...DEFAULT_SETTINGS.webMode, ...(stored.webMode ?? {}) },
       models: { ...DEFAULT_SETTINGS.models, ...(stored.models ?? {}) },
       // An older database has neither, and a stored value that is not a known choice reads as the default, so a bad value can never blank the page.
-      ...appearanceOf(stored)
+      ...appearanceOf(stored),
+      language: languageFromSettings(stored)
     }
   }
 
@@ -51,8 +54,8 @@ export class SettingsStore {
       webMode: { ...this.app().webMode, ...(patch.webMode ?? {}) },
       models: { ...this.app().models, ...(patch.models ?? {}) }
     }
-    // What is stored is always a theme the application has and a real on/off (the API refuses anything else before it gets here).
-    const next: AppSettings = { ...merged, ...appearanceOf(merged) }
+    // What is stored is always a theme the application has, a known language and a real on/off (the API refuses anything else before it gets here).
+    const next: AppSettings = { ...merged, ...appearanceOf(merged), language: languageFromSettings(merged) }
     this.setRaw('app', next)
     return next
   }

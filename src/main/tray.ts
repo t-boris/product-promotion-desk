@@ -45,7 +45,7 @@ export function createTray({ core, automation, showWindow, quit }: TrayOptions):
   }
 
   const render = (): void => {
-    const model = describeTray(automation.state(), automation.attentionCount(), hasIcon)
+    const model = describeTray(automation.state(), automation.attentionCount(), hasIcon, core.settings.app().language)
     const template: MenuItemConstructorOptions[] = [
       { label: model.statusLine, enabled: false },
       ...(model.attentionLine ? [{ label: model.attentionLine, enabled: false }] : []),
@@ -62,7 +62,7 @@ export function createTray({ core, automation, showWindow, quit }: TrayOptions):
 
   render()
   const unsubscribe = core.events.subscribe((event) => {
-    if (event.type === 'automation' || (event.type === 'changed' && event.scope === 'attention')) render()
+    if (event.type === 'automation' || (event.type === 'changed' && (event.scope === 'attention' || event.scope === 'settings'))) render()
   })
 
   const destroy = (): void => {

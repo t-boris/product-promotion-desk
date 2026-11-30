@@ -136,6 +136,44 @@
   }
 }
 
+/* ───────────── Language picker ───────────── */
+
+.lang-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.lang-option {
+  padding: var(--space-3);
+  gap: var(--space-1);
+}
+.lang-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.lang-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+}
+.lang-option:has(input:checked) .lang-pill {
+  background: var(--accent-tint);
+  border-color: transparent;
+  color: var(--accent-on-tint);
+}
+
 /* ───────────── Appearance: the theme picker (visual-system.md §33.2) ─────────────
    A group of radio cards. The radio itself is hidden like a switch's checkbox and its card shows the state: a ring in the accent text
    colour for the chosen one, the shared focus ring for the keyboard. Each swatch carries its own data-theme, so it paints that theme's

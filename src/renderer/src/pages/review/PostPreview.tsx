@@ -185,20 +185,28 @@ function Author({ author, kind, line }: { author: PostAuthor; kind: PreviewKind;
 }
 
 function Words({ rendered, markdown }: { rendered: RenderedPost; markdown: boolean }) {
-  return markdown ? <div className="pv-words marked">{blocks(parseBlocks(rendered.text))}</div> : rendered.text !== '' ? <div className="pv-words pv-plain">{rendered.text}</div> : null
+  return markdown ? (
+    <div className="pv-words marked" data-no-i18n>
+      {blocks(parseBlocks(rendered.text))}
+    </div>
+  ) : rendered.text !== '' ? (
+    <div className="pv-words pv-plain" data-no-i18n>
+      {rendered.text}
+    </div>
+  ) : null
 }
 
 function Sketch({ rendered, kind, author, thumbs, markdown, live, flair, topic }: { rendered: RenderedPost; kind: PreviewKind; author: PostAuthor; thumbs: Thumbs; markdown: boolean; live?: LivePicture; flair?: string | null; topic?: string | null }) {
-  const link = rendered.link ? <div className="pv-link small">{rendered.link}</div> : null
+  const link = rendered.link ? <div className="pv-link small" data-no-i18n>{rendered.link}</div> : null
   const pictures = <Pictures rendered={rendered} kind={kind} thumbs={thumbs} live={live} />
   switch (kind) {
     case 'reddit':
       return (
         <>
           <Author author={author} kind={kind} />
-          {rendered.title && <div className="pv-title">{rendered.title}</div>}
+          {rendered.title && <div className="pv-title" data-no-i18n>{rendered.title}</div>}
           {flair && (
-            <div className="pv-flair" data-testid="preview-flair">
+            <div className="pv-flair" data-testid="preview-flair" data-no-i18n>
               {flair}
             </div>
           )}
@@ -213,7 +221,7 @@ function Sketch({ rendered, kind, author, thumbs, markdown, live, flair, topic }
         <>
           <Author author={author} kind={kind} />
           {rendered.attachments.length > 0 ? pictures : <div className="pv-pictures pv-pictures-instagram pv-needed">Instagram needs a picture or a video: add one.</div>}
-          <div className="pv-caption">
+          <div className="pv-caption" data-no-i18n>
             <strong>{author.name || 'account'}</strong> {shown}
             {hidden !== '' && <span className="muted"> … more</span>}
           </div>

@@ -1,5 +1,5 @@
 import { BaseWindow, session as electronSession, WebContentsView, type Session, type WebContents } from 'electron'
-import type { Account, PageReport } from '../shared/types'
+import type { Account, PageReport, UiLanguage } from '../shared/types'
 import { ControlledSession } from '../core/browser-session'
 import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVerifier } from '../core/ports'
 import { ElectronRawPage, type AgentSurface } from './agent-page'
@@ -175,8 +175,16 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
   /** `options.diagnosticsDir`: where page reports are saved (DEC-016); without it they are only returned. */
   constructor(
     private readonly tickets: TicketVerifier,
-    private readonly options: { diagnosticsDir?: string } = {}
+    private readonly options: { diagnosticsDir?: string; getLanguage?: () => UiLanguage } = {}
   ) {}
+
+  /** Updates the toolbar language of every open account browser window live. */
+  refreshLanguage(): void {
+    const language = this.options.getLanguage?.() ?? 'en'
+    for (const entry of this.accounts.values()) {
+      for (const win of entry.userWindows) win.setLanguage(language)
+    }
+  }
 
   session(account: Account): BrowserSession {
     return this.entry(account).session
@@ -248,6 +256,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
       account: { label: account.label, identity: account.identity },
       partition: entry.partition,
       url: target,
+      language: this.options.getLanguage?.() ?? 'en',
       onAddress: (address) => this.ownerAddress(entry, address, 'page'),
       onTabCreated: (contents) => this.watchConsole(contents, entry.recorder),
       onFocused: () => void (entry.lastUsed = window),

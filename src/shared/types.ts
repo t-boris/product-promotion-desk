@@ -13,8 +13,10 @@ import type { PostType, QuickCard } from './quick-post'
 import type { InstagramPostForm, InstagramUserTag } from './instagram-media'
 import type { PostingSlot } from './schedule'
 import type { ThemeChoice } from './themes'
+import type { UiLanguage } from './language'
 
 export type { InstagramPostForm, InstagramUserTag } from './instagram-media'
+export type { UiLanguage } from './language'
 
 export type Id = string
 export type IsoTime = string
@@ -1247,6 +1249,8 @@ export interface AppSettings {
   theme: ThemeChoice
   /** A slow glow behind the pages. Off unless the owner turns it on, and never while macOS asks for less motion. */
   animatedBackground: boolean
+  /** Interface language: English (`en`, default) or Russian (`ru`). */
+  language: UiLanguage
 }
 
 /** Supported temporary file hosting providers for platforms whose API fetches media from a public URL (Instagram, Threads). */

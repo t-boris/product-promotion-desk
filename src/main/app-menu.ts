@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron'
+import type { UiLanguage } from '../shared/language'
 
 export interface AppMenuOptions {
   /** The first menu is named after the app (macOS shows the app's name there). */
@@ -7,6 +8,8 @@ export interface AppMenuOptions {
   isPackaged: boolean
   /** "Settings…" (Command+,) opens the Settings page, in a new window when none is open. */
   openSettings: () => void
+  /** Active UI language (defaults to English). */
+  language?: UiLanguage
 }
 
 /**
@@ -14,7 +17,73 @@ export interface AppMenuOptions {
  * tested without it; src/main/index.ts builds and installs it. There is no File menu (Close is under Window, Command+W, because closing the
  * last window keeps the app running) and no Help menu (there is nothing to link to).
  */
-export function appMenuTemplate({ appName, isPackaged, openSettings }: AppMenuOptions): MenuItemConstructorOptions[] {
+export function appMenuTemplate({ appName, isPackaged, openSettings, language = 'en' }: AppMenuOptions): MenuItemConstructorOptions[] {
+  if (language === 'ru') {
+    const developerItems: MenuItemConstructorOptions[] = isPackaged
+      ? []
+      : [
+          { type: 'separator' },
+          { role: 'reload', label: 'Перезагрузить' },
+          { role: 'forceReload', label: 'Принудительно перезагрузить' },
+          { role: 'toggleDevTools', label: 'Инструменты разработчика' }
+        ]
+    return [
+      {
+        label: appName,
+        submenu: [
+          { role: 'about', label: `О ${appName}` },
+          { type: 'separator' },
+          { label: 'Настройки…', accelerator: 'Command+,', click: openSettings },
+          { type: 'separator' },
+          { role: 'services', label: 'Службы' },
+          { type: 'separator' },
+          { role: 'hide', label: `Скрыть ${appName}` },
+          { role: 'hideOthers', label: 'Скрыть остальные' },
+          { role: 'unhide', label: 'Показать все' },
+          { type: 'separator' },
+          { role: 'quit', label: `Завершить ${appName}` }
+        ]
+      },
+      {
+        label: 'Правка',
+        submenu: [
+          { role: 'undo', label: 'Отменить' },
+          { role: 'redo', label: 'Повторить' },
+          { type: 'separator' },
+          { role: 'cut', label: 'Вырезать' },
+          { role: 'copy', label: 'Копировать' },
+          { role: 'paste', label: 'Вставить' },
+          { role: 'pasteAndMatchStyle', label: 'Вставить и согласовать стиль' },
+          { role: 'delete', label: 'Удалить' },
+          { role: 'selectAll', label: 'Выбрать всё' }
+        ]
+      },
+      {
+        label: 'Вид',
+        submenu: [
+          { role: 'togglefullscreen', label: 'Полноэкранный режим' },
+          { type: 'separator' },
+          { role: 'resetZoom', label: 'Фактический размер' },
+          { role: 'zoomIn', label: 'Увеличить' },
+          { role: 'zoomOut', label: 'Уменьшить' },
+          ...developerItems
+        ]
+      },
+      {
+        label: 'Окно',
+        role: 'window',
+        submenu: [
+          { role: 'minimize', label: 'Свернуть' },
+          { role: 'zoom', label: 'Изменить размер' },
+          { type: 'separator' },
+          { role: 'close', label: 'Закрыть окно', accelerator: 'Command+W' },
+          { type: 'separator' },
+          { role: 'front', label: 'Все окна на передний план' }
+        ]
+      }
+    ]
+  }
+
   const developerItems: MenuItemConstructorOptions[] = isPackaged ? [] : [{ type: 'separator' }, { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }]
   return [
     {

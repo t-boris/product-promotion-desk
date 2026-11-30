@@ -293,4 +293,25 @@ describe('Menu-bar status (REQ-005: status and pause stay reachable with every w
     expect(model.tooltip).toBe('Product Promotion Desk - Automation paused - 2 items need attention')
     for (const text of [model.title, model.openLabel, model.quitLabel, model.tooltip]) expect(text).not.toMatch(/PPD/)
   })
+
+  it('localizes menu-bar tray labels and Russian plurals when Russian is active', () => {
+    expect(describeTray(base, 0, true, 'ru')).toMatchObject({
+      statusLine: 'Автоматизация работает',
+      pauseLabel: 'Пауза автоматизации',
+      openLabel: 'Открыть Product Promotion Desk',
+      quitLabel: 'Завершить Product Promotion Desk',
+      attentionLine: null,
+      title: ''
+    })
+    expect(describeTray({ ...base, activeRuns: 2 }, 0, true, 'ru').statusLine).toBe('Автоматизация работает (2 активн.)')
+    expect(describeTray({ ...base, paused: true }, 1, true, 'ru')).toMatchObject({
+      statusLine: 'Автоматизация на паузе',
+      pauseLabel: 'Возобновить автоматизацию',
+      attentionLine: '1 элемент требует внимания',
+      title: 'пауза 1'
+    })
+    expect(describeTray(base, 3, true, 'ru').attentionLine).toBe('3 элемента требуют внимания')
+    expect(describeTray(base, 5, true, 'ru').attentionLine).toBe('5 элементов требуют внимания')
+    expect(describeTray({ ...base, paused: true }, 2, false, 'ru').title).toBe('Product Promotion Desk (пауза) · 2')
+  })
 })

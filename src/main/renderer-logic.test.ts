@@ -777,6 +777,22 @@ describe('status row words (BUG-003)', () => {
     expect(automationText(null)).toBe('Automation …')
     expect(automationText(undefined)).toBe('Automation …')
   })
+
+  it('localizes top-bar engine, accounts, and automation labels into Russian', () => {
+    const acc = (label: string, status: 'ready' | 'login_required' | 'captcha' | 'suspended', identity: string | null = null) => ({ label, identity, status })
+    expect(engineGroupName(undefined, 'ru')).toBe('ИИ-движок: Не выбран')
+    expect(engineGroupName({ label: 'Claude Code' }, 'ru')).toBe('ИИ-движок: Claude Code')
+    expect(accountsGroupName([], 'ru')).toBe('Аккаунты: Не подключены')
+    expect(automationText({ paused: false }, 'ru')).toBe('Автоматизация работает')
+    expect(automationText({ paused: true }, 'ru')).toBe('Автоматизация на паузе')
+    expect(accountsSummary([acc('A', 'ready')], 'ru')).toMatchObject({ text: '1 готов', tone: 'good' })
+    expect(accountsSummary([acc('A', 'ready'), acc('B', 'ready'), acc('C', 'ready')], 'ru')).toMatchObject({ text: '3 готовы', tone: 'good' })
+    expect(accountsSummary([acc('A', 'ready'), acc('B', 'login_required')], 'ru')).toMatchObject({
+      text: '2 · 1 (требуется вход)',
+      tone: 'warn',
+      title: 'A: Вход выполнен\nB: Требуется вход'
+    })
+  })
 })
 
 describe('QA clarity batch: what the screens say', () => {

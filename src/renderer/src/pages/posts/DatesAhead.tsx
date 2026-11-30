@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { CALENDAR_KINDS, CALENDAR_LABEL, type CalendarKind } from '../../../../shared/seasonal'
 import type { Product, SeasonalEventView, SeasonalView } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
+import { getLocaleTag, useLanguage } from '../../i18n'
 import { Badge, Button, Card, ErrorNote, Hint } from '../../ui'
 import { MONTHS, inDays, orderedEvents, ownDateLine, prepareFrom, standingOf } from './dates-ahead'
 
-const dayOf = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+const dayOf = (iso: string): string => new Date(iso).toLocaleDateString(getLocaleTag(), { weekday: 'short', month: 'short', day: 'numeric' })
 
 /**
  * The dates ahead of a product (DEC-060): the calendars the owner follows (computed moon phases, sign seasons, turning points of the year, gift
@@ -13,6 +14,7 @@ const dayOf = (iso: string): string => new Date(iso).toLocaleDateString(undefine
  * date and one channel; it waits on this screen like any other draft.
  */
 export function DatesAhead({ product, view, onPrepared }: { product: Product; view: SeasonalView; onPrepared: (opportunityId: string) => void }) {
+  useLanguage()
   const [setKinds, settingKinds] = useAction((kinds: CalendarKind[]) => call('seasonal.setKinds', { productId: product.id, kinds }))
   const [adding, setAdding] = useState(false)
   const toggle = (kind: CalendarKind): void => void setKinds(view.kinds.includes(kind) ? view.kinds.filter((k) => k !== kind) : [...view.kinds, kind])

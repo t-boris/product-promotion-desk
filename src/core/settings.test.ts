@@ -60,7 +60,54 @@ describe('the look of the application in the settings (visual-system.md §33)', 
   it('gives an older database, which has neither value, the defaults', async () => {
     const { core } = makeTestCore()
     core.settings.setRaw('app', { engineId: null, notifications: true, webMode: { enabled: false, port: 47615 }, publishWith: 'connector' })
-    expect(core.settings.app()).toMatchObject({ theme: 'system', animatedBackground: false })
+    expect(core.settings.app()).toMatchObject({ theme: 'system', animatedBackground: false, language: 'en' })
+    await core.shutdown()
+  })
+})
+
+describe('the interface language in the settings', () => {
+  it('defaults to English until the owner switches it', async () => {
+    const { core } = makeTestCore()
+    expect(DEFAULT_SETTINGS.language).toBe('en')
+    const settings = await core.router.call('app.settings.get', undefined)
+    expect(settings.language).toBe('en')
+    await core.shutdown()
+  })
+
+  it('stores English or Russian, preserves it across unrelated updates, and notifies listeners', async () => {
+    const { core } = makeTestCore()
+    const seen: unknown[] = []
+    core.events.subscribe((event) => seen.push(event))
+
+    const ru = await core.router.call('app.settings.update', { language: 'ru' })
+    expect(ru.language).toBe('ru')
+    expect(core.settings.app().language).toBe('ru')
+    expect(seen).toContainEqual({ type: 'changed', scope: 'settings' })
+
+    const other = await core.router.call('app.settings.update', { notifications: false })
+    expect(other).toMatchObject({ language: 'ru', notifications: false })
+
+    const en = await core.router.call('app.settings.update', { language: 'en' })
+    expect(en.language).toBe('en')
+    await core.shutdown()
+  })
+
+  it('refuses unknown languages without storing any part of the patch', async () => {
+    const { core } = makeTestCore()
+    for (const language of ['de', '', 'RU', 'ru-RU', 1, null]) {
+      await expect(core.router.call('app.settings.update', { notifications: false, language: language as never })).rejects.toMatchObject({
+        code: 'invalid_input'
+      })
+    }
+    expect(core.settings.app()).toMatchObject({ language: 'en', notifications: true })
+    await core.shutdown()
+  })
+
+  it('falls back to English when a stored database row holds an unknown language', async () => {
+    const { core } = makeTestCore()
+    core.settings.setRaw('app', { ...core.settings.app(), language: 'es' })
+    expect(core.settings.app().language).toBe('en')
+    expect(core.settings.updateApp({ language: 'es' as never }).language).toBe('en')
     await core.shutdown()
   })
 })

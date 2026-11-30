@@ -3,6 +3,8 @@
 // it shows a slim tab strip (multiple tabs inside the same session, `+` to open a tab, `×` to close one), whose session this is,
 // and Back, Reload, address display, and Close window. Pure: the Electron glue only feeds events in and renders the view out.
 
+import type { UiLanguage } from '../shared/language'
+
 export interface ToolbarTab {
   id: string
   title: string
@@ -80,6 +82,36 @@ export function reduceToolbar(state: ToolbarState, event: ToolbarEvent): Toolbar
   }
 }
 
+export interface ToolbarLabels {
+  back: string
+  reload: string
+  loading: string
+  close: string
+  newTab: string
+  closeTab: string
+}
+
+export function toolbarLabels(language: UiLanguage = 'en'): ToolbarLabels {
+  if (language === 'ru') {
+    return {
+      back: 'Назад',
+      reload: 'Обновить',
+      loading: 'Загрузка…',
+      close: 'Закрыть окно',
+      newTab: 'Новая вкладка',
+      closeTab: 'Закрыть вкладку'
+    }
+  }
+  return {
+    back: 'Back',
+    reload: 'Reload',
+    loading: 'Loading…',
+    close: CLOSE_LABEL,
+    newTab: 'New tab',
+    closeTab: 'Close tab'
+  }
+}
+
 /** What the static toolbar page renders. All fields are plain strings/booleans, set through textContent. */
 export interface ToolbarView {
   account: string
@@ -88,12 +120,21 @@ export interface ToolbarView {
   canGoBack: boolean
   loading: boolean
   tabs: { id: string; title: string; active: boolean; loading: boolean }[]
+  labels: ToolbarLabels
 }
 
-export function toolbarView(state: ToolbarState): ToolbarView {
+export function toolbarView(state: ToolbarState, language: UiLanguage = 'en'): ToolbarView {
+  const identity =
+    language === 'ru'
+      ? state.identity
+        ? `вход выполнен как ${state.identity}`
+        : 'личность ещё не подтверждена'
+      : state.identity
+        ? `signed in as ${state.identity}`
+        : 'identity not confirmed yet'
   return {
     account: state.accountLabel,
-    identity: state.identity ? `signed in as ${state.identity}` : 'identity not confirmed yet',
+    identity,
     url: state.url,
     canGoBack: state.canGoBack,
     loading: state.loading,
@@ -102,7 +143,8 @@ export function toolbarView(state: ToolbarState): ToolbarView {
       title: tab.title || tabTitleFallback(tab.url),
       active: tab.id === state.activeTabId,
       loading: tab.loading
-    }))
+    })),
+    labels: toolbarLabels(language)
   }
 }
 
@@ -131,7 +173,8 @@ export function parseToolbarCommand(url: string): ToolbarCommand | null {
 export const CLOSE_LABEL = 'Close window'
 
 /** Static markup: no dynamic data is interpolated; the view is pushed in through window.ppdUpdate(). */
-export function toolbarHtml(): string {
+export function toolbarHtml(language: UiLanguage = 'en'): string {
+  const initial = toolbarLabels(language)
   return `<!doctype html>
 <html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
@@ -161,23 +204,28 @@ export function toolbarHtml(): string {
 <body><div class="shell">
   <div class="tabstrip">
     <div class="tabs" id="tabs"></div>
-    <a class="tab-new" id="new-tab" href="${TOOLBAR_COMMAND_ORIGIN}/new-tab" target="_blank" rel="noopener" title="New tab">+</a>
+    <a class="tab-new" id="new-tab" href="${TOOLBAR_COMMAND_ORIGIN}/new-tab" target="_blank" rel="noopener" title="${initial.newTab}">+</a>
   </div>
   <div class="bar">
     <div class="who" id="who"><b id="account"></b> <span id="identity"></span></div>
-    <a class="btn" id="back" href="${TOOLBAR_COMMAND_ORIGIN}/back" target="_blank" rel="noopener">Back</a>
-    <a class="btn" id="reload" href="${TOOLBAR_COMMAND_ORIGIN}/reload" target="_blank" rel="noopener">Reload</a>
+    <a class="btn" id="back" href="${TOOLBAR_COMMAND_ORIGIN}/back" target="_blank" rel="noopener">${initial.back}</a>
+    <a class="btn" id="reload" href="${TOOLBAR_COMMAND_ORIGIN}/reload" target="_blank" rel="noopener">${initial.reload}</a>
     <div class="url" id="url"></div>
-    <a class="btn" id="close" href="${TOOLBAR_COMMAND_ORIGIN}/close" target="_blank" rel="noopener">${CLOSE_LABEL}</a>
+    <a class="btn" id="close" href="${TOOLBAR_COMMAND_ORIGIN}/close" target="_blank" rel="noopener">${initial.close}</a>
   </div>
 </div>
 <script>
   window.ppdUpdate = function (view) {
+    var labels = view.labels || {};
     document.getElementById('account').textContent = view.account;
     document.getElementById('identity').textContent = '· ' + view.identity;
     document.getElementById('url').textContent = view.url;
-    document.getElementById('back').classList.toggle('disabled', !view.canGoBack);
-    document.getElementById('reload').textContent = view.loading ? 'Loading…' : 'Reload';
+    var back = document.getElementById('back');
+    back.classList.toggle('disabled', !view.canGoBack);
+    if (labels.back) back.textContent = labels.back;
+    document.getElementById('reload').textContent = view.loading ? (labels.loading || 'Loading…') : (labels.reload || 'Reload');
+    if (labels.close) document.getElementById('close').textContent = labels.close;
+    if (labels.newTab) document.getElementById('new-tab').title = labels.newTab;
     var list = document.getElementById('tabs');
     list.textContent = '';
     (view.tabs || []).forEach(function (tab) {
@@ -196,7 +244,7 @@ export function toolbarHtml(): string {
       close.target = '_blank';
       close.rel = 'noopener';
       close.textContent = '×';
-      close.title = 'Close tab';
+      close.title = labels.closeTab || 'Close tab';
       item.appendChild(link);
       item.appendChild(close);
       list.appendChild(item);

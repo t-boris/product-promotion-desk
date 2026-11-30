@@ -3,6 +3,7 @@ import { AiError } from '../ports'
 import { APP_NAME } from '../../shared/app-name'
 import type { AppSettings } from '../../shared/types'
 import { parseModelName } from '../../shared/engine-model'
+import { isUiLanguage } from '../../shared/language'
 import { MAX_SCHEDULE_GRACE_HOURS, MIN_SCHEDULE_GRACE_HOURS, isScheduleGraceHours } from '../../shared/schedule'
 import { isThemeChoice } from '../../shared/themes'
 import { parseWebPort } from '../../shared/web-port'
@@ -26,6 +27,9 @@ function checkedPatch(patch: Partial<AppSettings>): Partial<AppSettings> {
   }
   if (patch.animatedBackground !== undefined && typeof patch.animatedBackground !== 'boolean') {
     throw new ApiError('invalid_input', 'The animated background is either on or off.')
+  }
+  if (patch.language !== undefined && !isUiLanguage(patch.language)) {
+    throw new ApiError('invalid_input', 'Choose English or Russian for the interface language.')
   }
   // A model is kept only when it is one the engine offers: it goes through `engines.setModel`, never through the settings as a whole.
   if (patch.models !== undefined) throw new ApiError('invalid_input', 'Choose the model in the engine\'s own card, from the list the engine offers.')
