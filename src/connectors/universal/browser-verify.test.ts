@@ -186,6 +186,27 @@ describe('browser-verify helpers', () => {
     )
     expect(labelConfirmed).toMatchObject({ url: 'https://www.facebook.com/permalink.php?story_fbid=pfbid02&id=61597241061873' })
 
+    // Threads redirects threads.net -> threads.com: permalinks on threads.com are accepted when destination is threads.net.
+    const threadsPost = pickFreshBrowserPost(
+      [
+        {
+          index: 0,
+          matchedNeedle: 'when english astrology terms sound',
+          isoTimes: [new Date(2026, 10, 29, 2, 25, 0, 0).toISOString()],
+          timeLabels: ['5m'],
+          permalink: 'https://www.threads.com/@boris_chart_notebook/post/DgVM123'
+        }
+      ],
+      floorMs,
+      nowMs,
+      'https://www.threads.net/@boris_chart_notebook',
+      'threads.net'
+    )
+    expect(threadsPost).toEqual({
+      url: 'https://www.threads.com/@boris_chart_notebook/post/DgVM123',
+      externalId: 'https://www.threads.com/@boris_chart_notebook/post/DgVM123'
+    })
+
     // Earlier post from the same day ("November 29 at 1:00 AM") -> rejected!
     expect(
       pickFreshBrowserPost(

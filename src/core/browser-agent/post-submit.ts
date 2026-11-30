@@ -165,6 +165,27 @@ export function fieldValueScript(ref: string): string {
 }
 
 /**
+ * Read-only except for blurring a contenteditable field after typing so React/Lexical editors (such as Instagram's
+ * caption composer) flush any `onBlur`/`focusout` state before Share is clicked. Never modifies field values.
+ */
+export function blurFieldScript(ref: string): string {
+  if (!REF.test(ref)) throw new Error('A field is named by a label like e12.')
+  return `(() => {
+  /* ppd-blur-field ${ref} */
+  const find = (root) => {
+    const hit = root.querySelector('[data-ppd-ref="${ref}"]');
+    if (hit) return hit;
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) { const inner = find(el.shadowRoot); if (inner) return inner; }
+    return null;
+  };
+  const el = find(document);
+  if (!el || !el.isContentEditable) return false;
+  if (typeof el.blur === 'function') el.blur();
+  return true;
+})()`
+}
+
+/**
  * Read-only pre-submit check for Instagram's live `0/2,200` caption counter and empty caption placeholder:
  * checks BOTH the nearest dialog and `document.body` so a nested dialog wrapper can never mask `0/2,200` or
  * `"Add a caption..."`, and returns safe structural metadata of the field (never user text).

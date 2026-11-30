@@ -797,9 +797,11 @@ describe('page steps of the browser agent (DEC-017): real input first, a script 
     const done = step(service, [{ ok: true, x: 5, y: 5, hit: true }, { ok: true }, { ok: true }, { ok: true }], (page) => page.pageStep({ do: 'type', ref: 'e1', text: 'Natal' }, hosts))
     await expect(settled(done)).resolves.toEqual({ status: 'done', detail: 'Typed into e1.' })
     expect(agentContents().inserted).toEqual(['Natal'])
-    // The page's own script focuses the field; the window is never given the focus (it would pull the owner out of what they are doing).
+    // The page's own script focuses the field; the window is never given OS focus (it would pull the owner out of what they are doing),
+    // while Blink focus emulation is enabled via CDP so focus/blur fire natively inside the page.
     expect(agentContents().focused).toBe(0)
     expect(created.windows[0].focused).toBe(0)
+    expect(agentContents().debuggerCommands).toContainEqual({ method: 'Emulation.setFocusEmulationEnabled', params: { enabled: true } })
     expect(agentContents().scripts.some((s) => s.includes('el.select()'))).toBe(true)
   })
 

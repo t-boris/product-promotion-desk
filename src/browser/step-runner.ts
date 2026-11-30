@@ -138,7 +138,9 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
 
   // Rich contenteditable editors (Instagram/Facebook/Threads Lexical, Draft.js, Slate) and multi-line textareas
   // often need a real trusted pointer/mouse click to activate their internal React/editor selection before typing.
+  // Enable Blink focus emulation first so the click delivers real trusted focus/focusin events.
   if (located.editable || (located.tag === 'textarea' && located.hit)) {
+    await driver.focus()
     await clickElement(driver, step.ref, located, alive)
   }
   const prepared = await driver.read<ActionResult>(prepareTypingScript(step.ref))

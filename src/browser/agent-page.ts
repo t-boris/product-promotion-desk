@@ -22,6 +22,7 @@ export interface AgentSurface {
 
 export class ElectronRawPage extends ScriptedPage {
   private surface: AgentSurface | null = null
+  private readonly focusEmulated = new WeakSet<WebContents>()
 
   /**
    * `create` builds the hidden page; it is called again if the previous one was destroyed or crashed. `onDispose` is told when the page is let
@@ -61,6 +62,14 @@ export class ElectronRawPage extends ScriptedPage {
   }
 
   dispose(): void {
+    const contents = this.surface?.contents
+    if (contents && !contents.isDestroyed() && contents.debugger.isAttached()) {
+      try {
+        contents.debugger.detach()
+      } catch {
+        // Ignore if already detached while closing.
+      }
+    }
     this.surface?.dispose()
     this.surface = null
     this.onDispose?.()
@@ -101,10 +110,11 @@ export class ElectronRawPage extends ScriptedPage {
     return {
       currentUrl: () => contents.getURL(),
       read: (script) => this.read(script),
-      // No `contents.focus()`: in Electron it also makes the page's window the active one on macOS and Linux, which pulls the owner out of whatever
-      // they are doing each time the AI types or clicks. Real mouse and key events and text insertion reach a page whose window is behind others (checked
-      // on Electron 45 with the window shown without focus), and the page's own scripts focus the element they work on.
-      focus: async () => undefined,
+      // Never call `contents.focus()` or `win.focus()`: on macOS/Linux that pulls the owner out of whatever window
+      // they are typing in. Instead, enable Blink focus emulation via CDP (`Emulation.setFocusEmulationEnabled`),
+      // which leaves OS window focus completely untouched while allowing Chromium to deliver native trusted
+      // focus/focusin/blur/focusout events and `document.hasFocus() === true` (required by Instagram's Lexical editor).
+      focus: () => this.ensureEmulatedFocus(contents),
       pressKey: async (key) => {
         const spec = KEYS[key]
         contents.sendInputEvent({ type: 'keyDown', keyCode: spec.keyCode })
@@ -128,6 +138,20 @@ export class ElectronRawPage extends ScriptedPage {
   /** Sets the files of an <input type=file> through the DevTools protocol (a script cannot do this). */
   async uploadFile(selector: string, path: string): Promise<void> {
     await putFile(this.driver(this.live()), fileInputScript(selector), path, selector)
+  }
+
+  /** Enables Blink focus emulation on this WebContents via CDP so focus/blur fire natively without stealing OS focus. */
+  private async ensureEmulatedFocus(contents: WebContents): Promise<void> {
+    if (contents.isDestroyed()) return
+    const debuggerApi = contents.debugger
+    if (this.focusEmulated.has(contents) && debuggerApi.isAttached()) return
+    try {
+      if (!debuggerApi.isAttached()) debuggerApi.attach('1.3')
+      await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      this.focusEmulated.add(contents)
+    } catch {
+      // Best-effort: if DevTools is already attached or the fake/host does not support Emulation, continue normally.
+    }
   }
 
   /** Dispatches real trusted CDP keyDown/keyUp events per character so Lexical/Draft.js editors update React state even when unfocused. */

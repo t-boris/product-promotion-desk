@@ -88,7 +88,17 @@ export class FakeWebContents extends EventEmitter {
   /** What capturePage returns: null means an empty image (a page that could not be drawn). */
   picture: { width: number } | null = { width: 1200 }
   windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
-  debugger = { isAttached: () => false, attach: () => undefined, detach: () => undefined, sendCommand: async () => ({}) }
+  debuggerCommands: { method: string; params?: Record<string, unknown> }[] = []
+  private debuggerAttached = false
+  debugger = {
+    isAttached: (): boolean => this.debuggerAttached,
+    attach: (): void => void (this.debuggerAttached = true),
+    detach: (): void => void (this.debuggerAttached = false),
+    sendCommand: async (method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      this.debuggerCommands.push({ method, params })
+      return {}
+    }
+  }
   navigationHistory = { canGoBack: () => this.canGoBack, goBack: () => void (this.wentBack += 1) }
 
   loadURL(url: string): Promise<void> {

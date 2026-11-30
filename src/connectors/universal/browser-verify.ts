@@ -184,6 +184,22 @@ export function parseLabelTimestampMs(raw: string, now: Date): number | null {
   return candidate.getTime()
 }
 
+const HOST_EQUIVALENTS: readonly (readonly string[])[] = [
+  ['threads.net', 'threads.com'],
+  ['x.com', 'twitter.com'],
+  ['facebook.com', 'fb.com']
+]
+
+function samePlatformHost(host: string, base: string): boolean {
+  if (host === base || host.endsWith(`.${base}`)) return true
+  for (const group of HOST_EQUIVALENTS) {
+    if (group.some((h) => base === h || base.endsWith(`.${h}`)) && group.some((h) => host === h || host.endsWith(`.${h}`))) {
+      return true
+    }
+  }
+  return false
+}
+
 function cleanPermalink(raw: string | null, baseHost: string): string | null {
   if (!raw) return null
   try {
@@ -191,7 +207,7 @@ function cleanPermalink(raw: string | null, baseHost: string): string | null {
     if (url.protocol !== 'https:') return null
     const host = url.hostname.replace(/^www\./, '').toLowerCase()
     const base = baseHost.replace(/^www\./, '').toLowerCase()
-    if (host !== base && !host.endsWith(`.${base}`)) return null
+    if (!samePlatformHost(host, base)) return null
     for (const key of [...url.searchParams.keys()]) {
       if (!/^(story_fbid|fbid|id|v|set)$/i.test(key)) url.searchParams.delete(key)
     }

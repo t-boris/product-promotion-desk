@@ -71,13 +71,27 @@ const bounded = (text: string, max = NOTE_MAX): string => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
+/** Equivalent host families where a platform redirects transparently between its own domains (e.g. Threads threads.net -> threads.com). */
+const HOST_ALIASES: readonly (readonly string[])[] = [
+  ['threads.net', 'threads.com'],
+  ['x.com', 'twitter.com'],
+  ['facebook.com', 'fb.com']
+]
+
 /** The hosts a mission may work on: the platform of the destination and of the channel, without the decoration of one of its sub-domains. */
 export function missionHosts(...urls: string[]): string[] {
   const hosts = new Set<string>()
   for (const url of urls) {
     try {
       const host = new URL(url).hostname.toLowerCase().replace(/^(?:www|old|new|m|mobile|np)\./, '')
-      if (host) hosts.add(host)
+      if (host) {
+        hosts.add(host)
+        for (const group of HOST_ALIASES) {
+          if (group.includes(host)) {
+            for (const alias of group) hosts.add(alias)
+          }
+        }
+      }
     } catch {
       // an address that is not one adds no host
     }

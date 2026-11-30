@@ -11,7 +11,7 @@
 import { stat } from 'node:fs/promises'
 import { SessionChangedError, TakeoverError, type BrowserPage, type PageStep } from '../ports'
 import type { McpTool, McpToolHost, McpToolResult } from '../mcp/protocol'
-import { DOCUMENT_TOKEN_SCRIPT, approvedFileProblem, captionCounterScript, describeHeld, changesPostSettings, changesProfile, communitiesShown, communityOf, destinationMatches, fieldValueScript, filesHeldScript, fileInputProblem, formTextScript, isAttachControl, looksLikeProgress, looksLikeSubmit, neverClicked, opensFileChooser, onComposePage, composePageOf, parseHeldFiles, parseHeldText, replyTarget, platformWarning, sameContent, usesComposerDialog, type HeldText, type PostSetup, type SubmitLease } from './post-submit'
+import { DOCUMENT_TOKEN_SCRIPT, approvedFileProblem, blurFieldScript, captionCounterScript, describeHeld, changesPostSettings, changesProfile, communitiesShown, communityOf, destinationMatches, fieldValueScript, filesHeldScript, fileInputProblem, formTextScript, isAttachControl, looksLikeProgress, looksLikeSubmit, neverClicked, opensFileChooser, onComposePage, composePageOf, parseHeldFiles, parseHeldText, replyTarget, platformWarning, sameContent, usesComposerDialog, type HeldText, type PostSetup, type SubmitLease } from './post-submit'
 import { choosesFromList, findConfirm, findExpander, findFlairOption, flairShown, offeredFlairs, openerProblem, requiredUnmet } from './flair'
 import { isJoinControl, joinNamesCommunity, JOIN_AMBIGUOUS, JOIN_CHANGED, JOIN_CLICK_ONLY, JOIN_INSTRUCTIONS, JOIN_PRESSED, JOIN_WRONG_PAGE, type JoinSetup } from './join'
 import { describeScroll, parseSnapshot, renderElements, renderPictures, snapshotScript, snapshotSignature, type PageSnapshot, type SnapshotElement } from './snapshot'
@@ -1603,7 +1603,12 @@ export class BrowserToolbox implements McpToolHost {
         if (part.name === 'text') this.lastSubmitDiag = `type_failed(${typed.status}): ${typed.detail}`
         return { refused: `the ${part.name} could not be typed (${typed.detail}). The form may hold part of it; do not click anything: look again, or open the page again with browser_navigate.` }
       }
-      if (part.name === 'text') textMethod = typed.detail
+      if (part.name === 'text') {
+        textMethod = typed.detail
+        // Flush onBlur/focusout handlers on contenteditable editors (e.g. Instagram's caption composer) well before
+        // pressing Share so React/Redux state syncs and the read-back/counter checks below verify the post-blur state.
+        await page.read<boolean>(blurFieldScript(part.ref)).catch(() => false)
+      }
       this.deps.say(`Typed the approved ${part.name} into "${this.labelOf(part.ref)}"`)
     }
     // The pointer goes to the control and rests on it BEFORE the last look, the way a hand does and the owner can watch: the press that follows
@@ -1674,6 +1679,7 @@ export class BrowserToolbox implements McpToolHost {
       throw error
     }
     this.touched()
+    if (this.lastSubmitDiag) this.lastSubmitDiag = `${this.lastSubmitDiag} click="${pressed.detail}"`
     if (pressed.status === 'wrong_host' || pressed.status === 'not_found') {
       // These two are answered before any press reaches the page: nothing was pressed. The point of no return is taken back, and the
       // text stays typed (the page itself tells the next click).

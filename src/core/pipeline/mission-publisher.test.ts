@@ -831,6 +831,10 @@ describe('the hosts a mission may work on', () => {
   it('are the platform of the destination and of the channel, without the decoration of a sub-domain', () => {
     expect(missionHosts('https://www.reddit.com/r/astrology/comments/abc/x/', 'https://old.reddit.com/r/astrology')).toEqual(['reddit.com'])
     expect(missionHosts('https://news.ycombinator.com/item?id=1', 'https://news.ycombinator.com/')).toEqual(['news.ycombinator.com'])
+    expect(missionHosts('https://www.threads.net/@boris_chart_notebook')).toEqual(['threads.net', 'threads.com'])
+    expect(missionHosts('https://www.threads.com/@boris_chart_notebook')).toEqual(['threads.com', 'threads.net'])
+    expect(missionHosts('https://www.facebook.com/profile.php?id=1')).toEqual(['facebook.com', 'fb.com'])
+    expect(missionHosts('https://x.com/natalmystic')).toEqual(['x.com', 'twitter.com'])
     expect(missionHosts('not an address', 'https://fake.test/r/a')).toEqual(['fake.test'])
     expect(missionHosts()).toEqual([])
   })
