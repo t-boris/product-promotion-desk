@@ -9,6 +9,7 @@ import { AccountDetail } from './accounts/AccountDetail'
 import { AccountsList } from './accounts/AccountsList'
 import { MailInbox } from './accounts/MailInbox'
 import { accountKey, displayOrder, groupAccounts, parseKey, profileKey } from './accounts/accounts-groups'
+import { resolveAccountsSurface } from './accounts/accounts-view-mode'
 import { NewProfile } from './accounts/NewProfile'
 import { CreateAccount } from './channels/CreateAccount'
 import { RoleIdeas } from './accounts/RoleIdeas'
@@ -67,9 +68,12 @@ function AccountsScreen() {
   const loading = (accounts.loading && !accounts.data) || (profiles.loading && !profiles.data) || (channels.loading && !channels.data)
   const groups = useMemo(() => groupAccounts(profileList, list), [scoped])
   const order = useMemo(() => displayOrder(groups), [groups])
-  // With no login and no profile at all the form is the only useful thing to show.
+  // With no login and no profile yet, start with "New profile" (unless the owner explicitly opened `#/accounts/new`),
+  // while keeping both header buttons usable to switch freely between "New profile" and "Add account".
   const empty = !loading && !accounts.error && !profiles.error && list.length === 0 && profileList.length === 0
-  const adding = route.adding || empty
+  const view = resolveAccountsSurface({ loading, routeAdding: route.adding, empty, makingProfile, section })
+  const adding = view.surface === 'new-account'
+  const emptyNewProfile = view.surface === 'empty-new-profile'
 
   // The row shown: the chosen one while it is listed; when it leaves the list (a login or a profile was removed) the one that took its place
   // is committed, so a later render cannot fall back to the first row.
@@ -77,6 +81,11 @@ function AccountsScreen() {
   const selected = parseKey(selectedKey)
   const selectedAccount = selected?.kind === 'account' ? list.find((a) => a.id === selected.id) : undefined
   const selectedProfile = selected?.kind === 'profile' ? profileList.find((p) => p.id === selected.id) : undefined
+
+  // Reset open profile creation form when switching products in the sidebar.
+  useEffect(() => {
+    setMakingProfile(false)
+  }, [current?.id])
 
   // `#/accounts/<id>` (an Inbox item) selects that account; an id that is not in the library falls back to the first row.
   useEffect(() => {
@@ -96,7 +105,7 @@ function AccountsScreen() {
   // The arrow keys walk the list; a focused field, button or link of the detail keeps its own keys.
   const latest = useRef({ order, selectedKey })
   latest.current = { order, selectedKey }
-  const listing = !adding && !makingProfile
+  const listing = view.surface === 'split' && !makingProfile
   useEffect(() => {
     if (!listing) return
     const onKey = (event: KeyboardEvent): void => {
@@ -116,7 +125,13 @@ function AccountsScreen() {
     setMakingProfile(false)
     setChosen(key)
   }
+  const goNewProfile = (): void => {
+    setSection('accounts')
+    if (!empty) setMakingProfile(true)
+    if (route.adding) window.location.hash = '#/accounts'
+  }
   const goNew = (): void => {
+    setSection('accounts')
     setMakingProfile(false)
     window.location.hash = accountsNewHref()
   }
@@ -132,7 +147,7 @@ function AccountsScreen() {
       fill
       actions={
         <>
-          {!adding && (
+          {view.showSectionSwitch && (
             <SegmentedControl<'accounts' | 'mail'>
               label="Accounts view"
               name="accounts-section"
@@ -150,25 +165,10 @@ function AccountsScreen() {
           )}
           {section === 'accounts' && (
             <>
-              <Button
-                onClick={() => {
-                  setSection('accounts')
-                  setMakingProfile(true)
-                }}
-                disabled={adding || makingProfile}
-                data-testid="profile-add"
-              >
+              <Button onClick={goNewProfile} disabled={view.newProfileDisabled} data-testid="profile-add">
                 New profile
               </Button>
-              <Button
-                icon="plus"
-                onClick={() => {
-                  setSection('accounts')
-                  goNew()
-                }}
-                disabled={adding}
-                data-testid="account-add"
-              >
+              <Button icon="plus" onClick={goNew} disabled={view.addAccountDisabled} data-testid="account-add">
                 Add account
               </Button>
             </>
@@ -195,7 +195,7 @@ function AccountsScreen() {
                 setChosen(accountKey(account.id))
                 closeNew(account.id)
               }}
-              onCancel={list.length > 0 || profileList.length > 0 || forProduct ? () => closeNew() : undefined}
+              onCancel={() => closeNew()}
             />
           </Card>
           {forProduct && (
@@ -205,7 +205,24 @@ function AccountsScreen() {
           )}
         </div>
       )}
-      {!adding && !loading && section === 'mail' && (
+      {emptyNewProfile && !loading && (
+        <div className="accounts-scroll">
+          <Card title="New profile">
+            <NewProfile
+              key={current?.id ?? 'none'}
+              platforms={platformList}
+              products={products.data ?? []}
+              startProduct={current?.id ?? null}
+              freeAccounts={[]}
+              onCreated={(profile) => {
+                setMakingProfile(false)
+                setChosen(profileKey(profile.id))
+              }}
+            />
+          </Card>
+        </div>
+      )}
+      {view.surface === 'mail' && !loading && (
         <MailInbox
           accounts={allAccounts}
           mailboxes={mailboxes.data ?? []}
@@ -214,13 +231,14 @@ function AccountsScreen() {
           onClearInitialAccount={() => setMailAccountId(null)}
         />
       )}
-      {!adding && !loading && section === 'accounts' && (
+      {view.surface === 'split' && !loading && (
         <div className="accounts-split">
           <AccountsList groups={groups} platforms={platformList} selectedKey={makingProfile ? null : selectedKey} tabKey={selectedKey} onSelect={select} />
           <div className="accounts-detail-pane">
             {makingProfile ? (
               <Card title="New profile">
                 <NewProfile
+                  key={current?.id ?? 'none'}
                   platforms={platformList}
                   products={products.data ?? []}
                   startProduct={current?.id ?? null}

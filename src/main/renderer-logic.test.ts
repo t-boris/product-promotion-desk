@@ -135,6 +135,7 @@ import {
 } from '../renderer/src/pages/channels/mix-card'
 import { PAGE_IDS, PRODUCT_TABS, accountHref, accountsNewHref, channelsAccountOf, navigateHashOf, parseAccountsHash, parseSetupHash, postsHref, productHref, resolveRoute, setupHref } from '../renderer/src/route'
 import { accountText, accountsGroupName, accountsSummary, automationText, engineGroupName } from '../renderer/src/status-labels'
+import { resolveAccountsSurface } from '../renderer/src/pages/accounts/accounts-view-mode'
 
 describe('hash routes (DEC-037)', () => {
   /** What an address resolves to, without the parts a test does not care about. */
@@ -791,6 +792,35 @@ describe('status row words (BUG-003)', () => {
       text: '2 · 1 (требуется вход)',
       tone: 'warn',
       title: 'A: Вход выполнен\nB: Требуется вход'
+    })
+  })
+
+  it('starts an empty Accounts screen on New profile and keeps New profile reachable from New account', () => {
+    expect(resolveAccountsSurface({ loading: false, routeAdding: false, empty: true, makingProfile: false, section: 'accounts' })).toEqual({
+      surface: 'empty-new-profile',
+      newProfileDisabled: true,
+      addAccountDisabled: false,
+      showSectionSwitch: false
+    })
+    // Even on `#/accounts/new` (explicit Add account), New profile remains clickable so the owner can create a profile first.
+    expect(resolveAccountsSurface({ loading: false, routeAdding: true, empty: true, makingProfile: false, section: 'accounts' })).toEqual({
+      surface: 'new-account',
+      newProfileDisabled: false,
+      addAccountDisabled: true,
+      showSectionSwitch: false
+    })
+    // Once a profile or account exists, both header actions work normally.
+    expect(resolveAccountsSurface({ loading: false, routeAdding: false, empty: false, makingProfile: false, section: 'accounts' })).toEqual({
+      surface: 'split',
+      newProfileDisabled: false,
+      addAccountDisabled: false,
+      showSectionSwitch: true
+    })
+    expect(resolveAccountsSurface({ loading: false, routeAdding: false, empty: false, makingProfile: true, section: 'accounts' })).toEqual({
+      surface: 'split',
+      newProfileDisabled: true,
+      addAccountDisabled: false,
+      showSectionSwitch: true
     })
   })
 })
