@@ -4,9 +4,12 @@ import type { Account, Mailbox, PlatformInfo, VaultStatus } from '../../../../sh
 import { useQuery } from '../../hooks'
 import { tabAfterKey } from '../../tab-keys'
 import { AccountAccess } from '../channels/AccountAccess'
+import { AccountBlock } from '../channels/AccountBlock'
 import { AccountBrowser } from '../channels/AccountBrowser'
 import { AccountBrowserAccess } from '../channels/AccountBrowserAccess'
 import { ConnectionGuide } from '../channels/ConnectionGuide'
+import { FacebookPageHelper } from '../channels/FacebookPageHelper'
+import { developerBrowserCandidates } from '../channels/setup-browser'
 import { kindLabel } from '../../../../shared/connection-guide'
 import { AccountEmail } from '../channels/AccountEmail'
 import { AccountHeader } from '../channels/AccountHeader'
@@ -68,11 +71,37 @@ export function AccountDetail({
   const mismatch = platformMismatch(account.label, account.platform, platforms)
 
   const accessSwitch = info?.api ? <AccountAccess account={account} api={info.api} /> : null
+  const fbDevCandidates = account.platform === 'facebook' ? developerBrowserCandidates(account, accounts.data ?? []) : []
+  const personalFacebookBrowser = fbDevCandidates.find((c) => c.platform === 'facebook' && c.access === 'browser') ?? null
+  const showFacebookPageStudio = account.platform === 'facebook' && (viaApi || account.kind === 'page')
+  const facebookPageStudio = showFacebookPageStudio ? (
+    <AccountBlock
+      title="Facebook Page studio (AI)"
+      summary={
+        personalFacebookBrowser?.status === 'ready' ? (
+          <span>
+            Managed via <strong>{personalFacebookBrowser.label}</strong> · create or fill in the Page with AI
+          </span>
+        ) : (
+          <span className="muted">Create a Facebook Page, generate avatar &amp; cover banner, and fill in Page details with AI</span>
+        )
+      }
+      testId={`fb-page-studio-${account.id}`}
+    >
+      <FacebookPageHelper
+        account={account}
+        browserAccount={personalFacebookBrowser ?? account}
+        personalBrowser={personalFacebookBrowser}
+        onOpenAccount={onOpenAccount}
+      />
+    </AccountBlock>
+  ) : null
 
   const panels: Record<AccountTab, ReactNode> = {
     signin: viaApi ? (
       <>
         {accessSwitch}
+        {facebookPageStudio}
         {info?.api && vault ? <AccountApiKey account={account} api={info.api} unavailable={vault.unavailable} hasKey={hasApiKey} endsAt={vault.apiKeyEnds[account.id] ?? null} accounts={accounts.data ?? []} /> : null}
         <AccountBrowserAccess
           account={account}
@@ -88,6 +117,7 @@ export function AccountDetail({
     ) : (
       <>
         {accessSwitch}
+        {facebookPageStudio}
         <ConnectionGuide account={account} info={info} />
         {wantedPlatform ? (
           <AccountViaLine account={account} via={via} wantedPlatform={wantedPlatform} wantedLabel={wantedLabel} accounts={accounts.data ?? []} next={step.block} onOpenAccount={onOpenAccount} />

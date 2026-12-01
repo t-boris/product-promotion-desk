@@ -284,7 +284,71 @@ const RU_EXTRA: Record<string, string> = {
     'Ваш собственный почтовый ящик (Gmail, iCloud, Fastmail…). На его основе приложение предложит отдельный адрес для каждого аккаунта, например',
   '. Optionally connect read-only IMAP with an app password to read account mail and verification codes in':
     '. При желании подключите IMAP в режиме чтения с паролем приложения, чтобы читать письма аккаунтов и коды подтверждения в разделе',
-  'From': 'От'
+  'From': 'От',
+
+  // Facebook Page Studio, Cover banner & Founder Public Page UI
+  'Facebook Page studio (AI)': 'Студия Facebook-страницы (ИИ)',
+  'Create a Facebook Page, generate avatar & cover banner, and fill in Page details with AI':
+    'Создайте страницу Facebook, сгенерируйте аватар и обложку и заполните профиль страницы с ИИ',
+  'Managed via': 'Управляется через',
+  '· create or fill in the Page with AI': '· создание или заполнение страницы с ИИ',
+  'Public Facebook Page for this founder': 'Публичная страница Facebook для сооснователя',
+  'Facebook Page for this product': 'Страница Facebook для этого продукта',
+  'Facebook requires one real personal account, and lets you create a separate Public Page (Entrepreneur / Public Figure) under it. The AI can create this Page, fill in your bio, website, avatar and cover banner, and then publish through the official Page API.':
+    'Facebook требует один настоящий личный аккаунт и позволяет создать под ним отдельную публичную страницу (Entrepreneur / Public Figure). ИИ может создать эту страницу, заполнить био, сайт, аватар и обложку, а затем публиковать через официальный Page API.',
+  'A Facebook Page has no separate email or password — you create and manage it from your existing personal Facebook account. One personal account can manage Pages for all your products and founder profiles.':
+    'У страницы Facebook нет отдельного e-mail и пароля — она создаётся и управляется из вашего настоящего личного аккаунта Facebook. Один личный аккаунт может вести страницы всех ваших продуктов и профилей сооснователя.',
+  Category: 'Категория',
+  'Entrepreneur / Public Figure': 'Entrepreneur / Public Figure (Предприниматель / Публичная личность)',
+  'Software / App / Product': 'Software / App / Product (ПО / Приложение / Продукт)',
+  'Profile avatar': 'Аватар профиля',
+  'Page cover': 'Обложка страницы',
+  'No Page cover yet': 'Обложки пока нет',
+  'Ready for upload': 'Готово к загрузке',
+  'Not created yet': 'Ещё не создано',
+  'Create Page cover': 'Создать обложку страницы',
+  'Create new cover': 'Создать новую обложку',
+  'Making cover…': 'Создаём обложку…',
+  'Use my own cover…': 'Выбрать свою обложку…',
+  'Save cover file…': 'Сохранить файл обложки…',
+  'Page cover banner idea (optional)': 'Идея для обложки страницы (необязательно)',
+  'Propose or describe the avatar in the profile first': 'Сначала предложите профиль или опишите аватар в карточке профиля',
+  'Connect your real personal Facebook login once in the app browser — then the AI can create and fill Pages for both your products and your founder profile.':
+    'Подключите свой настоящий личный вход Facebook один раз во встроенном браузере — после этого ИИ сможет создавать и заполнять страницы для ваших продуктов и профиля сооснователя.',
+  'Connect personal Facebook login': 'Подключить личный вход Facebook',
+  'Opening…': 'Открытие…',
+  'Sign in to your personal Facebook account in its browser window first, then press “Check sign-in” to unlock AI Page creation and filling.':
+    'Сначала войдите в свой личный аккаунт Facebook в окне его браузера, затем нажмите «Проверить вход», чтобы открыть создание и заполнение страниц с ИИ.',
+  'Sign in to personal Facebook': 'Войти в личный Facebook',
+  'Check sign-in': 'Проверить вход',
+  'Open my Facebook Pages': 'Открыть мои страницы Facebook',
+  'Fill / update Page with AI': 'Заполнить / обновить страницу с ИИ',
+  'Filling Page…': 'Заполнение страницы…',
+  'Make Public Page (API)': 'Создать публичную страницу (API)',
+  'Make personal login (Browser)': 'Создать личный вход (Браузер)',
+  'Public Page (API) or personal login (Browser)': 'Публичная страница (API) или личный вход (Браузер)',
+  'Personal profile · On Facebook you can create a Public Founder Page (Platform API) under your real Facebook login or connect your personal login (Web browser). Threads connects via Platform API directly.':
+    'Личный профиль · На Facebook можно создать публичную страницу сооснователя (Platform API) через ваш реальный вход Facebook или подключить личный вход (Веб-браузер). Threads подключается через Platform API напрямую.',
+  'Individual human person (e.g. you as founder/co-founder). On Facebook you can run a Public Founder Page (Platform API) under your real Facebook login or use Web browser for personal groups; Instagram Creator and Threads also support Platform API.':
+    'Живой человек (например, вы как основатель/сооснователь). На Facebook можно вести публичную страницу сооснователя (Platform API) из своего настоящего входа Facebook или использовать веб-браузер для личных групп; Instagram Creator и Threads также поддерживают Platform API.',
+  'An individual human person (you as founder/co-founder or a persona). On Facebook you can run a separate':
+    'Живой человек (вы как основатель/сооснователь или персона). На Facebook можно вести отдельную',
+  'Public Founder Page (Platform API)': 'Публичную страницу сооснователя (Platform API)',
+  'managed under your one real Facebook login — or use': 'через ваш единственный реальный вход Facebook — или использовать',
+  'for personal groups.': 'для личных групп.',
+  'also work via': 'также работают через',
+  'Facebook API works for Facebook Pages — both product/brand Pages and personal founder/public-figure Pages managed under your personal Facebook login. Personal timelines and Groups stay in Web browser mode.':
+    'Facebook API работает со страницами Facebook — как со страницами продуктов/брендов, так и с личными публичными страницами сооснователя под вашим личным входом Facebook. Личная лента и группы остаются в режиме веб-браузера.',
+  'Personal Facebook': 'Личный Facebook',
+  'Choose a signed-in personal Facebook browser account to create or fill a Facebook Page.':
+    'Выберите личный браузерный аккаунт Facebook с выполненным входом, чтобы создать или заполнить страницу Facebook.',
+  'Fill in the profile name (or link a product) first so the AI knows what Page name to enter.':
+    'Сначала укажите имя профиля (или привяжите продукт), чтобы ИИ знал, какое название страницы ввести.',
+  'The Facebook Page details were updated. Open the Facebook browser to review the Page.':
+    'Данные страницы Facebook обновлены. Откройте браузер Facebook, чтобы проверить страницу.',
+  'The AI could not finish updating the Page.': 'ИИ не смог завершить обновление страницы.',
+  'The AI ended without confirming the Page updates. Open the Facebook browser to check the Page.':
+    'ИИ завершил работу без подтверждения обновления страницы. Откройте браузер Facebook, чтобы проверить её.'
 }
 
 function decodeHtmlEntities(key: string): string {

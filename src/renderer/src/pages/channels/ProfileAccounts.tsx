@@ -1,10 +1,12 @@
 import { defaultProfileAccountOptions } from '../../../../shared/personal-account'
-import type { Account, PlatformInfo, Profile } from '../../../../shared/types'
+import type { Account, AccountAccess, PlatformInfo, Profile } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ErrorNote } from '../../ui'
 import { contactLine } from './account-link'
 import { AccountStatusLine } from './AccountStatus'
 import { AgentRunPanel } from './AgentRunPanel'
+import { FacebookPageHelper } from './FacebookPageHelper'
+import { developerBrowserCandidates } from './setup-browser'
 import { profileFillReason } from '../accounts/account-browser-reason'
 
 /**
@@ -26,7 +28,7 @@ export function ProfileAccounts({ profile, accounts, platforms, onOpenAccount, m
       <p className="muted small" data-testid={`profile-accounts-mode-${profile.id}`}>
         {isBusiness
           ? 'Business profile · New accounts connect via Platform API (Pages / Professional accounts) where supported, and Web browser otherwise. You can switch any account’s mode inside its page.'
-          : 'Personal profile · Threads connects via Platform API directly; personal Facebook, Instagram, and other accounts use Web browser and schedule non-promotional personal posts on the calendar.'}
+          : 'Personal profile · On Facebook you can create a Public Founder Page (Platform API) under your real Facebook login or connect your personal login (Web browser). Threads connects via Platform API directly.'}
       </p>
       {keys.length === 0 ? (
         <p className="muted" data-testid={`profile-accounts-empty-${profile.id}`}>
@@ -39,6 +41,7 @@ export function ProfileAccounts({ profile, accounts, platforms, onOpenAccount, m
               key={key}
               profile={profile}
               profileAccounts={accounts}
+              allAccounts={everyAccount.data ?? []}
               platform={platforms.find((p) => p.platform === key)}
               platformKey={key}
               account={accounts.find((a) => a.platform === key)}
@@ -56,6 +59,7 @@ export function ProfileAccounts({ profile, accounts, platforms, onOpenAccount, m
 function PlatformRow({
   profile,
   profileAccounts,
+  allAccounts,
   platform,
   platformKey,
   account,
@@ -65,6 +69,7 @@ function PlatformRow({
 }: {
   profile: Profile
   profileAccounts: Account[]
+  allAccounts: Account[]
   platform: PlatformInfo | undefined
   platformKey: string
   account: Account | undefined
@@ -75,26 +80,33 @@ function PlatformRow({
 }) {
   const name = platform?.label ?? platformKey
   const defaults = defaultProfileAccountOptions(profile.kind, platform, profileAccounts)
-  const [create, creating] = useAction(async () => {
+  const offerFacebookPageChoice = profile.kind === 'personal' && platformKey === 'facebook' && Boolean(platform?.api)
+  const [create, creating] = useAction(async (override?: { access: AccountAccess; kind?: string }) => {
     const made = await call('accounts.create', {
       platform: platformKey,
       label: `${profile.label} · ${name}`,
       profileId: profile.id,
       ...(profile.productId ? { productId: profile.productId } : {}),
-      ...defaults
+      ...defaults,
+      ...(override ?? {})
     })
     onOpenAccount(made.id)
   })
   const [adopt, adopting] = useAction((accountId: string) => call('accounts.setProfile', { accountId, profileId: profile.id }))
   const [unlink, unlinking] = useAction((accountId: string) => call('accounts.setProfile', { accountId, profileId: null }))
-  const defaultModeHint =
-    defaults.access === 'api'
+  const defaultModeHint = offerFacebookPageChoice
+    ? 'Public Page (API) or personal login (Browser)'
+    : defaults.access === 'api'
       ? platform?.api?.accountKind === 'Page'
         ? 'via Page API'
         : platform?.api?.accountKind === 'bot'
           ? 'via Bot API'
           : 'via Platform API'
       : 'via Web browser'
+  const isFacebookPageAccount = account?.platform === 'facebook' && (account.access === 'api' || account.kind === 'page')
+  const personalFbBrowser = isFacebookPageAccount
+    ? (developerBrowserCandidates(account, allAccounts).find((c) => c.platform === 'facebook' && c.access === 'browser') ?? null)
+    : null
   return (
     <div className="platform-row" data-testid={`profile-platform-row-${platformKey}-${profile.id}`}>
       <div className="platform-row-head">
@@ -132,14 +144,43 @@ function PlatformRow({
                   ))}
                 </select>
               )}
-              <Button variant={filled ? 'primary' : 'ghost'} onClick={() => void create()} disabled={creating.busy} data-testid={`profile-account-create-${platformKey}-${profile.id}`}>
-                {creating.busy ? 'Making…' : 'Make an account'}
-              </Button>
+              {offerFacebookPageChoice ? (
+                <>
+                  <Button
+                    variant={filled ? 'primary' : 'secondary'}
+                    onClick={() => void create({ access: 'api', kind: 'page' })}
+                    disabled={creating.busy}
+                    data-testid={`profile-account-create-page-${profile.id}`}
+                  >
+                    {creating.busy ? 'Making…' : 'Make Public Page (API)'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => void create()}
+                    disabled={creating.busy}
+                    data-testid={`profile-account-create-${platformKey}-${profile.id}`}
+                  >
+                    {creating.busy ? 'Making…' : 'Make personal login (Browser)'}
+                  </Button>
+                </>
+              ) : (
+                <Button variant={filled ? 'primary' : 'ghost'} onClick={() => void create()} disabled={creating.busy} data-testid={`profile-account-create-${platformKey}-${profile.id}`}>
+                  {creating.busy ? 'Making…' : 'Make an account'}
+                </Button>
+              )}
             </>
           )}
         </div>
       </div>
-      {account && account.access === 'browser' && <FillProfile profile={profile} account={account} />}
+      {isFacebookPageAccount && (
+        <FacebookPageHelper
+          account={account}
+          browserAccount={personalFbBrowser ?? account}
+          personalBrowser={personalFbBrowser}
+          onOpenAccount={onOpenAccount}
+        />
+      )}
+      {account && account.access === 'browser' && !isFacebookPageAccount && <FillProfile profile={profile} account={account} />}
       <ErrorNote error={creating.error ?? adopting.error ?? unlinking.error} />
     </div>
   )

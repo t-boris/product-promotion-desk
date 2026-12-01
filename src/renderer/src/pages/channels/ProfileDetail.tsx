@@ -5,7 +5,7 @@ import { AiProgressPanel } from '../../AiProgress'
 import { FileLoader, useFileDrop } from '../../FileLoader'
 import { call, useAction } from '../../hooks'
 import { ViewableImage } from '../../pictures/ViewableImage'
-import { profilePicture } from '../../pictures/picture-viewer'
+import { drawnPicture, profilePicture } from '../../pictures/picture-viewer'
 import { Badge, Button, Card, ConfirmAction, ErrorNote, Field, ObjectHeader, SegmentedControl } from '../../ui'
 import { productLabels } from '../products/product-labels'
 import { ProfileAccounts } from './ProfileAccounts'
@@ -61,6 +61,7 @@ export function ProfileDetail({
   const [draft, setDraft] = useState<Draft>(() => draftOf(profile))
   const [editing, setEditing] = useState(false)
   const [picture, setPicture] = useState<string | null>(null)
+  const [cover, setCover] = useState<string | null>(null)
   const labels = productLabels(products)
 
   // What the screen holds follows what is stored whenever that changes (a proposal, a save, a new picture); only a new stored version resets what the owner is typing.
@@ -78,6 +79,16 @@ export function ProfileDetail({
       current = false
     }
   }, [profile.id, hasPicture, version])
+
+  const hasCover = profile.hasCover
+  useEffect(() => {
+    let current = true
+    if (!hasCover) setCover(null)
+    else void call('profiles.cover', { id: profile.id }).then((result) => current && setCover(result?.dataUrl ?? null))
+    return () => {
+      current = false
+    }
+  }, [profile.id, hasCover, version])
 
   const stored = draftOf(profile)
   const dirty =
@@ -126,15 +137,24 @@ export function ProfileDetail({
     await persist()
     await call('profiles.setPicture', { id: profile.id, path: path.trim() })
   })
+  const [makeCover, makingCover] = useAction(async () => {
+    await persist()
+    await call('profiles.makeCover', { id: profile.id, idea: draft.fields.coverIdea?.trim() || undefined })
+  })
+  const [useCoverFile, usingCoverFile] = useAction(async (path: string) => {
+    await persist()
+    await call('profiles.setCover', { id: profile.id, path: path.trim() })
+  })
   const [remove, removing] = useAction(async () => {
     // The list drops the profile on its next answer and the screen shows the row that took its place.
     await call('profiles.remove', { id: profile.id })
   })
 
-  const busy = proposing.busy || saving.busy || approving.busy || making.busy || usingFile.busy
+  const busy = proposing.busy || saving.busy || approving.busy || making.busy || usingFile.busy || makingCover.busy || usingCoverFile.busy
   // A picture file dropped anywhere on the picture and its buttons is used at once, like the one chosen with the button.
   const pictureDrop = useFileDrop('picture', ([path]) => void useFile(path), busy)
-  const error = proposing.error ?? saving.error ?? approving.error ?? making.error ?? usingFile.error ?? removing.error
+  const coverDrop = useFileDrop('picture', ([path]) => void useCoverFile(path), busy)
+  const error = proposing.error ?? saving.error ?? approving.error ?? making.error ?? usingFile.error ?? makingCover.error ?? usingCoverFile.error ?? removing.error
   const approved = profile.status === 'approved'
   const hasPerson = profile.displayName !== '' || profile.strategy !== ''
   const open = !hasPerson || !approved || editing
@@ -150,9 +170,9 @@ export function ProfileDetail({
   const input = (key: Exclude<keyof ProfileFields, 'gender'>, label: string, limit: number, placeholder?: string, long = false) => (
     <Field label={label} hint={why(key)}>
       {long ? (
-        <textarea className="input short" value={draft.fields[key]} maxLength={limit} onChange={(e) => setField(key, e.target.value)} data-testid={`profile-${key}-${profile.id}`} />
+        <textarea className="input short" value={draft.fields[key] ?? ''} maxLength={limit} onChange={(e) => setField(key, e.target.value)} data-testid={`profile-${key}-${profile.id}`} />
       ) : (
-        <input className="input" value={draft.fields[key]} maxLength={limit} placeholder={placeholder} onChange={(e) => setField(key, e.target.value)} data-testid={`profile-${key}-${profile.id}`} />
+        <input className="input" value={draft.fields[key] ?? ''} maxLength={limit} placeholder={placeholder} onChange={(e) => setField(key, e.target.value)} data-testid={`profile-${key}-${profile.id}`} />
       )}
     </Field>
   )
@@ -212,7 +232,7 @@ export function ProfileDetail({
               hint={
                 isBusiness
                   ? 'Official product/brand identity. New accounts default to Platform API (Pages / Professional accounts) where supported, with no fictional human details or personal-life posts.'
-                  : 'Individual human person. Personal Facebook/Instagram accounts use Web browser mode, Threads defaults to Platform API, and non-promotional personal posts are scheduled every 10 days.'
+                  : 'Individual human person (e.g. you as founder/co-founder). On Facebook you can run a Public Founder Page (Platform API) under your real Facebook login or use Web browser for personal groups; Instagram Creator and Threads also support Platform API.'
               }
             >
               <SegmentedControl<ProfileKind>
@@ -284,17 +304,33 @@ export function ProfileDetail({
             )}
             {hasPerson && (
               <div className="profile-grid">
-                <div className={`profile-picture${pictureDrop.over ? ' file-over' : ''}`} {...pictureDrop.handlers} data-testid={`profile-picture-${profile.id}`}>
-                  <div className="profile-thumb">{picture ? <ViewableImage src={picture} alt="Profile" picture={profilePicture(profile.id, picture)} /> : <span className="muted small">{isBusiness ? 'No logo yet' : 'No picture yet'}</span>}</div>
-                  <Button variant="secondary" onClick={() => void makePicture()} disabled={busy || !draft.fields.pictureIdea.trim()} data-testid={`profile-picture-make-${profile.id}`}>
-                    {making.busy ? 'Making it…' : hasPicture ? 'Create new' : isBusiness ? 'Create avatar' : 'Create picture'}
-                  </Button>
-                  <FileLoader purpose="picture" label="Picture" compact buttonLabel={usingFile.busy ? 'Checking…' : 'Use my own file…'} onChoose={([path]) => void useFile(path)} disabled={busy} testId={`profile-picture-own-${profile.id}`} />
-                  {pictureDrop.notice && (
-                    <span className="hint" role="status">
-                      {pictureDrop.notice}
-                    </span>
-                  )}
+                <div className="profile-media-stack">
+                  <div className={`profile-picture${pictureDrop.over ? ' file-over' : ''}`} {...pictureDrop.handlers} data-testid={`profile-picture-${profile.id}`}>
+                    <div className="profile-thumb">{picture ? <ViewableImage src={picture} alt="Profile" picture={profilePicture(profile.id, picture)} /> : <span className="muted small">{isBusiness ? 'No logo yet' : 'No picture yet'}</span>}</div>
+                    <Button variant="secondary" onClick={() => void makePicture()} disabled={busy || !draft.fields.pictureIdea.trim()} data-testid={`profile-picture-make-${profile.id}`}>
+                      {making.busy ? 'Making it…' : hasPicture ? 'Create new' : isBusiness ? 'Create avatar' : 'Create picture'}
+                    </Button>
+                    <FileLoader purpose="picture" label="Picture" compact buttonLabel={usingFile.busy ? 'Checking…' : 'Use my own file…'} onChoose={([path]) => void useFile(path)} disabled={busy} testId={`profile-picture-own-${profile.id}`} />
+                    {pictureDrop.notice && (
+                      <span className="hint" role="status">
+                        {pictureDrop.notice}
+                      </span>
+                    )}
+                  </div>
+                  <div className={`profile-picture${coverDrop.over ? ' file-over' : ''}`} {...coverDrop.handlers} data-testid={`profile-cover-${profile.id}`}>
+                    <div className="profile-cover-thumb">
+                      {cover ? <ViewableImage src={cover} alt="Page cover" picture={drawnPicture(cover, 'Page cover', 'Page cover')} /> : <span className="muted small">No Page cover yet</span>}
+                    </div>
+                    <Button variant="secondary" onClick={() => void makeCover()} disabled={busy} data-testid={`profile-cover-make-${profile.id}`}>
+                      {makingCover.busy ? 'Making cover…' : hasCover ? 'Create new cover' : 'Create Page cover'}
+                    </Button>
+                    <FileLoader purpose="picture" label="Page cover" compact buttonLabel={usingCoverFile.busy ? 'Checking…' : 'Use my own cover…'} onChoose={([path]) => void useCoverFile(path)} disabled={busy} testId={`profile-cover-own-${profile.id}`} />
+                    {coverDrop.notice && (
+                      <span className="hint" role="status">
+                        {coverDrop.notice}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div>
                   {!isBusiness && (
@@ -323,6 +359,7 @@ export function ProfileDetail({
                   {input('about', isBusiness ? 'About / brand bio' : 'About', 500, undefined, true)}
                   {input('website', 'Website (optional)', 200, 'https://…')}
                   {input('pictureIdea', isBusiness ? 'Brand avatar / emblem idea' : 'What the picture shows', 300, undefined, true)}
+                  {input('coverIdea', 'Page cover banner idea (optional)', 300, undefined, true)}
                 </div>
               </div>
             )}

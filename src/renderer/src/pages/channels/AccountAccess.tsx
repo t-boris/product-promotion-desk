@@ -15,7 +15,7 @@ const ACCESS_LABEL: Record<AccountAccess, string> = {
 export function platformAccessGuidance(platform: string): string | null {
   switch (platform) {
     case 'facebook':
-      return 'Facebook API works only for Facebook Pages (Business profiles). Personal Facebook profiles and Groups have no Meta API — keep those in Web browser mode.'
+      return 'Facebook API works for Facebook Pages — both product/brand Pages and personal founder/public-figure Pages managed under your personal Facebook login. Personal timelines and Groups stay in Web browser mode.'
     case 'instagram':
       return 'Instagram API works only for Professional (Business or Creator) public accounts (no Facebook Page needed). Personal Instagram accounts must use Web browser mode.'
     case 'threads':

@@ -64,7 +64,7 @@ export function NewProfile({
           </>
         ) : (
           <>
-            <strong>Personal profile.</strong> An individual human person (you or a persona with name, age, place, portrait). Personal Facebook and Instagram accounts use <strong>Web browser</strong> mode (Meta has no API for personal profiles), while <strong>Threads</strong> connects directly via <strong>Platform API</strong>. Non-promotional personal posts are scheduled automatically every 10 days.
+            <strong>Personal profile.</strong> An individual human person (you as founder/co-founder or a persona). On Facebook you can run a separate <strong>Public Founder Page (Platform API)</strong> managed under your one real Facebook login — or use <strong>Web browser</strong> for personal groups. <strong>Instagram Creator &amp; Threads</strong> also work via <strong>Platform API</strong>.
           </>
         )}
       </div>

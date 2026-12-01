@@ -49,7 +49,8 @@ export function readProfileFields(input: unknown, now: Date, kind: ProfileKind =
     ['place', MAX_PLACE, 'The place'],
     ['about', MAX_ABOUT, 'The about-text'],
     ['website', MAX_WEBSITE, 'The website'],
-    ['pictureIdea', MAX_PICTURE_IDEA, 'The picture description']
+    ['pictureIdea', MAX_PICTURE_IDEA, 'The picture description'],
+    ['coverIdea', MAX_PICTURE_IDEA, 'The cover description']
   ]
   for (const [key, max, label] of specs) {
     const read = text(source, key, max, label)
@@ -98,7 +99,8 @@ export function readProfileFields(input: unknown, now: Date, kind: ProfileKind =
       place: out.place,
       about: out.about,
       website: out.website,
-      pictureIdea: out.pictureIdea
+      pictureIdea: out.pictureIdea,
+      ...(out.coverIdea ? { coverIdea: out.coverIdea } : {})
     }
   }
 }

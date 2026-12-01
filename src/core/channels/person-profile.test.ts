@@ -362,4 +362,22 @@ describe('business profile for a product (0.108.0)', () => {
     const channelsAfter = await w.call('channels.list', { productId: w.productId })
     expect(channelsAfter.find((c) => c.id === ch.id)?.settings.mix.some((m) => m.kind === 'personal_post' && m.enabled)).toBe(true)
   })
+
+  it('generates, replaces, and reads a wide Page cover banner without disturbing the profile avatar', async () => {
+    const w = await world()
+    await propose(w, 'Co-founder public Facebook Page')
+    w.t.engine.on('accounts.cover', async (task) => {
+      writeFileSync(join(task.makeFiles!.dir, 'cover.png'), PNG)
+      return 'done'
+    })
+    const withCover = await w.call('profiles.makeCover', { id: w.profileId, idea: 'Warm sunrise skyline with calm workspace' })
+    expect(withCover.hasCover).toBe(true)
+    expect(withCover.coverIdea).toBe('Warm sunrise skyline with calm workspace')
+    const shown = await w.call('profiles.cover', { id: w.profileId })
+    expect(shown?.dataUrl.startsWith('data:image/png;base64,')).toBe(true)
+
+    const coverTask = w.t.engine.calls.find((c) => c.label === 'accounts.cover') as AiTask
+    expect(coverTask.prompt).toContain('16:9')
+    expect(coverTask.prompt).toContain('Warm sunrise skyline with calm workspace')
+  })
 })

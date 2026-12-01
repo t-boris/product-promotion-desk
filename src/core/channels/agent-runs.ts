@@ -86,6 +86,7 @@ const MISSIONS: Record<MissionKind, MissionSpec> = {
   signin: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the sign-in page.', doing: 'sign in to' },
   join: { startedBy: 'owner', timeoutMs: JOIN_TIMEOUT_MS, maxCalls: JOIN_MAX_CALLS, opening: 'The AI is opening the community page.', doing: 'join a community with' },
   create_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening Facebook’s Create a Page form.', doing: 'create a Facebook Page with' },
+  fill_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening your Facebook Page to fill in its details.', doing: 'fill in a Facebook Page with' },
   post: { startedBy: 'send_flow', timeoutMs: POST_TIMEOUT_MS, maxCalls: POST_MAX_CALLS, opening: 'The AI is opening the page to publish.', doing: 'publish for' },
   watch: { startedBy: 'watch_flow', timeoutMs: WATCH_TIMEOUT_MS, maxCalls: WATCH_MAX_CALLS, opening: 'The AI is opening the page to look at.', doing: 'watch a channel of' },
   research: { startedBy: 'quick_help', timeoutMs: RESEARCH_TIMEOUT_MS, maxCalls: RESEARCH_MAX_CALLS, opening: 'The AI is opening the search to look at.', doing: 'search for trends with' }
@@ -235,7 +236,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (kind === 'join') return this.joinPrerequisites(account, channelId)
     if (channelId !== undefined) throw new ApiError('invalid_input', 'Only a task of joining a community is about a channel.')
     if (kind === 'create_page') return this.createPagePrerequisites(account, sourceAccountId)
-    if (sourceAccountId !== undefined) throw new ApiError('invalid_input', 'sourceAccountId is only used when creating a Facebook Page.')
+    if (kind === 'fill_page') return this.fillPagePrerequisites(account, sourceAccountId)
+    if (sourceAccountId !== undefined) throw new ApiError('invalid_input', 'sourceAccountId is only used when creating or filling a Facebook Page.')
     const engine = await this.readyEngine(account)
 
     if (kind === 'signup') return { engine, mission: this.signUpMission(account) }
@@ -244,25 +246,67 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     return { engine, mission: async () => mission }
   }
 
-  /** Creates a Facebook Page using an already signed-in personal Facebook browser account and brand details from a Business profile or product. */
-  private async createPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
+  /** Resolves the Facebook Page name, linked profile, and product for `create_page` and `fill_page` missions. */
+  private resolveFacebookPageContext(account: Account, sourceAccountId?: string) {
     if (account.platform !== 'facebook' || account.access !== 'browser') {
-      throw new ApiError('invalid_input', 'Choose a signed-in personal Facebook browser account to create a Facebook Page.')
+      throw new ApiError('invalid_input', 'Choose a signed-in personal Facebook browser account to create or fill a Facebook Page.')
     }
     if (account.status !== 'ready') {
-      throw new ApiError('not_ready', `${account.label} is not signed in. Sign in to Facebook in that account’s browser first, then create the Page.`)
+      throw new ApiError('not_ready', `${account.label} is not signed in. Sign in to Facebook in that account’s browser first.`)
     }
     const source = sourceAccountId ? this.accounts.account(sourceAccountId) : account
     const profile = source.profileId ? this.profiles.get(source.profileId) : null
     const productId = profile?.productId ?? source.productId ?? account.productId
     const product = productId ? found(() => this.core.repos.product(productId), 'The product') : null
-    const pageName = profile?.displayName.trim() || product?.name.trim() || ''
+    const personalName = profile ? profile.displayName.trim() || `${profile.firstName} ${profile.lastName}`.trim() || profile.label.trim() : ''
+    const pageName =
+      profile?.kind === 'personal'
+        ? personalName
+        : profile?.displayName.trim() || product?.name.trim() || ''
     if (!pageName) {
-      throw new ApiError('profile_incomplete', 'Fill in the Business profile’s brand name (or link a product) first so the AI knows what Page name to enter.')
+      throw new ApiError('profile_incomplete', 'Fill in the profile name (or link a product) first so the AI knows what Page name to enter.')
     }
+    return { source, profile, product, pageName }
+  }
+
+  /** Creates a Facebook Page (Business product Page OR Personal Founder/Public Figure Page) using an already signed-in personal Facebook browser account. */
+  private async createPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
+    const { source, profile, product, pageName } = this.resolveFacebookPageContext(account, sourceAccountId)
     const engine = await this.readyEngine(account)
     const mission = this.createPageMission(account, source, profile, product, pageName)
     return { engine, mission: async () => mission }
+  }
+
+  /** Fills or updates an existing Facebook Page's bio, website, location, avatar and cover banner using an already signed-in personal Facebook browser account. */
+  private async fillPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
+    const { source, profile, product, pageName } = this.resolveFacebookPageContext(account, sourceAccountId)
+    const engine = await this.readyEngine(account)
+    const mission = this.fillPageMission(account, source, profile, product, pageName)
+    return { engine, mission: async () => mission }
+  }
+
+  private facebookPageFacts(
+    account: Account,
+    profile: Profile | null,
+    product: { name: string; websiteUrl: string | null; description: string | null } | null,
+    pageName: string
+  ): string[] {
+    const isPersonalPage = profile?.kind === 'personal'
+    const bio = profile?.about.trim() || (isPersonalPage ? profile?.purpose.trim() : product?.description?.trim()) || ''
+    const website = profile?.website.trim() || product?.websiteUrl?.trim() || ''
+    const place = profile?.place.trim() || ''
+    const facts = [
+      `Personal Facebook account managing the Page: "${account.label}"${account.identity ? ` (${account.identity})` : ''}.`,
+      `Page type: ${isPersonalPage ? 'Personal Founder / Public Figure Page (individual person speaking as co-founder/creator)' : 'Official Product / Brand Page'}.`,
+      `Page name: ${pageName}`
+    ]
+    if (profile?.role) facts.push(`Role / voice: ${profile.role.name}${profile.role.voice ? ` — ${profile.role.voice}` : ''}`)
+    if (profile?.purpose) facts.push(`What this Page is for: ${profile.purpose}`)
+    if (bio) facts.push(`Bio / About description: ${bio.slice(0, MAX_FACT)}`)
+    if (website) facts.push(`Website: ${website}`)
+    if (place) facts.push(`Location / region: ${place}`)
+    if (product && product.name !== pageName) facts.push(`Product: ${product.name}`)
+    return facts
   }
 
   private createPageMission(
@@ -272,22 +316,15 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     product: { name: string; websiteUrl: string | null; description: string | null } | null,
     pageName: string
   ): Mission {
-    const bio = profile?.about.trim() || product?.description?.trim() || ''
-    const website = profile?.website.trim() || product?.websiteUrl?.trim() || ''
-    const place = profile?.place.trim() || ''
-    const facts = [
-      `Personal Facebook account managing the new Page: "${account.label}"${account.identity ? ` (${account.identity})` : ''}.`,
-      `Page name to enter: ${pageName}`
-    ]
-    if (profile?.purpose) facts.push(`What this Page is for: ${profile.purpose}`)
-    if (bio) facts.push(`Bio / About description: ${bio.slice(0, MAX_FACT)}`)
-    if (website) facts.push(`Website: ${website}`)
-    if (place) facts.push(`Location / region: ${place}`)
-    if (product && product.name !== pageName) facts.push(`Product: ${product.name}`)
-    const files = profile ? this.pictureFiles(source, profile) : undefined
+    const isPersonalPage = profile?.kind === 'personal'
+    const facts = this.facebookPageFacts(account, profile, product, pageName)
+    const files = profile ? this.pageMediaFiles(profile) : undefined
+    const categoryRule = isPersonalPage
+      ? 'This is a personal founder / public figure Page (NOT a company Page). For Category, type "Entrepreneur" first (or "Public Figure" / "Digital Creator" if Entrepreneur is unavailable) and pick the closest match from Facebook’s dropdown suggestions.'
+      : 'For Category, type a short descriptive category fitting the product (for example Software, Mobile App, Website, Art, Consulting) and pick the closest match from Facebook’s dropdown suggestions.'
     return {
-      goal: `Create a Facebook Page for "${pageName}" under the already signed-in personal Facebook account "${account.label}". Open https://www.facebook.com/pages/create, enter the Page name, pick the closest matching Category from Facebook’s autocomplete dropdown, enter the Bio/About text, Website (when the wizard shows it) and upload the brand avatar/logo if provided. Record the created Page name and public URL with note_value.`,
-      facts,
+      goal: `Create a Facebook Page named "${pageName}" under the already signed-in personal Facebook account "${account.label}". Open https://www.facebook.com/pages/create, enter the Page name (${pageName}), pick the closest matching Category from Facebook’s autocomplete dropdown, enter the Bio/About text, Website (when the wizard shows it), and upload the profile avatar (PICTURE) and wide cover photo (COVER) if provided. Record the created Page name and public URL with note_value.`,
+      facts: [`Page name to enter: ${pageName}`, ...facts],
       startUrl: 'https://www.facebook.com/pages/create',
       hosts: ['facebook.com', 'fb.com'],
       values: {},
@@ -295,12 +332,45 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       lessons: this.lessons.forPlatform('facebook').map((l) => l.rule),
       rules: [
         'If Facebook shows a sign-in screen, checkpoint, or security check instead of the Create a Page form, report needs_owner right away.',
-        'Use ONLY the brand values in the facts above. Never invent phone numbers, street addresses, business hours, credentials, or unsupported claims.',
-        'For Category, type a short descriptive category fitting the product (for example Software, Mobile App, Website, Art, Consulting) and pick the closest match from Facebook’s dropdown suggestions.',
+        'If Facebook asks whether to create a Public Page vs another type, choose Public Page.',
+        'Use ONLY the values in the facts above. Never invent phone numbers, street addresses, business hours, credentials, or unsupported claims.',
+        categoryRule,
         'Skip optional steps such as phone number, WhatsApp, inviting friends, or promotional notifications unless explicitly provided in the facts.',
-        'If a brand avatar file is provided and the Page wizard shows a profile photo file input (input:file), upload it through browser_upload. Never click a button that opens a native file chooser.',
+        'If PICTURE (profile photo/avatar) or COVER (cover photo/banner) files are provided and the Page wizard shows file inputs (input:file), upload each into the matching input through browser_upload. Never click a button that opens a native file chooser.',
         'NEVER publish any post on the new Page, and NEVER change any personal Facebook profile settings.',
         'When the Page is created and visible (or if Facebook needs the owner to confirm the final step or solve a check), record the Page name and URL with note_value and report done (or needs_owner if the owner must finish a step).'
+      ]
+    }
+  }
+
+  private fillPageMission(
+    account: Account,
+    source: Account,
+    profile: Profile | null,
+    product: { name: string; websiteUrl: string | null; description: string | null } | null,
+    pageName: string
+  ): Mission {
+    const facts = this.facebookPageFacts(account, profile, product, pageName)
+    const files = profile ? this.pageMediaFiles(profile) : undefined
+    const connected = this.core.repos
+      .listChannels()
+      .find((ch) => ch.accountId === source.id && /^https?:\/\/(?:www\.|m\.)?facebook\.com\//i.test(ch.url))
+    const startUrl = connected?.url ?? 'https://www.facebook.com/pages/?category=your_pages'
+    return {
+      goal: `Open the Facebook Page "${pageName}" using the signed-in personal Facebook account "${account.label}", switch into that Page profile if Facebook shows a "Switch" / "Switch Now" control, and fill in or update its public details from the facts below: Bio / Intro / About text, Website, Location, profile picture (PICTURE), and cover photo (COVER) if provided. Confirm the saved details on the Page and record what was updated with note_value.`,
+      facts,
+      startUrl,
+      hosts: ['facebook.com', 'fb.com'],
+      values: {},
+      files,
+      lessons: this.lessons.forPlatform('facebook').map((l) => l.rule),
+      rules: [
+        'If Facebook shows a sign-in screen, checkpoint, or security check, report needs_owner right away.',
+        `Make sure you are editing the Facebook Page "${pageName}" (NOT the owner's personal profile). If you start on the Pages list, click "${pageName}" and switch into it before editing.`,
+        'Use ONLY the values in the facts above. Never invent phone numbers, addresses, hours, credentials, or claims.',
+        'Upload PICTURE (profile avatar) and COVER (cover banner) through browser_upload into input:file elements (never trigger a native file picker dialog).',
+        'Skip any field that is empty in the facts or unavailable on the Page. Save changes and verify they appear on the Page.',
+        'NEVER publish any post or story on the Page, and NEVER change the personal Facebook profile or any security/privacy settings.'
       ]
     }
   }
@@ -779,12 +849,31 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     return facts
   }
 
+  /** The picture (and optional wide cover banner) of the profile: the AI uploads by logical key and never sees disk paths. */
+  private pageMediaFiles(profile: Profile): Mission['files'] {
+    const files: NonNullable<Mission['files']> = {}
+    const picturePath = profile.hasPicture ? this.profiles.pictureFile(profile.id) : null
+    if (picturePath) {
+      const kb = sizeInKb(picturePath)
+      files.PICTURE = {
+        path: picturePath,
+        describe: `the profile avatar/picture the owner approved${kb ? ` (${kb} KB)` : ''} (upload it where the site asks for a profile photo or avatar; when the site limits the size, upload it with shrink_to_kb)`
+      }
+    }
+    const coverPath = profile.hasCover ? this.profiles.coverFile(profile.id) : null
+    if (coverPath) {
+      const kb = sizeInKb(coverPath)
+      files.COVER = {
+        path: coverPath,
+        describe: `the wide Page cover banner the owner approved${kb ? ` (${kb} KB)` : ''} (upload it where the site asks for a cover photo or header banner; when the site limits the size, upload it with shrink_to_kb)`
+      }
+    }
+    return Object.keys(files).length > 0 ? files : undefined
+  }
+
   /** The picture of the profile, when there is one: the AI uploads it by name and never sees a path. */
-  private pictureFiles(account: Account, profile: Profile): Mission['files'] {
-    const path = profile.hasPicture ? this.profiles.pictureFile(profile.id) : null
-    if (!path) return undefined
-    const kb = sizeInKb(path)
-    return { PICTURE: { path, describe: `the profile picture the owner approved${kb ? ` (${kb} KB)` : ''} (upload it where the site asks for a profile photo or an avatar; when the site limits the size, upload it with shrink_to_kb)` } }
+  private pictureFiles(_account: Account, profile: Profile): Mission['files'] {
+    return this.pageMediaFiles(profile)
   }
 
   private async drive(account: Account, live: Live, mission: Mission, engine: AiEngine, kind: AgentTaskKind): Promise<void> {
@@ -932,17 +1021,31 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       this.core.log.info('accounts', `The AI stopped on ${account.label}: ${reported.reason}`)
       return this.finish(live, 'needs_owner', reported.reason || 'The AI needs you.')
     }
-    // Creating a Facebook Page leaves the new Page open in the personal Facebook browser so the owner can inspect it without navigating away.
-    if (kind === 'create_page') {
+    // Creating or filling a Facebook Page leaves the Page open in the personal Facebook browser so the owner can inspect it without navigating away.
+    if (kind === 'create_page' || kind === 'fill_page') {
+      const isCreate = kind === 'create_page'
       if (reported?.status === 'done') {
-        this.core.log.info('accounts', `The AI created a Facebook Page using ${account.label}.`)
-        return this.finish(live, 'done', reported.reason || 'The Facebook Page was created. Open the Facebook browser to check it, then continue the steps below to get its Page access token.')
+        this.core.log.info('accounts', `The AI ${isCreate ? 'created' : 'filled in'} a Facebook Page using ${account.label}.`)
+        return this.finish(
+          live,
+          'done',
+          reported.reason ||
+            (isCreate
+              ? 'The Facebook Page was created. Open the Facebook browser to check it, then continue the steps below to get its Page access token.'
+              : 'The Facebook Page details were updated. Open the Facebook browser to review the Page.')
+        )
       }
       if (reported) {
         this.core.log.info('accounts', `The AI stopped on ${account.label}: ${reported.reason}`)
-        return this.finish(live, reported.status, reported.reason || 'The AI could not finish creating the Page.')
+        return this.finish(live, reported.status, reported.reason || (isCreate ? 'The AI could not finish creating the Page.' : 'The AI could not finish updating the Page.'))
       }
-      return this.finish(live, 'needs_owner', 'The AI ended without confirming the new Page. Open the Facebook browser to check or finish creating the Page.')
+      return this.finish(
+        live,
+        'needs_owner',
+        isCreate
+          ? 'The AI ended without confirming the new Page. Open the Facebook browser to check or finish creating the Page.'
+          : 'The AI ended without confirming the Page updates. Open the Facebook browser to check the Page.'
+      )
     }
     // `signInAgain: false`: the check is part of this mission, it must not start the automatic sign-in with the saved password.
     const checked = await this.accounts.checkLogin(account.id, { signInAgain: false })

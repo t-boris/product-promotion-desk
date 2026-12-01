@@ -711,6 +711,10 @@ export async function planChannel(engine: AiEngine, input: PlanInput, options: A
 export interface ProfileProposeInput {
   /** Whether this profile is an individual human ('personal', default) or an official product/brand identity ('business'). */
   kind?: ProfileKind
+  /** Optional profile label given by the owner (e.g. "Boris Tsekinovsky" or "Natal Mystic"). */
+  label?: string
+  /** Optional existing display/full name already entered by the owner. */
+  existingName?: string
   /** What the account is for, in the owner's words; may be empty, then the AI states the purpose itself from the product and the role. */
   purpose: string
   product: { name: string; websiteUrl: string | null; description: string | null } | null
@@ -798,15 +802,20 @@ function profileProposePrompt(input: ProfileProposeInput): AiTask {
         `- "purpose" is one sentence (at most ${MAX_PURPOSE} characters): what this official brand profile is for. "strategy" is at most ${MAX_STRATEGY} characters: the target audience, brand positioning, and why this brand presence fits the chosen platforms (Pages / Professional / API channels).`,
         '- "about" is the brand bio, at most 500 characters, plain clear words grounded only in the approved product facts. "website" is the product website address (http/https) or "".',
         '- "pictureIdea" describes a clean, recognizable square brand avatar or emblem in one or two sentences (shapes, colors, mood, minimalism) suitable for small profile circles. Do not include text, watermarks, logos of other companies, or a real person\'s likeness.',
+        '- "coverIdea" (optional) describes a wide 16:9 Page cover banner matching the brand aesthetic in one sentence (no text or watermarks).',
         `- "reasons" has one short sentence (at most ${MAX_REASON_TEXT} characters) for each of: ${BUSINESS_REASON_KEYS.join(', ')}.`,
         '- Never include passwords, keys or other credentials.',
         appLanguageRule('every text of the answer, the about-text of the profile included'),
         '',
         'Answer with JSON of exactly this shape:',
-        '{"purpose":"...","strategy":"...","firstName":"","lastName":"","displayName":"...","username":"...","birthDate":"","gender":"other","place":"","about":"...","website":"https://...","pictureIdea":"...","reasons":{"displayName":"...","username":"...","place":"...","about":"...","website":"...","pictureIdea":"..."}}'
+        '{"purpose":"...","strategy":"...","firstName":"","lastName":"","displayName":"...","username":"...","birthDate":"","gender":"other","place":"","about":"...","website":"https://...","pictureIdea":"...","coverIdea":"...","reasons":{"displayName":"...","username":"...","place":"...","about":"...","website":"...","pictureIdea":"..."}}'
       ].join('\n')
     }
   }
+  const ownerIdentityHint =
+    input.existingName || input.label
+      ? `Owner's label / entered name for this profile: "${oneLine(input.existingName || input.label || '', 80)}". If the owner says this profile represents themselves (e.g. founder, co-founder, CEO, creator, "myself") or entered their own real full name, KEEP that exact real name as firstName/lastName/displayName instead of inventing a fictional name.`
+      : ''
   return {
     label: 'accounts.profile',
     subject: input.subject,
@@ -814,15 +823,16 @@ function profileProposePrompt(input: ProfileProposeInput): AiTask {
     timeoutMs: PERSONA_TIMEOUT_MS,
     prompt: [
       profilePurposeBlock(input),
+      ...(ownerIdentityHint ? ['', ownerIdentityHint] : []),
       '',
-      'Task: propose the whole profile of the person who will use this login, thinking it through as a strategy.',
+      'Task: propose the whole profile of the person who will use this login (or public founder Page), thinking it through as a strategy.',
       'First decide what the profile is for and who it must reach on the platforms named above: who the audience is, what they trust, how people of that kind introduce themselves there.',
-      'Then choose the person to fit that, so that the same person can hold a login on each of those platforms: age, gender, place, name, user name, the about-text and the picture. Every choice must serve the purpose and be explainable in one sentence.',
+      'Then choose the person to fit that, so that the same person can hold a login or public creator/founder Page on each of those platforms: age, gender, place, name, user name, the about-text, the picture and an optional wide cover banner. Every choice must serve the purpose and be explainable in one sentence.',
       'Rules:',
-      '- The person is a fictional persona for a login that belongs to the product owner, and the login speaks honestly: the about-text says how the person is connected with the product when it mentions the product at all.',
+      '- The person is either the product owner themselves (when the purpose/label indicates founder, co-founder, CEO, or the owner\'s real name) or a fictional persona for a login that belongs to the product owner, and the login speaks honestly: the about-text says how the person is connected with the product when it mentions the product at all.',
       '- Do not claim credentials, qualifications, jobs or experience that the approved statements above do not support. Do not present the login as an independent customer or neutral bystander.',
       '- "firstName", "lastName", "displayName", "username", "place" and "website" are typed onto the platform exactly as you give them: only the name, the user name, the city and country or the address itself, with no notes, labels, separators or comments, and never the words fictional, persona, invented or AI.',
-      '- Invent a name that belongs to nobody famous. Do not use a real or famous person, brand or company as the name, the look or the story. The user name must not look official.',
+      '- When inventing a persona (not the owner\'s own name), invent a name that belongs to nobody famous. Do not use a famous person, brand or company as the name, the look or the story. The user name must not look official.',
       `- The person is an adult: age ${MIN_AGE} to ${MAX_AGE}. Choose the age and gender that make the purpose credible on those platforms, not a default.`,
       '- Differ clearly from the profiles that already exist (name, age, place, voice).',
       '- The accounts listed as already existing are real and keep their names. Make the person fit them: where an account shows a name or user name, or an e-mail address that contains a name, the first name, last name, display name and user name you choose must be consistent with it (the same name, or the same base). Never propose a person whose name contradicts an existing account. Say in the reason when an existing account decided a choice.',
@@ -830,12 +840,13 @@ function profileProposePrompt(input: ProfileProposeInput): AiTask {
       `- "purpose" is one sentence (at most ${MAX_PURPOSE} characters): what this account is for. "strategy" is at most ${MAX_STRATEGY} characters: the audience, and why this person fits it.`,
       '- "about" is the text of the profile in the person\'s own voice, at most 500 characters, plain words. "website" is an address or "".',
       '- "pictureIdea" describes the picture in one or two sentences: who or what it shows, the style, the light, the mood, chosen for this audience. It must not show a real person\'s likeness, a logo of another company or any text.',
+      '- "coverIdea" (optional) describes a wide 16:9 Page cover banner suitable for a public founder/creator Facebook or LinkedIn Page in one sentence (no text or watermarks).',
       `- "reasons" has one short sentence (at most ${MAX_REASON_TEXT} characters) for each of: ${REASON_KEYS.join(', ')}.`,
       '- Never include passwords, keys or other credentials.',
       appLanguageRule('every text of the answer, the about-text of the profile included'),
       '',
       'Answer with JSON of exactly this shape:',
-      '{"purpose":"...","strategy":"...","firstName":"...","lastName":"...","displayName":"...","username":"...","birthDate":"1988-03-14","gender":"female","place":"...","about":"...","website":"","pictureIdea":"...","reasons":{"firstName":"...","lastName":"...","displayName":"...","username":"...","birthDate":"...","gender":"...","place":"...","about":"...","website":"...","pictureIdea":"..."}}'
+      '{"purpose":"...","strategy":"...","firstName":"...","lastName":"...","displayName":"...","username":"...","birthDate":"1988-03-14","gender":"female","place":"...","about":"...","website":"","pictureIdea":"...","coverIdea":"...","reasons":{"firstName":"...","lastName":"...","displayName":"...","username":"...","birthDate":"...","gender":"...","place":"...","about":"...","website":"...","pictureIdea":"..."}}'
     ].join('\n')
   }
 }

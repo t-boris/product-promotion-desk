@@ -126,7 +126,7 @@ export class PersonProfileService {
 
   /** The whole person as the AI's strategy for a purpose. A proposal only: it replaces an earlier one, and the owner has to approve it again. */
   async propose(args: { id: string; purpose?: string }): Promise<Profile> {
-    const { profile: current, pictureFile } = this.existing(args.id)
+    const { profile: current, pictureFile, coverFile } = this.existing(args.id)
     const engine = this.core.engines.selected()
     if (!engine) throw new ApiError('no_engine', 'No AI engine is selected. Choose Claude Code or Codex in Settings.')
     const status = await engine.check()
@@ -142,6 +142,8 @@ export class PersonProfileService {
     try {
       const proposal = await this.ai.proposeProfile(engine, {
         kind: current.kind,
+        label: current.label,
+        existingName: current.displayName || `${current.firstName} ${current.lastName}`.trim() || undefined,
         purpose,
         product: product?.product ?? null,
         claims: product?.claims ?? [],
@@ -168,7 +170,8 @@ export class PersonProfileService {
         fields: proposal.fields,
         reasons: proposal.reasons,
         status: 'proposed',
-        pictureFile
+        pictureFile,
+        coverFile
       })
       this.core.log.info('accounts', `The AI proposed the profile "${saved.label}": ${saved.displayName}. It waits for your approval.`)
       this.core.events.changed('accounts')
@@ -303,6 +306,58 @@ export class PersonProfileService {
     return name ? join(this.folder(profileId), name) : null
   }
 
+  /** The owner's own cover banner replaces any previous cover image. */
+  async setCover(args: { id: string; path: string }): Promise<Profile> {
+    const { profile, pictureFile } = this.existing(args.id)
+    const [image] = await this.checkedImage(args.path)
+    const file = await this.keepFile(profile.id, image.path, 'cover')
+    return this.afterCover(profile, pictureFile, file, 'You chose a cover banner')
+  }
+
+  /** Generates a wide cover banner image (for Facebook/LinkedIn Pages) using the AI image tool. */
+  async makeCover(args: { id: string; idea?: string }): Promise<Profile> {
+    const { profile, pictureFile } = this.existing(args.id)
+    const idea = typeof args.idea === 'string' && args.idea.trim() ? args.idea.trim().slice(0, 300) : (profile.coverIdea ?? '').trim()
+    const effectiveIdea = idea || defaultCoverIdea(profile)
+    if (!effectiveIdea) {
+      throw new ApiError('no_cover_idea', 'Describe the cover banner (or fill in the profile name and about text) first.')
+    }
+    const nextFields: ProfileFields = { ...profile, coverIdea: effectiveIdea }
+    return withMadeImage(this.core, { label: 'accounts.cover', subject: profile.id, prompt: coverPrompt(nextFields, profile.kind), folder: this.folder(profile.id) }, async (made, engineLabel) => {
+      const [image] = await this.checkedImage(made)
+      const file = await this.keepFile(profile.id, image.path, 'cover')
+      return this.afterCover({ ...profile, coverIdea: effectiveIdea }, pictureFile, file, `${engineLabel} made a cover banner`)
+    })
+  }
+
+  /** The cover banner for the screen, as a data URL, or null when none exists. */
+  async cover(args: { id: string }): Promise<{ dataUrl: string } | null> {
+    const file = this.coverFile(requireText(args.id, 'The profile'))
+    if (!file) return null
+    try {
+      const bytes = await readFile(file)
+      const type = extname(file).toLowerCase() === '.png' ? 'image/png' : extname(file).toLowerCase() === '.webp' ? 'image/webp' : 'image/jpeg'
+      return { dataUrl: `data:${type};base64,${bytes.toString('base64')}` }
+    } catch {
+      return null
+    }
+  }
+
+  /** Saves the profile's cover banner through the system's Save dialog; null when closed. */
+  async saveCover(args: { id: string }): Promise<{ path: string } | null> {
+    const stored = this.store.profile(requireText(args.id, 'The profile'))
+    const file = this.coverFile(requireText(args.id, 'The profile'))
+    if (!stored || !file) throw new ApiError('not_found', 'This profile has no cover banner to save yet.')
+    const type = extname(file).toLowerCase() === '.png' ? 'image/png' : extname(file).toLowerCase() === '.webp' ? 'image/webp' : extname(file).toLowerCase() === '.gif' ? 'image/gif' : 'image/jpeg'
+    return pictureSaverOf(this.core).saveFile(file, `${stored.profile.displayName || stored.profile.firstName || 'page'} cover`, type, 'page cover')
+  }
+
+  /** Where the cover banner is on disk, for a mission that uploads it; null when none exists. */
+  coverFile(profileId: string): string | null {
+    const name = this.store.profile(profileId)?.coverFile
+    return name ? join(this.folder(profileId), name) : null
+  }
+
   // ───────────── helpers ─────────────
 
   /** The parts of a profile that stay as they are when only its status or picture changes. */
@@ -321,10 +376,14 @@ export class PersonProfileService {
 
   /** Copies the picture into the profile's folder as its one picture. */
   private async keep(profileId: string, source: string): Promise<string> {
+    return this.keepFile(profileId, source, 'picture')
+  }
+
+  private async keepFile(profileId: string, source: string, stem: 'picture' | 'cover'): Promise<string> {
     const folder = this.folder(profileId)
     await mkdir(folder, { recursive: true })
-    const name = `picture${extname(source).toLowerCase() === '.jpeg' ? '.jpg' : extname(source).toLowerCase()}`
-    for (const old of await readdir(folder)) if (old.startsWith('picture.')) await rm(join(folder, old), { force: true })
+    const name = `${stem}${extname(source).toLowerCase() === '.jpeg' ? '.jpg' : extname(source).toLowerCase()}`
+    for (const old of await readdir(folder)) if (old.startsWith(`${stem}.`)) await rm(join(folder, old), { force: true })
     await cp(source, join(folder, name))
     await stat(join(folder, name))
     return name
@@ -332,6 +391,13 @@ export class PersonProfileService {
 
   private afterPicture(profile: Profile, file: string, what: string): Profile {
     const saved = this.store.saveProfile(profile.id, { ...this.carry(profile), fields: profile, status: profile.status, pictureFile: file })
+    this.core.log.info('accounts', `${what} for the profile "${profile.label}".`)
+    this.core.events.changed('accounts')
+    return saved
+  }
+
+  private afterCover(profile: Profile, pictureFile: string | null, coverFile: string, what: string): Profile {
+    const saved = this.store.saveProfile(profile.id, { ...this.carry(profile), fields: profile, status: profile.status, pictureFile, coverFile })
     this.core.log.info('accounts', `${what} for the profile "${profile.label}".`)
     this.core.events.changed('accounts')
     return saved
@@ -370,5 +436,32 @@ export function picturePrompt(profile: ProfileFields, kind: ProfileKind = 'perso
     `What it shows: ${profile.pictureIdea}`,
     'Rules: no text, no logos, no watermarks, no brand marks; it must not be the likeness of a real or famous person; one clear subject, natural and not over-edited.',
     'Save the finished image as picture.png in the current directory (PNG). Do not do anything else. Then reply with one word: done.'
+  ].join('\n')
+}
+
+function defaultCoverIdea(profile: Profile): string {
+  const pieces = [profile.displayName || profile.label, profile.purpose, profile.about, profile.pictureIdea].map((s) => s.trim()).filter(Boolean)
+  if (pieces.length === 0) return ''
+  return profile.kind === 'business'
+    ? `Clean wide brand cover banner reflecting ${pieces.slice(0, 2).join(' — ')}`
+    : `Warm, calm editorial wide cover banner reflecting a founder building ${pieces.slice(0, 2).join(' — ')}`
+}
+
+/** Prompt for generating a wide Facebook / LinkedIn Page cover banner (16:9 landscape, no text). */
+export function coverPrompt(profile: ProfileFields, kind: ProfileKind = 'personal'): string {
+  const idea = (profile.coverIdea ?? '').trim() || profile.pictureIdea.trim()
+  if (kind === 'business') {
+    return [
+      'Use your image generation tool to create ONE wide landscape Page cover banner (16:9 aspect ratio, about 1536 x 864 pixels).',
+      `What it shows: ${idea}`,
+      'Rules: clean, modern editorial brand visual with balanced breathing room around the edges (social cover framing); no text, no letters, no watermarks, no logos of other companies, no likeness of a real or famous person.',
+      'Save the finished image as cover.png in the current directory (PNG). Do not do anything else. Then reply with one word: done.'
+    ].join('\n')
+  }
+  return [
+    'Use your image generation tool to create ONE wide landscape personal Page cover banner (16:9 aspect ratio, about 1536 x 864 pixels).',
+    `What it shows: ${idea}`,
+    'Rules: atmospheric, authentic editorial header suitable for a founder or creator public Page; no text, no letters, no logos, no watermarks, no likeness of a real or famous person.',
+    'Save the finished image as cover.png in the current directory (PNG). Do not do anything else. Then reply with one word: done.'
   ].join('\n')
 }

@@ -361,7 +361,7 @@ export interface ApiMethods {
    * of its console. Only when asked. `null` when the account has no page open. A form field's value is never read.
    */
   'accounts.pageReport': [{ accountId: Id }, PageReport | null]
-  /** `channelId` names the channel of a `join` task; `sourceAccountId` names the brand/Page account for a `create_page` task. */
+  /** `channelId` names the channel of a `join` task; `sourceAccountId` names the Page account for `create_page` and `fill_page` tasks. */
   'agent.canStart': [{ accountId: Id; kind: AgentTaskKind | 'watch'; channelId?: Id; sourceAccountId?: Id }, AgentReadiness]
   'agent.start': [{ accountId: Id; kind: AgentTaskKind; channelId?: Id; sourceAccountId?: Id }, AgentRun]
   'agent.state': [{ accountId: Id }, AgentRun | null]
@@ -384,6 +384,12 @@ export interface ApiMethods {
   'profiles.picture': [{ id: Id }, { dataUrl: string } | null]
   /** Saves the profile's picture through the system's Save dialog; null when the dialog was closed. */
   'profiles.savePicture': [{ id: Id }, { path: string } | null]
+  /** Generates a wide cover banner image (for Facebook/LinkedIn Pages) from the profile's cover idea or bio. */
+  'profiles.makeCover': [{ id: Id; idea?: string }, Profile]
+  'profiles.setCover': [{ id: Id; path: string }, Profile]
+  'profiles.cover': [{ id: Id }, { dataUrl: string } | null]
+  /** Saves the profile's cover banner through the system's Save dialog; null when the dialog was closed. */
+  'profiles.saveCover': [{ id: Id }, { path: string } | null]
   /** What the AI learned from the owner's answers (and the rules the owner wrote): one list, for every platform or one. */
   'lessons.list': [void, AgentLesson[]]
   'lessons.add': [{ rule: string; platform?: string | null }, AgentLesson]

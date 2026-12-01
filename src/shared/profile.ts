@@ -38,11 +38,24 @@ export function fieldsOf(profile: Profile | ProfileFields): ProfileFields {
     place: profile.place,
     about: profile.about,
     website: profile.website,
-    pictureIdea: profile.pictureIdea
+    pictureIdea: profile.pictureIdea,
+    coverIdea: profile.coverIdea ?? ''
   }
 }
 
-export const EMPTY_FIELDS: ProfileFields = { firstName: '', lastName: '', displayName: '', username: '', birthDate: '', gender: 'other', place: '', about: '', website: '', pictureIdea: '' }
+export const EMPTY_FIELDS: ProfileFields = {
+  firstName: '',
+  lastName: '',
+  displayName: '',
+  username: '',
+  birthDate: '',
+  gender: 'other',
+  place: '',
+  about: '',
+  website: '',
+  pictureIdea: '',
+  coverIdea: ''
+}
 
 /** True when two sets of values are the same, so "Save" is offered only when something changed. */
 export const sameFields = (a: ProfileFields, b: ProfileFields): boolean => JSON.stringify(fieldsOf(a)) === JSON.stringify(fieldsOf(b))

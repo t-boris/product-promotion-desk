@@ -5,7 +5,6 @@ import { call, useAction } from '../../hooks'
 import { Button, ErrorNote, Field, formatTime, useMainVariant, useOpenForm } from '../../ui'
 import { AccountBlock } from './AccountBlock'
 import { GuideSteps } from './ConnectionGuide'
-import { FacebookPageHelper } from './FacebookPageHelper'
 import { ACCOUNT_STATUS_LABEL } from './model'
 import { developerBrowserCandidates, platformBrowserCandidates, setupBrowserForUrl } from './setup-browser'
 
@@ -59,7 +58,6 @@ export function AccountApiKey({
 
   const devBrowser = devCandidates.find((c) => c.id === activeDevId) ?? null
   const platBrowser = platCandidates.find((c) => c.id === activePlatId) ?? null
-  const personalFacebookBrowser = account.platform === 'facebook' && devBrowser?.platform === 'facebook' && devBrowser.access === 'browser' ? devBrowser : null
 
   const saveVariant = useOpenForm(editing)
   const main = useMainVariant()
@@ -193,9 +191,6 @@ export function AccountApiKey({
                 <option value="">This account’s own browser (separate session)</option>
               </select>
             </Field>
-          )}
-          {account.platform === 'facebook' && (
-            <FacebookPageHelper account={account} browserAccount={devBrowser ?? account} personalBrowser={personalFacebookBrowser} />
           )}
           <GuideSteps
             account={account}

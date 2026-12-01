@@ -513,7 +513,7 @@ export interface BrowserLoginCheck {
  * `signup`: create the account on the platform. `profile`: fill in the profile of an account that exists (about-text, place, website, picture).
  * `join` (DEC-029): press the Join control of one community, for one channel; the only click the mission may make.
  */
-export type AgentTaskKind = 'signup' | 'profile' | 'signin' | 'join' | 'create_page'
+export type AgentTaskKind = 'signup' | 'profile' | 'signin' | 'join' | 'create_page' | 'fill_page'
 /**
  * What a run of the browser agent is. The first four are started by the owner (`agent.start`); `post` is started only by the send flow,
  * for one approved publication, `watch` (DEC-042) only by the monitor, to look at a channel the app has no connector for, and `research` (REQ-004) only by
@@ -603,6 +603,8 @@ export interface ProfileFields {
   website: string
   /** What the picture shows and how it looks, as one description; the picture is made from it. */
   pictureIdea: string
+  /** What the wide Page cover banner shows and how it looks; optional (used for Facebook/LinkedIn Pages). */
+  coverIdea?: string
 }
 
 /**
@@ -627,6 +629,8 @@ export interface Profile extends ProfileFields {
   reasons: Partial<Record<keyof ProfileFields, string>>
   /** A picture exists for this profile (made by the AI or chosen by the owner). */
   hasPicture: boolean
+  /** A wide cover banner exists for this profile (made by the AI or chosen by the owner). */
+  hasCover: boolean
   status: ProfileStatus
   createdAt: IsoTime
   updatedAt: IsoTime

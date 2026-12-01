@@ -202,8 +202,9 @@ export class ChannelsStore {
 
   // ───────────── profiles (DEC-019) ─────────────
 
-  private readProfile(row: Record<string, unknown>): { profile: Profile; pictureFile: string | null } {
+  private readProfile(row: Record<string, unknown>): { profile: Profile; pictureFile: string | null; coverFile: string | null } {
     const pictureFile = (row.picture_file as string | null) ?? null
+    const coverFile = (row.cover_file as string | null) ?? null
     const json = <T>(text: unknown, fallback: T): T => {
       try {
         return JSON.parse(String(text || '')) as T
@@ -213,6 +214,7 @@ export class ChannelsStore {
     }
     return {
       pictureFile,
+      coverFile,
       profile: {
         id: String(row.id),
         kind: row.kind === 'business' ? 'business' : 'personal',
@@ -232,8 +234,10 @@ export class ChannelsStore {
         about: String(row.about),
         website: String(row.website),
         pictureIdea: String(row.picture_idea),
+        coverIdea: String(row.cover_idea ?? ''),
         reasons: json<Profile['reasons']>(row.reasons_json, {}),
         hasPicture: pictureFile !== null,
+        hasCover: coverFile !== null,
         status: row.status as ProfileStatus,
         createdAt: String(row.created_at),
         updatedAt: String(row.updated_at)
@@ -241,8 +245,8 @@ export class ChannelsStore {
     }
   }
 
-  /** A profile and the name of its picture file, or null when there is none with this id. */
-  profile(id: string): { profile: Profile; pictureFile: string | null } | null {
+  /** A profile and the names of its picture and cover files, or null when there is none with this id. */
+  profile(id: string): { profile: Profile; pictureFile: string | null; coverFile: string | null } | null {
     const row = this.db.prepare('SELECT * FROM profiles WHERE id = ?').get(id) as Record<string, unknown> | undefined
     return row ? this.readProfile(row) : null
   }
@@ -263,15 +267,55 @@ export class ChannelsStore {
 
   saveProfile(
     id: string,
-    data: { kind: ProfileKind; label: string; productId: string | null; role: AccountRole | null; platforms: string[]; purpose: string; strategy: string; fields: ProfileFields; reasons: Profile['reasons']; status: ProfileStatus; pictureFile: string | null }
+    data: {
+      kind: ProfileKind
+      label: string
+      productId: string | null
+      role: AccountRole | null
+      platforms: string[]
+      purpose: string
+      strategy: string
+      fields: ProfileFields
+      reasons: Profile['reasons']
+      status: ProfileStatus
+      pictureFile: string | null
+      coverFile?: string | null
+    }
   ): Profile {
     const f = data.fields
+    const coverFile = data.coverFile === undefined ? (this.profile(id)?.coverFile ?? null) : data.coverFile
     this.db
       .prepare(
         `UPDATE profiles SET kind = ?, label = ?, product_id = ?, role_name = ?, role_voice = ?, platforms_json = ?, purpose = ?, strategy = ?, first_name = ?, last_name = ?, display_name = ?, username = ?,
-           birth_date = ?, gender = ?, place = ?, about = ?, website = ?, picture_idea = ?, reasons_json = ?, picture_file = ?, status = ?, updated_at = ? WHERE id = ?`
+           birth_date = ?, gender = ?, place = ?, about = ?, website = ?, picture_idea = ?, cover_idea = ?, reasons_json = ?, picture_file = ?, cover_file = ?, status = ?, updated_at = ? WHERE id = ?`
       )
-      .run(data.kind, data.label, data.productId, data.role?.name ?? null, data.role?.voice ?? null, JSON.stringify(data.platforms), data.purpose, data.strategy, f.firstName, f.lastName, f.displayName, f.username, f.birthDate, f.gender, f.place, f.about, f.website, f.pictureIdea, JSON.stringify(data.reasons), data.pictureFile, data.status, this.clock.now().toISOString(), id)
+      .run(
+        data.kind,
+        data.label,
+        data.productId,
+        data.role?.name ?? null,
+        data.role?.voice ?? null,
+        JSON.stringify(data.platforms),
+        data.purpose,
+        data.strategy,
+        f.firstName,
+        f.lastName,
+        f.displayName,
+        f.username,
+        f.birthDate,
+        f.gender,
+        f.place,
+        f.about,
+        f.website,
+        f.pictureIdea,
+        f.coverIdea ?? '',
+        JSON.stringify(data.reasons),
+        data.pictureFile,
+        coverFile,
+        data.status,
+        this.clock.now().toISOString(),
+        id
+      )
     return (this.profile(id) as { profile: Profile }).profile
   }
 

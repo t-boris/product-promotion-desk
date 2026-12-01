@@ -265,5 +265,13 @@ CREATE TABLE IF NOT EXISTS mail_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_mail_messages_mailbox_received ON mail_messages(mailbox_id, received_at DESC);
 `
+  },
+  {
+    id: 215,
+    name: 'channels: cover banner idea and cover image file on profiles (Facebook/LinkedIn Pages)',
+    sql: `
+ALTER TABLE profiles ADD COLUMN cover_idea TEXT NOT NULL DEFAULT '';
+ALTER TABLE profiles ADD COLUMN cover_file TEXT;
+`
   }
 ]

@@ -58,6 +58,7 @@ function profile(id: string, seed: Partial<Profile> = {}): Profile {
     strategy: '',
     reasons: {},
     hasPicture: false,
+    hasCover: false,
     status: 'proposed',
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -71,6 +72,7 @@ function profile(id: string, seed: Partial<Profile> = {}): Profile {
     about: '',
     website: '',
     pictureIdea: '',
+    coverIdea: '',
     ...seed
   }
 }
