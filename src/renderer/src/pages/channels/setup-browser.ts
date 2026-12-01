@@ -13,16 +13,98 @@ export function isMetaDeveloperUrl(url: string): boolean {
   }
 }
 
+/** Product scope tier for picking a related browser account: same product first, unassigned second, other products last. */
+function productTier(account: Account, candidate: Account): number {
+  if (candidate.id === account.id) return 0
+  if (account.productId !== null && candidate.productId === account.productId) return 0
+  if (candidate.productId === null) return 1
+  return 2
+}
+
 /** Facebook accounts that can open Meta Developer Portal or Facebook Page setup links so personal Facebook sessions stay isolated from brand Instagram/Threads sessions. */
 export function developerBrowserCandidates(account: Account, accounts: readonly Account[]): Account[] {
   if (account.platform !== 'facebook' && account.platform !== 'instagram' && account.platform !== 'threads') return []
   return accounts
     .filter((a) => a.id !== account.id && a.platform === 'facebook')
     .sort((a, b) => {
+      const aProd = productTier(account, a)
+      const bProd = productTier(account, b)
+      if (aProd !== bProd) return aProd - bProd
       // Personal browser Facebook comes first for Meta Developer Portal and Page creation.
       const aBrowser = a.access === 'browser' ? 0 : 1
       const bBrowser = b.access === 'browser' ? 0 : 1
       if (aBrowser !== bBrowser) return aBrowser - bBrowser
+      const aSameProfile = account.profileId !== null && a.profileId === account.profileId ? 0 : 1
+      const bSameProfile = account.profileId !== null && b.profileId === account.profileId ? 0 : 1
+      if (aSameProfile !== bSameProfile) return aSameProfile - bSameProfile
+      const aPersonal = a.kind === 'profile' ? 0 : 1
+      const bPersonal = b.kind === 'profile' ? 0 : 1
+      if (aPersonal !== bPersonal) return aPersonal - bPersonal
+      const aReady = a.status === 'ready' ? 0 : 1
+      const bReady = b.status === 'ready' ? 0 : 1
+      if (aReady !== bReady) return aReady - bReady
+      return a.label.localeCompare(b.label)
+    })
+}
+
+/**
+ * Default developer browser selection for API setup guides:
+ * - For Facebook accounts, never silently jump to another product's Facebook login; fall back to this account's own browser (`''`).
+ * - For Instagram/Threads, default to the top Facebook developer candidate (already prioritized by same profile/product).
+ */
+export function defaultDeveloperBrowserId(account: Account, candidates: readonly Account[]): string {
+  const first = candidates[0]
+  if (!first) return ''
+  if (account.platform === 'facebook' && productTier(account, first) > 0) return ''
+  return first.id
+}
+
+/**
+ * Facebook accounts whose browser session can create or fill a Facebook Page for `account` in Facebook Page Studio:
+ * - Always includes `account` itself (both `browser` accounts and `api` accounts, which have their own isolated companion browser).
+ * - Never prefers another product's Facebook account over `account` itself or a same-product Facebook account.
+ * - For a `browser` Facebook account, always puts `account` itself first.
+ * - For an `api` Facebook account, prefers a ready same-product personal `browser` Facebook login when one exists; otherwise puts `account` itself first.
+ */
+export function pageManagerCandidates(account: Account, accounts: readonly Account[]): Account[] {
+  if (account.platform !== 'facebook') return []
+  const list = accounts.some((a) => a.id === account.id) ? [...accounts] : [account, ...accounts]
+  return list
+    .filter((a) => a.platform === 'facebook')
+    .sort((a, b) => {
+      const aProd = productTier(account, a)
+      const bProd = productTier(account, b)
+      if (aProd !== bProd) return aProd - bProd
+
+      if (aProd === 0) {
+        if (account.access === 'browser') {
+          const aSelf = a.id === account.id ? 0 : 1
+          const bSelf = b.id === account.id ? 0 : 1
+          if (aSelf !== bSelf) return aSelf - bSelf
+        } else {
+          // For a Facebook API account, rank within the same product:
+          // 0: ready same-product browser login (personal `profile` kind before others)
+          // 1: this account's own companion browser
+          // 2: unsigned-in same-product browser login
+          // 3: other same-product API accounts
+          const rankSameProduct = (c: Account): number => {
+            if (c.id !== account.id && c.access === 'browser' && c.status === 'ready') return 0
+            if (c.id === account.id) return 1
+            if (c.access === 'browser') return 2
+            return 3
+          }
+          const aRank = rankSameProduct(a)
+          const bRank = rankSameProduct(b)
+          if (aRank !== bRank) return aRank - bRank
+        }
+      }
+
+      const aBrowser = a.access === 'browser' ? 0 : 1
+      const bBrowser = b.access === 'browser' ? 0 : 1
+      if (aBrowser !== bBrowser) return aBrowser - bBrowser
+      const aPersonal = a.kind === 'profile' ? 0 : 1
+      const bPersonal = b.kind === 'profile' ? 0 : 1
+      if (aPersonal !== bPersonal) return aPersonal - bPersonal
       const aReady = a.status === 'ready' ? 0 : 1
       const bReady = b.status === 'ready' ? 0 : 1
       if (aReady !== bReady) return aReady - bReady

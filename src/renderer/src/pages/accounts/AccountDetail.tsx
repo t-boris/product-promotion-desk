@@ -9,7 +9,7 @@ import { AccountBrowser } from '../channels/AccountBrowser'
 import { AccountBrowserAccess } from '../channels/AccountBrowserAccess'
 import { ConnectionGuide } from '../channels/ConnectionGuide'
 import { FacebookPageHelper } from '../channels/FacebookPageHelper'
-import { developerBrowserCandidates } from '../channels/setup-browser'
+import { pageManagerCandidates } from '../channels/setup-browser'
 import { kindLabel } from '../../../../shared/connection-guide'
 import { AccountEmail } from '../channels/AccountEmail'
 import { AccountHeader } from '../channels/AccountHeader'
@@ -52,6 +52,7 @@ export function AccountDetail({
   onOpenMail?: (accountId: string) => void
 }) {
   const [tab, setTab] = useState<AccountTab>(DEFAULT_ACCOUNT_TAB)
+  const [pickedFbBrowser, setPickedFbBrowser] = useState<{ forAccountId: string; browserId: string } | null>(null)
   const info = platforms.find((p) => p.platform === account.platform)
   const accounts = useQuery('accounts.list', undefined, ['accounts'])
   const viaApi = account.access === 'api'
@@ -71,27 +72,36 @@ export function AccountDetail({
   const mismatch = platformMismatch(account.label, account.platform, platforms)
 
   const accessSwitch = info?.api ? <AccountAccess account={account} api={info.api} /> : null
-  const fbDevCandidates = account.platform === 'facebook' ? developerBrowserCandidates(account, accounts.data ?? []) : []
-  const personalFacebookBrowser = fbDevCandidates.find((c) => c.platform === 'facebook' && c.access === 'browser') ?? null
+  const fbPageCandidates = account.platform === 'facebook' ? pageManagerCandidates(account, accounts.data ?? []) : []
+  const pickedFbId = pickedFbBrowser?.forAccountId === account.id ? pickedFbBrowser.browserId : undefined
+  const activeFbBrowser =
+    (pickedFbId ? fbPageCandidates.find((c) => c.id === pickedFbId) : undefined) ??
+    fbPageCandidates[0] ??
+    account
   const showFacebookPageStudio = account.platform === 'facebook' && (viaApi || account.kind === 'page')
   const facebookPageStudio = showFacebookPageStudio ? (
     <AccountBlock
       title="Facebook Page studio (AI)"
       summary={
-        personalFacebookBrowser?.status === 'ready' ? (
+        activeFbBrowser.id === account.id ? (
           <span>
-            Managed via <strong>{personalFacebookBrowser.label}</strong> · create or fill in the Page with AI
+            <span>Uses this account’s browser:</span> <strong data-no-i18n>{activeFbBrowser.label}</strong>{' '}
+            <span>· create or fill in the Page with AI</span>
           </span>
         ) : (
-          <span className="muted">Create a Facebook Page, generate avatar &amp; cover banner, and fill in Page details with AI</span>
+          <span>
+            <span>Managed via</span> <strong data-no-i18n>{activeFbBrowser.label}</strong>{' '}
+            <span>· create or fill in the Page with AI</span>
+          </span>
         )
       }
       testId={`fb-page-studio-${account.id}`}
     >
       <FacebookPageHelper
         account={account}
-        browserAccount={personalFacebookBrowser ?? account}
-        personalBrowser={personalFacebookBrowser}
+        candidates={fbPageCandidates}
+        selectedBrowserId={activeFbBrowser.id}
+        onSelectBrowserId={(browserId) => setPickedFbBrowser({ forAccountId: account.id, browserId })}
         onOpenAccount={onOpenAccount}
       />
     </AccountBlock>

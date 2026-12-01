@@ -6,7 +6,7 @@ import { Button, ErrorNote, Field, formatTime, useMainVariant, useOpenForm } fro
 import { AccountBlock } from './AccountBlock'
 import { GuideSteps } from './ConnectionGuide'
 import { ACCOUNT_STATUS_LABEL } from './model'
-import { developerBrowserCandidates, platformBrowserCandidates, setupBrowserForUrl } from './setup-browser'
+import { defaultDeveloperBrowserId, developerBrowserCandidates, platformBrowserCandidates, setupBrowserForUrl } from './setup-browser'
 
 function browserOptionLabel(candidate: Account): string {
   const mode = candidate.access === 'api' ? 'API' : 'Browser'
@@ -37,18 +37,21 @@ export function AccountApiKey({
   const [secret, setSecret] = useState('')
   const [keyId, setKeyId] = useState('')
 
-  const devCandidates = useMemo(() => developerBrowserCandidates(account, accounts), [account.id, account.platform, accounts])
+  const devCandidates = useMemo(() => developerBrowserCandidates(account, accounts), [account.id, account.platform, account.profileId, account.productId, accounts])
   const platCandidates = useMemo(() => platformBrowserCandidates(account, accounts), [account.id, account.platform, account.profileId, accounts])
 
-  const [pickedDevId, setPickedDevId] = useState<string | null>(null)
-  const [pickedPlatId, setPickedPlatId] = useState<string | null>(null)
+  const [pickedDev, setPickedDev] = useState<{ forAccountId: string; id: string } | null>(null)
+  const [pickedPlat, setPickedPlat] = useState<{ forAccountId: string; id: string } | null>(null)
+
+  const pickedDevId = pickedDev?.forAccountId === account.id ? pickedDev.id : null
+  const pickedPlatId = pickedPlat?.forAccountId === account.id ? pickedPlat.id : null
 
   const activeDevId =
     pickedDevId !== null
       ? devCandidates.some((c) => c.id === pickedDevId)
         ? pickedDevId
         : ''
-      : (devCandidates[0]?.id ?? '')
+      : defaultDeveloperBrowserId(account, devCandidates)
   const activePlatId =
     pickedPlatId !== null
       ? platCandidates.some((c) => c.id === pickedPlatId)
@@ -156,7 +159,7 @@ export function AccountApiKey({
               <select
                 className="input"
                 value={activeDevId}
-                onChange={(e) => setPickedDevId(e.target.value)}
+                onChange={(e) => setPickedDev({ forAccountId: account.id, id: e.target.value })}
                 data-testid={`api-setup-browser-${account.id}`}
               >
                 {devCandidates.map((c) => (
@@ -180,7 +183,7 @@ export function AccountApiKey({
               <select
                 className="input"
                 value={activePlatId}
-                onChange={(e) => setPickedPlatId(e.target.value)}
+                onChange={(e) => setPickedPlat({ forAccountId: account.id, id: e.target.value })}
                 data-testid={`api-platform-browser-${account.id}`}
               >
                 {platCandidates.map((c) => (

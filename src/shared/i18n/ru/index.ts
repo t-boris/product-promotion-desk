@@ -291,7 +291,19 @@ const RU_EXTRA: Record<string, string> = {
   'Create a Facebook Page, generate avatar & cover banner, and fill in Page details with AI':
     'Создайте страницу Facebook, сгенерируйте аватар и обложку и заполните профиль страницы с ИИ',
   'Managed via': 'Управляется через',
+  'Uses this account’s browser:': 'Используется браузер этого аккаунта:',
   '· create or fill in the Page with AI': '· создание или заполнение страницы с ИИ',
+  'Facebook browser for AI:': 'Браузер Facebook для ИИ:',
+  'Facebook browser for AI': 'Браузер Facebook для ИИ',
+  'This account': 'Этот аккаунт',
+  'Personal login': 'Личный вход',
+  'Connect separate personal Facebook login': 'Подключить отдельный личный вход Facebook',
+  'Uses this account’s own browser session. Make sure you are signed in to your personal Facebook account in this browser before running the AI.':
+    'Использует собственную браузерную сессию этого аккаунта. Перед запуском ИИ убедитесь, что в этом браузере выполнен вход в ваш личный аккаунт Facebook.',
+  'You stopped the AI. Its window was closed; open the browser to continue yourself.':
+    'Вы остановили ИИ. Его окно закрыто — откройте браузер, чтобы продолжить самостоятельно.',
+  'Choose a signed-in personal Facebook browser account (or a Facebook account’s browser) to create or fill a Facebook Page.':
+    'Выберите личный браузерный аккаунт Facebook с выполненным входом (или браузер аккаунта Facebook), чтобы создать или заполнить страницу Facebook.',
   'Public Facebook Page for this founder': 'Публичная страница Facebook для сооснователя',
   'Facebook Page for this product': 'Страница Facebook для этого продукта',
   'Facebook requires one real personal account, and lets you create a separate Public Page (Entrepreneur / Public Figure) under it. The AI can create this Page, fill in your bio, website, avatar and cover banner, and then publish through the official Page API.':

@@ -672,5 +672,12 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^with its saved login; you are never asked for an? (.+) password\.$/, (_, p) => `с его сохранённым входом; пароль от ${p} никогда не запрашивается.`],
   [/^(.+), (\d+) weeks$/, (_, dt, w) => `${dt}, ${ruCount(w, 'неделя', 'недели', 'недель')}`],
   [/^Decide on (.+) that (?:is|are) waiting for you$/, (_, what) => `Разобрать ${what}, ожидающие вашего решения`],
-  [/^(\d+) of (\d+) posts left \((.+?) h\)$/, (_, a, b, h) => `Осталось ${a} из ${b} постов (${h} ч)`]
+  [/^(\d+) of (\d+) posts left \((.+?) h\)$/, (_, a, b, h) => `Осталось ${a} из ${b} постов (${h} ч)`],
+  [/^(\d+) accounts?$/, (_, n) => ruCount(n, 'аккаунт', 'аккаунта', 'аккаунтов')],
+  [
+    /^This browser belongs to another product \((.+)\)\. Choose this account[’']s own browser or connect a personal Facebook login for this product to avoid mixing accounts\.$/,
+    (_, prod) => `Этот браузер относится к другому продукту (${prod}). Выберите собственный браузер этого аккаунта или подключите личный вход Facebook для этого продукта, чтобы не смешивать аккаунты.`
+  ],
+  [/^(.+) \(This account · (.+)\)$/, (_, label, rest) => `${label} (Этот аккаунт · ${rest.replace(/^Internal\b/, 'Встроенный')})`],
+  [/^(.+) \((.+?) · Internal( · .+)?\)$/, (_, label, scope, rest) => `${label} (${scope} · Встроенный${rest ?? ''})`]
 ]

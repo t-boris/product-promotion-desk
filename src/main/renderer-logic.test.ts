@@ -38,7 +38,7 @@ import { afterCreateNote, nextStep } from '../renderer/src/pages/channels/next-s
 import { hideCommentWords } from '../renderer/src/pages/review/hide-comment'
 import { publishingQuotaText } from '../renderer/src/pages/channels/model'
 import { chosenVia, contactLine, eligibleVia, viaBlocker, viaOption } from '../renderer/src/pages/channels/account-link'
-import { developerBrowserCandidates, isMetaDeveloperUrl, platformBrowserCandidates, setupBrowserForUrl } from '../renderer/src/pages/channels/setup-browser'
+import { defaultDeveloperBrowserId, developerBrowserCandidates, isMetaDeveloperUrl, pageManagerCandidates, platformBrowserCandidates, setupBrowserForUrl } from '../renderer/src/pages/channels/setup-browser'
 import { ACCOUNT_NAME_LIMIT, normalizeName, renameProblem } from '../renderer/src/pages/channels/account-name'
 import { CAPABILITY_LABEL, CAPABILITY_ORDER, abilityNeedsDecision, abilityStatusLabel, capabilityRows, membershipWord } from '../renderer/src/pages/channels/capability-words'
 import { JOIN_NOTE, JOIN_OTHER_RUN, JOIN_OWNER_HOLDS, isJoinRunOf, joinButton, joinLabel } from '../renderer/src/pages/channels/join-control'
@@ -691,6 +691,67 @@ describe('an account that signs in through another account (DEC-027)', () => {
       expect(thPlats.map((a) => a.id)).toEqual(['ig-b', 'ig-p'])
       expect(setupBrowserForUrl(bizTh, 'https://developers.facebook.com/apps/', thDevs[0]!, thPlats[0]!).id).toBe('fb-p')
       expect(setupBrowserForUrl(bizTh, 'https://www.threads.com/settings/account', thDevs[0]!, thPlats[0]!).id).toBe('ig-b')
+    })
+
+    it('keeps Facebook Page Studio and API setup inside the right product instead of hijacking another product’s Facebook login', () => {
+      const natalPersonalFb = account({
+        id: 'fb-natal-personal',
+        productId: 'natal',
+        profileId: 'prof-natal-boris',
+        platform: 'facebook',
+        label: 'Boris Velnarov - Facebook',
+        kind: 'profile',
+        access: 'browser',
+        status: 'ready'
+      })
+      const natalPageFb = account({
+        id: 'fb-natal-page',
+        productId: 'natal',
+        profileId: 'prof-natal-biz',
+        platform: 'facebook',
+        label: 'Natal Mystic · Facebook',
+        access: 'api',
+        status: 'ready'
+      })
+      const vivaaPersonalFb = account({
+        id: 'fb-vivaa-personal',
+        productId: 'vivaa',
+        profileId: 'prof-vivaa-founder',
+        platform: 'facebook',
+        label: 'Personal Boris',
+        access: 'api',
+        status: 'ready'
+      })
+      const vivaaBrowserPage = account({
+        id: 'fb-vivaa-browser',
+        productId: 'vivaa',
+        profileId: 'prof-vivaa-other',
+        platform: 'facebook',
+        label: 'Vivaa Founder Browser',
+        kind: 'page',
+        access: 'browser',
+        status: 'ready'
+      })
+      const all = [natalPersonalFb, natalPageFb, vivaaPersonalFb]
+
+      // Vivaa's Personal Boris (API with its own Chrome browser) MUST pick itself first — NEVER Natal Mystic's Boris Velnarov!
+      const vivaaManagers = pageManagerCandidates(vivaaPersonalFb, all)
+      expect(vivaaManagers[0]?.id).toBe('fb-vivaa-personal')
+      expect(vivaaManagers.map((a) => a.id)).toEqual(['fb-vivaa-personal', 'fb-natal-personal', 'fb-natal-page'])
+
+      // For API setup links on Vivaa's Personal Boris, do NOT silently default to Natal Mystic's Facebook browser.
+      const vivaaDev = developerBrowserCandidates(vivaaPersonalFb, all)
+      expect(defaultDeveloperBrowserId(vivaaPersonalFb, vivaaDev)).toBe('')
+
+      // Natal Mystic's Business Page (API) HAS a ready same-product personal browser login -> picks Boris Velnarov first, then itself.
+      const natalManagers = pageManagerCandidates(natalPageFb, all)
+      expect(natalManagers[0]?.id).toBe('fb-natal-personal')
+      expect(natalManagers[1]?.id).toBe('fb-natal-page')
+      expect(defaultDeveloperBrowserId(natalPageFb, developerBrowserCandidates(natalPageFb, all))).toBe('fb-natal-personal')
+
+      // A Facebook browser account ALWAYS picks itself first even when other browser logins exist.
+      const browserManagers = pageManagerCandidates(vivaaBrowserPage, [...all, vivaaBrowserPage])
+      expect(browserManagers[0]?.id).toBe('fb-vivaa-browser')
     })
   })
 })

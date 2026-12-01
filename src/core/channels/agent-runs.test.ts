@@ -706,5 +706,67 @@ describe('creating a Facebook Page through a signed-in personal Facebook browser
     expect(fillPrompt).toContain('https://www.facebook.com/pages/?category=your_pages')
     expect(fillPrompt).toContain('Boris Tsekinovsky')
     expect(fillPrompt).toContain('Co-founder of Vivaa. Sharing how we build it and what we learn from users.')
+    expect(fillPrompt).toContain('Signed-in Facebook')
+    expect(fillPrompt).toContain('never edit a different Page')
+  })
+
+  it('runs create_page and fill_page directly in an API Facebook account’s own companion browser with strict identity verification', async () => {
+    const w = await makeReadyWorld({ extra: [new UniversalConnector() as never] })
+    const founder = await w.call('profiles.create', {
+      kind: 'personal',
+      label: 'Boris CoFounder',
+      productId: w.productId,
+      platforms: ['facebook'],
+      purpose: 'Co-founder of Vivaa'
+    })
+    await w.call('profiles.save', {
+      id: founder.id,
+      kind: 'personal',
+      profile: {
+        firstName: 'Boris',
+        lastName: 'Marenko',
+        displayName: 'Boris Marenko',
+        username: 'boris.marenko',
+        birthDate: '1978-03-15',
+        gender: 'male',
+        place: 'Miami, FL',
+        about: 'Co-founder and developer of Vivaa.',
+        website: 'https://vivaa.ai/',
+        pictureIdea: 'Founder headshot'
+      }
+    })
+    const personalApiFb = await w.call('accounts.create', {
+      productId: w.productId,
+      platform: 'facebook',
+      label: 'Personal Boris',
+      profileId: founder.id,
+      email: 't.boris@gmail.com',
+      access: 'browser'
+    })
+    // Simulate a Facebook API account (e.g. before or after saving a Page token) using Chrome as its companion browser.
+    w.core.db.prepare("UPDATE accounts SET access = 'api', browser = 'chrome', status = 'login_required' WHERE id = ?").run(personalApiFb.id)
+
+    expect(await w.call('agent.canStart', { accountId: personalApiFb.id, kind: 'create_page', sourceAccountId: personalApiFb.id })).toEqual({ ready: true, reason: null })
+    expect(await w.call('agent.canStart', { accountId: personalApiFb.id, kind: 'fill_page', sourceAccountId: personalApiFb.id })).toEqual({ ready: true, reason: null })
+
+    w.t.engine.on('agent.create_page', async () => {
+      await w.t.bridge.host.call('note_value', { label: 'Signed-in Facebook', value: 'Boris Marenko' })
+      await w.t.bridge.host.call('report_result', { status: 'done', reason: 'Verified signed-in account and created Boris Marenko Page' })
+      return 'done'
+    })
+    await w.call('agent.start', { accountId: personalApiFb.id, kind: 'create_page', sourceAccountId: personalApiFb.id })
+    let run = await w.call('agent.state', { accountId: personalApiFb.id })
+    for (let i = 0; i < 60 && run?.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+      run = await w.call('agent.state', { accountId: personalApiFb.id })
+    }
+    expect(run).toMatchObject({ kind: 'create_page', status: 'done' })
+    expect(run?.typed).toContainEqual({ label: 'Signed-in Facebook', value: 'Boris Marenko' })
+    const prompt = w.t.engine.calls.find((c) => c.label === 'agent.create_page')?.prompt ?? ''
+    expect(prompt).toContain('Personal Boris')
+    expect(prompt).toContain('Google Chrome')
+    expect(prompt).toContain('t.boris@gmail.com')
+    expect(prompt).toContain('Signed-in Facebook')
+    expect(prompt).toContain('STOP immediately without creating anything')
   })
 })

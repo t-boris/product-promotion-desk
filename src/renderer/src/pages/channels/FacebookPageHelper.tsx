@@ -1,4 +1,5 @@
-import type { Account } from '../../../../shared/types'
+import { useState } from 'react'
+import type { Account, BrowserLoginCheck } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Button, ErrorNote, Hint } from '../../ui'
 import { AgentRunPanel } from './AgentRunPanel'
@@ -11,32 +12,67 @@ const FACEBOOK_LOGIN_URL = 'https://www.facebook.com/login'
 
 /**
  * Guided Facebook Page Studio for creating and filling a Facebook Page (either an official Business/Product Page
- * or a Personal Founder / Public Figure Page) using the owner's single real personal Facebook browser login:
+ * or a Personal Founder / Public Figure Page) using the owner's chosen Facebook browser session:
  * - Displays copy-ready Page name, suggested Category, Bio/About, Website, Avatar, and wide Cover banner.
  * - Lets the owner generate Avatar and Cover banner images with AI directly when missing.
- * - Offers 1-click connection/sign-in of the personal Facebook login so there are no dead ends.
+ * - Always shows (and lets the owner choose) WHICH Facebook browser session the AI will open, defaulting to this
+ *   account's own browser or a ready same-product personal login — never silently jumping to another product's login.
+ * - Lets the owner verify live browser sign-in (`accounts.checkBrowserLogin` / `accounts.checkLogin`) right here.
  * - Runs AI browser assistants to create the Page (`create_page`) or fill/update an existing Page (`fill_page`).
  */
 export function FacebookPageHelper({
   account,
-  browserAccount,
-  personalBrowser,
+  candidates,
+  selectedBrowserId,
+  onSelectBrowserId,
   onOpenAccount
 }: {
   account: Account
-  /** Browser account used to open Facebook's Create a Page wizard (personal Facebook browser when available, else this account). */
-  browserAccount: Account
-  /** Selected personal Facebook browser account when available (required for AI Page creation and filling). */
-  personalBrowser: Account | null
+  /** Ordered Facebook browser accounts eligible to manage/create/fill this Page (from `pageManagerCandidates`). */
+  candidates: Account[]
+  /** Optional controlled browser selection (kept in sync with the enclosing AccountBlock summary). */
+  selectedBrowserId?: string
+  onSelectBrowserId?: (accountId: string) => void
   /** Opens another account (e.g. after creating the owner's personal Facebook login). */
   onOpenAccount?: (accountId: string) => void
 }) {
   const profiles = useQuery('profiles.list', undefined, ['accounts'])
   const products = useQuery('products.list', undefined, ['products'])
+  const [localPicked, setLocalPicked] = useState<{ forAccountId: string; browserId: string } | null>(null)
+  const [browserCheck, setBrowserCheck] = useState<{ forBrowserId: string; result: BrowserLoginCheck } | null>(null)
+
   const profile = account.profileId ? ((profiles.data ?? []).find((p) => p.id === account.profileId) ?? null) : null
   const productId = profile?.productId ?? account.productId
   const product = productId ? ((products.data ?? []).find((p) => p.id === productId) ?? null) : null
+  const productNameById = new Map((products.data ?? []).map((p) => [p.id, p.name]))
   const isPersonalFounder = profile?.kind === 'personal'
+
+  const effectiveCandidates = candidates.length > 0 ? candidates : [account]
+  const pickedId =
+    selectedBrowserId !== undefined
+      ? selectedBrowserId
+      : localPicked?.forAccountId === account.id
+        ? localPicked.browserId
+        : undefined
+  const selectedBrowser =
+    (pickedId ? effectiveCandidates.find((c) => c.id === pickedId) : undefined) ??
+    effectiveCandidates[0] ??
+    account
+
+  function chooseBrowser(nextId: string): void {
+    setBrowserCheck(null)
+    if (onSelectBrowserId) onSelectBrowserId(nextId)
+    else setLocalPicked({ forAccountId: account.id, browserId: nextId })
+  }
+
+  const isOwnBrowser = selectedBrowser.id === account.id
+  const otherProductName =
+    selectedBrowser.productId && productId && selectedBrowser.productId !== productId
+      ? (productNameById.get(selectedBrowser.productId) ?? 'another product')
+      : null
+  const hasSameProductBrowserLogin = effectiveCandidates.some(
+    (c) => c.access === 'browser' && (!productId || c.productId === productId || c.productId === null)
+  )
 
   const pageName = isPersonalFounder
     ? profile.displayName.trim() || `${profile.firstName} ${profile.lastName}`.trim() || profile.label.trim()
@@ -64,19 +100,40 @@ export function FacebookPageHelper({
   const [connectPersonal, connectingPersonal] = useAction(async () => {
     const created = await call('accounts.create', {
       platform: 'facebook',
-      label: 'Personal Facebook',
+      label: product ? `${product.name} · Personal Facebook` : 'Personal Facebook',
       access: 'browser',
-      kind: 'profile'
+      kind: 'profile',
+      ...(productId ? { productId } : {})
     })
     await call('accounts.openBrowser', { accountId: created.id, url: FACEBOOK_LOGIN_URL })
     onOpenAccount?.(created.id)
   })
   const [checkPersonalLogin, checkingPersonalLogin] = useAction(async () => {
-    if (!personalBrowser) return
-    await call('accounts.checkLogin', { accountId: personalBrowser.id })
+    if (selectedBrowser.access === 'api') {
+      const result = await call('accounts.checkBrowserLogin', { accountId: selectedBrowser.id })
+      setBrowserCheck({ forBrowserId: selectedBrowser.id, result })
+    } else {
+      await call('accounts.checkLogin', { accountId: selectedBrowser.id })
+    }
   })
 
-  const personalReady = personalBrowser?.status === 'ready'
+  // Browser-mode Facebook accounts require confirmed `status === 'ready'`.
+  // API-mode Facebook accounts use their own isolated companion browser session, so the owner can run AI directly once signed in there.
+  const needsBrowserSignIn = selectedBrowser.access === 'browser' && selectedBrowser.status !== 'ready'
+  const activeBrowserCheck = browserCheck?.forBrowserId === selectedBrowser.id ? browserCheck.result : null
+
+  function formatCandidateOption(candidate: Account): string {
+    const parts: string[] = []
+    if (candidate.id === account.id) parts.push('This account')
+    else if (candidate.productId && candidate.productId !== productId) {
+      const pName = productNameById.get(candidate.productId)
+      if (pName) parts.push(pName)
+    }
+    parts.push(candidate.browser === 'chrome' ? 'Chrome' : 'Internal')
+    if (candidate.email) parts.push(candidate.email)
+    else if (candidate.identity) parts.push(candidate.identity)
+    return `${candidate.label} (${parts.join(' · ')})`
+  }
 
   return (
     <div className="fb-page-helper" data-testid={`fb-page-helper-${account.id}`}>
@@ -168,88 +225,137 @@ export function FacebookPageHelper({
         </dl>
       )}
 
-      {!personalBrowser && (
-        <div className="stack" data-testid={`fb-page-no-personal-${account.id}`}>
-          <Hint>
-            Connect your real personal Facebook login once in the app browser — then the AI can create and fill Pages for both your products and your founder profile.
-          </Hint>
-          <div className="row">
-            <Button variant="secondary" onClick={() => void connectPersonal()} disabled={connectingPersonal.busy} data-testid={`fb-page-connect-personal-${account.id}`}>
-              {connectingPersonal.busy ? 'Opening…' : 'Connect personal Facebook login'}
-            </Button>
-            <OpenAccountBrowser
-              account={browserAccount}
-              label="Open “Create a Page”"
-              open={() => call('accounts.openBrowser', { accountId: browserAccount.id, url: FACEBOOK_CREATE_PAGE_URL })}
-              testId={`fb-page-open-${account.id}`}
-            />
-          </div>
+      <div className="stack well" data-testid={`fb-page-browser-box-${account.id}`}>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+          <span className="small">
+            <strong>Facebook browser for AI:</strong>{' '}
+            <span data-no-i18n>{selectedBrowser.label}</span>{' '}
+            <span className="muted">
+              (
+              {isOwnBrowser ? (
+                <span>This account</span>
+              ) : otherProductName ? (
+                <span data-no-i18n>{otherProductName}</span>
+              ) : (
+                <span>Personal login</span>
+              )}
+              {' · '}
+              <span>{selectedBrowser.browser === 'chrome' ? 'Chrome' : 'Internal'}</span>
+              {selectedBrowser.email ? (
+                <>
+                  {' · '}
+                  <span data-no-i18n>{selectedBrowser.email}</span>
+                </>
+              ) : null}
+              )
+            </span>
+          </span>
+          {effectiveCandidates.length > 1 && (
+            <select
+              className="input"
+              style={{ width: 'auto', minWidth: 220 }}
+              value={selectedBrowser.id}
+              onChange={(e) => chooseBrowser(e.target.value)}
+              aria-label="Facebook browser for AI"
+              data-testid={`fb-page-browser-select-${account.id}`}
+            >
+              {effectiveCandidates.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {formatCandidateOption(c)}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
-      )}
 
-      {personalBrowser && !personalReady && (
-        <div className="stack" data-testid={`fb-page-personal-unsigned-${account.id}`}>
-          <Hint>
-            Sign in to your personal Facebook account in its browser window first, then press “Check sign-in” to unlock AI Page creation and filling.
-          </Hint>
-          <div className="row">
-            <OpenAccountBrowser
-              account={personalBrowser}
-              label="Sign in to personal Facebook"
-              open={() => call('accounts.openBrowser', { accountId: personalBrowser.id, url: FACEBOOK_LOGIN_URL })}
-              testId={`fb-page-personal-signin-${account.id}`}
-            />
-            <Button onClick={() => void checkPersonalLogin()} disabled={checkingPersonalLogin.busy} data-testid={`fb-page-personal-check-${account.id}`}>
-              {checkingPersonalLogin.busy ? 'Checking…' : 'Check sign-in'}
-            </Button>
+        {otherProductName && (
+          <div className="note warn" role="status" data-testid={`fb-page-cross-product-warn-${account.id}`}>
+            {`This browser belongs to another product (${otherProductName}). Choose this account’s own browser or connect a personal Facebook login for this product to avoid mixing accounts.`}
           </div>
-        </div>
-      )}
+        )}
 
-      {personalBrowser && personalReady && (
-        <div className="stack">
-          <div className="row">
-            <PageAiButtons pageAccount={account} personalBrowser={personalBrowser} />
-            <OpenAccountBrowser
-              account={personalBrowser}
-              label="Open “Create a Page”"
-              open={() => call('accounts.openBrowser', { accountId: personalBrowser.id, url: FACEBOOK_CREATE_PAGE_URL })}
-              testId={`fb-page-open-${account.id}`}
-            />
-            <OpenAccountBrowser
-              account={personalBrowser}
-              label="Open my Facebook Pages"
-              open={() => call('accounts.openBrowser', { accountId: personalBrowser.id, url: FACEBOOK_YOUR_PAGES_URL })}
-              testId={`fb-page-open-list-${account.id}`}
-            />
+        {needsBrowserSignIn ? (
+          <div className="stack" data-testid={`fb-page-personal-unsigned-${account.id}`}>
+            <Hint>
+              Sign in to your personal Facebook account in its browser window first, then press “Check sign-in” to unlock AI Page creation and filling.
+            </Hint>
+            <div className="row">
+              <OpenAccountBrowser
+                account={selectedBrowser}
+                label="Sign in to personal Facebook"
+                open={() => call('accounts.openBrowser', { accountId: selectedBrowser.id, url: FACEBOOK_LOGIN_URL })}
+                testId={`fb-page-personal-signin-${account.id}`}
+              />
+              <Button onClick={() => void checkPersonalLogin()} disabled={checkingPersonalLogin.busy} data-testid={`fb-page-personal-check-${account.id}`}>
+                {checkingPersonalLogin.busy ? 'Checking…' : 'Check sign-in'}
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="stack">
+            <div className="row">
+              <PageAiButtons pageAccount={account} browserAccount={selectedBrowser} />
+              <OpenAccountBrowser
+                account={selectedBrowser}
+                label="Open “Create a Page”"
+                open={() => call('accounts.openBrowser', { accountId: selectedBrowser.id, url: FACEBOOK_CREATE_PAGE_URL })}
+                testId={`fb-page-open-${account.id}`}
+              />
+              <OpenAccountBrowser
+                account={selectedBrowser}
+                label="Open my Facebook Pages"
+                open={() => call('accounts.openBrowser', { accountId: selectedBrowser.id, url: FACEBOOK_YOUR_PAGES_URL })}
+                testId={`fb-page-open-list-${account.id}`}
+              />
+              {selectedBrowser.access === 'api' && (
+                <Button onClick={() => void checkPersonalLogin()} disabled={checkingPersonalLogin.busy} data-testid={`fb-page-personal-check-${account.id}`}>
+                  {checkingPersonalLogin.busy ? 'Checking…' : 'Check browser sign-in'}
+                </Button>
+              )}
+              {!hasSameProductBrowserLogin && (
+                <Button variant="quiet" onClick={() => void connectPersonal()} disabled={connectingPersonal.busy} data-testid={`fb-page-connect-personal-${account.id}`}>
+                  {connectingPersonal.busy ? 'Opening…' : 'Connect separate personal Facebook login'}
+                </Button>
+              )}
+            </div>
+            {selectedBrowser.access === 'api' && (
+              <p className="muted small">
+                Uses this account’s own browser session. Make sure you are signed in to your personal Facebook account in this browser before running the AI.
+              </p>
+            )}
+            {activeBrowserCheck && (
+              <div className={`note ${activeBrowserCheck.loggedIn ? 'good' : 'warn'}`} role="status" data-testid={`fb-page-browser-check-${account.id}`}>
+                {activeBrowserCheck.detail}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       <ErrorNote error={savingLogo.error ?? makingLogo.error ?? savingCover.error ?? makingCover.error ?? connectingPersonal.error ?? checkingPersonalLogin.error} />
     </div>
   )
 }
 
-function PageAiButtons({ pageAccount, personalBrowser }: { pageAccount: Account; personalBrowser: Account }) {
-  const agent = useQuery('agent.state', { accountId: personalBrowser.id }, ['accounts'])
+function PageAiButtons({ pageAccount, browserAccount }: { pageAccount: Account; browserAccount: Account }) {
+  const agent = useQuery('agent.state', { accountId: browserAccount.id }, ['accounts'])
   const canCreate = useQuery(
     'agent.canStart',
-    { accountId: personalBrowser.id, kind: 'create_page', sourceAccountId: pageAccount.id },
+    { accountId: browserAccount.id, kind: 'create_page', sourceAccountId: pageAccount.id },
     ['accounts', 'settings', 'products']
   )
   const canFill = useQuery(
     'agent.canStart',
-    { accountId: personalBrowser.id, kind: 'fill_page', sourceAccountId: pageAccount.id },
+    { accountId: browserAccount.id, kind: 'fill_page', sourceAccountId: pageAccount.id },
     ['accounts', 'settings', 'products']
   )
   const [startCreate, startingCreate] = useAction(() =>
-    call('agent.start', { accountId: personalBrowser.id, kind: 'create_page', sourceAccountId: pageAccount.id })
+    call('agent.start', { accountId: browserAccount.id, kind: 'create_page', sourceAccountId: pageAccount.id })
   )
   const [startFill, startingFill] = useAction(() =>
-    call('agent.start', { accountId: personalBrowser.id, kind: 'fill_page', sourceAccountId: pageAccount.id })
+    call('agent.start', { accountId: browserAccount.id, kind: 'fill_page', sourceAccountId: pageAccount.id })
   )
-  const [stop, stopping] = useAction(() => call('agent.stop', { accountId: personalBrowser.id }))
+  const [stop, stopping] = useAction(() => call('agent.stop', { accountId: browserAccount.id }))
 
   const run = agent.data ?? null
   const working = run?.status === 'running'

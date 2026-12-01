@@ -248,10 +248,10 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
 
   /** Resolves the Facebook Page name, linked profile, and product for `create_page` and `fill_page` missions. */
   private resolveFacebookPageContext(account: Account, sourceAccountId?: string) {
-    if (account.platform !== 'facebook' || account.access !== 'browser') {
-      throw new ApiError('invalid_input', 'Choose a signed-in personal Facebook browser account to create or fill a Facebook Page.')
+    if (account.platform !== 'facebook') {
+      throw new ApiError('invalid_input', 'Choose a signed-in personal Facebook browser account (or a Facebook account’s browser) to create or fill a Facebook Page.')
     }
-    if (account.status !== 'ready') {
+    if (account.access === 'browser' && account.status !== 'ready') {
       throw new ApiError('not_ready', `${account.label} is not signed in. Sign in to Facebook in that account’s browser first.`)
     }
     const source = sourceAccountId ? this.accounts.account(sourceAccountId) : account
@@ -269,7 +269,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     return { source, profile, product, pageName }
   }
 
-  /** Creates a Facebook Page (Business product Page OR Personal Founder/Public Figure Page) using an already signed-in personal Facebook browser account. */
+  /** Creates a Facebook Page (Business product Page OR Personal Founder/Public Figure Page) using a Facebook account's browser session. */
   private async createPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
     const { source, profile, product, pageName } = this.resolveFacebookPageContext(account, sourceAccountId)
     const engine = await this.readyEngine(account)
@@ -277,7 +277,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     return { engine, mission: async () => mission }
   }
 
-  /** Fills or updates an existing Facebook Page's bio, website, location, avatar and cover banner using an already signed-in personal Facebook browser account. */
+  /** Fills or updates an existing Facebook Page's bio, website, location, avatar and cover banner using a Facebook account's browser session. */
   private async fillPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
     const { source, profile, product, pageName } = this.resolveFacebookPageContext(account, sourceAccountId)
     const engine = await this.readyEngine(account)
@@ -287,6 +287,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
 
   private facebookPageFacts(
     account: Account,
+    source: Account,
     profile: Profile | null,
     product: { name: string; websiteUrl: string | null; description: string | null } | null,
     pageName: string
@@ -295,8 +296,16 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     const bio = profile?.about.trim() || (isPersonalPage ? profile?.purpose.trim() : product?.description?.trim()) || ''
     const website = profile?.website.trim() || product?.websiteUrl?.trim() || ''
     const place = profile?.place.trim() || ''
+    const browserDetails = [
+      account.browser === 'chrome' ? 'Google Chrome' : 'Internal browser',
+      account.email ? `account e-mail: ${account.email}` : '',
+      account.identity ? `recorded identity: ${account.identity}` : ''
+    ]
+      .filter(Boolean)
+      .join(', ')
     const facts = [
-      `Personal Facebook account managing the Page: "${account.label}"${account.identity ? ` (${account.identity})` : ''}.`,
+      `Browser session account managing the Page: "${account.label}" (${browserDetails}).`,
+      `Target account in app: "${source.label}"${profile ? ` · profile "${profile.label}"` : ''}.`,
       `Page type: ${isPersonalPage ? 'Personal Founder / Public Figure Page (individual person speaking as co-founder/creator)' : 'Official Product / Brand Page'}.`,
       `Page name: ${pageName}`
     ]
@@ -317,13 +326,13 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     pageName: string
   ): Mission {
     const isPersonalPage = profile?.kind === 'personal'
-    const facts = this.facebookPageFacts(account, profile, product, pageName)
+    const facts = this.facebookPageFacts(account, source, profile, product, pageName)
     const files = profile ? this.pageMediaFiles(profile) : undefined
     const categoryRule = isPersonalPage
       ? 'This is a personal founder / public figure Page (NOT a company Page). For Category, type "Entrepreneur" first (or "Public Figure" / "Digital Creator" if Entrepreneur is unavailable) and pick the closest match from Facebook’s dropdown suggestions.'
       : 'For Category, type a short descriptive category fitting the product (for example Software, Mobile App, Website, Art, Consulting) and pick the closest match from Facebook’s dropdown suggestions.'
     return {
-      goal: `Create a Facebook Page named "${pageName}" under the already signed-in personal Facebook account "${account.label}". Open https://www.facebook.com/pages/create, enter the Page name (${pageName}), pick the closest matching Category from Facebook’s autocomplete dropdown, enter the Bio/About text, Website (when the wizard shows it), and upload the profile avatar (PICTURE) and wide cover photo (COVER) if provided. Record the created Page name and public URL with note_value.`,
+      goal: `Create a Facebook Page named "${pageName}" under the signed-in Facebook browser session of "${account.label}". First confirm who is signed into Facebook in this browser, then open https://www.facebook.com/pages/create, enter the Page name (${pageName}), pick the closest matching Category from Facebook’s autocomplete dropdown, enter the Bio/About text, Website (when the wizard shows it), and upload the profile avatar (PICTURE) and wide cover photo (COVER) if provided. Record the signed-in Facebook account, created Page name, and public URL with note_value.`,
       facts: [`Page name to enter: ${pageName}`, ...facts],
       startUrl: 'https://www.facebook.com/pages/create',
       hosts: ['facebook.com', 'fb.com'],
@@ -331,7 +340,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       files,
       lessons: this.lessons.forPlatform('facebook').map((l) => l.rule),
       rules: [
-        'If Facebook shows a sign-in screen, checkpoint, or security check instead of the Create a Page form, report needs_owner right away.',
+        `FIRST, before typing or creating anything, verify that Facebook is signed in (NOT a sign-in screen, checkpoint, or security check) and check who is signed in (top-right profile menu / account switcher). Record the signed-in Facebook account name with note_value (label "Signed-in Facebook"). If Facebook is currently switched into an existing Page instead of the personal profile, switch back to the personal profile before creating a new Page. If Facebook shows a login screen, checkpoint, or a different person’s Facebook account than expected for "${account.label}", STOP immediately without creating anything and report needs_owner stating which account is signed in.`,
         'If Facebook asks whether to create a Public Page vs another type, choose Public Page.',
         'Use ONLY the values in the facts above. Never invent phone numbers, street addresses, business hours, credentials, or unsupported claims.',
         categoryRule,
@@ -350,14 +359,14 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     product: { name: string; websiteUrl: string | null; description: string | null } | null,
     pageName: string
   ): Mission {
-    const facts = this.facebookPageFacts(account, profile, product, pageName)
+    const facts = this.facebookPageFacts(account, source, profile, product, pageName)
     const files = profile ? this.pageMediaFiles(profile) : undefined
     const connected = this.core.repos
       .listChannels()
       .find((ch) => ch.accountId === source.id && /^https?:\/\/(?:www\.|m\.)?facebook\.com\//i.test(ch.url))
     const startUrl = connected?.url ?? 'https://www.facebook.com/pages/?category=your_pages'
     return {
-      goal: `Open the Facebook Page "${pageName}" using the signed-in personal Facebook account "${account.label}", switch into that Page profile if Facebook shows a "Switch" / "Switch Now" control, and fill in or update its public details from the facts below: Bio / Intro / About text, Website, Location, profile picture (PICTURE), and cover photo (COVER) if provided. Confirm the saved details on the Page and record what was updated with note_value.`,
+      goal: `Open the Facebook Page "${pageName}" using the signed-in Facebook browser session of "${account.label}", verify the signed-in Facebook account, switch into the exact Page "${pageName}" if Facebook shows a "Switch" / "Switch Now" control, and fill in or update its public details from the facts below: Bio / Intro / About text, Website, Location, profile picture (PICTURE), and cover photo (COVER) if provided. Confirm the saved details on the Page and record the signed-in account and what was updated with note_value.`,
       facts,
       startUrl,
       hosts: ['facebook.com', 'fb.com'],
@@ -365,8 +374,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       files,
       lessons: this.lessons.forPlatform('facebook').map((l) => l.rule),
       rules: [
-        'If Facebook shows a sign-in screen, checkpoint, or security check, report needs_owner right away.',
-        `Make sure you are editing the Facebook Page "${pageName}" (NOT the owner's personal profile). If you start on the Pages list, click "${pageName}" and switch into it before editing.`,
+        `FIRST, verify that Facebook is signed in (NOT a sign-in screen, checkpoint, or security check) and record the signed-in Facebook account name with note_value (label "Signed-in Facebook"). If Facebook shows a login screen, checkpoint, or a different person’s Facebook account than expected for "${account.label}", STOP immediately and report needs_owner stating which account is signed in.`,
+        `Make sure you open and switch into the exact target Facebook Page "${pageName}" (NOT another Page and NOT the owner's personal profile). If you start on the Pages list, click "${pageName}" and switch into it before editing. If "${pageName}" is not listed among this account's Pages, STOP and report needs_owner — never edit a different Page.`,
         'Use ONLY the values in the facts above. Never invent phone numbers, addresses, hours, credentials, or claims.',
         'Upload PICTURE (profile avatar) and COVER (cover banner) through browser_upload into input:file elements (never trigger a native file picker dialog).',
         'Skip any field that is empty in the facts or unavailable on the Page. Save changes and verify they appear on the Page.',

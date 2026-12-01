@@ -146,6 +146,18 @@ describe('translateText engine & dynamic patterns', () => {
     expect(translateText('How this account writes and what it may talk about. Up to 280 characters.', 'ru')).toBe(
       'Как пишет этот аккаунт и о чём может говорить. До 280 символов.'
     )
+    expect(translateText('1 account', 'ru')).toBe('1 аккаунт')
+    expect(translateText('2 accounts', 'ru')).toBe('2 аккаунта')
+    expect(translateText('5 accounts', 'ru')).toBe('5 аккаунтов')
+    expect(translateText('You stopped the AI. Its window was closed; open the browser to continue yourself.', 'ru')).toBe(
+      'Вы остановили ИИ. Его окно закрыто — откройте браузер, чтобы продолжить самостоятельно.'
+    )
+    expect(
+      translateText(
+        'This browser belongs to another product (Natal Mystic). Choose this account’s own browser or connect a personal Facebook login for this product to avoid mixing accounts.',
+        'ru'
+      )
+    ).toContain('другому продукту (Natal Mystic)')
   })
 })
 

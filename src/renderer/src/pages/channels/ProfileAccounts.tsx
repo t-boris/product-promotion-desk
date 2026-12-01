@@ -6,7 +6,7 @@ import { contactLine } from './account-link'
 import { AccountStatusLine } from './AccountStatus'
 import { AgentRunPanel } from './AgentRunPanel'
 import { FacebookPageHelper } from './FacebookPageHelper'
-import { developerBrowserCandidates } from './setup-browser'
+import { pageManagerCandidates } from './setup-browser'
 import { profileFillReason } from '../accounts/account-browser-reason'
 
 /**
@@ -104,9 +104,7 @@ function PlatformRow({
           : 'via Platform API'
       : 'via Web browser'
   const isFacebookPageAccount = account?.platform === 'facebook' && (account.access === 'api' || account.kind === 'page')
-  const personalFbBrowser = isFacebookPageAccount
-    ? (developerBrowserCandidates(account, allAccounts).find((c) => c.platform === 'facebook' && c.access === 'browser') ?? null)
-    : null
+  const fbPageCandidates = isFacebookPageAccount ? pageManagerCandidates(account, allAccounts) : []
   return (
     <div className="platform-row" data-testid={`profile-platform-row-${platformKey}-${profile.id}`}>
       <div className="platform-row-head">
@@ -175,8 +173,7 @@ function PlatformRow({
       {isFacebookPageAccount && (
         <FacebookPageHelper
           account={account}
-          browserAccount={personalFbBrowser ?? account}
-          personalBrowser={personalFbBrowser}
+          candidates={fbPageCandidates}
           onOpenAccount={onOpenAccount}
         />
       )}
