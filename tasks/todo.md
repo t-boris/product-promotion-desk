@@ -2183,3 +2183,8 @@ Owner: "why can't I connect a public channel?" (MiamiNewTimes on "Vivaa · Faceb
 - [x] The check of a channel that exists already says the same (Facebook, Instagram, Threads), with where the channel is moved. One place for the words (`shared/key-place.ts`), Russian for both.
 - [x] Tests: refusal at connect and at the move, a browser account takes the same address, the check's words, Russian.
 - Unproven live: reading a public Facebook Page in the browser on the real site.
+
+## A channel's tile hid a number known for one day (2026-12-03, 0.130.3, owner's question and yes)
+
+Owner: "the channel has followers already, why does Insta show 0?" The tile said "No metric history yet" though 3 followers were read today: a line needs two days, and the number was hidden with it (the "0" was "0 waiting").
+- [x] With readings of one day the tile shows the newest number and its label, with no line; "No metric history yet" only with no reading at all. Test added.

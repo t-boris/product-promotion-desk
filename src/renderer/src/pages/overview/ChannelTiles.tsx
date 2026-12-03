@@ -42,7 +42,7 @@ export function ChannelTiles({ channels, lines, days, details = NO_DETAILS }: { 
               <span className="ov-tile-metric">
                 {line ? (
                   <>
-                    <Sparkline values={line.values} label={line.label} />
+                    {line.drawn && <Sparkline values={line.values} label={line.label} />}
                     <span className="ov-tile-latest">
                       {line.latest !== null ? formatNumber(line.latest) : '–'} <span className="muted">{line.label}</span>
                     </span>

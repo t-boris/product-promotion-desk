@@ -97,7 +97,7 @@ describe('tileLine', () => {
 
   it('shows the main metric where the channel has it, with its newest reading', () => {
     const line = tileLine(h, 'c1', DAYS, 0, 'subs')
-    expect(line).toEqual({ label: 'SUBS', values: [10, null, null, 30, null], latest: 30 })
+    expect(line).toEqual({ label: 'SUBS', values: [10, null, null, 30, null], latest: 30, drawn: true })
     expect(tileLine(h, 'c2', DAYS, 0, 'karma')?.latest).toBe(8)
   })
   it('falls back to the channel’s own best metric when it lacks the main one, ties by key', () => {
@@ -108,7 +108,9 @@ describe('tileLine', () => {
   })
   it('has no line for a channel without two days of readings, or without any', () => {
     expect(tileLine(h, 'nope', DAYS, 0, 'subs')).toBeNull()
-    expect(tileLine(history([series('c1', 'subs', [['2026-11-04T10:00:00.000Z', 1]])]), 'c1', DAYS, 0, 'subs')).toBeNull()
+    // One day of readings (a channel connected today): the number is shown, with no line.
+    expect(tileLine(history([series('c1', 'subs', [['2026-11-04T08:00:00.000Z', 0], ['2026-11-04T10:00:00.000Z', 3]])]), 'c1', DAYS, 0, 'subs')).toMatchObject({ latest: 3, drawn: false })
+    expect(tileLine(history([series('c1', 'subs', [])]), 'c1', DAYS, 0, 'subs')).toBeNull()
   })
   it('takes the newest known reading as the latest, though the period ends on a gap', () => {
     expect(tileLine(h, 'c1', DAYS, 0, 'subs')?.values.at(-1)).toBeNull()

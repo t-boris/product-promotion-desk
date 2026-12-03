@@ -77,20 +77,24 @@ export interface TileLine {
   values: (number | null)[]
   /** The newest reading of the period. */
   latest: number | null
+  /** Whether there are two days of readings, so that a line can be drawn; with one day the tile shows the number alone. */
+  drawn: boolean
 }
 
 /**
  * The small line of a channel's tile: the main metric where the channel has two days of it (so tiles can be compared), else the metric of
- * the channel with the most days of readings. Null when the channel has no metric with two days: its tile shows no line, not a flat one.
+ * the channel with the most days of readings. A channel whose readings are all of one day (it was connected today) still shows its number,
+ * with no line: a number that is known is not hidden behind "no history". Null only when the channel has no reading in the period.
  */
 export function tileLine(history: ResultsHistory, channelId: Id, days: readonly string[], offsetMinutes: number, mainKey: string | null): TileLine | null {
   const own = history.series.filter((series) => series.channelId === channelId).map((series) => ({ series, count: knownDays(series, days, offsetMinutes).length }))
-  const usable = own.filter((entry) => entry.count >= 2)
+  const withLine = own.filter((entry) => entry.count >= 2)
+  const usable = withLine.length > 0 ? withLine : own.filter((entry) => entry.count === 1)
   const chosen = usable.find((entry) => entry.series.key === mainKey) ?? [...usable].sort((a, b) => b.count - a.count || a.series.key.localeCompare(b.series.key))[0]
   if (!chosen) return null
   const values = valuesOver(chosen.series, days, offsetMinutes)
   const known = values.filter((value): value is number => value !== null)
-  return { label: chosen.series.label, values, latest: known.length > 0 ? known[known.length - 1] : null }
+  return { label: chosen.series.label, values, latest: known.length > 0 ? known[known.length - 1] : null, drawn: chosen.count >= 2 }
 }
 
 /** Where a suggestion's one action leads. */
