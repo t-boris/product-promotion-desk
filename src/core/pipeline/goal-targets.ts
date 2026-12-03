@@ -44,7 +44,7 @@ export class GoalTargets {
       const row = db
         .prepare(
           `SELECT COUNT(*) AS n FROM people
-            WHERE product_id = ? AND removed_at IS NULL AND owner_at >= ? AND owner_at < ? AND (origin = 'owner' OR note <> '' OR owed <> '' OR testimonial <> '')`
+            WHERE product_id = ? AND removed_at IS NULL AND merged_into IS NULL AND owner_at >= ? AND owner_at < ? AND (origin = 'owner' OR note <> '' OR owed <> '' OR testimonial <> '')`
         )
         .get(productId, since, until) as { n: number }
       return row.n

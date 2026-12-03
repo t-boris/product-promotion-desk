@@ -1,47 +1,21 @@
-import type { PeopleSort, Person } from "../../../../shared/people";
-import { Icon } from "../../icons";
-import { Badge, Button, EmptyState, Loading } from "../../ui";
-import {
-  ariaSortOf,
-  lastLine,
-  loadMoreLabel,
-  notePreview,
-  platformText,
-  showingLine,
-  sortOfColumn,
-  type Locale,
-  type SortColumn,
-} from "./people-view";
+import { Fragment } from 'react'
+import type { PeopleSort, Person } from '../../../../shared/people'
+import { Icon } from '../../icons'
+import { Badge, Button, EmptyState, Loading } from '../../ui'
+import { alsoText, ariaSortOf, lastLine, loadMoreLabel, notePreview, platformsOf, showingLine, sortOfColumn, type Locale, type SortColumn } from './people-view'
 
-function SortHeader({
-  column,
-  label,
-  sort,
-  onSort,
-  className,
-}: {
-  column: SortColumn;
-  label: string;
-  sort: PeopleSort;
-  onSort: (sort: PeopleSort) => void;
-  className?: string;
-}) {
-  const order = ariaSortOf(column, sort);
+function SortHeader({ column, label, sort, onSort, className }: { column: SortColumn; label: string; sort: PeopleSort; onSort: (sort: PeopleSort) => void; className?: string }) {
+  const order = ariaSortOf(column, sort)
   return (
     <th scope="col" aria-sort={order} className={className}>
-      <button
-        type="button"
-        className={`people-sort${order === "none" ? "" : " on"}`}
-        onClick={() => onSort(sortOfColumn(column))}
-        data-testid={`people-sort-${column}`}
-      >
+      <button type="button" className={`people-sort${order === 'none' ? '' : ' on'}`} onClick={() => onSort(sortOfColumn(column))} data-testid={`people-sort-${column}`}>
         <span>{label}</span>
         <span className="people-sort-mark" aria-hidden="true">
-          {order === "ascending" ? "↑" : order === "descending" ? "↓" : ""}
+          {order === 'ascending' ? '↑' : order === 'descending' ? '↓' : ''}
         </span>
       </button>
     </th>
-  );
+  )
 }
 
 /**
@@ -57,83 +31,63 @@ export function PeopleTable({
   now,
   locale,
   onSort,
-  onOpen,
+  onOpen
 }: {
-  people: readonly Person[];
-  sort: PeopleSort;
-  selectedId: string | null;
-  knownPlatforms: readonly { platform: string; label: string }[];
+  people: readonly Person[]
+  sort: PeopleSort
+  selectedId: string | null
+  knownPlatforms: readonly { platform: string; label: string }[]
   /** A question is on its way: the rows are those of the last answer. */
-  busy: boolean;
-  now: Date;
-  locale: Locale;
-  onSort: (sort: PeopleSort) => void;
-  onOpen: (id: string) => void;
+  busy: boolean
+  now: Date
+  locale: Locale
+  onSort: (sort: PeopleSort) => void
+  onOpen: (id: string) => void
 }) {
   return (
-    <table
-      className="table people-table"
-      aria-busy={busy}
-      data-testid="people-table"
-    >
+    <table className="table people-table" aria-busy={busy} data-testid="people-table">
       <thead>
         <tr>
           <SortHeader column="who" label="Who" sort={sort} onSort={onSort} />
           <th scope="col">Platform</th>
           <SortHeader column="last" label="Last" sort={sort} onSort={onSort} />
-          <SortHeader
-            column="times"
-            label="Times"
-            sort={sort}
-            onSort={onSort}
-            className="num"
-          />
+          <SortHeader column="times" label="Times" sort={sort} onSort={onSort} className="num" />
           <th scope="col">Follows</th>
           <th scope="col">Note</th>
         </tr>
       </thead>
       <tbody>
         {people.map((person) => {
-          const selected = person.id === selectedId;
+          const selected = person.id === selectedId
+          const platforms = platformsOf(person, knownPlatforms)
           return (
-            <tr
-              key={person.id}
-              className={selected ? "selected" : undefined}
-              onClick={() => onOpen(person.id)}
-              data-testid={`person-${person.id}`}
-            >
+            <tr key={person.id} className={selected ? 'selected' : undefined} onClick={() => onOpen(person.id)} data-testid={`person-${person.id}`}>
               <td className="people-who">
                 <button
                   type="button"
                   className="people-open"
-                  aria-current={selected ? "true" : undefined}
+                  aria-current={selected ? 'true' : undefined}
                   onClick={(event) => {
                     // The row answers a click too: one press opens once.
-                    event.stopPropagation();
-                    onOpen(person.id);
+                    event.stopPropagation()
+                    onOpen(person.id)
                   }}
                   data-person-row={person.id}
                 >
                   <span data-no-i18n>{person.handle}</span>
                 </button>
-                {person.origin === "owner" && (
-                  <span className="people-mine">by you</span>
-                )}
+                {person.names.length > 0 && <span className="people-also">{alsoText(person)}</span>}
+                {person.origin === 'owner' && <span className="people-mine">by you</span>}
               </td>
-              <td>
-                {person.platform === "" ? (
-                  "—"
-                ) : (
-                  <span
-                    data-no-i18n={
-                      knownPlatforms.some((p) => p.platform === person.platform)
-                        ? undefined
-                        : true
-                    }
-                  >
-                    {platformText(person.platform, knownPlatforms)}
-                  </span>
-                )}
+              <td className="people-platforms">
+                {platforms.length === 0
+                  ? '—'
+                  : platforms.map((platform, index) => (
+                      <Fragment key={platform}>
+                        {index > 0 && ', '}
+                        <span data-no-i18n>{platform}</span>
+                      </Fragment>
+                    ))}
               </td>
               <td className="people-last">{lastLine(person, now, locale)}</td>
               <td className="num">{person.times}</td>
@@ -144,24 +98,24 @@ export function PeopleTable({
                     <span className="sr-only">Follows</span>
                   </span>
                 ) : (
-                  "—"
+                  '—'
                 )}
               </td>
               <td className="people-note">
-                {person.owed.trim() !== "" && <Badge tone="warn">Owed</Badge>}
-                {person.testimonial.trim() !== "" && <Badge>Testimonial</Badge>}
-                {person.note.trim() !== "" && (
+                {person.owed.trim() !== '' && <Badge tone="warn">Owed</Badge>}
+                {person.testimonial.trim() !== '' && <Badge>Testimonial</Badge>}
+                {person.note.trim() !== '' && (
                   <span className="people-note-text" data-no-i18n>
                     {notePreview(person.note)}
                   </span>
                 )}
               </td>
             </tr>
-          );
+          )
         })}
       </tbody>
     </table>
-  );
+  )
 }
 
 /**
@@ -179,19 +133,19 @@ export function PeopleList({
   ...table
 }: Parameters<typeof PeopleTable>[0] & {
   /** No answer came yet. */
-  first: boolean;
+  first: boolean
   /** The first question failed: the reason is written above, nothing is said to be loading. */
-  failed: boolean;
+  failed: boolean
   /** How many people the filters leave in all. */
-  total: number;
+  total: number
   /** Something narrows the list, so an empty one is "nobody matches" and not "nobody yet". */
-  narrowed: boolean;
-  loadingMore: boolean;
-  onMore: () => void;
-  onClear: () => void;
+  narrowed: boolean
+  loadingMore: boolean
+  onMore: () => void
+  onClear: () => void
 }) {
-  const shown = table.people.length;
-  if (first) return failed ? null : <Loading what="Loading the people" />;
+  const shown = table.people.length
+  if (first) return failed ? null : <Loading what="Loading the people" />
   if (shown === 0) {
     return narrowed ? (
       <EmptyState
@@ -205,29 +159,21 @@ export function PeopleList({
       />
     ) : (
       <EmptyState art="list" title="Nobody yet">
-        People appear here when they comment, reply, mention you, follow or like
-        — and you can add anyone yourself.
+        People appear here when they comment, reply, mention you, follow or like — and you can add anyone yourself.
       </EmptyState>
-    );
+    )
   }
   return (
     <div className="people-table-box" data-testid="people-table-box">
       <PeopleTable {...table} />
       <div className="show-more people-more" data-testid="people-more">
-        <span className="muted small">
-          {showingLine(shown, total, table.locale)}
-        </span>
+        <span className="muted small">{showingLine(shown, total, table.locale)}</span>
         {shown < total && (
-          <Button
-            variant="secondary"
-            onClick={onMore}
-            disabled={loadingMore || table.busy}
-            data-testid="people-more-button"
-          >
+          <Button variant="secondary" onClick={onMore} disabled={loadingMore || table.busy} data-testid="people-more-button">
             {loadMoreLabel(shown, total)}
           </Button>
         )}
       </div>
     </div>
-  );
+  )
 }

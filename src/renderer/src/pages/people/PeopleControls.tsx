@@ -1,14 +1,7 @@
-import { channelDisplayName } from "../../../../shared/channel-name";
-import type { PeopleCounts, PeopleSort } from "../../../../shared/people";
-import type { Channel } from "../../../../shared/types";
-import {
-  PERIODS,
-  SORTS,
-  chipModel,
-  platformText,
-  toggleChip,
-  type PeopleFilters,
-} from "./people-view";
+import { channelDisplayName } from '../../../../shared/channel-name'
+import type { PeopleCounts, PeopleSort } from '../../../../shared/people'
+import type { Channel } from '../../../../shared/types'
+import { PERIODS, SORTS, chipModel, platformText, toggleChip, type PeopleFilters } from './people-view'
 
 /**
  * What narrows the list: the search box, the platform, the channel, the period and the order in one row, and under it the chips (what the people did,
@@ -22,38 +15,24 @@ export function PeopleControls({
   knownPlatforms,
   channels,
   onSearch,
-  onChange,
+  onChange
 }: {
-  filters: PeopleFilters;
+  filters: PeopleFilters
   /** The search box as typed: the filters get it a moment later. */
-  search: string;
-  counts: PeopleCounts | null;
+  search: string
+  counts: PeopleCounts | null
   /** The platforms the product's people are on. */
-  platforms: readonly string[];
-  knownPlatforms: readonly { platform: string; label: string }[];
-  channels: readonly Pick<Channel, "id" | "name" | "target">[];
-  onSearch: (text: string) => void;
-  onChange: (next: PeopleFilters) => void;
+  platforms: readonly string[]
+  knownPlatforms: readonly { platform: string; label: string }[]
+  channels: readonly Pick<Channel, 'id' | 'name' | 'target'>[]
+  onSearch: (text: string) => void
+  onChange: (next: PeopleFilters) => void
 }) {
   return (
     <>
       <div className="people-bar" data-testid="people-bar">
-        <input
-          className="input people-search"
-          type="search"
-          value={search}
-          onChange={(e) => onSearch(e.target.value)}
-          placeholder="Search people"
-          aria-label="Search people"
-          data-testid="people-search"
-        />
-        <select
-          className="input people-select"
-          aria-label="Platform"
-          value={filters.platform}
-          onChange={(e) => onChange({ ...filters, platform: e.target.value })}
-          data-testid="people-platform"
-        >
+        <input className="input people-search" type="search" value={search} onChange={(e) => onSearch(e.target.value)} placeholder="Search people" aria-label="Search people" data-testid="people-search" />
+        <select className="input people-select" aria-label="Platform" value={filters.platform} onChange={(e) => onChange({ ...filters, platform: e.target.value })} data-testid="people-platform">
           <option value="">All platforms</option>
           {platforms.map((platform) => (
             <option key={platform} value={platform}>
@@ -61,13 +40,7 @@ export function PeopleControls({
             </option>
           ))}
         </select>
-        <select
-          className="input people-select"
-          aria-label="Channel"
-          value={filters.channelId}
-          onChange={(e) => onChange({ ...filters, channelId: e.target.value })}
-          data-testid="people-channel"
-        >
+        <select className="input people-select" aria-label="Channel" value={filters.channelId} onChange={(e) => onChange({ ...filters, channelId: e.target.value })} data-testid="people-channel">
           <option value="">All channels</option>
           {channels.map((channel) => (
             <option key={channel.id} value={channel.id}>
@@ -78,30 +51,22 @@ export function PeopleControls({
         <select
           className="input people-select"
           aria-label="Period"
-          value={filters.sinceDays ?? ""}
+          value={filters.sinceDays ?? ''}
           onChange={(e) =>
             onChange({
               ...filters,
-              sinceDays: e.target.value === "" ? null : Number(e.target.value),
+              sinceDays: e.target.value === '' ? null : Number(e.target.value)
             })
           }
           data-testid="people-period"
         >
           {PERIODS.map((period) => (
-            <option key={period.days ?? "all"} value={period.days ?? ""}>
+            <option key={period.days ?? 'all'} value={period.days ?? ''}>
               {period.label}
             </option>
           ))}
         </select>
-        <select
-          className="input people-select"
-          aria-label="Sort"
-          value={filters.sort}
-          onChange={(e) =>
-            onChange({ ...filters, sort: e.target.value as PeopleSort })
-          }
-          data-testid="people-sort"
-        >
+        <select className="input people-select" aria-label="Sort" value={filters.sort} onChange={(e) => onChange({ ...filters, sort: e.target.value as PeopleSort })} data-testid="people-sort">
           {SORTS.map((sort) => (
             <option key={sort.id} value={sort.id}>
               {sort.label}
@@ -109,28 +74,14 @@ export function PeopleControls({
           ))}
         </select>
       </div>
-      <div
-        className="segmented people-chips"
-        role="group"
-        aria-label="Show"
-        data-testid="people-chips"
-      >
+      <div className="segmented people-chips" role="group" aria-label="Show" data-testid="people-chips">
         {chipModel(counts, filters).map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            className={`segmented-option${chip.on ? " on" : ""}${chip.quiet ? " quiet" : ""}`}
-            aria-pressed={chip.on}
-            onClick={() => onChange(toggleChip(filters, chip.id))}
-            data-testid={`people-chip-${chip.id}`}
-          >
+          <button key={chip.id} type="button" className={`segmented-option${chip.on ? ' on' : ''}${chip.quiet ? ' quiet' : ''}`} aria-pressed={chip.on} onClick={() => onChange(toggleChip(filters, chip.id))} data-testid={`people-chip-${chip.id}`}>
             <span>{chip.label}</span>
-            {chip.count !== null && (
-              <span className="people-chip-count">{chip.count}</span>
-            )}
+            {chip.count !== null && <span className="people-chip-count">{chip.count}</span>}
           </button>
         ))}
       </div>
     </>
-  );
+  )
 }

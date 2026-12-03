@@ -9,6 +9,8 @@
 //    same handle is that person too, when there is exactly one such;
 //  - a login of the product is never a person, and an author that names nobody ("Somebody on Instagram", "[deleted]") is skipped;
 //  - a meeting is kept once: `source_key` names what was read, and reading it again adds nothing;
+//  - a name the owner joined to another person (`merged_into`) is still found by its platform and handle, and what is read under it is kept on the
+//    person it was joined to, marked with the name it was met as (`met_as`), so separating the name gives it back its own meetings;
 //  - a person the owner deleted stays hidden: what is read of them later is kept on the hidden row, and no list shows it;
 //  - `updated_at` is the owner's last edit and is never moved here; the list is ordered by `last_seen_at`;
 //  - nothing here asks the AI, and the owner's notes are not read here at all.
@@ -56,13 +58,16 @@ const MAX_URL = 1000
 
 /** An entry whose key may need the person it turned out to be (a follow is one per person and channel, a like one per person and post). */
 interface Entry extends Omit<Meeting, 'sourceKey'> {
-  sourceKey: string | ((personId: Id) => string)
+  /** Given the entry the meeting was met as (the name), not the person it is kept on: so the key is the same before and after a join. */
+  sourceKey: string | ((nameId: Id) => string)
 }
 
 interface Written {
   /** Meetings added, or named more exactly (a comment that turned out to be an answer to the owner). */
   changed: number
-  /** The person of each entry, in order; null for an entry that was skipped. */
+  /** The entry each meeting was met as (the name found by platform and handle), in order; null for an entry that was skipped. */
+  names: (Id | null)[]
+  /** The person each meeting is kept on: the name itself, or the person it is joined to. */
   persons: (Id | null)[]
 }
 
@@ -142,7 +147,8 @@ export class PeopleBook {
    * through this channel and is not in it follows no more (the meeting stays as history). A partial reading takes nobody's follow away.
    *
    * `follows` on a person is what the latest reading that named them said. A person followed through two channels and gone from one is marked as
-   * not following until the other channel's list is read again.
+   * not following until the other channel's list is read again. Of a person with other names (joined entries) each name is judged by itself, and the
+   * person follows while any name does.
    */
   followers(channel: BookChannel, handles: readonly FollowerHandle[], readAt: string, complete: boolean): { following: number; added: number; lost: number } {
     const result = this.db.transaction(() => {
@@ -157,21 +163,32 @@ export class PeopleBook {
         url: h.profileUrl || profileUrlOf(channel.platform, h.handle),
         postTitle: '',
         text: '',
-        sourceKey: (personId) => `follow:${channel.id}:${personId}`
+        sourceKey: (nameId) => `follow:${channel.id}:${nameId}`
       }))
       const written = this.write(channel.productId, entries)
+      const presentNames = new Set(written.names.filter((id): id is Id => id !== null))
       const present = new Set(written.persons.filter((id): id is Id => id !== null))
+      // Each name keeps whether it follows; the person shown follows when any of their names does.
+      const markName = this.sql('UPDATE people SET name_follows = 1 WHERE id = ? AND name_follows = 0')
+      for (const id of presentNames) markName.run(id)
       const mark = this.sql('UPDATE people SET follows = 1, followed_at = CASE WHEN follows = 0 OR followed_at IS NULL THEN ? ELSE followed_at END WHERE id = ? AND (follows = 0 OR followed_at IS NULL)')
       let turned = 0
       for (const id of present) turned += mark.run(at, id).changes
       let lost = 0
       if (complete) {
+        // Only a name that followed through this channel can be missed in its list: a person's name on another platform is not in it and loses nothing.
         const before = this.sql(
-          `SELECT p.id FROM people_interactions i JOIN people p ON p.id = i.person_id
-            WHERE i.product_id = ? AND i.channel_id = ? AND i.kind = 'follow' AND p.follows = 1`
-        ).all(channel.productId, channel.id) as { id: Id }[]
-        const unmark = this.sql('UPDATE people SET follows = 0 WHERE id = ?')
-        for (const row of before) if (!present.has(row.id)) lost += unmark.run(row.id).changes
+          `SELECT DISTINCT n.id AS name, i.person_id AS person FROM people_interactions i JOIN people n ON n.id = i.met_as
+            WHERE i.product_id = ? AND i.channel_id = ? AND i.kind = 'follow' AND n.name_follows = 1`
+        ).all(channel.productId, channel.id) as { name: Id; person: Id }[]
+        const unmarkName = this.sql('UPDATE people SET name_follows = 0 WHERE id = ?')
+        const gone = new Set<Id>()
+        for (const row of before) {
+          if (presentNames.has(row.name)) continue
+          unmarkName.run(row.name)
+          gone.add(row.person)
+        }
+        for (const id of gone) lost += this.refollow(id) === false ? 1 : 0
       }
       return { following: present.size, added: written.changed, lost, turned }
     })()
@@ -193,7 +210,7 @@ export class PeopleBook {
       url: post.url,
       postTitle: post.title,
       text: '',
-      sourceKey: (personId) => `like:${personId}:${postKey}`
+      sourceKey: (nameId) => `like:${nameId}:${postKey}`
     }))
     const { changed } = this.db.transaction(() => this.write(channel.productId, entries))()
     if (changed > 0) this.touched()
@@ -204,23 +221,24 @@ export class PeopleBook {
   private write(productId: Id, entries: readonly Entry[]): Written {
     const own = this.ownIdentities(productId)
     const now = this.core.clock.now().toISOString()
-    const byKey = new Map<string, { id: Id; hasProfile: boolean }>()
+    const byKey = new Map<string, { id: Id; root: Id; hasProfile: boolean }>()
     const affected = new Set<Id>()
+    const names: (Id | null)[] = []
     const persons: (Id | null)[] = []
     let changed = 0
 
     const same = this.sql(
-      `SELECT id, profile_url FROM people WHERE product_id = ? AND platform = ? AND handle_key = ?
+      `SELECT id, profile_url, merged_into FROM people WHERE product_id = ? AND platform = ? AND handle_key = ?
         ORDER BY (removed_at IS NULL) DESC, (origin = 'owner') DESC, rowid LIMIT 1`
     )
-    const unplaced = this.sql("SELECT id, profile_url FROM people WHERE product_id = ? AND platform = '' AND handle_key = ? AND removed_at IS NULL LIMIT 2")
+    const unplaced = this.sql("SELECT id, profile_url, merged_into FROM people WHERE product_id = ? AND platform = '' AND handle_key = ? AND removed_at IS NULL LIMIT 2")
     const addPerson = this.sql(
       `INSERT INTO people (id, product_id, handle, platform, origin, handle_key, profile_url, created_at, updated_at) VALUES (?, ?, ?, ?, 'app', ?, ?, ?, ?)`
     )
     const setProfile = this.sql("UPDATE people SET profile_url = ? WHERE id = ? AND profile_url = ''")
     // A meeting read again is left as it is, but for one thing: a comment that the inbox later showed to be an answer to the owner or a mention is named so.
     const addMeeting = this.sql(
-      `INSERT INTO people_interactions (person_id, product_id, kind, channel_id, at, url, post_title, text, source_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO people_interactions (person_id, met_as, product_id, kind, channel_id, at, url, post_title, text, source_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (product_id, source_key) DO UPDATE SET kind = excluded.kind
          WHERE people_interactions.kind = 'comment' AND excluded.kind IN ('reply', 'mention')`
     )
@@ -229,23 +247,25 @@ export class PeopleBook {
     for (const entry of entries) {
       const key = handleKey(entry.handle)
       if (key === '' || namesNobody(entry.handle) || own.has(key) || own.has(normalizeIdentity(entry.handle)) || !INTERACTION_KINDS.includes(entry.kind)) {
+        names.push(null)
         persons.push(null)
         continue
       }
       const cacheKey = `${entry.platform}\n${key}`
       let person = byKey.get(cacheKey)
       if (!person) {
-        let row = same.get(productId, entry.platform, key) as { id: Id; profile_url: string } | undefined
+        let row = same.get(productId, entry.platform, key) as { id: Id; profile_url: string; merged_into: Id | null } | undefined
         if (!row && entry.platform !== '') {
-          const loose = unplaced.all(productId, key) as { id: Id; profile_url: string }[]
+          const loose = unplaced.all(productId, key) as { id: Id; profile_url: string; merged_into: Id | null }[]
           if (loose.length === 1) row = loose[0]
         }
-        if (row) person = { id: row.id, hasProfile: row.profile_url !== '' }
+        // A name joined to another person: the meeting is that person's, met as this name.
+        if (row) person = { id: row.id, root: row.merged_into ?? row.id, hasProfile: row.profile_url !== '' }
         else {
           const id = newId()
           const profile = cleanUrl(entry.profileUrl) || profileUrlOf(entry.platform, entry.handle)
           addPerson.run(id, productId, oneLine(entry.handle, MAX_HANDLE), entry.platform, key, profile, now, now)
-          person = { id, hasProfile: profile !== '' }
+          person = { id, root: id, hasProfile: profile !== '' }
         }
         byKey.set(cacheKey, person)
       }
@@ -256,22 +276,36 @@ export class PeopleBook {
           person.hasProfile = true
         }
       }
-      persons.push(person.id)
+      names.push(person.id)
+      persons.push(person.root)
       const sourceKey = typeof entry.sourceKey === 'function' ? entry.sourceKey(person.id) : entry.sourceKey
-      const info = addMeeting.run(person.id, productId, entry.kind, entry.channelId, isoOr(entry.at, now), cleanUrl(entry.url), oneLine(entry.postTitle, MAX_TITLE), oneLine(entry.text, MAX_INTERACTION_TEXT), sourceKey)
+      const info = addMeeting.run(person.root, person.id, productId, entry.kind, entry.channelId, isoOr(entry.at, now), cleanUrl(entry.url), oneLine(entry.postTitle, MAX_TITLE), oneLine(entry.text, MAX_INTERACTION_TEXT), sourceKey)
       if (info.changes > 0) {
         changed += 1
         // The meeting may be kept on another row than the one found now (a person the owner deleted and typed again): that row's numbers are the ones to count.
         const kept = holder.get(productId, sourceKey) as { person_id: Id } | undefined
-        affected.add(kept?.person_id ?? person.id)
+        affected.add(kept?.person_id ?? person.root)
       }
     }
     this.recount(affected)
-    return { changed, persons }
+    return { changed, names, persons }
   }
 
-  /** A person's numbers are always counted from the meetings kept, never added up: so they stay right whatever was added, renamed or forgotten. */
-  private recount(personIds: Iterable<Id>): void {
+  /**
+   * Whether a person follows: their own name or any name joined to them does, as the last readings said. Sets it and returns it; when it turns on
+   * with no date kept, `at` dates it.
+   */
+  refollow(personId: Id, at: string | null = null): boolean {
+    const row = this.sql(
+      `SELECT EXISTS (SELECT 1 FROM people n WHERE (n.id = ? OR n.merged_into = ?) AND n.name_follows = 1) AS any_name`
+    ).get(personId, personId) as { any_name: number }
+    const follows = row.any_name === 1
+    this.sql('UPDATE people SET follows = ?, followed_at = CASE WHEN ? = 1 THEN COALESCE(followed_at, ?) ELSE followed_at END WHERE id = ?').run(follows ? 1 : 0, follows ? 1 : 0, at, personId)
+    return follows
+  }
+
+  /** A person's numbers are always counted from the meetings kept, never added up: so they stay right whatever was added, renamed, moved or forgotten. */
+  recount(personIds: Iterable<Id>): void {
     const update = this.sql(
       `UPDATE people SET
          times = (SELECT COUNT(*) FROM people_interactions i WHERE i.person_id = people.id),
@@ -321,11 +355,16 @@ export class PeopleBook {
       let count = 0
       for (let i = 0; i < own.length; i += 200) {
         const part = own.slice(i, i + 200)
-        const rows = this.db.prepare(`SELECT id FROM people WHERE product_id = ? AND times > 0 AND handle_key IN (${part.map(() => '?').join(',')})`).all(productId, ...part) as { id: Id }[]
+        // By the name the meetings were met as: a login's name that was joined to another person takes only its own meetings away from them.
+        const rows = this.db
+          .prepare(`SELECT id, merged_into FROM people WHERE product_id = ? AND (times > 0 OR merged_into IS NOT NULL) AND handle_key IN (${part.map(() => '?').join(',')})`)
+          .all(productId, ...part) as { id: Id; merged_into: Id | null }[]
         for (const row of rows) {
-          count += this.sql('DELETE FROM people_interactions WHERE person_id = ?').run(row.id).changes
-          this.sql('UPDATE people SET follows = 0, followed_at = NULL WHERE id = ?').run(row.id)
-          affected.add(row.id)
+          count += this.sql('DELETE FROM people_interactions WHERE met_as = ? OR (person_id = ? AND met_as IS NULL)').run(row.id, row.id).changes
+          this.sql('UPDATE people SET name_follows = 0, followed_at = CASE WHEN merged_into IS NULL THEN NULL ELSE followed_at END WHERE id = ?').run(row.id)
+          const person = row.merged_into ?? row.id
+          this.refollow(person)
+          affected.add(person)
         }
       }
       this.settle(affected)
@@ -339,8 +378,9 @@ export class PeopleBook {
   private settle(personIds: Set<Id>): void {
     this.recount(personIds)
     const orphan = this.sql(
-      `DELETE FROM people WHERE id = ? AND origin = 'app' AND times = 0 AND removed_at IS NULL
-         AND note = '' AND owed = '' AND testimonial = '' AND where_met = ''`
+      `DELETE FROM people WHERE id = ? AND origin = 'app' AND times = 0 AND removed_at IS NULL AND merged_into IS NULL
+         AND note = '' AND owed = '' AND testimonial = '' AND where_met = ''
+         AND NOT EXISTS (SELECT 1 FROM people n WHERE n.merged_into = people.id)`
     )
     for (const id of personIds) orphan.run(id)
   }

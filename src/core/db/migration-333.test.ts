@@ -7,12 +7,12 @@ import { MIGRATIONS } from './migrations'
 
 const NOW = '2026-11-28T00:00:00.000Z'
 
-/** A database as 0.130.3 left it: every migration but 333 applied, with people the owner typed. */
+/** A database as 0.130.3 left it: every migration but 333 and the one that builds on it (335) applied, with people the owner typed. */
 function olderDatabase() {
   const db = new Database(':memory:')
   db.pragma('foreign_keys = ON')
   db.exec('CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-  for (const m of MIGRATIONS.filter((x) => x.id !== 333)) {
+  for (const m of MIGRATIONS.filter((x) => x.id !== 333 && x.id !== 335)) {
     db.exec(m.sql)
     db.prepare('INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)').run(m.id, m.name, 'then')
   }

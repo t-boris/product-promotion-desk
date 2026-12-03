@@ -161,6 +161,9 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^started following (.+)$/, (_, channel) => `подписка на ${channel}`],
   [/^Followers and likes: read for (\d+) of (\d+) channels? · last (.+)$/, (_, a, b, when) => `Подписчики и лайки: прочитаны для ${a} из ${b} каналов · последний раз ${ruWhen(when)}`],
   [/^followers read (.+), (\d[\d\s,.]*) seen \((the whole list|part of the list)\)$/, (_, when, n, part) => `подписчики прочитаны ${ruWhen(when)}, замечено ${n} (${part === 'the whole list' ? 'весь список' : 'часть списка'})`],
+  [/^also (.+)$/, (_, names) => `также ${names}`],
+  [/^Join (.+) with (.+)\? They become one person: what both did and your notes are kept together\. You can separate them later\.$/, (_, kept, joined) => `Объединить ${kept} с ${joined}? Они станут одним человеком: всё, что делали оба, и ваши заметки будут храниться вместе. Позже их можно разделить.`],
+  [/^Separate (.+)\? What they did under this name goes back to it; your notes stay here\.$/, (_, name) => `Разделить с ${name}? То, что человек делал под этим именем, вернётся к нему; ваши заметки останутся здесь.`],
   [/^likes read ([^·]+)$/, (_, when) => `лайки прочитаны ${ruWhen(when)}`],
   // ───────────────────────────── Calendar months, dates & campaigns ─────────────────────────────
   [/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2}) – (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})$/, (_, m1, d1, m2, d2) => `${d1} ${MONTH_SHORT_RU[m1] ?? m1} – ${d2} ${MONTH_SHORT_RU[m2] ?? m2}`],

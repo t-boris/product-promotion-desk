@@ -343,3 +343,70 @@ table.people-table {
   align-items: center;
   gap: var(--space-1);
 }
+
+/* One person under several names: the other names after the handle in the table, and a line for each in the panel. */
+.people-also {
+  margin-left: var(--space-2);
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+.people-names,
+.people-join-list {
+  list-style: none;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+}
+.people-names li,
+.people-name-ask,
+.people-join-start,
+.people-join-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.people-names li {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.people-join {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.people-join p {
+  margin: 0;
+}
+.people-join-bar .input {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 0;
+}
+.people-join-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.people-join-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.people-join-row:hover {
+  background: var(--hover-fill);
+}
+.people-join-who {
+  font-weight: var(--fw-semibold);
+}

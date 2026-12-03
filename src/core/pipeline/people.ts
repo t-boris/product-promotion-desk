@@ -15,6 +15,11 @@
 //  - Typing by hand a person the application met already (the same platform and handle) does not make a second one: that person becomes the
 //    owner's (`origin` 'owner'), comes back if it was hidden, and keeps its meetings.
 //  - The cap of 500 counts only the people the owner added by hand.
+//  - Two entries that are one human on two platforms can be joined (`merged_into`). The joined entry stays as a row, as another name of the person it
+//    points to: it is found by its own platform and handle, so what is read under it later goes to that person; no list shows it as a row, and the
+//    person is found by any of their names. Its meetings and the owner's words move to the person. Separating gives the name back the meetings met
+//    under it (`met_as`), also those that came after the join; the owner's words stay with the person they were moved to, because once two notes are
+//    one text nothing says which words were whose. An id of a joined name given to get, save or remove means the person it is joined to.
 import { ApiError } from '../../shared/api'
 import {
   INTERACTION_KINDS,
@@ -26,6 +31,7 @@ import {
   MAX_TESTIMONIAL,
   MAX_WHERE,
   PEOPLE_PAGE_DEFAULT,
+  JOIN_CANDIDATES_MAX,
   PEOPLE_PAGE_MAX,
   PERMISSIONS,
   handleKey,
@@ -39,6 +45,7 @@ import {
   type PersonDetail,
   type PersonFields,
   type PersonInteraction,
+  type PersonName,
   type PersonOrigin
 } from '../../shared/people'
 import type { Id } from '../../shared/types'
@@ -46,6 +53,7 @@ import { oneLine, plainText } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId } from '../db/database'
+import type { PeopleBook } from './people-book'
 
 type Row = Record<string, unknown>
 type Bindable = string | number | null
@@ -69,6 +77,7 @@ const mapPerson = (r: Row): Person => ({
   times: r.times as number,
   follows: r.follows === 1,
   followedAt: (r.followed_at as string | null) ?? null,
+  names: [],
   createdAt: r.created_at as string,
   updatedAt: r.updated_at as string
 })
@@ -105,7 +114,10 @@ const MARK: Record<NonNullable<PeoplePageQuery['mark']>, string> = { notes: "p.n
 const wholeNumber = (value: unknown, fallback: number, min: number, max: number): number => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback)
 
 export class People {
-  constructor(private readonly core: Core) {
+  constructor(
+    private readonly core: Core,
+    private readonly book: PeopleBook
+  ) {
     core.db.function(FOLD, { deterministic: true }, (text: unknown) => (typeof text === 'string' ? text.toLowerCase() : ''))
   }
 
@@ -140,16 +152,21 @@ export class People {
       params: [...meetParams, ...(kinds ?? [])]
     })
 
-    const where: string[] = ['p.product_id = ?', 'p.removed_at IS NULL']
+    // A joined name is never a row of the list: the person it is joined to is, and is found by it.
+    const where: string[] = ['p.product_id = ?', 'p.removed_at IS NULL', 'p.merged_into IS NULL']
     const params: Bindable[] = [product.id]
     const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
     if (query !== '') {
-      where.push(`${FOLD}(p.handle || char(10) || p.where_met || char(10) || p.note || char(10) || p.owed || char(10) || p.testimonial) LIKE ? ESCAPE '\\'`)
-      params.push(`%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
+      const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+      where.push(
+        `(${FOLD}(p.handle || char(10) || p.where_met || char(10) || p.note || char(10) || p.owed || char(10) || p.testimonial) LIKE ? ESCAPE '\\'
+          OR EXISTS (SELECT 1 FROM people n WHERE n.product_id = p.product_id AND n.merged_into = p.id AND ${FOLD}(n.handle) LIKE ? ESCAPE '\\'))`
+      )
+      params.push(like, like)
     }
     if (typeof args.platform === 'string' && args.platform !== '') {
-      where.push('p.platform = ?')
-      params.push(args.platform)
+      where.push('(p.platform = ? OR EXISTS (SELECT 1 FROM people n WHERE n.product_id = p.product_id AND n.merged_into = p.id AND n.platform = ?))')
+      params.push(args.platform, args.platform)
     }
     if (meetParams.length > 0) {
       const any = met(null)
@@ -194,18 +211,41 @@ export class People {
     const order = ORDER[args.sort && ORDER[args.sort] ? args.sort : 'last']
     const rows = this.core.db.prepare(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as Row[]
     const platforms = (this.core.db.prepare("SELECT DISTINCT platform FROM people WHERE product_id = ? AND removed_at IS NULL AND platform <> '' ORDER BY platform").all(product.id) as { platform: string }[]).map((r) => r.platform)
-    return { total, people: rows.map(mapPerson), counts, platforms }
+    return { total, people: this.withNames(rows.map(mapPerson)), counts, platforms }
   }
 
-  private row(id: Id): Row {
+  /** Fills in the other names of these people. */
+  private withNames(people: Person[]): Person[] {
+    const byId = new Map(people.map((person) => [person.id, person]))
+    const ids = [...byId.keys()]
+    for (let i = 0; i < ids.length; i += 200) {
+      const part = ids.slice(i, i + 200)
+      const rows = this.core.db.prepare(`SELECT id, handle, platform, profile_url, merged_into FROM people WHERE merged_into IN (${part.map(() => '?').join(',')}) ORDER BY rowid`).all(...part) as Row[]
+      for (const r of rows) byId.get(r.merged_into as string)?.names.push({ id: r.id as string, handle: r.handle as string, platform: r.platform as string, profileUrl: r.profile_url as string } satisfies PersonName)
+    }
+    return people
+  }
+
+  /** The entry of this id as it is stored, joined or not; refused when it is not kept or hidden. */
+  private entry(id: Id): Row {
     const row = this.core.db.prepare('SELECT * FROM people WHERE id = ? AND removed_at IS NULL').get(requireText(id, 'The person')) as Row | undefined
     if (!row) throw new ApiError('not_found', 'That person is not kept any more.')
     return row
   }
 
+  /** The person of this id: of a joined name, the person it is joined to. */
+  private row(id: Id): Row {
+    const row = this.entry(id)
+    return row.merged_into ? this.entry(row.merged_into as string) : row
+  }
+
+  private person(id: Id): Person {
+    return this.withNames([mapPerson(this.core.db.prepare('SELECT * FROM people WHERE id = ?').get(id) as Row)])[0]
+  }
+
   /** One person with the newest meetings. */
   get(args: { id: Id }): PersonDetail {
-    const person = mapPerson(this.row(args.id))
+    const person = this.withNames([mapPerson(this.row(args.id))])[0]
     const { total, interactions } = this.interactions({ id: person.id, offset: 0, limit: DETAIL_INTERACTIONS })
     return { person, interactions, interactionsTotal: total }
   }
@@ -263,7 +303,8 @@ export class People {
     const product = found(() => this.core.repos.product(requireText(args.productId, 'The product')), 'The product')
     const db = this.core.db
     const now = this.core.clock.now().toISOString()
-    let id = args.id ?? null
+    // A joined name's id means the person it is joined to.
+    let id = args.id ? (((this.core.db.prepare('SELECT merged_into FROM people WHERE id = ?').get(args.id) as { merged_into: Id | null } | undefined)?.merged_into ?? args.id) as Id) : null
     const ownerFields = 'where_met = ?, note = ?, owed = ?, testimonial = ?, testimonial_source = ?, permission = ?, updated_at = ?'
     // The day the owner first wrote about a person stays that day.
     const written = (f: PersonFields): number => (f.note !== '' || f.owed !== '' || f.testimonial !== '' ? 1 : 0)
@@ -295,11 +336,18 @@ export class People {
         return
       }
       const f = this.fields(args)
-      const count = (db.prepare("SELECT COUNT(*) AS n FROM people WHERE product_id = ? AND origin = 'owner' AND removed_at IS NULL").get(product.id) as { n: number }).n
+      const count = (db.prepare("SELECT COUNT(*) AS n FROM people WHERE product_id = ? AND origin = 'owner' AND removed_at IS NULL AND merged_into IS NULL").get(product.id) as { n: number }).n
       if (count >= MAX_PEOPLE) throw new ApiError('invalid_state', `A product keeps at most ${MAX_PEOPLE} people added by hand. Delete one first.`)
       const key = handleKey(f.handle)
       // Somebody the application met already (shown or hidden) is the same person: no second row is made.
-      const met = f.platform === '' ? undefined : (db.prepare("SELECT id FROM people WHERE product_id = ? AND platform = ? AND handle_key = ? AND (origin = 'app' OR removed_at IS NOT NULL) ORDER BY (removed_at IS NULL) DESC, rowid LIMIT 1").get(product.id, f.platform, key) as { id: Id } | undefined)
+      const met = f.platform === '' ? undefined : (db.prepare("SELECT id, merged_into FROM people WHERE product_id = ? AND platform = ? AND handle_key = ? AND (origin = 'app' OR removed_at IS NOT NULL OR merged_into IS NOT NULL) ORDER BY (removed_at IS NULL) DESC, rowid LIMIT 1").get(product.id, f.platform, key) as { id: Id; merged_into: Id | null } | undefined)
+      if (met?.merged_into) {
+        // The handle is a name of a person already: that person takes the owner's words and comes back, with all their names, if they were hidden.
+        id = met.merged_into
+        db.prepare(`UPDATE people SET origin = 'owner', removed_at = NULL, owner_at = COALESCE(owner_at, ?), ${ownerFields} WHERE id = ?`).run(now, f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, now, id)
+        db.prepare('UPDATE people SET removed_at = NULL WHERE merged_into = ?').run(id)
+        return
+      }
       if (met) {
         id = met.id
         db.prepare(`UPDATE people SET handle = ?, origin = 'owner', removed_at = NULL, owner_at = COALESCE(owner_at, ?), ${ownerFields} WHERE id = ?`).run(f.handle, now, f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, now, id)
@@ -313,7 +361,7 @@ export class People {
     })()
     // The goal's count is listed with the product; the list of people has a scope of its own.
     this.core.events.changed('products', 'people')
-    return mapPerson(db.prepare('SELECT * FROM people WHERE id = ?').get(id) as Row)
+    return this.person(id as Id)
   }
 
   /**
@@ -322,14 +370,102 @@ export class People {
    */
   remove(args: { id: Id }): { removed: true } {
     const row = this.row(args.id)
-    if (row.origin === 'app' || (row.times as number) > 0) {
-      this.core.db
-        .prepare("UPDATE people SET removed_at = ?, where_met = '', note = '', owed = '', testimonial = '', testimonial_source = '', permission = 'none' WHERE id = ?")
-        .run(this.core.clock.now().toISOString(), row.id as string)
-    } else {
-      this.core.db.prepare('DELETE FROM people WHERE id = ?').run(row.id as string)
-    }
+    const id = row.id as string
+    const db = this.core.db
+    db.transaction(() => {
+      const names = (db.prepare('SELECT COUNT(*) AS n FROM people WHERE merged_into = ?').get(id) as { n: number }).n
+      if (row.origin === 'app' || (row.times as number) > 0 || names > 0) {
+        const now = this.core.clock.now().toISOString()
+        db.prepare("UPDATE people SET removed_at = ?, where_met = '', note = '', owed = '', testimonial = '', testimonial_source = '', permission = 'none' WHERE id = ?").run(now, id)
+        // Their other names are hidden with them and stay joined: read again, they must not come back as people of their own.
+        db.prepare('UPDATE people SET removed_at = ? WHERE merged_into = ?').run(now, id)
+      } else {
+        db.prepare('DELETE FROM people WHERE id = ?').run(id)
+      }
+    })()
     this.core.events.changed('products', 'people')
     return { removed: true }
+  }
+
+  // ───────────── one human, two entries ─────────────
+
+  /**
+   * Joins the entry `id` to the person `intoId`: the same human on two platforms. `id` (and every name already joined to it) becomes another name of the kept
+   * person; its meetings move there and the numbers are counted again; the person follows if either did. Of the owner's words the kept person's stand, and
+   * what it lacks is taken from the joined entry; two notes become one, the joined entry's after a blank line. Nothing is posted and nobody is asked.
+   */
+  join(args: { id: Id; intoId: Id }): PersonDetail {
+    const db = this.core.db
+    const source = this.row(args.id)
+    const into = this.row(args.intoId)
+    if (source.id === into.id) throw new ApiError('invalid_input', args.id === args.intoId ? 'A person cannot be joined with themselves: choose somebody else.' : 'These two are one person already.')
+    if (source.product_id !== into.product_id) throw new ApiError('invalid_input', 'These two people belong to different products, so they cannot be joined.')
+    const from = source.id as string
+    const root = into.id as string
+    const now = this.core.clock.now().toISOString()
+    const text = (key: string): string => (into[key] as string) || (source[key] as string)
+    const bothNotes = (into.note as string) !== '' && (source.note as string) !== ''
+    const note = bothNotes ? `${into.note as string}\n\n${source.note as string}`.slice(0, MAX_NOTE) : text('note')
+    // A testimonial goes with where it was said and its permission: all three from the one whose words are kept.
+    const words = (into.testimonial as string) !== '' ? into : source
+    const earliest = (a: unknown, b: unknown): string | null => [a, b].filter((v): v is string => typeof v === 'string').sort()[0] ?? null
+    db.transaction(() => {
+      db.prepare('UPDATE people_interactions SET person_id = ? WHERE person_id = ?').run(root, from)
+      // No chains: the names of the joined entry are names of the kept person now.
+      db.prepare('UPDATE people SET merged_into = ? WHERE merged_into = ?').run(root, from)
+      db.prepare(
+        `UPDATE people SET where_met = ?, note = ?, owed = ?, testimonial = ?, testimonial_source = ?, permission = ?, origin = ?, owner_at = ?, followed_at = ?, updated_at = ? WHERE id = ?`
+      ).run(text('where_met'), note, text('owed'), words.testimonial as string, words.testimonial_source as string, words.permission as string, into.origin === 'owner' || source.origin === 'owner' ? 'owner' : 'app', earliest(into.owner_at, source.owner_at), earliest(into.followed_at, source.followed_at), now, root)
+      // The joined entry keeps what makes it findable as a name (handle, platform, profile) and whether that name follows; everything else moved.
+      db.prepare(
+        `UPDATE people SET merged_into = ?, times = 0, first_seen_at = NULL, last_seen_at = NULL, last_kind = '', follows = 0, followed_at = NULL,
+                where_met = '', note = '', owed = '', testimonial = '', testimonial_source = '', permission = 'none' WHERE id = ?`
+      ).run(root, from)
+      this.book.recount([root])
+      this.book.refollow(root)
+    })()
+    this.core.events.changed('products', 'people')
+    return this.get({ id: root })
+  }
+
+  /**
+   * Makes a joined name an entry of its own again. It takes back the meetings that were met under it, before the join and after, and whether it follows;
+   * both are counted again. The owner's words stay with the person they were moved to.
+   */
+  separate(args: { id: Id }): Person {
+    const db = this.core.db
+    const name = db.prepare('SELECT id, merged_into, removed_at FROM people WHERE id = ?').get(requireText(args.id, 'The person')) as { id: Id; merged_into: Id | null; removed_at: string | null } | undefined
+    if (!name) throw new ApiError('not_found', 'That person is not kept any more.')
+    if (!name.merged_into) throw new ApiError('invalid_state', 'This person is not joined to anybody.')
+    const root = name.merged_into
+    if (name.removed_at !== null || (db.prepare('SELECT removed_at FROM people WHERE id = ?').get(root) as { removed_at: string | null } | undefined)?.removed_at != null) {
+      throw new ApiError('invalid_state', 'The person this name was joined to was deleted, so it cannot be separated. Add the person again first.')
+    }
+    db.transaction(() => {
+      db.prepare('UPDATE people SET merged_into = NULL WHERE id = ?').run(name.id)
+      db.prepare('UPDATE people_interactions SET person_id = ? WHERE person_id = ? AND met_as = ?').run(name.id, root, name.id)
+      this.book.recount([name.id, root])
+      const followedAt = (db.prepare("SELECT MIN(at) AS at FROM people_interactions WHERE person_id = ? AND kind = 'follow'").get(name.id) as { at: string | null }).at
+      this.book.refollow(name.id, followedAt)
+      this.book.refollow(root)
+    })()
+    this.core.events.changed('products', 'people')
+    return this.person(name.id)
+  }
+
+  /** The people an entry could be joined with, for the picker: of the same product, shown, not this one; by a handle (their own or a name's) or the latest met. */
+  joinCandidates(args: { id: Id; query?: string; limit?: number }): Person[] {
+    const person = this.row(args.id)
+    const limit = wholeNumber(args.limit, JOIN_CANDIDATES_MAX, 1, JOIN_CANDIDATES_MAX)
+    const where = ['p.product_id = ?', 'p.id <> ?', 'p.removed_at IS NULL', 'p.merged_into IS NULL']
+    const params: Bindable[] = [person.product_id as string, person.id as string]
+    const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+    if (query !== '') {
+      const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+      where.push(`(${FOLD}(p.handle) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM people n WHERE n.product_id = p.product_id AND n.merged_into = p.id AND ${FOLD}(n.handle) LIKE ? ESCAPE '\\'))`)
+      params.push(like, like)
+    }
+    const rows = this.core.db.prepare(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY ${ORDER.last} LIMIT ?`).all(...params, limit) as Row[]
+    return this.withNames(rows.map(mapPerson))
   }
 }

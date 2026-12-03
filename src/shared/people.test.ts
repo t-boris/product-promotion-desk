@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { emptyPerson, handleKey, namesNobody, personChanged, profileUrlOf, shownPeople, usableTestimonial, type Person } from './people'
 
-const person = (over: Partial<Person>): Person => ({ id: 'p', productId: 'x', ...emptyPerson(), handle: 'someone', origin: 'owner', profileUrl: '', firstSeenAt: null, lastSeenAt: null, lastKind: '', times: 0, follows: false, followedAt: null, createdAt: '', updatedAt: '', ...over })
+const person = (over: Partial<Person>): Person => ({ id: 'p', productId: 'x', ...emptyPerson(), handle: 'someone', origin: 'owner', profileUrl: '', firstSeenAt: null, lastSeenAt: null, lastKind: '', times: 0, follows: false, followedAt: null, names: [], createdAt: '', updatedAt: '', ...over })
 
 describe('people: the plain rules', () => {
   it('filters by what is owed and by testimonials, and searches the notes', () => {

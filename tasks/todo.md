@@ -2224,3 +2224,8 @@ First live reading (the owner's product, "Read now"): a Facebook Page's follower
 - [x] AutoModerator is not a person.
 - [x] Owner's screenshot "broken UI": the AI's progress panel was cut by the Feed's sticky bar (the morning's fix raised only the menu). All overlays now take their place from one list of layer tokens; "agent.watch" has a title.
 Second live reading (0.131.1): two people who liked the Instagram posts of Insta Vivaa were read and stored (proven live); the Facebook Page's follower again. Instagram followers are NOT read: the list's address shows only the profile and the "N followers" link opens only by a press, which the read-only look does not make. Waits for the owner: allow that one press or leave followers of Instagram out.
+
+### 0.132.0: one person on two platforms (2026-12-03, owner: "sometimes one person has both Facebook and Instagram — let me join them")
+- [x] "Same person as…" in a person's panel: search, confirmation, Join; the joined entry becomes another name of the kept person (migration 335); what both did and the owner's notes are kept together; later meetings under either name go to the person; "Separate" gives a name back with what was done under it.
+- [x] The table shows the other names and every platform; the platform filter and the search find the person by any name.
+- [x] Checked in a paused copy of the owner's data: di_amond_lady (Instagram) joined with Dia Mond (Facebook) through the screen; one row "also Dia Mond · Instagram, Facebook", both meetings in the panel (screenshot). "Separate" was not pressed on the screen (covered by tests).

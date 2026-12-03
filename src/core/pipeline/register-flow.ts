@@ -233,7 +233,7 @@ export function registerFlow(core: Core): void {
     'themes.remove': (args) => themes.remove(args)
   })
   // The people met: those the owner typed (DEC-066) and those the application read of; the owner's notes on them. No AI, nothing posted.
-  const people = new People(core)
+  const people = new People(core, peopleBook)
   const audience = new AudienceReads(core, store)
   core.services.audience = audience
   core.router.register({
@@ -243,6 +243,9 @@ export function registerFlow(core: Core): void {
     'people.interactions': (args) => people.interactions(args),
     'people.save': (args) => people.save(args),
     'people.remove': (args) => people.remove(args),
+    'people.join': (args) => people.join(args),
+    'people.separate': (args) => people.separate(args),
+    'people.joinCandidates': (args) => people.joinCandidates(args),
     // Who follows and who liked: read through the platform's API where it gives the list, else by the AI in the account's browser.
     'people.audienceState': (args) => audience.state({ productId: requireText(args?.productId, 'The product') }),
     'people.readAudience': (args) => audience.readNow({ productId: requireText(args?.productId, 'The product') })

@@ -723,4 +723,22 @@ CREATE TABLE audience_reads (
 );
 `
   }
+  ,
+  {
+    id: 335,
+    name: 'people: two entries that are one human on two platforms are joined, and can be separated again',
+    sql: `
+-- A joined entry stays as a row: it is another name of the person it points to (always a person that is not joined itself: no chains). Its meetings
+-- are kept on that person; no list shows it as a row.
+ALTER TABLE people ADD COLUMN merged_into TEXT REFERENCES people(id) ON DELETE SET NULL;
+CREATE INDEX people_by_merged ON people (product_id, merged_into);
+-- Whether this very name follows, as the last reading of a followers list said. \`follows\` is what the list shows: of a person with other names,
+-- whether any of the names follows. Without it a whole list of one platform could not take a follow away from one name and leave the other's.
+ALTER TABLE people ADD COLUMN name_follows INTEGER NOT NULL DEFAULT 0;
+UPDATE people SET name_follows = follows;
+-- The entry a meeting was first recorded under (the name it was met as), so that separating a name gives it back exactly its own meetings.
+ALTER TABLE people_interactions ADD COLUMN met_as TEXT;
+UPDATE people_interactions SET met_as = person_id;
+`
+  }
 ]

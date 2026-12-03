@@ -20,6 +20,8 @@ export const MAX_PEOPLE = 500
 export const MAX_INTERACTION_TEXT = 300
 export const PEOPLE_PAGE_DEFAULT = 50
 export const PEOPLE_PAGE_MAX = 200
+/** The most people the picker of "join with" is given. */
+export const JOIN_CANDIDATES_MAX = 20
 
 /** `owner`: added by the owner's hand. `app`: met by the application in what it read. */
 export type PersonOrigin = 'owner' | 'app'
@@ -59,9 +61,19 @@ export interface Person {
   /** Whether they follow an account of the product, as last read; `followedAt` is when the application first saw it. */
   follows: boolean
   followedAt: string | null
+  /** The other names of this person: entries the owner joined to this one (the same human on another platform). Empty normally. */
+  names: PersonName[]
   createdAt: string
   /** The owner's last edit. What the application reads never moves it. */
   updatedAt: string
+}
+
+/** Another name of a person: an entry the owner joined to them. It keeps its own handle, platform and profile. */
+export interface PersonName {
+  id: string
+  handle: string
+  platform: string
+  profileUrl: string
 }
 
 /** One meeting: something a person did that the application read. */
