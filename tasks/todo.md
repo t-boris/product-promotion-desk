@@ -1938,7 +1938,10 @@ Plan:
   - The sketch plays the video.
 - [x] 6. "Remove from the post" under a chosen video, and under a chosen own picture. The file stays in the library ("From the library").
 - [x] 7. Russian words; tests (header parser on built MP4/MOV/WebM bytes, media.read bounds and refusal of pictures, shapes and frames, the slot render: play, remove, shape line); typecheck, lint, all tests; three reviewers; decision DEC-093 of the quick composer feature through MarkView.
-- [ ] 8. Release 0.129.0, deploy:local. Check live with the owner's video: the frame is vertical, the shape line says 9:16, it plays in the slot and in the Facebook and Instagram sketches, and Remove empties the slot. Nothing is saved or sent.
+- [x] 8. Release 0.129.0, deploy:local. Check live with the owner's video: the frame is vertical, the shape line says 9:16, it plays in the slot and in the Facebook and Instagram sketches, and Remove empties the slot. Nothing is saved or sent.
+  - Live, 2026-12-03, installed 0.129.0, the owner's kling video (1080 × 1920) in the open post form: the slot frame is 160 × 284 and says «Вертикальное видео, 9:16 · 1080 × 1920» and «Это 9:16: видео занимает весь экран в Reels и Stories»; play in the slot gives a `blob:` video decoded at 1080 × 1920, playing. The Facebook sketch frames it 203 × 361 in its own shape with the 4:5 note in Russian; its video had been played to the end (5.04 s) before I pressed anything there (the owner, by all signs). The Instagram sketch is the 9:16 screen (203 × 361). Switching the sketch's platform kept the frames.
+  - Not pressed live: «Убрать из поста». The owner was working in this form during the check (the ticked channel changed between my steps), and the press would have taken their video out of their post. It is covered by the screen test; the button is shown live. Nothing was saved or sent; the app was left running for the owner with the debugging port open (to be closed by restarting the app).
+  - Seen on the same screen, older than this work and not changed: English leftovers «The words от имени Facebook receives them, to publish by hand.», «Facebook takes it от имени written.», «Instagram takes it with its video.», «99 of 500 characters.».
 
 ### Review, round 1 (code-reviewer, security-auditor, test-reviewer)
 
