@@ -2214,3 +2214,12 @@ Live check on a copy of the owner's data (paused, PPD_DATA_DIR): the first rule 
 
 Unproven: every browser reading on a real site (the lists' links, scrolling a dialog, the end of a list, "try later"); the Pinterest followers call; the sign-in check of an API account's browser.
 Left: a switch for `audienceReads` on the Settings screen; Threads followers and likes, Facebook and X likes (they open by a press); Facebook people are display names (same names merge); Escape in the panel drops unsaved notes silently, as the old screen did.
+
+### 0.131.1: the first reading on the owner's real accounts, and the AI panel under the Feed's bar (2026-12-03)
+
+First live reading (the owner's product, "Read now"): a Facebook Page's follower was read with the profile link and stored (proven live). Found and fixed:
+- [x] Instagram's "N followers" link has no address: the application now gives the list's own address (Instagram, Facebook with a short name, X; Instagram's "liked by" from the post's address).
+- [x] A reading that named nobody was stored as "0, the whole list": never complete, and says why.
+- [x] A look that ended with nothing stored left no word: a problem is always stored and shown.
+- [x] AutoModerator is not a person.
+- [x] Owner's screenshot "broken UI": the AI's progress panel was cut by the Feed's sticky bar (the morning's fix raised only the menu). All overlays now take their place from one list of layer tokens; "agent.watch" has a title.

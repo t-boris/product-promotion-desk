@@ -110,8 +110,8 @@ describe('a person met by the application', () => {
     const skipped = ['', '  ', '[deleted]', '[removed]', 'Somebody on Instagram', 'Somebody on X', 'someone', 'brand_account', '@Brand_Account', 'second_voice']
     expect(book().metMany(pid(), skipped.map((handle) => meeting({ handle })))).toBe(0)
     expect(await people()).toEqual([])
-    // A bot has a name: it is kept like anybody.
-    expect(book().met(pid(), meeting({ handle: 'AutoModerator', platform: 'reddit' }))).toBe(true)
+    // A platform's own robot is nobody either.
+    expect(book().met(pid(), meeting({ handle: 'AutoModerator', platform: 'reddit' }))).toBe(false)
   })
 
   it('writes thousands of meetings in one go', async () => {
@@ -167,5 +167,18 @@ describe('followers and likes', () => {
       ['like', post.url, post.title]
     ])
     expect((await call('people.page', { productId: pid(), kinds: ['like'] })).total).toBe(2)
+  })
+})
+
+describe("a platform's own robot", () => {
+  it('is never met, and one taken for a person before is removed with the logins at the next sync', () => {
+    world = makeWorld()
+    expect(book().met(pid(), meeting({ handle: 'AutoModerator' }))).toBe(false)
+    // As an earlier version stored it.
+    book().met(pid(), meeting({ handle: 'robot_then' }))
+    world.core.db.prepare("UPDATE people SET handle = 'AutoModerator', handle_key = 'automoderator' WHERE handle_key = 'robot_then'").run()
+    book().met(pid(), meeting({ handle: 'a_person' }))
+    expect(book().forgetOwn(pid())).toBe(1)
+    expect(world.core.db.prepare('SELECT handle FROM people ORDER BY handle').all()).toEqual([{ handle: 'a_person' }])
   })
 })

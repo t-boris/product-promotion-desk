@@ -29,6 +29,9 @@ export const FOLLOWERS_MAX_CALLS = 300
 export const LIKERS_MAX_CALLS = 150
 /** How many profile links one mission remembers it showed. */
 export const PROFILES_SHOWN_MAX = 6000
+/** How the places of a reading are named in its brief: the prompt tells the AI what to do by these words. */
+export const FOLLOWERS_LIST_LABEL = 'The list of followers itself'
+export const LIKES_LIST_LABEL = 'The list of likes of post'
 const MAX_NAME = 60
 
 /** A profile link a snapshot showed: who it stands for (from the link), the link itself, and the text the page gave the link. */

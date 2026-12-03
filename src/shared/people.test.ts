@@ -42,6 +42,16 @@ describe('people: the plain rules', () => {
 
   it('tells an author that names nobody', () => {
     for (const author of ['', '  ', '[deleted]', '[removed]', 'Somebody on Instagram', 'Somebody on Facebook', 'Somebody on Threads', 'Somebody on X', 'someone', 'Anonymous']) expect(namesNobody(author)).toBe(true)
-    for (const author of ['AutoModerator', '@clay', 'Jane Doe', 'somebody_real']) expect(namesNobody(author)).toBe(false)
+    for (const author of ['@clay', 'Jane Doe', 'somebody_real']) expect(namesNobody(author)).toBe(false)
+  })
+})
+
+describe('a platform\'s own robot is nobody', () => {
+  it('skips AutoModerator, in any case, and no person whose name only resembles it', async () => {
+    const { namesNobody } = await import('./people')
+    expect(namesNobody('AutoModerator')).toBe(true)
+    expect(namesNobody('u/automoderator')).toBe(true)
+    expect(namesNobody('AutoModerator_fan')).toBe(false)
+    expect(namesNobody('moon_reader')).toBe(false)
   })
 })

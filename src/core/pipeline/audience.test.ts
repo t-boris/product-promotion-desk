@@ -7,7 +7,7 @@ import type { WatchMissionRequest, WatchMissionService, WatchOutcome } from '../
 import type { Channel } from '../../shared/types'
 import type { SendingService } from '../services'
 import { translateText as translate } from '../../shared/i18n/translate'
-import { AUDIENCE_GAP_MS, AUDIENCE_OFF, AudienceReads, NOT_KNOWN_OWN, NOT_OWN_PAGE, READ_IN_BROWSER, isPageOf, notReadNote, signInProblem, tryLaterProblem } from './audience'
+import { AUDIENCE_GAP_MS, AUDIENCE_OFF, AudienceReads, NOT_KNOWN_OWN, NOT_OWN_PAGE, NO_FOLLOWERS_FOUND, NO_LIKES_FOUND, READ_IN_BROWSER, followersAddress, isPageOf, likersAddress, notReadNote, signInProblem, tryLaterProblem } from './audience'
 import { closeWorld, makeWorld, type World } from './test-fixture'
 
 let world: World
@@ -197,7 +197,7 @@ describe('the followers of an account, read by the AI in its browser', () => {
   it('are read once in a day, through a restart too, with a brief that names the account\'s own profile', async () => {
     const { ai, audience } = instagramWorld()
     ai.script = (request) => {
-      expect(request.brief).toMatchObject({ mode: 'followers', maxCalls: 300, places: [{ url: PROFILE }], platform: 'Instagram' })
+      expect(request.brief).toMatchObject({ mode: 'followers', maxCalls: 300, places: [{ label: 'The list of followers itself', url: `${PROFILE}followers/` }, { url: PROFILE }], platform: 'Instagram' })
       expect(request.hosts).toEqual(['instagram.com'])
       expect(request.people).toMatchObject({ kind: 'followers', platform: 'instagram', posts: 0 })
       expect(request.people!.record(batch(['ann', 'bob']))).toEqual({ stored: 2 })
@@ -284,10 +284,14 @@ describe('the followers of an account, read by the AI in its browser', () => {
     expect(checks).toBe(1)
     // The owner signed in and pressed "read now".
     signedIn = true
+    ai.script = (request) => {
+      request.people!.record(batch(['ann']))
+      return done()
+    }
     expect(await world.core.router.call('people.readAudience', { productId: world.product.id })).toEqual({ started: 1, skipped: [] })
     await settled(audience)
     expect(ai.requests).toHaveLength(1)
-    expect(ai.requests[0]?.brief.places).toEqual([{ label: "The account's own profile, @brand_account", url: PROFILE }])
+    expect(ai.requests[0]?.brief.places).toEqual([{ label: 'The list of followers itself', url: `${PROFILE}followers/` }, { label: "The account's own profile, @brand_account", url: PROFILE }])
     expect((await state()).problem).toBe('')
   })
 
@@ -392,8 +396,11 @@ describe('who liked the recent posts', () => {
     const kinds: string[] = []
     ai.script = (request) => {
       kinds.push(request.people!.kind)
-      if (request.people!.kind === 'followers') return done()
-      expect(request.brief).toMatchObject({ mode: 'likers', maxCalls: 150, places: [{ label: 'Post 1', url: 'https://www.instagram.com/p/Moon8/' }], ownPosts: [{ n: 1, url: 'https://www.instagram.com/p/Moon8/' }] })
+      if (request.people!.kind === 'followers') {
+        request.people!.record(batch(['zed']))
+        return done()
+      }
+      expect(request.brief).toMatchObject({ mode: 'likers', maxCalls: 150, places: [{ label: 'Post 1', url: 'https://www.instagram.com/p/Moon8/' }, { label: 'The list of likes of post 1', url: 'https://www.instagram.com/p/Moon8/liked_by/' }], ownPosts: [{ n: 1, url: 'https://www.instagram.com/p/Moon8/' }] })
       expect(request.people).toMatchObject({ kind: 'likers', posts: 1 })
       // On some other page: refused, with the way to do it right.
       expect(request.people!.record(batch(['ann'], { post: 1, pages: [{ url: 'https://www.instagram.com/p/Other1', body: 'Another post entirely.' }] }))).toMatchObject({ stored: 0, refused: [expect.stringContaining('the application did not see that post')] })
@@ -427,6 +434,112 @@ describe('who liked the recent posts', () => {
     ai.script = () => done()
     await audience.readDue()
     expect(ai.requests.map((r) => r.people?.kind)).toEqual(['followers', 'followers'])
+  })
+})
+
+describe('the addresses the application builds for a reading', () => {
+  it('builds the list of followers from the profile where the site has such an address', () => {
+    expect(followersAddress('instagram', 'https://www.instagram.com/vivaallc/?hl=en')).toBe('https://www.instagram.com/vivaallc/followers/')
+    expect(followersAddress('x', 'https://twitter.com/moon_reader')).toBe('https://x.com/moon_reader/followers')
+    expect(followersAddress('facebook', 'https://www.facebook.com/vivaa.llc')).toBe('https://www.facebook.com/vivaa.llc/followers')
+    expect(followersAddress('facebook', 'https://www.facebook.com/profile.php?id=100012345678901')).toBeNull()
+    expect(followersAddress('threads', 'https://www.threads.net/@vivaallc')).toBeNull()
+    expect(followersAddress('instagram', 'https://www.instagram.com/p/Abc/')).toBeNull()
+  })
+
+  it('builds the list of likes from the address of an Instagram post, and of nothing else', () => {
+    expect(likersAddress('instagram', 'https://www.instagram.com/p/Moon8/?igsh=1')).toBe('https://www.instagram.com/p/Moon8/liked_by/')
+    expect(likersAddress('instagram', 'https://www.instagram.com/vivaallc/reel/Xy_9-z')).toBe('https://www.instagram.com/reel/Xy_9-z/liked_by/')
+    expect(likersAddress('instagram', 'https://www.instagram.com/vivaallc/')).toBeNull()
+    expect(likersAddress('facebook', 'https://www.facebook.com/vivaa.llc/posts/1')).toBeNull()
+    expect(likersAddress('instagram', 'not an address')).toBeNull()
+    // The list's own address is a page of its post.
+    expect(isPageOf({ url: 'https://www.instagram.com/p/Moon8/', sent: TEXT }, [{ url: 'https://www.instagram.com/p/Moon8/liked_by', body: null }], ['instagram.com'])).toBe(true)
+  })
+})
+
+describe('a reading in which nobody was read', () => {
+  it('is never the whole list: nobody is taken for gone, it is not called read, and the state says why', async () => {
+    const { ai, audience } = instagramWorld()
+    ai.script = (request) => {
+      request.people!.record(batch(['ann', 'bob'], { end: true }))
+      return done()
+    }
+    await audience.readDue()
+    expect(await state()).toMatchObject({ followersSeen: 2, followersComplete: true, problem: '' })
+    const readAt = (await state()).followersReadAt
+
+    // The AI says the list is at its end and recorded nobody.
+    world.clock.advance(AUDIENCE_GAP_MS)
+    ai.script = (request) => {
+      request.people!.record(batch([], { end: true }))
+      return done({ reported: { status: 'done', reason: 'The profile shows no list of followers.' } })
+    }
+    await audience.readDue()
+    expect(people().map((p) => p.follows)).toEqual([1, 1])
+    expect(await state()).toMatchObject({ followersReadAt: readAt, followersComplete: false, problem: 'Nobody was read: The profile shows no list of followers.' })
+    expect(translate('Nobody was read: The profile shows no list of followers.', 'ru')).toBe('Никто не прочитан: The profile shows no list of followers.')
+    // Not tried again every minute.
+    expect(await audience.readDue()).toBe(0)
+
+    // No sentence from the AI: the application's own.
+    world.clock.advance(AUDIENCE_GAP_MS)
+    ai.script = () => done({ reported: null })
+    await audience.readDue()
+    expect((await state()).problem).toBe(NO_FOLLOWERS_FOUND)
+    expect(translate(NO_FOLLOWERS_FOUND, 'ru')).toBe('На странице не найден список подписчиков.')
+
+    // A reading that reads somebody clears it.
+    world.clock.advance(AUDIENCE_GAP_MS)
+    ai.script = (request) => {
+      request.people!.record(batch(['ann']))
+      return done()
+    }
+    await audience.readDue()
+    expect(await state()).toMatchObject({ followersSeen: 1, followersComplete: false, problem: '' })
+  })
+
+  it('does not show a row an earlier version stored as the whole list of nobody as complete', async () => {
+    instagramWorld()
+    world.core.db.prepare('INSERT INTO audience_reads (channel_id, followers_seen, followers_complete) VALUES (?, 0, 1)').run(world.channel.id)
+    expect((await state()).followersComplete).toBe(false)
+  })
+
+  it('still reads who liked when the followers look found nobody, and keeps what the followers look said', async () => {
+    const { ai, audience } = instagramWorld()
+    await sentPost('Moon8')
+    ai.script = (request) => {
+      if (request.people!.kind === 'followers') return done({ reported: { status: 'failed', reason: 'The "3 followers" link has no address.' } })
+      request.people!.record(batch(['ann'], { post: 1, pages: [{ url: 'https://www.instagram.com/p/Moon8/liked_by', body: null }] }))
+      return done()
+    }
+    await audience.readDue()
+    expect(ai.requests.map((r) => r.people?.kind)).toEqual(['followers', 'likers'])
+    expect(await state()).toMatchObject({ followersReadAt: null, likesReadAt: world.clock.now().toISOString(), problem: 'The AI could not read the list: The "3 followers" link has no address.' })
+    expect(await audience.readDue()).toBe(0)
+  })
+
+  it('says so when the likes look ends with nobody read, and when a mission breaks at its start; neither is tried again within the day', async () => {
+    const { ai, audience } = instagramWorld()
+    await sentPost('Moon8')
+    ai.script = (request) => {
+      if (request.people!.kind === 'followers') {
+        request.people!.record(batch(['ann']))
+        return done()
+      }
+      return done({ reported: null })
+    }
+    await audience.readDue()
+    expect(await state()).toMatchObject({ followersSeen: 1, likesReadAt: null, problem: NO_LIKES_FOUND })
+    expect(await audience.readDue()).toBe(0)
+
+    world.clock.advance(AUDIENCE_GAP_MS)
+    ai.script = () => {
+      throw new Error('The engine did not start.')
+    }
+    await audience.readDue()
+    expect((await state()).problem).toBe('The reading stopped because of an error: The engine did not start.')
+    expect(await audience.readDue()).toBe(0)
   })
 })
 

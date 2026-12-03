@@ -223,3 +223,21 @@ describe('what the AI is told in a reading of people', () => {
     expect(followers({ languages: ['de'] })).toMatch(/German/)
   })
 })
+
+describe('a reading of people that is given the address of the list itself', () => {
+  it('who follows: opens the list\'s own address first and falls back to the link on the profile', () => {
+    const out = watchMissionPrompt(brief({ mode: 'followers', maxCalls: 300, places: [{ label: 'The list of followers itself', url: 'https://www.instagram.com/natalmystic/followers/' }, { label: "The account's own profile, @natalmystic", url: 'https://www.instagram.com/natalmystic/' }] }), NOW)
+    expect(out).toContain('1. The list of followers itself: https://www.instagram.com/natalmystic/followers/')
+    expect(out).toContain('Start with watch_open and place 1 (the address of the list of followers itself)')
+    expect(out).toContain("open place 2 (the account's own profile)")
+    expect(out).toContain('If you recorded nobody, say why in your report')
+  })
+
+  it('who liked: opens the place of the list of likes of a post first, where one is listed', () => {
+    const places = [{ label: 'Post 1', url: 'https://www.instagram.com/p/Moon8/' }, { label: 'The list of likes of post 1', url: 'https://www.instagram.com/p/Moon8/liked_by/' }]
+    const out = watchMissionPrompt(brief({ mode: 'likers', maxCalls: 150, places, ownPosts: [{ n: 1, sentAt: '2026-11-10T09:00:00.000Z', text: 'The moon', url: 'https://www.instagram.com/p/Moon8/' }] }), NOW)
+    expect(out).toContain('2. The list of likes of post 1: https://www.instagram.com/p/Moon8/liked_by/')
+    expect(out).toContain('Where a place named "The list of likes of post N" is listed for the post, open THAT place first')
+    expect(out).toContain('Where no such place is listed, or it does not show the list, open the post\'s own page')
+  })
+})

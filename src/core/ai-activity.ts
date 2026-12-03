@@ -37,6 +37,7 @@ const TITLES: Record<string, string> = {
   'triage.titles': 'Judging the titles of new posts',
   'triage.read': 'Reading a post',
   'agent.research': 'Searching the platform for what people talk about',
+  'agent.watch': 'Looking at the channel in the browser',
   'quick.caption': 'Writing the caption',
   'quick.picture': 'Planning the picture',
   'quick.angle': 'Choosing an angle from the trends',

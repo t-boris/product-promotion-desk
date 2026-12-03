@@ -240,12 +240,18 @@ export function handleFromProfileUrl(platform: string, address: string): string 
 const NOBODY = new Set(['', '[deleted]', '[removed]', 'deleted', 'removed', 'anonymous', 'unknown', 'someone', 'somebody', 'channel'])
 
 /**
+ * A platform's own robots that write under posts and are not people. Kept tiny on purpose: only a name the platform itself gives its robot, never a
+ * guess at who might be one. "AutoModerator" is Reddit's moderation robot, which comments under posts of many communities.
+ */
+export const PLATFORM_ROBOTS: readonly string[] = ['automoderator']
+
+/**
  * Whether an author names nobody: what a connector writes when the platform gave no name ("Somebody on Instagram", Telegram's "someone"), a deleted
- * or removed author, an empty one. Such an author is never added to the people.
+ * or removed author, an empty one, a platform's own robot. Such an author is never added to the people.
  */
 export function namesNobody(author: string): boolean {
   const key = handleKey(author)
-  return NOBODY.has(key) || /^(somebody|someone) on /.test(key)
+  return NOBODY.has(key) || PLATFORM_ROBOTS.includes(key) || /^(somebody|someone) on /.test(key)
 }
 
 export type PersonFields = Pick<Person, 'handle' | 'platform' | 'where' | 'note' | 'owed' | 'testimonial' | 'testimonialSource' | 'permission'>

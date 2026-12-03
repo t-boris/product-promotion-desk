@@ -15,6 +15,12 @@
    file and holds the two lists, the palettes and the contrast of every pair the design document names. */
 :root {
   /* A 4px spacing grid: every padding, gap and margin comes from here; --icon-gap is the one half step, between a glyph and its label. */
+  /* The one order of everything that lies over the page. A bar that sticks to the top of a list < an open menu, pop-over or the AI's panel
+     < a sheet < the picture viewer. A new sticky or overlay takes its place here, never a number of its own. */
+  --layer-sticky: 20;
+  --layer-pop: 30;
+  --layer-sheet: 50;
+  --layer-viewer: 60;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -1241,7 +1247,7 @@ select.input {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: var(--layer-sheet);
   /* Electron draws a drag region over whatever is stacked on it: without this the scrim over the toolbar would drag the window. */
   -webkit-app-region: no-drag;
   display: flex;
@@ -1499,7 +1505,7 @@ table.table {
   position: absolute;
   top: calc(100% + var(--space-2));
   right: 0;
-  z-index: 20;
+  z-index: var(--layer-pop);
   width: min(460px, 90vw);
   max-height: 70vh;
   overflow: auto;
@@ -1733,8 +1739,7 @@ input[type='radio'] {
   position: absolute;
   right: 0;
   top: calc(100% + var(--space-1));
-  /* An open menu lies over everything of the page under it, a bar that sticks to the top of a list included (the Feed's filters are at 20); a sheet (50) lies over it. */
-  z-index: 30;
+  z-index: var(--layer-pop);
   min-width: 260px;
   padding: 6px;
   display: flex;

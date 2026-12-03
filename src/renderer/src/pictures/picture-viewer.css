@@ -9,7 +9,7 @@ img.viewable {
   position: fixed;
   inset: 0;
   /* Above a sheet (the modal sits at 50). */
-  z-index: 60;
+  z-index: var(--layer-viewer);
   /* Electron draws a drag region over whatever is stacked on it: without this the dark area over the toolbar would drag the window. */
   -webkit-app-region: no-drag;
   display: flex;

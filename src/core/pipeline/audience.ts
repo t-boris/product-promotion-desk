@@ -16,7 +16,7 @@ import { platformLabel } from '../../shared/post-format'
 import { handleFromProfileUrl, handleKey, profileUrlOf, type AudienceChannelState, type AudienceReadStarted } from '../../shared/people'
 import type { Account, Channel, Id, SendAction } from '../../shared/types'
 import { ApiError } from '../../shared/api'
-import { FOLLOWERS_MAX, FOLLOWERS_MAX_CALLS, LIKERS_MAX_CALLS, LIKERS_MAX_PER_POST, LIKERS_MAX_POSTS, type PeopleBatch, type PersonRead } from '../browser-agent/audience'
+import { FOLLOWERS_LIST_LABEL, FOLLOWERS_MAX, FOLLOWERS_MAX_CALLS, LIKES_LIST_LABEL, LIKERS_MAX_CALLS, LIKERS_MAX_PER_POST, LIKERS_MAX_POSTS, type PeopleBatch, type PersonRead } from '../browser-agent/audience'
 import type { OwnPostBrief } from '../browser-agent/post-numbers'
 import { canonicalWatchUrl, openProblem, type WatchBrief, type WatchOutcome } from '../browser-agent/watch'
 import { webPlaces } from '../channels/web-places'
@@ -47,6 +47,35 @@ export const READ_IN_BROWSER: Readonly<Record<string, { followers: boolean; like
 
 export const AUDIENCE_OFF = 'Reading who follows and who liked by the AI is turned off in Settings.'
 export const NOT_OWN_PAGE = 'This channel is not the own page of its account (it is a community, or somebody else\'s page), so there are no followers of yours to read here.'
+/**
+ * The address of the list of followers itself, where the application can build it from the profile's address; null where it cannot. A site may draw
+ * the link to the list without an address (Instagram does), so the reading is given this address as a place to open and falls back to a link on the
+ * profile. Like the table above this is from the sites' address structure and NOT proven live for every site.
+ */
+export function followersAddress(platform: string, profileUrl: string): string | null {
+  const handle = handleFromProfileUrl(platform, profileUrl)
+  if (handle === null) return null
+  if (platform === 'instagram') return `https://www.instagram.com/${handle}/followers/`
+  if (platform === 'x') return `https://x.com/${handle}/followers`
+  // A Facebook profile with a short name; one known by a number (profile.php?id=) has no such address.
+  if (platform === 'facebook' && !/^\d+$/.test(handle) && !/profile\.php/i.test(profileUrl)) return `https://www.facebook.com/${handle}/followers`
+  return null
+}
+
+/** The address of the list of the people who liked a post, built from the post's own address; null where the application cannot build it. */
+export function likersAddress(platform: string, postUrl: string): string | null {
+  if (platform !== 'instagram') return null
+  try {
+    const url = new URL(postUrl)
+    const match = /^\/(?:[^/]+\/)?(p|reel)\/([A-Za-z0-9_-]+)\/?$/.exec(url.pathname)
+    return match ? `https://www.instagram.com/${match[1]}/${match[2]}/liked_by/` : null
+  } catch {
+    return null
+  }
+}
+
+export const NO_FOLLOWERS_FOUND = 'No list of followers was found on the page.'
+export const NO_LIKES_FOUND = 'No list of likes was found under the posts.'
 export const NOT_KNOWN_OWN = 'The application cannot tell that this page is yours: who follows is read only where you publish.'
 const ONLY_LOOKS = 'the AI only looks here: nothing is pressed.'
 /** Why a platform's lists (or one of them) are not read, in the owner's words; '' when both are read. */
@@ -93,6 +122,8 @@ const EMPTY: Row = { followers_read_at: null, followers_tried_at: null, follower
 interface Verdict {
   tried: boolean
   problem: string
+  /** The site itself stopped the reading (a sign-in, a human check, "try later"): it is not asked for the other list now. */
+  blocks?: boolean
 }
 
 export class AudienceReads {
@@ -196,7 +227,8 @@ export class AudienceReads {
           way: how.way,
           followersReadAt: row.followers_read_at,
           followersSeen: row.followers_seen,
-          followersComplete: row.followers_complete === 1,
+          // A reading in which nobody was read is never the whole list, whatever an earlier version stored.
+          followersComplete: row.followers_complete === 1 && row.followers_seen > 0,
           likesReadAt: row.likes_read_at,
           reading: this.reading.has(channel.id),
           // One sentence at a time: what stopped a reading first, else the list this platform does not let the AI read.
@@ -298,19 +330,22 @@ export class AudienceReads {
       // The check of an API account's browser opens a page, so it is not made again at every scan: the next try is in a day, or on the owner's press.
       if (!signedIn) return this.save(channel.id, { problem: signInProblem(channel.platform), followers_tried_at: at, likes_tried_at: at })
     }
-    // What the readings that ran say stopped them; null while none ran (the browser was busy), which leaves what was said before.
+    // What the readings that ran say: what stopped them or left them without a result, in words for the owner; '' when they read their lists. Null
+    // while none ran (the browser was busy), which leaves what was said before.
     let problem: string | null = null
+    let blocked = false
     if (followers) {
       const verdict = await this.followersInBrowser(channel, account, how)
       if (!verdict.tried) return
       problem = verdict.problem
+      blocked = verdict.blocks === true
     }
     if (posts.length > 0) {
       // A site that stopped the first reading (a sign-in, "try later") is not asked for the second one.
-      if (problem) this.save(channel.id, { likes_tried_at: at })
+      if (blocked) this.save(channel.id, { likes_tried_at: at })
       else {
         const verdict = await this.likersInBrowser(channel, account, how, posts)
-        if (verdict.tried) problem = verdict.problem
+        if (verdict.tried) problem = problem || verdict.problem
       }
     }
     if (problem !== null) this.save(channel.id, { problem })
@@ -375,21 +410,28 @@ export class AudienceReads {
     }
   }
 
-  /** What a mission that ran says about the next one: what stopped it, in words for the owner, or nothing. `read` is how many people it recorded. */
-  private verdict(channel: Channel, outcome: WatchOutcome, read: number): Verdict {
+  /**
+   * What a mission that ran says, in words for the owner: what stopped it, or why it ended with nobody read. '' only when it read somebody (`read`
+   * is how many people it recorded): a reading without a result always says why.
+   */
+  private verdict(channel: Channel, outcome: WatchOutcome, read: number, kind: 'followers' | 'likers'): Verdict {
     const { reported } = outcome
     if (outcome.ended === 'busy') return { tried: false, problem: '' }
-    if (outcome.ended === 'stopped') return { tried: true, problem: '' }
     const platform = platformLabel(channel.platform)
-    if (outcome.humanCheck) return { tried: true, problem: `${platform} shows a human check (${outcome.humanCheck}): solve it in this account's browser window. The next reading is tried in a day.` }
-    if (outcome.warning || (reported?.status === 'failed' && /try again|later|too (?:fast|many|often)|slow down|temporar/i.test(reported.reason))) return { tried: true, problem: tryLaterProblem(channel.platform) }
-    // A look asks the owner for one thing only: the site wants the account signed in (a human check was told apart above).
-    if (reported?.status === 'needs_owner') return { tried: true, problem: signInProblem(channel.platform) }
+    if (outcome.ended !== 'stopped') {
+      if (outcome.humanCheck) return { tried: true, blocks: true, problem: `${platform} shows a human check (${outcome.humanCheck}): solve it in this account's browser window. The next reading is tried in a day.` }
+      if (outcome.warning || (reported?.status === 'failed' && /try again|later|too (?:fast|many|often)|slow down|temporar/i.test(reported.reason))) return { tried: true, blocks: true, problem: tryLaterProblem(channel.platform) }
+      // A look asks the owner for one thing only: the site wants the account signed in (a human check was told apart above).
+      if (reported?.status === 'needs_owner') return { tried: true, blocks: true, problem: signInProblem(channel.platform) }
+    }
     if (read > 0) return { tried: true, problem: '' }
+    if (outcome.ended === 'stopped') return { tried: true, problem: 'The reading was stopped before anybody was read.' }
     if (outcome.ended === 'error') return { tried: true, problem: `The reading stopped because of an error: ${outcome.error ?? 'unknown error'}` }
     if (reported?.status === 'failed') return { tried: true, problem: `The AI could not read the list: ${reported.reason || 'it gave no reason.'}` }
     if (outcome.ended === 'timeout') return { tried: true, problem: 'The AI did not get to the list in the time of one reading.' }
-    return { tried: true, problem: '' }
+    // The AI said it was done and recorded nobody: its own sentence says why, when it gave one.
+    const reason = reported?.reason.trim() ?? ''
+    return { tried: true, problem: reason ? `Nobody was read: ${reason}` : kind === 'followers' ? NO_FOLLOWERS_FOUND : NO_LIKES_FOUND }
   }
 
   private async followersInBrowser(channel: Channel, account: Account, how: AudienceWay): Promise<Verdict> {
@@ -418,19 +460,25 @@ export class AudienceReads {
         if (batch.end) end = true
         return { stored: fresh.length, ...(over ? { refused: [`This reading keeps at most ${FOLLOWERS_MAX} people and has them. Call report_result now.`] } : {}) }
       }
-      const brief = this.brief(channel, account, 'followers', [{ label: `The account's own profile, ${nameOf(channel)}`, url: how.profileUrl as string }], [], FOLLOWERS_MAX_CALLS)
+      const profileUrl = how.profileUrl as string
+      // The list's own address first, where the application knows it; the profile after it, for the link that leads to the list.
+      const direct = followersAddress(channel.platform, profileUrl)
+      const places = [...(direct && openProblem(direct, how.hosts ?? []) === null ? [{ label: FOLLOWERS_LIST_LABEL, url: direct }] : []), { label: `The account's own profile, ${nameOf(channel)}`, url: profileUrl }]
+      const brief = this.brief(channel, account, 'followers', places, [], FOLLOWERS_MAX_CALLS)
       const outcome = await this.mission(channel, account, how, brief, { kind: 'followers', posts: 0, record })
       if ('tried' in outcome) {
-        if (outcome.problem) this.save(channel.id, { problem: outcome.problem })
+        // A mission that broke at its start was a try: the next one waits its day. One that could not start (a busy account) leaves the time alone.
+        if (outcome.problem) this.save(channel.id, { problem: outcome.problem, ...(outcome.tried ? { followers_tried_at: at } : {}) })
         return outcome
       }
-      const verdict = this.verdict(channel, outcome, seen.size)
+      const verdict = this.verdict(channel, outcome, seen.size, 'followers')
       if (!verdict.tried) return verdict
-      // The whole list, and only then: the application saw its end and the reading stayed under its limit.
-      const complete = end && !over
+      // The whole list, and only then: somebody was read, the application saw the list's end, and the reading stayed under its limit. A reading in
+      // which nobody was recorded is never the whole list: an empty one would take everybody for gone.
+      const complete = seen.size > 0 && end && !over
       if (complete) book.followers(channel, [...seen.values()], at, true)
-      const read = seen.size > 0 || complete
-      this.save(channel.id, { followers_tried_at: at, ...(read ? { followers_read_at: at, followers_seen: seen.size, followers_complete: complete ? 1 : 0 } : {}) })
+      const read = seen.size > 0
+      this.save(channel.id, { followers_tried_at: at, ...(read ? { followers_read_at: at, followers_seen: seen.size, followers_complete: complete ? 1 : 0 } : { followers_complete: 0 }) })
       if (read) this.core.log.info('people', `The AI read ${seen.size} follower(s) of ${nameOf(channel)}${complete ? '' : ' (not the whole list)'}.`, channel.id)
       return verdict
     } finally {
@@ -484,19 +532,25 @@ export class AudienceReads {
         total += fresh.length
         return { stored: fresh.length, ...(over ? { refused: [`Post ${post.n}: at most ${LIKERS_MAX_PER_POST} people are kept for one post, and they are. Go to the next post, or call report_result.`] } : {}) }
       }
-      const places = posts.map((post) => ({ label: `Post ${post.n}`, url: post.url }))
+      // Each post's own page, then the address of its list of likes where the application can build it.
+      const places = [
+        ...posts.map((post) => ({ label: `Post ${post.n}`, url: post.url })),
+        ...posts.flatMap((post) => {
+          const list = likersAddress(channel.platform, post.url)
+          return list && openProblem(list, hosts) === null ? [{ label: `${LIKES_LIST_LABEL} ${post.n}`, url: list }] : []
+        })
+      ]
       const brief = this.brief(channel, account, 'likers', places, posts.map((post) => ({ n: post.n, sentAt: post.action.completedAt as string, text: post.text, url: post.url })), LIKERS_MAX_CALLS)
       const outcome = await this.mission(channel, account, how, brief, { kind: 'likers', posts: posts.length, record })
       if ('tried' in outcome) {
-        if (outcome.problem) this.save(channel.id, { problem: outcome.problem })
+        if (outcome.problem) this.save(channel.id, { problem: outcome.problem, ...(outcome.tried ? { likes_tried_at: at } : {}) })
         return outcome
       }
-      const verdict = this.verdict(channel, outcome, total)
+      const verdict = this.verdict(channel, outcome, total, 'likers')
       if (!verdict.tried) return verdict
-      // A list of likes that could not be opened is not a problem of the channel: a site may show only a number. The time moves either way.
       this.save(channel.id, { likes_tried_at: at, ...(total > 0 ? { likes_read_at: at } : {}) })
       if (total > 0) this.core.log.info('people', `The AI read ${total} like(s) under ${kept.filter((set) => set.size > 0).length} post(s) of ${nameOf(channel)}.`, channel.id)
-      return total === 0 && verdict.problem.startsWith('The AI could not read the list') ? { tried: true, problem: '' } : verdict
+      return verdict
     } finally {
       release()
     }

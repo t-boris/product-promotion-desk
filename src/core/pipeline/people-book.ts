@@ -14,7 +14,7 @@
 //  - nothing here asks the AI, and the owner's notes are not read here at all.
 
 import type Database from 'better-sqlite3'
-import { INTERACTION_KINDS, MAX_HANDLE, MAX_INTERACTION_TEXT, handleKey, namesNobody, profileUrlOf, type InteractionKind } from '../../shared/people'
+import { INTERACTION_KINDS, MAX_HANDLE, MAX_INTERACTION_TEXT, PLATFORM_ROBOTS, handleKey, namesNobody, profileUrlOf, type InteractionKind } from '../../shared/people'
 import type { Channel, Id } from '../../shared/types'
 import { oneLine } from '../assist/kit'
 import type { Core } from '../core'
@@ -312,10 +312,10 @@ export class PeopleBook {
   /**
    * A login of the product that became one after its words were read (an account added later, an identity learned late) must not stay among the people:
    * every meeting of a person whose handle is an identity of the product is forgotten, and the person with them unless the owner typed or wrote about them.
+   * The same goes for a platform's own robot (`PLATFORM_ROBOTS`) that was taken for a person before the application knew its name.
    */
   forgetOwn(productId: Id): number {
-    const own = [...this.ownIdentities(productId)]
-    if (own.length === 0) return 0
+    const own = [...new Set([...this.ownIdentities(productId), ...PLATFORM_ROBOTS])]
     const removed = this.db.transaction(() => {
       const affected = new Set<Id>()
       let count = 0

@@ -6,6 +6,9 @@ export const RU_AUDIENCE: Record<string, string> = {
   'This channel is not the own page of its account (it is a community, or somebody else\'s page), so there are no followers of yours to read here.':
     'Этот канал — не собственная страница своего аккаунта (это сообщество или чужая страница), поэтому ваших подписчиков здесь читать не у кого.',
   'The application cannot tell that this page is yours: who follows is read only where you publish.': 'Приложение не может убедиться, что эта страница ваша: подписчики читаются только там, где вы публикуете.',
+  'No list of followers was found on the page.': 'На странице не найден список подписчиков.',
+  'No list of likes was found under the posts.': 'Под постами не найден список лайков.',
+  'The reading was stopped before anybody was read.': 'Чтение остановлено раньше, чем кто-либо был прочитан.',
   'The account of this channel is gone.': 'Аккаунт этого канала удалён.',
   'This channel is paused.': 'Этот канал на паузе.',
   'This channel is not active yet.': 'Этот канал ещё не активен.',
@@ -30,6 +33,7 @@ export const RU_AUDIENCE_PATTERNS: readonly PatternRule[] = [
   [/^The application has no way to read who follows on (.+)\.$/, (_, platform) => `Приложение не может читать подписчиков на ${platform}.`],
   [/^The list of followers could not be read: (.+)$/, (_, why) => `Не удалось прочитать список подписчиков: ${why}`],
   [/^The reading stopped because of an error: (.+)$/, (_, why) => `Чтение остановилось из-за ошибки: ${why}`],
+  [/^Nobody was read: (.+)$/, (_, why) => `Никто не прочитан: ${why}`],
   [/^The AI could not read the list: (.+)$/, (_, why) => `ИИ не смог прочитать список: ${why}`],
   [/^The sign-in in this account[’']s browser could not be checked: (.+)$/, (_, why) => `Не удалось проверить вход в браузере этого аккаунта: ${why}`],
   [/^Reading who follows (.+)$/, (_, channel) => `Чтение подписчиков: ${channel}`],
