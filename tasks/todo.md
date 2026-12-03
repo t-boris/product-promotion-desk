@@ -2170,3 +2170,8 @@ Unproven live: that each platform shows the chosen frame after a real publish (I
 | 7 | code | minor | The preview's note about a browser channel is right only for the channel the form was opened on; another ticked browser channel of a platform whose API takes a cover shows no note | Left: the form knows the send ways of one channel | Needs ways for each ticked channel; next release |
 | 8 | code | minor | A reply with a video accepted a cover | Fixed: refused in words, with Russian | As the other post-only options |
 | 9 | tests | — | `VideoCoverChooser` and `cover-frame.ts` (seek, canvas, JPEG) cannot be reached by a static render | Covered by the live check on two real videos (plan item 7) | Needs a real video element |
+
+## The "Check now" menu under the Feed's sticky bar (2026-12-03, 0.130.1, owner's screenshot "broken UI")
+
+Cause: the shared menu (`.menu-pop`, z-index 15) dropped from the page header over the Feed's sticky filter bar (z-index 20) and was drawn under it.
+- [x] The open menu lies over in-page sticky bars (z-index 30, under a sheet at 50). Checked in the scratch copy with four channels: the menu overlaps the sticking bar and every point of the overlap is the menu's (screenshot).

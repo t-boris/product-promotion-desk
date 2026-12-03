@@ -1733,7 +1733,8 @@ input[type='radio'] {
   position: absolute;
   right: 0;
   top: calc(100% + var(--space-1));
-  z-index: 15;
+  /* An open menu lies over everything of the page under it, a bar that sticks to the top of a list included (the Feed's filters are at 20); a sheet (50) lies over it. */
+  z-index: 30;
   min-width: 260px;
   padding: 6px;
   display: flex;
