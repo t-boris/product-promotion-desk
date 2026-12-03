@@ -1,4 +1,5 @@
 import type { PublishingQuota } from '../../shared/api'
+import { keyPlaceMismatch } from '../../shared/key-place'
 import { hasInstagramMediaOptions, instagramMediaFitProblems, normalizeAltText, parseInstagramUserTags } from '../../shared/instagram-media'
 import type { Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
 import { isVideoMime } from '../../shared/types'
@@ -346,7 +347,7 @@ export class InstagramApiConnector implements Connector {
     // The channel's address says which profile was meant.
     const wanted = handleOf(ctx.channel.url)
     if (!wanted || !profile.username || wanted !== profile.username.toLowerCase()) {
-      return all('needs_user', `The token of this account belongs to the profile ${name} (${this.address(profile)}), and this channel is ${ctx.channel.url}. Connect the address of that profile, or save the token of this one.`)
+      return all('needs_user', keyPlaceMismatch({ platformLabel: 'Instagram', noun: 'profile', name, own: this.address(profile), address: ctx.channel.url }))
     }
     const feed = await api.get<InstagramList<InstagramMedia>>(`${profile.accountId}/media`, { fields: POST_FIELDS })
     const newest = feed.ok ? (feed.result.data ?? [])[0] : undefined

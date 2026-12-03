@@ -1,3 +1,4 @@
+import { keyPlaceMismatch } from '../../shared/key-place'
 import type { Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
 import { isVideoMime } from '../../shared/types'
 import { reelProblem } from '../../shared/video-as'
@@ -248,6 +249,16 @@ export class FacebookPageConnector implements Connector {
     return wanted !== null && /^\d+$/.test(wanted) && wanted !== place.id
   }
 
+  readonly keyPlaceNoun = 'Page'
+
+  /** Another short name than the token Page's is another Page; a number never proves it (see `mayBeKeyPlace`), nor does a Page with no short name. */
+  isAnotherPlace(channelUrl: string, place: { id: string; url: string }): boolean {
+    const wanted = pageOf(channelUrl)
+    const own = pageOf(place.url)
+    if (!wanted || !own || /^\d+$/.test(wanted) || /^\d+$/.test(own)) return false
+    return !sameName(wanted, own)
+  }
+
   async checkLogin(ctx: ConnectorContext): Promise<LoginState> {
     this.pages.delete(ctx.account.id)
     const api = await this.client(ctx)
@@ -296,7 +307,7 @@ export class FacebookPageConnector implements Connector {
           `Facebook names the Page of this token “${name}” (${own}) and cannot say whether ${ctx.channel.url} is the same Page: a newer Page has two numbers, and Facebook gives only one of them. If it is the same Page, press “Use the account's address” beside the channel's address.`
         )
       }
-      return all('needs_user', `The token of this account belongs to the Page “${name}” (${own}), and this channel is ${ctx.channel.url}. Connect the address of that Page, or save the token of this one.`)
+      return all('needs_user', keyPlaceMismatch({ platformLabel: 'Facebook', noun: 'Page', name: `“${name}”`, own, address: ctx.channel.url }))
     }
     const feed = await api.get<GraphList<GraphPost>>(`${page.id}/feed`, { fields: POST_FIELDS, limit: '1' })
     const newest = feed.ok ? feed.result.data?.[0] : undefined

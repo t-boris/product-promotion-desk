@@ -122,9 +122,27 @@ describe('a Facebook account that works through a Page\'s access token (DEC-076)
     await w.call('vault.saveApiKey', { accountId: account.id, key: FAKE_PAGE_TOKEN })
     await expect(w.call('channels.connect', { productId: w.productId, accountId: account.id, target: 'https://www.facebook.com/share/19h1CygGyN' })).rejects.toMatchObject({ code: 'platform_mismatch' })
 
-    const other = await w.call('channels.connect', { productId: w.productId, accountId: account.id, target: 'https://www.facebook.com/someoneelse' })
+    // Somebody else's public Page is refused when it is connected, with what does watch it; so is moving such a channel to this account.
+    const refusal = await w.call('channels.connect', { productId: w.productId, accountId: account.id, target: 'https://www.facebook.com/someoneelse' }).catch((error: unknown) => error)
+    expect(refusal).toMatchObject({ code: 'another_place' })
+    expect((refusal as Error).message).toBe(
+      'Page works with the key of the Page “Natal Mystic” (https://www.facebook.com/natalmystic), and a key reads and posts only on its own Page. https://www.facebook.com/someoneelse is another one. To watch a Page that is not yours, use a Facebook account that works in the browser; if it is yours, save its own key on the account\'s page.'
+    )
+    expect(w.core.repos.listChannels()).toHaveLength(0)
+    const browser = await w.call('accounts.create', { productId: w.productId, platform: 'facebook', label: 'Me', access: 'browser' })
+    const watched = await w.call('channels.connect', { productId: w.productId, accountId: browser.id, target: 'https://www.facebook.com/someoneelse' })
+    expect(watched).toMatchObject({ connectorId: 'universal' })
+    await expect(w.call('channels.setAccount', { channelId: watched.id, accountId: account.id })).rejects.toMatchObject({ code: 'another_place' })
+
+    // A channel that was there before the key (or before the rule) is told the same at its check.
+    const later = await w.call('accounts.create', { productId: w.productId, platform: 'facebook', label: 'Later', access: 'api' })
+    const other = await w.call('channels.connect', { productId: w.productId, accountId: later.id, target: 'https://www.facebook.com/someoneelse' })
+    await w.call('vault.saveApiKey', { accountId: later.id, key: FAKE_PAGE_TOKEN })
     const wrong = await w.call('channels.assess', { channelId: other.id })
-    expect(wrong.capabilities.find((c) => c.key === 'publish_post')).toMatchObject({ status: 'needs_user', detail: expect.stringMatching(/belongs to the Page “Natal Mystic”/) })
+    expect(wrong.capabilities.find((c) => c.key === 'publish_post')).toMatchObject({
+      status: 'needs_user',
+      detail: expect.stringMatching(/is the key of the Page “Natal Mystic” .+ this channel is https:\/\/www\.facebook\.com\/someoneelse\. To watch a Page that is not yours, use a Facebook account that works in the browser/)
+    })
 
     const channel = await w.call('channels.connect', { productId: w.productId, accountId: account.id, target: `https://www.facebook.com/profile.php?id=${PAGE_ID}` })
     expect(channel).toMatchObject({ connectorId: 'facebook-page', target: `facebook.com/${PAGE_ID}`, reads: true, watchedInBrowser: false })
@@ -189,8 +207,8 @@ describe('a newer Page, which has two numbers', () => {
   it('is never offered for another Page by name, nor for the same Page written two ways', async () => {
     const w = world()
     const account = await w.call('accounts.create', { productId: w.productId, platform: 'facebook', label: 'Page', access: 'api' })
-    await w.call('vault.saveApiKey', { accountId: account.id, key: FAKE_PAGE_TOKEN })
     const other = await w.call('channels.connect', { productId: w.productId, accountId: account.id, target: 'https://www.facebook.com/someoneelse' })
+    await w.call('vault.saveApiKey', { accountId: account.id, key: FAKE_PAGE_TOKEN })
     expect(await w.call('channels.accountAddress', { channelId: other.id })).toBeNull()
     await expect(w.call('channels.useAccountAddress', { channelId: other.id })).rejects.toMatchObject({ code: 'invalid_input' })
     const byNumber = await w.call('channels.connect', { productId: w.productId, accountId: account.id, target: `https://www.facebook.com/profile.php?id=${PAGE_ID}` })

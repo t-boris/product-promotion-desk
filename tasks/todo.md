@@ -2175,3 +2175,11 @@ Unproven live: that each platform shows the chosen frame after a real publish (I
 
 Cause: the shared menu (`.menu-pop`, z-index 15) dropped from the page header over the Feed's sticky filter bar (z-index 20) and was drawn under it.
 - [x] The open menu lies over in-page sticky bars (z-index 30, under a sheet at 50). Checked in the scratch copy with four channels: the menu overlaps the sticking bar and every point of the overlap is the menu's (screenshot).
+
+## Somebody else's public Page connected with a key account (2026-12-03, 0.130.2, owner's question and yes)
+
+Owner: "why can't I connect a public channel?" (MiamiNewTimes on "Vivaa · Facebook", an account with the key of the Page VIVAA; the check said "Connect the address of that Page, or save the token of this one", neither of which fits somebody else's Page).
+- [x] Connecting (and moving a channel to) an account whose key is of another Page or profile is refused at once, in words that say what does watch it: an account that works in the browser. Facebook (by short name; a number proves nothing) and Threads; not Instagram, whose key of Meta's shared sign-in may hold several profiles.
+- [x] The check of a channel that exists already says the same (Facebook, Instagram, Threads), with where the channel is moved. One place for the words (`shared/key-place.ts`), Russian for both.
+- [x] Tests: refusal at connect and at the move, a browser account takes the same address, the check's words, Russian.
+- Unproven live: reading a public Facebook Page in the browser on the real site.

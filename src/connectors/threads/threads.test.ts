@@ -266,9 +266,15 @@ describe('a Threads account that works through the Threads API (DEC-080)', () =>
     await w.call('vault.saveApiKey', { accountId: account.id, key: FAKE_LONG_TOKEN })
     await expect(w.call('channels.connect', { productId: w.productId, accountId: account.id, target: 'https://www.threads.net/@natalmystic/post/Abc' })).rejects.toMatchObject({ code: 'platform_mismatch' })
 
-    const other = await w.call('channels.connect', { productId: w.productId, accountId: account.id, target: '@someoneelse' })
+    await expect(w.call('channels.connect', { productId: w.productId, accountId: account.id, target: '@someoneelse' })).rejects.toMatchObject({
+      code: 'another_place',
+      message: expect.stringMatching(/works with the key of the profile “@natalmystic” .+ use a Threads account that works in the browser/)
+    })
+    const later = await w.call('accounts.create', { productId: w.productId, platform: 'threads', label: 'Later', access: 'api' })
+    const other = await w.call('channels.connect', { productId: w.productId, accountId: later.id, target: '@someoneelse' })
+    await w.call('vault.saveApiKey', { accountId: later.id, key: FAKE_LONG_TOKEN })
     const wrong = await w.call('channels.assess', { channelId: other.id })
-    expect(wrong.capabilities.find((c) => c.key === 'publish_post')).toMatchObject({ status: 'needs_user', detail: expect.stringMatching(/belongs to the profile @natalmystic/) })
+    expect(wrong.capabilities.find((c) => c.key === 'publish_post')).toMatchObject({ status: 'needs_user', detail: expect.stringMatching(/is the key of the profile @natalmystic .+ use a Threads account that works in the browser/) })
 
     const channel = await w.call('channels.connect', { productId: w.productId, accountId: account.id, target: 'threads.com/@NatalMystic' })
     expect(channel).toMatchObject({ connectorId: 'threads-api', target: '@natalmystic', url: 'https://www.threads.net/@natalmystic', reads: true, watchedInBrowser: false })

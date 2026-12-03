@@ -793,6 +793,14 @@ export interface Connector {
    */
   mayBeKeyPlace?(channelUrl: string, place: { id: string; url: string }): boolean
   /**
+   * Only on a connector whose key names one place: what that place is called ("Page", "profile"), and whether an address is certainly another
+   * place than the key's (another name or handle). The key reads and posts only on its own place, so such an address is refused when it is
+   * connected with the account, in words that say what does watch it. False when the two cannot be told apart from the addresses alone. Not on a connector
+   * whose key may hold several places (an Instagram token of Meta's shared sign-in): there the channel's address chooses among them.
+   */
+  keyPlaceNoun?: string
+  isAnotherPlace?(channelUrl: string, place: { id: string; url: string }): boolean
+  /**
    * Only on a connector whose keys end. What the vault keeps for a pasted key: the key itself, or the longer-lasting one the platform gives
    * for it with the once-secret. It throws, in words for the owner, when the pasted key cannot be kept (it ended, or it is a short one and no
    * secret came with it).

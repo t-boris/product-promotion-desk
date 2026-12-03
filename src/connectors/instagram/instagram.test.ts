@@ -153,7 +153,7 @@ describe('an Instagram account that works through the Instagram API (DEC-082)', 
 
     w.instagram.profile = { ...w.instagram.profile, username: 'somebodyelse' }
     const other = await w.call('channels.assess', { channelId: w.channel.id })
-    expect(other.capabilities.find((c) => c.key === 'publish_post')).toMatchObject({ status: 'needs_user', detail: expect.stringMatching(/belongs to the profile @somebodyelse/) })
+    expect(other.capabilities.find((c) => c.key === 'publish_post')).toMatchObject({ status: 'needs_user', detail: expect.stringMatching(/is the key of the profile @somebodyelse .+ use an Instagram account that works in the browser/) })
   })
 })
 

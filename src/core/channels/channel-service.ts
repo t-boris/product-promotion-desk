@@ -2,6 +2,7 @@
 
 import { ApiError, type PublishingQuotaInfo } from '../../shared/api'
 import { CHANNEL_NAME_LIMIT, channelDisplayName, normalizeChannelName } from '../../shared/channel-name'
+import { keyPlaceRefusal } from '../../shared/key-place'
 import { withDefaultPersonalMix } from '../../shared/personal-account'
 import type { Account, CapabilityKey, Channel, ChannelMode, ChannelSettings, Product } from '../../shared/types'
 import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
@@ -115,6 +116,23 @@ export class ChannelService {
     if (!normalized.target || !normalized.url) throw new ApiError('invalid_target', 'This address cannot be used.')
     if (preset && !addressOnPlatform(preset, normalized.url)) {
       throw new ApiError('platform_mismatch', `This address is not on ${preset.label} (${preset.hosts[0]}), but ${account.label} is a ${preset.label} account. Create or choose an account for the platform the address belongs to.`)
+    }
+
+    // A key reads and posts only on its own place: an address that is certainly another one (somebody else's public Page) is said so here, with
+    // what does watch it, and not after the first check of a channel that could never work.
+    const held = api ? this.store.identityPlace(account.id) : null
+    if (api && held?.url && api.isAnotherPlace?.(normalized.url, { id: held.id, url: held.url })) {
+      throw new ApiError(
+        'another_place',
+        keyPlaceRefusal({
+          accountLabel: account.label,
+          platformLabel: preset?.label ?? account.platform,
+          noun: api.keyPlaceNoun ?? 'place',
+          name: account.identity ? `“${account.identity}”` : held.url,
+          own: held.url,
+          address: normalized.url
+        })
+      )
     }
 
     // A page of one handle on a named platform is called by its handle ("@brand"), the way its owner says it, not by the address's host and path.

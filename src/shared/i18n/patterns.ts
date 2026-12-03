@@ -392,6 +392,17 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^(.+) account of this login$/, (_, p) => `Аккаунт ${p} для этого входа`],
   [/^How to connect (.+) \(IMAP\)$/, (_, p) => `Как подключить ${p} (IMAP)`],
   [/^Page to open for (.+)$/, (_, p) => `Страница для открытия (${p})`],
+  // A key of a platform's API serves one place (shared/key-place.ts): said at connecting and at the channel's check.
+  [
+    /^(.+) works with the key of the (Page|profile) (.+) \((\S+)\), and a key reads and posts only on its own (?:Page|profile)\. (\S+) is another one\. To watch a (?:Page|profile) that is not yours, use an? (.+) account that works in the browser; if it is yours, save its own key on the account's page\.$/,
+    (_, account, noun, name, own, address, platform) =>
+      `${account} работает с ключом ${noun === 'Page' ? 'Страницы' : 'профиля'} ${name} (${own}), а ключ читает и публикует только ${noun === 'Page' ? 'на своей Странице' : 'в своём профиле'}. ${address} — ${noun === 'Page' ? 'другая Страница' : 'другой профиль'}. Чтобы наблюдать за ${noun === 'Page' ? 'чужой Страницей' : 'чужим профилем'}, используйте аккаунт ${platform}, который работает в браузере; если ${noun === 'Page' ? 'она ваша' : 'он ваш'}, сохраните ${noun === 'Page' ? 'её' : 'его'} собственный ключ на странице аккаунта.`
+  ],
+  [
+    /^The key of this account is the key of the (Page|profile) (.+) \((\S+)\), and a key reads and posts only on its own (?:Page|profile); this channel is (\S+)\. To watch a (?:Page|profile) that is not yours, use an? (.+) account that works in the browser; if it is yours, save its own key on the account's page\. The channel moves to another account with “Change” beside its account\.$/,
+    (_, noun, name, own, address, platform) =>
+      `Ключ этого аккаунта — ключ ${noun === 'Page' ? 'Страницы' : 'профиля'} ${name} (${own}), а ключ читает и публикует только ${noun === 'Page' ? 'на своей Странице' : 'в своём профиле'}; этот канал — ${address}. Чтобы наблюдать за ${noun === 'Page' ? 'чужой Страницей' : 'чужим профилем'}, используйте аккаунт ${platform}, который работает в браузере; если ${noun === 'Page' ? 'она ваша' : 'он ваш'}, сохраните ${noun === 'Page' ? 'её' : 'его'} собственный ключ на странице аккаунта. Канал переносится на другой аккаунт кнопкой «Изменить» рядом с аккаунтом.`
+  ],
   [/^Save the (.+)$/, (_, k) => `Сохранить ${k}`],
   [/^What to change in (.+)$/, (_, f) => `Что изменить в поле «${ruWord(f)}»`],
   [/^Add statement to (.+)$/, (_, s) => `Добавить утверждение в «${s}»`],
