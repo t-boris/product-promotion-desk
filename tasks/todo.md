@@ -2223,3 +2223,4 @@ First live reading (the owner's product, "Read now"): a Facebook Page's follower
 - [x] A look that ended with nothing stored left no word: a problem is always stored and shown.
 - [x] AutoModerator is not a person.
 - [x] Owner's screenshot "broken UI": the AI's progress panel was cut by the Feed's sticky bar (the morning's fix raised only the menu). All overlays now take their place from one list of layer tokens; "agent.watch" has a title.
+Second live reading (0.131.1): two people who liked the Instagram posts of Insta Vivaa were read and stored (proven live); the Facebook Page's follower again. Instagram followers are NOT read: the list's address shows only the profile and the "N followers" link opens only by a press, which the read-only look does not make. Waits for the owner: allow that one press or leave followers of Instagram out.
