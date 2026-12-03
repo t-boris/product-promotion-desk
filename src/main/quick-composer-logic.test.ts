@@ -29,6 +29,8 @@ import {
   REEL_SET_ASIDE,
   reviewedForm,
   withVideoAs,
+  withoutPicture,
+  withoutVideo,
   pictureSourceOf,
   withAngle,
   withIllustrationWish,
@@ -64,7 +66,7 @@ import { MADE_PIXELS, factsOfCard, factsOfMedia, pictureCheck, shapeHint } from 
 import { previewChoices, previewContent, previewPlatformOf } from '../renderer/src/pages/review/quick/preview-model'
 import { sketchNote, sketchNoteLook } from '../shared/post-preview'
 import { savePlan, saveReason } from '../renderer/src/pages/review/quick/save-plan'
-import { VIDEO_SHAPE_HINT, videoNotes } from '../renderer/src/pages/review/quick/video-notes'
+import { videoNotes } from '../renderer/src/pages/review/quick/video-notes'
 import { afterAdding, libraryPictures, libraryVideos, notAVideo, videoDrop } from '../renderer/src/pages/review/quick/own-files'
 import { acceptDrop, loaderWords, noPathRefusal } from '../renderer/src/file-loader'
 
@@ -1169,7 +1171,24 @@ describe('a quick post with a video', () => {
     expect(videoNotes(['facebook'], { reelOffered: true })).toEqual(['Facebook publishes it as a video post, or as a Reel if you choose it below.'])
     // One Instagram channel through its API publishing the post as a Story: the line says a Story, not a Reel.
     expect(videoNotes(['instagram'], { story: true })).toEqual(['Instagram publishes the video as a 24-hour Story.'])
-    expect(VIDEO_SHAPE_HINT).toMatch(/9:16/)
+  })
+})
+
+describe('taking the file out of the post ("Remove from the post")', () => {
+  const clip: Attachment = { name: 'reel.mp4', path: '/m/v1.mp4', mime: 'video/mp4', sha256: 'v1', mediaId: 'v1' }
+  const shot: Attachment = { name: 'shot.png', path: '/m/p1.png', mime: 'image/png', sha256: 'p1', mediaId: 'p1' }
+
+  it('takes the video out with the Reel chosen for it, and the post stays on "Video", asking for one', () => {
+    const reel = withVideoAs(chooseVideo(emptyQuickForm(), clip), 'reel')
+    const removed = withoutVideo(reel)
+    expect(removed).toMatchObject({ source: 'video', video: null, videoAs: null })
+    expect(quickInput(removed).attachments).toEqual([])
+    expect(quickReason(withCaption(removed, 'Launch day'))).toBe(CHOOSE_A_VIDEO)
+  })
+
+  it('takes the own picture out and leaves the card and the video as they were', () => {
+    const withBoth = choosePicture(chooseVideo(emptyQuickForm(), clip), shot)
+    expect(withoutPicture(withBoth)).toMatchObject({ source: 'picture', picture: null, video: clip })
   })
 })
 

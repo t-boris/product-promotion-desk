@@ -10,6 +10,17 @@ import {
   type DomElementLike,
   type DomNodeLike
 } from './index'
+import {
+  FACEBOOK_REEL_NOT_NINE_SIXTEEN,
+  FACEBOOK_REEL_OUT_OF_RANGE,
+  FACEBOOK_TALL_IN_FEED,
+  FILLS_THE_SCREEN,
+  NOT_NINE_SIXTEEN,
+  VIDEO_SHAPE_HINT,
+  facebookReelTooSmall,
+  videoShapeLabel,
+  videoShapeOf
+} from '../video-shape'
 
 // Lightweight DOM tree doubles for testing DomTranslationSession under Node/Vitest.
 class FakeText implements DomNodeLike {
@@ -66,6 +77,38 @@ describe('the words about a video of a post, in Russian', () => {
     expect(translateText('photo.png is not a video: only MP4, MOV, M4V and WebM videos can be chosen here.', 'ru')).toBe('photo.png — не видео: здесь можно выбрать только видео MP4, MOV, M4V и WebM.')
     expect(translateText('photo.png: only a video (MP4, MOV, M4V or WebM) can be chosen here.', 'ru')).toBe('photo.png: здесь можно выбрать только видео (MP4, MOV, M4V или WebM).')
     expect(translateText('2 files that are not a video were left out.', 'ru')).not.toBe('2 files that are not a video were left out.')
+  })
+
+  it('says the shape of a video, a video gone from the library and the size read at start in Russian', () => {
+    expect(translateText('Vertical video, 9:16 · 1080 × 1920', 'ru')).toBe('Вертикальное видео, 9:16 · 1080 × 1920')
+    expect(translateText('Wide video, 1.91:1 · 1910 × 1000', 'ru')).toBe('Горизонтальное видео, 1.91:1 · 1910 × 1000')
+    // A shape nobody names is said without a name (made by the same function the screen uses, so the case is one the screen shows).
+    expect(translateText(videoShapeLabel(videoShapeOf(1000, 1700)!), 'ru')).toBe('Вертикальное видео · 1000 × 1700')
+    expect(translateText(videoShapeLabel(videoShapeOf(2000, 1000)!), 'ru')).toBe('Горизонтальное видео · 2000 × 1000')
+    expect(translateText(videoShapeLabel(videoShapeOf(1080, 1080)!), 'ru')).toBe('Квадратное видео, 1:1 · 1080 × 1080')
+    expect(translateText('The file of "reel.mp4" is not in the library folder any more.', 'ru')).toBe('Файла «reel.mp4» больше нет в папке медиатеки.')
+    expect(translateText('The size of 3 videos of the library was read.', 'ru')).toBe('Прочитан размер 3 видео медиатеки.')
+    expect(translateText('The size of 1 video of the library was read.', 'ru')).toBe('Прочитан размер 1 видео медиатеки.')
+    expect(translateText('The video was not found. It may have been removed.', 'ru')).toBe('Видео не найдено. Возможно, его удалили.')
+    // Why a file was not added to the post, each reason as attachments.ts gives it.
+    expect(translateText('Attachment "notes.txt": only PNG, JPEG, GIF and WebP pictures and MP4, MOV, M4V and WebM videos are supported.', 'ru')).toBe('Вложение «notes.txt»: поддерживаются только изображения PNG, JPEG, GIF и WebP и видео MP4, MOV, M4V и WebM.')
+    expect(translateText('Attachment "reel.mp4": the video is larger than 1024 MB.', 'ru')).toBe('Вложение «reel.mp4»: видео больше 1024 МБ.')
+    expect(translateText('Attachment "a.png": the file is larger than 20 MB.', 'ru')).toBe('Вложение «a.png»: файл больше 20 МБ.')
+    expect(translateText('Attachment "reel.mp4": the content is not a valid video/mp4 video.', 'ru')).toBe('Вложение «reel.mp4»: содержимое не является видео video/mp4.')
+    expect(translateText('Attachment "a.png": declared type image/png does not match a image/jpeg file.', 'ru')).toBe('Вложение «a.png»: заявленный тип image/png не совпадает с файлом image/jpeg.')
+    expect(translateText('Attachment "x": the file cannot be read (EACCES).', 'ru')).toBe('Вложение «x»: файл не читается (EACCES).')
+    for (const why of ['give the absolute path of the file.', 'the path is not a file.', 'the file is empty.']) {
+      expect(translateText(`Attachment "x": ${why}`, 'ru')).toMatch(/^Вложение «x»: [а-я]/)
+    }
+    // A reason it does not know stays in English, whole.
+    expect(translateText('Attachment "x": something new.', 'ru')).toBe('Attachment "x": something new.')
+    expect(translateText('Remove from the post', 'ru')).toBe('Убрать из поста')
+    expect(translateText('Play the video: launch-reel.mp4', 'ru')).toBe('Воспроизвести видео: launch-reel.mp4')
+    expect(translateText('Too many pieces of videos are asked for at once. Press play again in a moment.', 'ru')).not.toMatch(/Too many/)
+    expect(translateText(facebookReelTooSmall(videoShapeOf(450, 800)!), 'ru')).toBe('Facebook не принимает Reel меньше 540 × 960; это видео — 450 × 800.')
+    for (const line of [FACEBOOK_REEL_NOT_NINE_SIXTEEN, FACEBOOK_REEL_OUT_OF_RANGE, FACEBOOK_TALL_IN_FEED, NOT_NINE_SIXTEEN, FILLS_THE_SCREEN, VIDEO_SHAPE_HINT]) {
+      expect(translateText(line, 'ru')).not.toBe(line)
+    }
   })
 })
 

@@ -24,6 +24,3 @@ export function videoNotes(platforms: readonly string[], { reelOffered = false, 
     platform === 'facebook' ? facebookNote(reelOffered) : platform === 'instagram' ? instagramNote(story) : (NOTES[platform] ?? `${platformLabel(platform)} publishes it as a video post.`)
   )
 }
-
-/** Said once under the lines: the shape that fills the screen where short videos are watched. */
-export const VIDEO_SHAPE_HINT = 'A vertical video (9:16) fills the screen in Reels and Stories.'

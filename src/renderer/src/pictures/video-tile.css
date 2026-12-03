@@ -42,3 +42,64 @@
   bottom: var(--space-1);
   text-align: center;
 }
+
+/* A video that plays where it is shown (PlayableVideo): its frame is the button that starts it, then the video fills the same box. `whole`: the
+   video is shown whole, on black where its shape leaves room (a 9:16 screen showing a video of another shape, as Reels and Stories do). The
+   frame around it sets the size, so the tile asks for no height of its own there. */
+.playable-video {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.playable-video .video-tile {
+  min-height: 0;
+}
+.playable-video video {
+  /* A video that plays is shown whole, wherever it is: the owner looks at how it will look. */
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.playable-video.whole,
+.playable-video.whole .video-tile {
+  background: #000;
+}
+/* "Video" on the black of a frame with no picture reads in every theme. */
+.playable-video.whole .video-tile {
+  color: rgb(255 255 255 / 85%);
+}
+.playable-video.whole video,
+.playable-video.whole .video-tile img {
+  object-fit: contain;
+}
+.playable-video-start {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.playable-video-start:disabled {
+  cursor: progress;
+}
+.playable-video-start:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.playable-video-state {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--space-1);
+  text-align: center;
+  /* Over a frame of any picture the words read the same in every theme: white on a dark band. */
+  color: #fff;
+  background: rgb(0 0 0 / 62%);
+}

@@ -554,5 +554,25 @@ export const RU_REVIEW: Record<string, string> = {
   'Choose a video, or go back to the card.': 'Выберите видео или вернитесь к карточке.',
   'The AI does not change a video you chose. Use the card, or let the AI make an illustration, to get a proposal for a picture.': 'ИИ не изменяет выбранное вами видео. Чтобы получить предложение изображения, используйте карточку или дайте ИИ сделать иллюстрацию.',
   'A quick post is one picture or one video and a caption: it needs exactly one of them.': 'Быстрый пост — это одно изображение или одно видео и подпись: нужно ровно одно из них.',
-  'A card is a picture: a post with a video has no card.': 'Карточка — это изображение: у поста с видео карточки нет.'
+  'A card is a picture: a post with a video has no card.': 'Карточка — это изображение: у поста с видео карточки нет.',
+  // The video of a post: playing it, its shape, taking it out of the post (0.129.0).
+  'Remove from the post': 'Убрать из поста',
+  'Play the video': 'Воспроизвести видео',
+  'The picture was not found. It may have been removed.': 'Изображение не найдено. Возможно, его удалили.',
+  'The video was not found. It may have been removed.': 'Видео не найдено. Возможно, его удалили.',
+  'Choose a file.': 'Выберите файл.',
+  'Say where the file came from.': 'Укажите, откуда взят файл.',
+  'Loading the video…': 'Видео загружается…',
+  'This video is too large to play here (over 300 MB). It is sent as it is.': 'Это видео слишком большое, чтобы воспроизвести его здесь (больше 300 МБ). Оно будет отправлено как есть.',
+  'Too many pieces of videos are asked for at once. Press play again in a moment.': 'Слишком много частей видео запрошено одновременно. Нажмите воспроизведение ещё раз чуть позже.',
+  'This video cannot be played here: the window does not play its format. It is sent as it is.': 'Это видео нельзя воспроизвести здесь: окно не воспроизводит его формат. Оно будет отправлено как есть.',
+  'Facebook asks for a Reel in 9:16 (1080 × 1920 is best): a video of another shape is shown with bars.': 'Facebook просит Reel в формате 9:16 (лучше всего 1080 × 1920): видео другой формы будет показано с полосами.',
+  'Facebook refuses a Reel narrower than 9:16 or wider than 16:9: choose another video, or post it as a video post.': 'Facebook не принимает Reel уже 9:16 или шире 16:9: выберите другое видео или опубликуйте его как обычное видео.',
+  'It is 9:16: it fills the whole screen in Reels and Stories.': 'Это 9:16: видео занимает весь экран в Reels и Stories.',
+  'It is not 9:16: Reels and Stories show it with bars around it. A vertical 9:16 video fills the screen.': 'Это не 9:16: в Reels и Stories видео будет показано с полосами по краям. Весь экран занимает вертикальное видео 9:16.',
+  'In the Facebook feed a video taller than 4:5 may be shown cropped to 4:5 until it is opened: keep what matters in the middle.': 'В ленте Facebook видео выше 4:5 может быть обрезано до 4:5, пока его не откроют: держите главное в центре кадра.',
+  'Only a video is read in pieces; a picture is shown by its copy.': 'По частям читается только видео; изображение показывается своей копией.',
+  'Say where in the video to read from.': 'Укажите, с какого места видео читать.',
+  'Say how much of the video to read.': 'Укажите, сколько видео прочитать.',
+  'The video ends before that point.': 'Видео заканчивается раньше этого места.'
 }

@@ -31,7 +31,8 @@ function Chosen({ picture }: { picture: Attachment }) {
  * The picture of a quick post when it is not the card: one picture, from the AI ("Make a picture"), from a file, pasted or dropped, or from the
  * library of the product. Choosing one replaces the one before; the card stays as it was in case the owner goes back. What the ticked platforms
  * refuse about the picture is said under it, from the one table the approval reads (`pictureCheck`). A video dropped here is taken as the post's
- * video (`onChoose` then moves the post to "Video", with the lines to say about it there), as a video chosen in the file dialog is.
+ * video (`onChoose` then moves the post to "Video", with the lines to say about it there), as a video chosen in the file dialog is. "Remove from the
+ * post" takes the picture out of the post (`onRemove`); the library keeps it.
  */
 export function OwnPicture({
   productId,
@@ -40,6 +41,7 @@ export function OwnPicture({
   platforms,
   disabled,
   onChoose,
+  onRemove,
   wish,
   onWish,
   extras
@@ -51,6 +53,7 @@ export function OwnPicture({
   disabled: boolean
   /** `told`: what to say about the file; for a video it is said under "Video", where the post moves. */
   onChoose: (file: Attachment, told: string[]) => void
+  onRemove: () => void
   /** The description an illustration is made from, kept by the form (the AI's help proposes one into it). */
   wish: string
   onWish: (wish: string) => void
@@ -141,21 +144,19 @@ export function OwnPicture({
         {!disabled && <span className="muted small">{canPick ? 'Paste a picture (⌘V) or drop it here, or choose a file.' : 'Paste a picture (⌘V) or drop it here.'}</span>}
       </div>
       {!disabled && (
-        <div className="quick-own-actions">
-          <Button onClick={() => setMaking(!making)} aria-expanded={making} data-testid="quick-make">
-            Make a picture…
-          </Button>
-          {canPick && (
-            <Button onClick={() => void pick()} disabled={picking.busy || adding.busy || addingVideo.busy} data-testid="quick-choose">
-              Choose a file…
-            </Button>
-          )}
-          {unused.length > 0 && (
-            <Button onClick={() => setShowLibrary(!showLibrary)} aria-expanded={showLibrary} data-testid="quick-library">
-              From the library ({unused.length})
-            </Button>
-          )}
-        </div>
+        <PictureActions
+          making={{ open: making, toggle: () => setMaking(!making) }}
+          pick={canPick ? { run: () => void pick(), busy: picking.busy || adding.busy || addingVideo.busy } : null}
+          library={unused.length > 0 ? { count: unused.length, open: showLibrary, toggle: () => setShowLibrary(!showLibrary) } : null}
+          remove={
+            picture
+              ? () => {
+                  setNotices([])
+                  onRemove()
+                }
+              : null
+          }
+        />
       )}
       {adding.busy && <Hint>Adding the picture…</Hint>}
       {addingVideo.busy && <Hint>Adding the video…</Hint>}
@@ -213,5 +214,31 @@ function LibraryPicture({ item, onUse }: { item: MediaItem; onUse: () => void })
       <div className="post-thumb">{url ? <img src={url} alt={item.name} /> : <span className="muted small">{url === null ? 'Picture removed' : '…'}</span>}</div>
       <div className="post-picture-name">{item.name}</div>
     </button>
+  )
+}
+
+/** The buttons under the picture: make one, choose a file, choose one of the library, take it out of the post. Each is shown when it can be used. */
+function PictureActions({ making, pick, library, remove }: { making: { open: boolean; toggle: () => void }; pick: { run: () => void; busy: boolean } | null; library: { count: number; open: boolean; toggle: () => void } | null; remove: (() => void) | null }) {
+  return (
+    <div className="quick-own-actions">
+      <Button onClick={making.toggle} aria-expanded={making.open} data-testid="quick-make">
+        Make a picture…
+      </Button>
+      {pick && (
+        <Button onClick={pick.run} disabled={pick.busy} data-testid="quick-choose">
+          Choose a file…
+        </Button>
+      )}
+      {library && (
+        <Button onClick={library.toggle} aria-expanded={library.open} data-testid="quick-library">
+          From the library ({library.count})
+        </Button>
+      )}
+      {remove && (
+        <Button onClick={remove} data-testid="quick-picture-remove">
+          Remove from the post
+        </Button>
+      )}
+    </div>
   )
 }

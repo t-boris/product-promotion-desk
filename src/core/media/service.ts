@@ -2,7 +2,7 @@
 // like any attachment, and live in the data folder as files that never change. A draft that uses a picture is bound to its bytes by the
 // approval hash, so a picture is only ever added, never edited; removing one is refused while a draft carries it.
 
-import { access, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { ApiError } from '../../shared/api'
 import { FILE_PURPOSES, isVideoMime, type FilePurpose, type Id, type MediaItem, type MediaOrigin, type MediaShape } from '../../shared/types'
@@ -13,7 +13,10 @@ import { sha256OfFile } from '../pipeline/util'
 import { imageEngine, isShape, mediaPrompt, withMadeImage } from './make'
 import { imageSize } from './image-size'
 import { pictureSaverOf } from './save-picture'
+import { createLimiter } from './limiter'
+import { inFolder, openPlainFile } from './plain-file'
 import { MediaStore } from './store'
+import { videoSize } from './video-size'
 
 const MAX_NAME = 120
 const MAX_DESCRIPTION = 600
@@ -26,6 +29,11 @@ const THUMB_MAX = 2048
 /** Without Electron's image support the whole file is shown when it is this small. */
 const WHOLE_FILE_THUMB_MAX = 1_500_000
 const ORPHAN_DAYS = 30
+/** The most bytes of a video one `media.read` returns: the screen builds the video from pieces of this size. */
+export const VIDEO_PIECE = 4 * 1024 * 1024
+/** How many pieces are read at once, and how many more may wait: a screen reads one piece after another, so more is not a screen playing a video. */
+const READS_AT_ONCE = 4
+const READS_WAITING = 8
 
 const cleanName = (name: string, fallback: string): string => {
   // eslint-disable-next-line no-control-regex
@@ -144,7 +152,7 @@ export class MediaService {
    */
   private async keepVideo(productId: Id, path: string, checked: { mime: string; sha256: string }, name: string, origin: MediaOrigin, description: string): Promise<MediaItem> {
     const first = this.store.byHash(productId, checked.sha256)
-    if (first) return this.withItsFile(first, path)
+    if (first) return this.measured(await this.withItsFile(first, path))
     const id = this.store.newId()
     const file = `${id}${EXTENSION_BY_MIME[checked.mime]}`
     const target = join(this.store.folder(), file)
@@ -156,7 +164,9 @@ export class MediaService {
         await rm(target, { force: true })
         return raced
       }
-      const item = this.store.insert(id, { productId, name, file, mime: checked.mime, sha256: checked.sha256, bytes: (await stat(target)).size, width: null, height: null, origin, description })
+      // Its size as it is shown (a phone video filmed upright is upright) is read from the copy's header; a header that does not say leaves it unknown.
+      const size = await videoSize(target, checked.mime)
+      const item = this.store.insert(id, { productId, name, file, mime: checked.mime, sha256: checked.sha256, bytes: (await stat(target)).size, width: size?.width ?? null, height: size?.height ?? null, origin, description })
       this.core.log.info('pipeline', `A video was added to the library (${origin}): ${name}.`)
       this.core.events.changed('media')
       return item
@@ -225,12 +235,18 @@ export class MediaService {
     return item
   }
 
-  item(id: unknown): MediaItem {
+  /** An item of the library by its id, or null: a screen asks for an attachment's shape, and one that is gone is not an error there. */
+  itemIfAny(args: { id: Id }): MediaItem | null {
+    return typeof args?.id === 'string' && args.id !== '' ? this.store.get(args.id) : null
+  }
+
+  /** An item of the library by its id; `what` names it when it is not there ("The video was not found…" to a screen playing one). */
+  item(id: unknown, what = 'The picture'): MediaItem {
     return found(() => {
-      const item = this.store.get(requireText(id, 'The picture'))
+      const item = this.store.get(requireText(id, what))
       if (!item) throw new Error('not found')
       return item
-    }, 'The picture')
+    }, what)
   }
 
   async thumb(args: { id: Id; side?: number }): Promise<{ dataUrl: string } | null> {
@@ -249,6 +265,76 @@ export class MediaService {
     } catch {
       return null
     }
+  }
+
+  /**
+   * A piece of a video of the library, for the screen to play it (the window shows nothing it is not given: the pieces become a Blob there). Only a video
+   * is read this way, only by its id in the library, and at most `VIDEO_PIECE` bytes at a time.
+   */
+  async read(args: { id: Id; offset: number; length?: number }): Promise<{ base64: string; total: number }> {
+    const item = this.item(args?.id, 'The video')
+    if (!isVideoMime(item.mime)) throw new ApiError('invalid_input', 'Only a video is read in pieces; a picture is shown by its copy.')
+    const offset = args.offset
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new ApiError('invalid_input', 'Say where in the video to read from.')
+    const wanted = args.length === undefined ? VIDEO_PIECE : args.length
+    if (typeof wanted !== 'number' || !Number.isSafeInteger(wanted) || wanted < 1) throw new ApiError('invalid_input', 'Say how much of the video to read.')
+    return this.oneOfFewReads(() => this.readPiece(item, offset, wanted))
+  }
+
+  /** A flood of reads waits its turn instead of holding many pieces in memory at once, and beyond a few waiting it is refused in words. */
+  private readonly oneOfFewReads = createLimiter(READS_AT_ONCE, READS_WAITING, () => new ApiError('invalid_state', 'Too many pieces of videos are asked for at once. Press play again in a moment.'))
+
+  /** A piece of the video's file: only the plain file the library keeps in its folder (`openPlainFile`). */
+  private async readPiece(item: MediaItem, offset: number, wanted: number): Promise<{ base64: string; total: number }> {
+    const gone = new ApiError('not_found', `The file of "${item.name}" is not in the library folder any more.`)
+    if (!inFolder(this.store.folder(), item.path)) throw gone
+    let file: FileHandle
+    try {
+      file = await openPlainFile(item.path)
+    } catch {
+      throw gone
+    }
+    try {
+      const { size: total } = await file.stat()
+      if (offset > total) throw new ApiError('invalid_input', 'The video ends before that point.')
+      const piece = Buffer.alloc(Math.min(wanted, VIDEO_PIECE, total - offset))
+      const { bytesRead } = await file.read(piece, 0, piece.length, offset)
+      return { base64: piece.subarray(0, bytesRead).toString('base64'), total }
+    } finally {
+      await file.close().catch(() => undefined)
+    }
+  }
+
+  /** The item with its size, read from its header when the library has none yet (a video kept by 0.128.0 and added again). */
+  private async measured(item: MediaItem): Promise<MediaItem> {
+    if (!isVideoMime(item.mime) || (item.width !== null && item.height !== null) || !inFolder(this.store.folder(), item.path)) return item
+    const size = await videoSize(item.path, item.mime)
+    if (!size) return item
+    this.store.setSize(item.id, size.width, size.height)
+    // The screens that show the library learn the size at once (the slot and the preview frame the video by it).
+    this.core.events.changed('media')
+    return this.store.get(item.id) ?? item
+  }
+
+  /**
+   * The videos whose size the library does not know (kept by 0.128.0 and earlier) are measured from their headers at each start; one whose header
+   * does not say stays unknown and is looked at again next time (a header is read in a few small reads, so that costs nothing).
+   */
+  async measureVideos(): Promise<number> {
+    let measured = 0
+    for (const item of this.store.videosWithoutSize()) {
+      // Only a file of the library folder is read, as when a video is played.
+      if (!inFolder(this.store.folder(), item.path)) continue
+      const size = await videoSize(item.path, item.mime)
+      if (!size) continue
+      this.store.setSize(item.id, size.width, size.height)
+      measured += 1
+    }
+    if (measured > 0) {
+      this.core.log.info('pipeline', `The size of ${measured} video${measured === 1 ? '' : 's'} of the library was read.`)
+      this.core.events.changed('media')
+    }
+    return measured
   }
 
   describe(args: { id: Id; description: string }): MediaItem {

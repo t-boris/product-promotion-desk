@@ -220,13 +220,18 @@
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-thumb);
 }
+/* The chosen video's column is as wide as the slot, so its frame can take the width its shape asks for (a wide video is wider than its name). */
+.quick-composer .quick-chosen.quick-chosen-video {
+  width: 100%;
+}
 .quick-composer .quick-video-frame {
-  /* A video tile takes the size of its box: the frame is the 9:16 of a Reel, a frame of a wide video is cropped to it. */
+  /* The frame takes the video's own shape (its box is set on the element from its size; 9:16 until the size is known), so the video is shown whole. */
   width: 160px;
   max-width: 100%;
   aspect-ratio: 9 / 16;
   border-radius: var(--radius-sm);
   overflow: hidden;
+  background: #000;
   box-shadow: var(--shadow-thumb);
 }
 .quick-composer .quick-chosen-name {

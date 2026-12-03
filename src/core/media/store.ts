@@ -82,6 +82,16 @@ export class MediaStore {
     this.db.prepare('UPDATE media SET description = ? WHERE id = ?').run(description, id)
   }
 
+  /** The size of a video measured after it was added (a video of an older version was kept with none). */
+  setSize(id: Id, width: number, height: number): void {
+    this.db.prepare('UPDATE media SET width = ?, height = ? WHERE id = ?').run(width, height, id)
+  }
+
+  /** The videos whose size is not known yet. */
+  videosWithoutSize(): MediaItem[] {
+    return (this.db.prepare("SELECT * FROM media WHERE mime LIKE 'video/%' AND (width IS NULL OR height IS NULL)").all() as Row[]).map((row) => this.map(row))
+  }
+
   delete(id: Id): void {
     this.db.prepare('DELETE FROM media WHERE id = ?').run(id)
   }

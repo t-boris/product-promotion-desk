@@ -136,6 +136,9 @@ export const choosePicture = (form: QuickForm, picture: Attachment | null = form
 /** The picture is taken out; the card is not touched. */
 export const withoutPicture = (form: QuickForm): QuickForm => ({ ...form, picture: null })
 
+/** The video is taken out of the post ("Remove from the post"), and with it how it was to be published; the post stays on "Video", empty. */
+export const withoutVideo = (form: QuickForm): QuickForm => ({ ...form, video: null, videoAs: null })
+
 const keyOf = (a: Attachment): string => a.mediaId ?? a.path
 
 /** The file the post carries now, the card aside: the picture or the video of the source shown. */

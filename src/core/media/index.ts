@@ -16,7 +16,9 @@ export function register(core: Core): void {
     'media.add': (args) => media.add(args),
     'media.addPath': (args) => media.addPath(args),
     'media.list': (args) => media.list(args),
+    'media.item': (args) => media.itemIfAny(args),
     'media.thumb': (args) => media.thumb(args),
+    'media.read': (args) => media.read(args),
     'media.describe': (args) => media.describe(args),
     'media.remove': (args) => media.remove(args),
     'media.make': (args) => media.make(args),
@@ -28,4 +30,6 @@ export function register(core: Core): void {
   })
   // Pictures nobody uses are cleared once at start-up, off the start's path; a failure is only logged.
   void media.cleanOrphans().catch((error) => core.log.warn('pipeline', `Clearing unused pictures failed: ${error instanceof Error ? error.message : String(error)}`))
+  // Videos whose size is not known (kept before their size was read) are measured from their headers, the same way.
+  void media.measureVideos().catch((error) => core.log.warn('pipeline', `Reading the size of the library's videos failed: ${error instanceof Error ? error.message : String(error)}`))
 }

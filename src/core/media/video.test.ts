@@ -1,17 +1,22 @@
-// Videos next to pictures: what a video file must be to be taken, how it is kept in the library (hashed in pieces, copied once, never measured in pixels), and how it is shown.
+// Videos next to pictures: what a video file must be to be taken, how it is kept in the library (hashed in pieces, copied once, its size read from its header), how it is shown and played.
 
-import { existsSync, mkdtempSync, readdirSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { dirname, join, relative } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { translateText } from '../../shared/i18n'
 import { isVideoMime, type MediaItem } from '../../shared/types'
 import { ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES, attachmentLimit, attachmentProblem, sniffMime, validateAttachments } from '../pipeline/attachments'
 import { closeWorld, makeWorld, type World } from '../pipeline/test-fixture'
 import { sha256, sha256OfFile } from '../pipeline/util'
 import type { MediaTools } from '../ports'
+import { sizedMp4Bytes } from '../testing/fakes'
+import { Logger } from '../logger'
+import { MediaService, VIDEO_PIECE } from './service'
 
 let world: World
 afterEach(async () => {
+  vi.restoreAllMocks()
   if (world) await closeWorld(world)
 })
 
@@ -49,11 +54,14 @@ const file = (name: string, bytes: Buffer): string => {
   return path
 }
 const call = (method: string, args: unknown) => (world.core.router.call as (m: string, a: unknown) => Promise<never>)(method, args)
+/** The code of a refusal; its words are shown to the owner, so each has its Russian (a changed text would silently stop being translated). */
 const refusal = async (method: string, args: unknown): Promise<string> => {
   try {
     await call(method, args)
   } catch (error) {
-    return (error as { code: string }).code
+    const { code, message } = error as { code: string; message: string }
+    expect(translateText(message, 'ru'), message).not.toBe(message)
+    return code
   }
   return 'accepted'
 }
@@ -141,7 +149,7 @@ describe('a video is a kind of attachment', () => {
 })
 
 describe('a video in the library', () => {
-  it('is copied once into the library under its id, with no size in pixels, and the original is left alone', async () => {
+  it('is copied once into the library under its id, with no size when its header says none, and the original is left alone', async () => {
     world = makeWorld()
     const original = file('story.mp4', mp4('story'))
     const item = (await call('media.addPath', { productId: world.product.id, path: original, origin: 'dropped' })) as MediaItem
@@ -206,6 +214,170 @@ describe('a video in the library', () => {
     expect(await call('media.thumb', { id: clip.id })).toBeNull()
     Object.assign(world.core, { mediaTools: null })
     expect(await call('media.thumb', { id: clip.id })).toBeNull()
+  })
+
+  it('knows its size as it is shown from its header: a 9:16 video, and a phone video filmed upright', async () => {
+    world = makeWorld()
+    const reel = (await call('media.addPath', { productId: world.product.id, path: file('reel.mp4', sizedMp4Bytes(1080, 1920)), origin: 'dropped' })) as MediaItem
+    expect(reel).toMatchObject({ mime: 'video/mp4', width: 1080, height: 1920 })
+    const phone = (await call('media.addPath', { productId: world.product.id, path: file('IMG_0002.MOV', sizedMp4Bytes(1920, 1080, { turned: true, tag: 'phone' })), origin: 'picked' })) as MediaItem
+    expect(phone).toMatchObject({ mime: 'video/quicktime', width: 1080, height: 1920 })
+  })
+
+  it('measures the videos kept before their size was read, and leaves one whose header says nothing (looked at again at the next start)', async () => {
+    world = makeWorld()
+    const media = world.core.services.media!
+    const reel = (await call('media.addPath', { productId: world.product.id, path: file('reel.mp4', sizedMp4Bytes(1080, 1920, { tag: 'old' })), origin: 'dropped' })) as MediaItem
+    const bare = (await call('media.addPath', { productId: world.product.id, path: file('bare.mp4', mp4('bare')), origin: 'dropped' })) as MediaItem
+    // As 0.128.0 kept them: no size.
+    world.core.db.prepare('UPDATE media SET width = NULL, height = NULL').run()
+    const seen: unknown[] = []
+    world.core.events.subscribe((event) => seen.push(event))
+    expect(await media.measureVideos()).toBe(1)
+    expect(media.store.get(reel.id)).toMatchObject({ width: 1080, height: 1920 })
+    expect(media.store.get(bare.id)).toMatchObject({ width: null, height: null })
+    // The screens that show the library learn the new size at once.
+    expect(seen).toContainEqual(expect.objectContaining({ type: 'changed', scope: 'media' }))
+    seen.length = 0
+    expect(await media.measureVideos()).toBe(0)
+    expect(seen).toEqual([])
+  })
+
+  it('measures no file in a folder below the library folder (it may be a link to anywhere), at the start or when the video is added again', async () => {
+    world = makeWorld()
+    const media = world.core.services.media!
+    const bytes = sizedMp4Bytes(1080, 1920, { tag: 'below' })
+    const reel = (await call('media.addPath', { productId: world.product.id, path: file('reel.mp4', bytes), origin: 'dropped' })) as MediaItem
+    mkdirSync(join(folder(world), 'work'))
+    writeFileSync(join(folder(world), 'work', 'clip.mp4'), bytes)
+    world.core.db.prepare('UPDATE media SET file = ?, width = NULL, height = NULL WHERE id = ?').run(join('work', 'clip.mp4'), reel.id)
+    expect(await media.measureVideos()).toBe(0)
+    expect(media.store.get(reel.id)).toMatchObject({ width: null, height: null })
+    const again = (await call('media.addPath', { productId: world.product.id, path: file('again.mp4', bytes), origin: 'dropped' })) as MediaItem
+    expect(again).toMatchObject({ id: reel.id, width: null, height: null })
+  })
+
+  it('measures the videos at each start of the application, off its path, and logs a failure instead of stopping the start', async () => {
+    const measure = vi.spyOn(MediaService.prototype, 'measureVideos').mockRejectedValueOnce(new Error('The disk is gone.'))
+    const warned = vi.spyOn(Logger.prototype, 'warn')
+    world = makeWorld()
+    expect(measure).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(warned).toHaveBeenCalledWith('pipeline', "Reading the size of the library's videos failed: The disk is gone."))
+  })
+
+  it('measures a video kept by 0.128.0 when it is added again, instead of returning it with no size', async () => {
+    world = makeWorld()
+    const bytes = sizedMp4Bytes(1080, 1920, { tag: 'again' })
+    const first = (await call('media.addPath', { productId: world.product.id, path: file('reel.mp4', bytes), origin: 'dropped' })) as MediaItem
+    world.core.db.prepare('UPDATE media SET width = NULL, height = NULL').run()
+    const seen: unknown[] = []
+    world.core.events.subscribe((event) => seen.push(event))
+    const again = (await call('media.addPath', { productId: world.product.id, path: file('reel-again.mp4', bytes), origin: 'dropped' })) as MediaItem
+    expect(again).toMatchObject({ id: first.id, width: 1080, height: 1920 })
+    // The slot and the preview, which read the library, learn the size at once.
+    expect(seen).toContainEqual(expect.objectContaining({ type: 'changed', scope: 'media' }))
+  })
+
+  it('gives the screen a video in pieces to play, from where it asks, never more than a piece at a time', async () => {
+    world = makeWorld()
+    const bytes = Buffer.concat([sizedMp4Bytes(1080, 1920, { tag: 'long' }), Buffer.alloc(VIDEO_PIECE + 100, 7)])
+    const clip = (await call('media.addPath', { productId: world.product.id, path: file('long.mp4', bytes), origin: 'dropped' })) as MediaItem
+    const first = (await call('media.read', { id: clip.id, offset: 0, length: 16 })) as { base64: string; total: number }
+    expect(Buffer.from(first.base64, 'base64')).toEqual(bytes.subarray(0, 16))
+    expect(first.total).toBe(bytes.length)
+    const piece = (await call('media.read', { id: clip.id, offset: 16 })) as { base64: string; total: number }
+    expect(Buffer.from(piece.base64, 'base64')).toEqual(bytes.subarray(16, 16 + VIDEO_PIECE))
+    const asked = (await call('media.read', { id: clip.id, offset: 0, length: VIDEO_PIECE * 2 })) as { base64: string }
+    expect(Buffer.from(asked.base64, 'base64').length).toBe(VIDEO_PIECE)
+    const rest = (await call('media.read', { id: clip.id, offset: 16 + VIDEO_PIECE })) as { base64: string }
+    expect(Buffer.from(rest.base64, 'base64')).toEqual(bytes.subarray(16 + VIDEO_PIECE))
+    expect(await call('media.read', { id: clip.id, offset: bytes.length })).toEqual({ base64: '', total: bytes.length })
+  })
+
+  it('tells a screen the size of an attachment by its id, and nothing for an id it does not know', async () => {
+    world = makeWorld()
+    const reel = (await call('media.addPath', { productId: world.product.id, path: file('reel.mp4', sizedMp4Bytes(1080, 1920, { tag: 'item' })), origin: 'dropped' })) as MediaItem
+    expect(await call('media.item', { id: reel.id })).toMatchObject({ id: reel.id, mime: 'video/mp4', width: 1080, height: 1920 })
+    expect(await call('media.item', { id: 'no-such-id' })).toBeNull()
+    expect(await call('media.item', { id: '' })).toBeNull()
+    expect(await call('media.item', { id: 42 })).toBeNull()
+    expect(await call('media.item', undefined)).toBeNull()
+  })
+
+  it('refuses to read a picture, a place outside the video, an unknown id, or a video whose file is gone', async () => {
+    world = makeWorld()
+    const clip = (await call('media.addPath', { productId: world.product.id, path: file('clip.mp4', mp4('r')), origin: 'dropped' })) as MediaItem
+    const pic = (await call('media.addPath', { productId: world.product.id, path: file('p.png', png('r')), origin: 'dropped' })) as MediaItem
+    expect(await refusal('media.read', { id: pic.id, offset: 0 })).toBe('invalid_input')
+    expect(await refusal('media.read', { id: clip.id, offset: clip.bytes + 1 })).toBe('invalid_input')
+    expect(await refusal('media.read', { id: clip.id, offset: -1 })).toBe('invalid_input')
+    expect(await refusal('media.read', { id: clip.id, offset: 1.5 })).toBe('invalid_input')
+    expect(await refusal('media.read', { id: clip.id, offset: 0, length: 0 })).toBe('invalid_input')
+    for (const bad of [{ id: clip.id }, { id: clip.id, offset: '0' }, { id: clip.id, offset: null }, { id: clip.id, offset: 0, length: -1 }, { id: clip.id, offset: 0, length: 2.5 }, { id: clip.id, offset: 0, length: '9' }, { id: clip.id, offset: 0, length: null }]) {
+      expect(await refusal('media.read', bad)).toBe('invalid_input')
+    }
+    // No arguments at all is answered in words, as for every method of the library given no id, not as an error of the application.
+    expect(await refusal('media.read', undefined)).toBe('not_found')
+    expect(await refusal('media.read', { id: 'no-such-id', offset: 0 })).toBe('not_found')
+    // Said of a video: the screen asking is playing one.
+    await expect(call('media.read', { id: 'no-such-id', offset: 0 })).rejects.toThrow('The video was not found. It may have been removed.')
+    const { rmSync, symlinkSync } = await import('node:fs')
+    rmSync(clip.path)
+    expect(await refusal('media.read', { id: clip.id, offset: 0 })).toBe('not_found')
+    // A link put where the video was is not followed: only the plain file the library keeps is read.
+    symlinkSync(file('elsewhere.mp4', mp4('elsewhere')), clip.path)
+    expect(await refusal('media.read', { id: clip.id, offset: 0 })).toBe('not_found')
+  })
+
+  it('does not wait on a pipe or read a folder put where a video was, and does not read a file named outside the library folder', async () => {
+    world = makeWorld()
+    const clip = (await call('media.addPath', { productId: world.product.id, path: file('pipe.mp4', mp4('pipe')), origin: 'dropped' })) as MediaItem
+    const { execFileSync } = await import('node:child_process')
+    const { rmSync } = await import('node:fs')
+    rmSync(clip.path)
+    execFileSync('mkfifo', [clip.path])
+    // Opened without waiting: a pipe nobody writes to does not hold the read (the test would time out).
+    expect(await refusal('media.read', { id: clip.id, offset: 0 })).toBe('not_found')
+    rmSync(clip.path)
+    // A folder in its place is not a video's file either (it would open, and its read would fail as an error of the application).
+    mkdirSync(clip.path)
+    expect(await refusal('media.read', { id: clip.id, offset: 0 })).toBe('not_found')
+    rmSync(clip.path, { recursive: true })
+    // A real file outside the folder, named from the folder: it would be read without the check.
+    const outside = file('outside.mp4', mp4('outside'))
+    world.core.db.prepare('UPDATE media SET file = ? WHERE id = ?').run(relative(dirname(clip.path), outside), clip.id)
+    expect(await refusal('media.read', { id: clip.id, offset: 0 })).toBe('not_found')
+    // Nor a file in a folder below the library's: the library keeps none there, and the folder may be a link to anywhere.
+    const below = join(folder(world), 'work')
+    mkdirSync(below)
+    writeFileSync(join(below, 'clip.mp4'), mp4('below'))
+    world.core.db.prepare('UPDATE media SET file = ? WHERE id = ?').run(join('work', 'clip.mp4'), clip.id)
+    expect(await refusal('media.read', { id: clip.id, offset: 0 })).toBe('not_found')
+  })
+
+  it('refuses reads beyond the few running and the few waiting, in words', async () => {
+    world = makeWorld()
+    const bytes = Buffer.concat([sizedMp4Bytes(1080, 1920, { tag: 'flood' }), Buffer.alloc(5000, 3)])
+    const clip = (await call('media.addPath', { productId: world.product.id, path: file('flood.mp4', bytes), origin: 'dropped' })) as MediaItem
+    const answers = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => call('media.read', { id: clip.id, offset: i * 10, length: 10 })))
+    // Four run, eight wait: the rest are refused at once.
+    expect(answers.filter((a) => a.status === 'fulfilled')).toHaveLength(12)
+    const refused = answers.filter((a): a is PromiseRejectedResult => a.status === 'rejected')
+    expect(refused).toHaveLength(8)
+    expect(refused.every((a) => (a.reason as { code?: string }).code === 'invalid_state')).toBe(true)
+    // The refusal is said to the owner: in Russian too.
+    for (const { reason } of refused) expect(translateText((reason as Error).message, 'ru'), (reason as Error).message).not.toBe((reason as Error).message)
+    // Once they are answered, reads run again.
+    expect(await call('media.read', { id: clip.id, offset: 0, length: 10 })).toMatchObject({ total: bytes.length })
+  })
+
+  it('reads many pieces asked for at once, a few at a time, and answers every one', async () => {
+    world = makeWorld()
+    const bytes = Buffer.concat([sizedMp4Bytes(1080, 1920, { tag: 'many' }), Buffer.alloc(5000, 3)])
+    const clip = (await call('media.addPath', { productId: world.product.id, path: file('many.mp4', bytes), origin: 'dropped' })) as MediaItem
+    const offsets = Array.from({ length: 12 }, (_, i) => i * 100)
+    const pieces = (await Promise.all(offsets.map((offset) => call('media.read', { id: clip.id, offset, length: 100 })))) as { base64: string }[]
+    pieces.forEach((piece, i) => expect(Buffer.from(piece.base64, 'base64')).toEqual(bytes.subarray(offsets[i], offsets[i] + 100)))
   })
 
   it('names a video in its log line and is saved like a picture, with its own extension', async () => {

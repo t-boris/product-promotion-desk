@@ -1908,3 +1908,140 @@ while Facebook is ticked and in Facebook's words; the Facebook note says a Reel 
 line follows what is sent (`postForm`); the dead "first of the files" line of the one-file video dialog removed. Left: OwnVideo is 84 lines (under
 the 100 limit); a Story chosen for one Instagram API channel is still sent when another channel is ticked (older than this change, pictures too).
 6728 tests pass, typecheck and lint clean.
+
+## The video of a post: its shape, playing it, removing it (2026-12-03, 0.129.0, owner's report on 0.128.0)
+
+Owner, with a screenshot of a 1080 × 1920 Kling video in the post form: "it does not understand that this is a 9:16 video; it does not let me play the video to see how it looks on Facebook, Instagram…; there is no way to remove the video".
+
+Root causes (verified):
+- The frame is stretched to a square. `ElectronMediaTools.poster` asks QuickLook for a 360 × 360 box and returns `toDataURL()`. That image is 360 × 360, while the frame QuickLook made is 202 × 360 (`toPNG()`). The slot shows a square (contain), and the Facebook sketch crops the square to a wide strip.
+- The application never measures a video: `keepVideo` stores `width`/`height` as null. So no screen can say "9:16", and the slot frame is a fixed 9:16 box for every video.
+- Nothing plays a video in the window. The CSP has no `media-src`, and a video was only "Show file" in the Finder (0.128.0 said so on purpose).
+- `OwnVideo` (and `OwnPicture`) have no way to take the file out of the post.
+
+Plan:
+- [x] 1. Poster: the frame is sent as the PNG QuickLook made (`toPNG()`), in its own shape. Check it live with the owner's video: it should be 202 × 360.
+- [x] 2. Video size in the core: `core/media/video-size.ts` reads the size from the file's header, with no library.
+  - MP4/MOV/M4V: the `moov` box is found anywhere in the file and its video track's `tkhd` is read; a rotation (phone video) swaps the width and height.
+  - WebM: EBML `PixelWidth`/`PixelHeight`.
+  - `keepVideo` stores the size; videos whose size is not known are measured at each start (`measureVideos`), and a 0.128.0 video added again is measured. Picture rules skip videos already, so a known size changes no approval.
+- [x] 3. Shape in words (shared, pure): `videoShapeOf(w, h)` gives "Vertical 9:16", "Square 1:1", "Wide 16:9" and the other named shapes, within 2%.
+  - The slot shows "Vertical video, 9:16 (1080 × 1920)", and the frame takes the video's own shape.
+  - The note under it is said from the shape when Instagram or Facebook is ticked: 9:16 fills the screen in Reels and Stories; another shape is shown with bars there. A Facebook Reel's sketch says what Facebook's Reels Publishing API asks: 9:16 (1080 × 1920 best), at least 540 × 960, refused outside 9:16 to 16:9.
+- [x] 4. Play in the window. `media.read({ id, offset })` returns a piece (4 MiB) of a library video. The screen builds a Blob from the pieces (CSP `media-src 'self' blob:`). This works in the window and in the loopback web mode alike, the core stays Electron-free, and only library videos can be read.
+  - One `PlayableVideo` shows the frame with a play mark. A press loads the video once (shared by the slot and the preview) and plays it with controls.
+  - A video over 300 MB is not loaded, and the frame says so; a format the window does not decode says it cannot be played here.
+- [x] 5. Preview per platform. A pure `videoFrame(platform, reel, shape)` frames the video (a Story is Instagram's only, and Instagram is always a screen):
+  - Instagram (a Reel or a Story) and a Facebook Reel: a 9:16 screen, the video whole on black.
+  - A feed post (Facebook video post, Threads, others): the video in its own shape.
+  - Facebook feed, a video taller than 4:5: a note that the feed may show it cropped to 4:5 until it is opened. Sources disagree, so it is said and not drawn.
+  - The sketch plays the video.
+- [x] 6. "Remove from the post" under a chosen video, and under a chosen own picture. The file stays in the library ("From the library").
+- [x] 7. Russian words; tests (header parser on built MP4/MOV/WebM bytes, media.read bounds and refusal of pictures, shapes and frames, the slot render: play, remove, shape line); typecheck, lint, all tests; three reviewers; decision DEC-093 of the quick composer feature through MarkView.
+- [ ] 8. Release 0.129.0, deploy:local. Check live with the owner's video: the frame is vertical, the shape line says 9:16, it plays in the slot and in the Facebook and Instagram sketches, and Remove empties the slot. Nothing is saved or sent.
+
+### Review, round 1 (code-reviewer, security-auditor, test-reviewer)
+
+Reports: `logs/working/task-standalone/*-video-play-1.json`.
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|---|---|---|---|---|
+| 1 | code | major | The video shrinks to the caption's width in the Threads/X and Telegram sketches | Fixed: `frameBox` sets a width capped at 100%; `.pv-short` scoped to the inner row (`.pv > .pv-short`) | Root cause: the rule also hit the sketch box (`.pv.pv-short`), so the row was sized to its words. Measured on real markup and CSS in Chromium: Threads/X 332 × 332 in a 332 column, Telegram 344 × 344, Instagram 203 × 361 |
+| 2 | code | major | No `onError` on the video: an HEVC/ProRes MOV is a silent black box | Fixed: "This video cannot be played here…" | Real formats the window does not decode |
+| 3 | code | major | `PlayableVideo` over 50 lines; load races untested | Fixed: `createPlayback` (pure, tested) + `usePlayback`; component 40 lines | Testable without a DOM |
+| 4 | code | minor | `object-fit: cover` crops a playing video outside the 9:16 screen | Fixed: a playing video is always contained; single-video frames are `whole` | The owner looks at how it will look |
+| 5 | code | minor | The tile's min-height is taller than a short frame | Fixed: min-height 0 inside a frame | The frame sets the size |
+| 6 | code | minor | Up to 500 MB held in memory, no cancel, a second load possible | Partly: 300 MB cap, idle videos let go before another loads, an abandoned load stops between pieces | Streaming from disk needs a new route into the files (architecture): left for the owner (DEC-093 Consequences) |
+| 7 | code | minor | `OwnVideo` 99 lines | Fixed: `VideoActions`; 81 lines | Function length |
+| 8 | code | minor | Plan item 3 (Facebook Reel 9:16) missing; Reels hint for Threads alone | Fixed: Reel notes from Meta's Reels Publishing API; hint only when Instagram/Facebook is ticked | Plan and owner's wish |
+| 9 | code | low | Story applied to every platform's sketch | Fixed: Story removed from the frame rule | Story is Instagram's only |
+| 10 | code | low | One frame of the old video drawn when the slot's video is replaced | Fixed: the state belongs to the video it was made for | — |
+| 11 | code | low | Unreadable videos parsed again at every start, comment says "once" | Comment fixed; behaviour kept | A few small reads; a later release of the reader may read it |
+| 12 | code | low | The parser's catch-all hides bugs as "size unknown" | Kept | A malformed header is the expected input; the contract is null, and the real-file tests guard the reader |
+| 13 | code | low | Accessibility: permanent alert, div in button, same labels, too-large text points to "Show file" | Fixed: alert only on failure, span tile, label names the video, new text | — |
+| 14 | code | low | Doc comment above the wrong constant in `patterns.ts` | Fixed | — |
+| 15 | code | low | `media.item` → `find`, while `item()` throws | Fixed: `itemIfAny` | Clear names |
+| 16 | code | low | Remove picture could use `withoutPicture` | Fixed; `withoutVideo` added and tested | — |
+| 17 | code | low | MP4 builder duplicated | Fixed: `mp4Box` exported from fakes | — |
+| 18 | code | low | No test of the Facebook feed note in the preview | Fixed: pure `sketchVideoOf` tested with library rows | Static render has no library answer |
+| 19 | security | medium | M1: `boxes()` builds whole arrays | Fixed: generator, 1024 per level, `firstBox` | Crafted file |
+| 20 | security | medium | M2: top-level scan uncapped | Fixed: 1024 boxes | Crafted file |
+| 21 | security | medium | M3: renderer memory | Partly, as #6 | As #6 |
+| 22 | security | low | L4: unlimited parallel `media.read` | Fixed: 4 at once | — |
+| 23 | security | low | L5: links followed | Fixed: `lstat().isFile()` + `O_NOFOLLOW`; tested | — |
+| 24 | security | low | L6: web-mode exposure | Recorded in DEC-093; kept | The web mode is the owner's own, token-guarded; `media.list` already returns every path |
+| 25 | security | low | L7: EBML depth, `to` not clamped | Fixed: depth 8, 1024 per level, fields ≤ 8 bytes, `to` clamped | — |
+| 26 | security | low | L8: `close()` may throw over the result | Fixed: `.catch` | — |
+| 27 | security | low | L9: `args.id` on undefined args | Fixed: `args?.id`; tested | — |
+| 28 | security | low | L10: no CSP test | Fixed: `renderer-csp.test.ts` | — |
+| 29 | test | major | No 64-bit box tests | Fixed, plus 4 real ffmpeg files, cap/cluster/depth tests | — |
+| 30 | test | major | `aspect-ratio:1` matches 1.77 | Fixed: exact style strings | — |
+| 31 | test | major | Removal logic untested | Fixed: `withoutVideo`/`withoutPicture` tests | — |
+| 32 | test | major | Too-large and play failure untested | Fixed: render + `createPlayback` tests | — |
+| 33 | test | major | Known shape not tested at render level | Fixed: `ChosenVideo`, `SketchVideoFrame` rendered with known shapes | — |
+| 34 | test | major | Start-up `measureVideos` and its event untested | Fixed | — |
+| 35 | test | minor | i18n case "Square video · 999 × 1000" unreachable | Fixed: cases made by `videoShapeLabel` | — |
+| 36 | self | — | `readPieces` asked "is it still wanted" before the first hold was counted: every first load would stop at once | Fixed: asked after each piece; tested | Found while rewriting the tests |
+
+### Review, round 2
+
+Reports: `logs/working/task-standalone/*-video-play-2.json`. Code: approved with suggestions. Security: no finding above low.
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|---|---|---|---|---|
+| 37 | code | minor | A video among pictures: the tile is 160px tall in a 120px cell (the bundle loads video-tile.css first) | Fixed: only Reddit's list keeps 160px; a chat album takes the message width (a video tile there shrank to 54px under a short caption) | Measured in Chromium in both CSS orders: Threads 165 × 120, Facebook 183 × 120, Telegram 171 × 120, Reddit 160 tall |
+| 38 | code | minor | A ProRes MOV with sound gives no error and plays sound over black | Fixed: a loaded video whose picture is 0 wide says it cannot be played here | Checked in Electron: ProRes with sound → `videoWidth=0`, no error; ProRes alone → error 4; H.264/HEVC play |
+| 39 | code | minor | "Video" on black is 3.3:1 in the light theme | Fixed: light words on a black frame | — |
+| 40 | code | minor | OwnPicture grew 171 → 184 lines | Fixed: `PictureActions`; back to 171 | Do not make it worse |
+| 41 | code | minor | PostPreview 105 → 107 | Kept | Two lines; it was over before |
+| 42 | code | low | A re-added video's size is saved without telling the screens | Fixed: `changed('media')`; test fails without it | — |
+| 43 | code | low | Nothing guards the bare `.pv-short` rule coming back | Kept | No CSS test environment; the layout is proven by measuring real markup in Chromium (scratchpad harness) |
+| 44 | code, security | low | Peak memory twice the video; no progress | Fixed: each piece joins the Blob as it comes; the frame says "Loading the video… N%" | — |
+| 45 | code | low | Test title "measures once"; tkhd layout written twice | Fixed: title; `mp4Tkhd` shared from fakes | — |
+| 46 | security | low | Several videos of a post all played are each held; the grid passes no bytes | Kept, written in DEC-093 | One owner; a quick post has one video; idle videos are let go; the 300 MB cap applies at the first piece |
+| 47 | security | low | The waiting queue of reads has no limit | Fixed: 8 may wait, more are refused in words; tested | — |
+| 48 | security | low | Path checked, then opened (swap); a pipe blocks the open forever; hard links; no folder check | Fixed: one `openPlainFile` (no link, no wait, the opened file checked) and a folder check; tested with a pipe, a link and `../` | A hard link needs someone writing into the app's own folder: out of reach of the API |
+| 49 | security | low | The size reader opens with plain `'r'` | Fixed: the same `openPlainFile`; tested with a pipe and a link | — |
+| 50 | security | low | The CSP test pins five rules, not the list | Fixed: the exact list, one `blob:`, no `unsafe-eval` | — |
+| 51 | security | low | DEC-093 says web mode gains no file; it gains their bytes | Fixed: written plainly | — |
+| 52 | test | major | The slot and the preview never run with the library's row (static render): 8 changes (width and height swapped, wrong row, Remove doing nothing, no row check, no Facebook note) stay green | Fixed: `quick-video-glue-render.test.ts` with a stand-in `useQuery` and kept button presses; 5 of the changes checked to fail it | — |
+| 53 | test | major | The player while it plays (`<video src>`, loading, failure, `onError`) is never drawn | Fixed: `playable-video-render.test.ts` with a stand-in `usePlayback` | — |
+| 54 | test | minor | The hook's cleanup and "state of this video" are untested | Fixed: `bindPlayback` and `shownState` in video-source.ts, the hook is their wrapper; tested | — |
+| 55 | test | minor | Nothing checks that only 4 reads run, or that a failed read frees its place | Fixed: `createLimiter` in core/media/limiter.ts, tested with gated tasks (peak 4, refusal beyond 8 waiting, 5 failures then a read) | — |
+| 56 | test | minor | The `.pv > .pv-short` rule has no guard | Fixed: `preview-video-css.test.ts` reads the real CSS with the theme tests' parser; fails when the rule is bare again | An Electron layout script stays an option if the preview CSS keeps changing |
+| 57 | test | minor | WebM unknown sizes, a last moov of size 0, the box caps in the file walk are untested | Fixed: tests for each | — |
+| 58 | test | minor | The poster's `toPNG` (not the stretched `toDataURL`) is untested | Fixed: `media-tools.test.ts` with Electron as a stand-in; fails with `toDataURL` | — |
+| 59 | test | minor | Player texts and `media.read` refusals are translated only by copied text | Fixed: the texts are named constants checked in Russian; every refusal the media tests meet is checked to have its Russian. That found 4 older refusals in English (a file of a wrong type, "The picture was not found" said of a video, "Choose a file.", "Say where the file came from."): translated, and a missing video is now called a video | — |
+| 60 | test | minor | A video among pictures now plays; nothing tests it | Fixed: in the glue test (Telegram, a video without a library id has no play) | — |
+| 61 | test | low | Edges: exactly 300 MB, the 4:5 slack, 540 × 900 Reel | Fixed: tested | The 64 MiB moov edge needs a 64 MiB buffer: left |
+| 62 | test | low | Tests share the loaded videos | Fixed: `forgetVideos()` after each test; every hold released | — |
+| 63 | test | low | Timing assertions on the pipe and box cap | Fixed: removed (the test would time out instead) | — |
+| 64 | test | low | WebM fixture square; slot `whole` unchecked; Telegram not in the frame loop | Fixed: 64 × 112 fixture; `whole` in the glue test; Telegram added | — |
+
+### Review, round 3
+
+Reports: `logs/working/task-standalone/*-video-play-3.json`. Code: approved with suggestions. Security: approved with suggestions (information only).
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|---|---|---|---|---|
+| 65 | code | minor | The outside-the-folder read test named a path that does not exist, so it passed without the check | Fixed: the row names a real file outside the folder; the test fails without the check | — |
+| 66 | code | low | A woken waiter could be overtaken by a newcomer, and the waiting limit passed | Fixed: a finished read hands its place on to the next waiting one; a test sends a newcomer 0–5 microtasks after a finish and fails with the old limiter | — |
+| 67 | code | low | "The video was not found" not pinned; "Show file", describe, remove still say "The picture" | Fixed: the words are checked. The others kept | They serve the pictures' screens; "Show file" of a removed video now reads "Изображение не найдено" — noted |
+| 68 | code | low | A doc comment above the wrong function; the header wraps mid-sentence | Fixed | — |
+| 69 | code | low | The loading percentage in a `role="status"` region is read out after each 4 MB piece | Fixed: "Loading the video…" is said once; the number is shown, not read out | — |
+| 70 | code | low | A second `watch` on a hold kept the first listener; `released` guard untested | Fixed: one listener per hold; tested, and the test fails with the old code | — |
+| 71 | code | low | `attachmentReason` runs twice; the rule type repeated | Fixed | — |
+| 72 | security | info | A symlinked folder inside the library folder is followed; the start-up size reader has no folder check | Fixed: only a file of the library folder itself is read (the library keeps no sub-folders), by playing and by measuring; tested with a real file below the folder | Needs someone writing into the app's data folder; cheap to close |
+| 73 | security | info | The Attachment pattern is slow on a crafted 40k-character text | Fixed: `[\s\S]+` instead of `.+` | Not reachable at a size that matters (names ≤ 120 characters) |
+| 74 | security | info | Older regexes (`translate.ts` trailing spaces, `postBodyText` in watch.ts) are slower on a stranger's crafted text | Not done here | Outside this change; to propose to the owner as its own task |
+| 75 | security | info | In web mode a client that never reads its answers makes the main process hold them | Kept | Only the token holder can, and that is the owner (DEC-006) |
+| 76 | test | minor | The stand-in `useQuery` answered anything: a skipped or wrongly asked `media.item` would bring the square frame back with tests green | Fixed: the stand-in records what is asked and honours `skip`; the tests check the questions (product's list, this video's row, refreshed with the library); `{ skip: true }` fails 2 tests | — |
+| 77 | test | minor | Two glue assertions promised in row 52 were missing: no play in the slot for a video over 300 MB; the "not in the library any more" badge | Fixed | — |
+| 78 | test | low | The folder check of measuring untested (row 72 claimed it) | Fixed: start-up and added-again measuring of a file below the folder; each removal fails the test | — |
+| 79 | test | low | Composer CSS rules unguarded (`width: 100%`, `min-height: 0`, `flex: none`) | Fixed: in the CSS test | — |
+| 80 | test | low | The 2% shape edges | Fixed: 1080 × 1100 square, 1060 × 1920 is 9:16 (and a Reel Facebook takes), 1040 × 1920 unnamed, 1950 × 1080 Reel note | — |
+| 81 | test | low | `autoPlay` unchecked: the owner would press play twice | Fixed: checked | — |
+| 82 | test | low | The flood refusal's Russian checked only as copied text | Fixed: checked on the refusal itself | — |
+| 83 | test | low | `openPlainFile` not closing what it refused would pass | Fixed: the test counts closes | — |
+| 84 | test | low | The hook's two lines cannot run without a DOM | Kept for the live check (item 8): play, switch the preview's platform, choose another video, Remove | No DOM library may be added without approval |
+

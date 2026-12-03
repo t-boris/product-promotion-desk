@@ -750,8 +750,12 @@ export interface ApiMethods {
   /** Adds a picture or a video from a file on this computer (a file dropped on the editor, which is not read into the screen): copied into the library, the original is not touched. */
   'media.addPath': [{ productId: Id; path: string; origin: 'picked' | 'dropped' }, MediaItem]
   'media.list': [{ productId: Id }, MediaItem[]]
+  /** One item of the library by its id (its type, size in bytes and pixels), or null when there is none: a screen that shows an attachment learns its shape. */
+  'media.item': [{ id: Id }, MediaItem | null]
   /** A small copy for the screen as a data address (the CSP allows nothing else), or null when the file is gone or, for a video, the system has no frame of it. */
   'media.thumb': [{ id: Id; side?: number }, { dataUrl: string } | null]
+  /** A piece (at most 4 MiB, from `offset`) of a video of the library, so the screen can play it: the screen builds the video from the pieces. Refused for a picture. */
+  'media.read': [{ id: Id; offset: number; length?: number }, { base64: string; total: number }]
   'media.describe': [{ id: Id; description: string }, MediaItem]
   /** Takes a picture out of the library; refused while a draft uses it. */
   'media.remove': [{ id: Id }, void]

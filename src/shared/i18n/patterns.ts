@@ -98,7 +98,26 @@ const MONTH_GEN_RU: Readonly<Record<string, string>> = {
   December: 'декабря'
 }
 
+/** The shape words of a video's line ("Vertical video, 9:16 · 1080 × 1920"). */
+const VIDEO_ORIENTATION: Readonly<Record<string, string>> = { Vertical: 'Вертикальное видео', Square: 'Квадратное видео', Wide: 'Горизонтальное видео' }
+
 /** The buttons that add a file, named in a notice about a video that could not be added from where it was dropped. */
+/** Why a file could not be attached, the words after `Attachment "name": ` (core/pipeline/attachments.ts). */
+const ATTACHMENT_REASONS: readonly PatternRule[] = [
+  [/^give the absolute path of the file\.$/, () => 'укажите полный путь к файлу.'],
+  [/^the path is not a file\.$/, () => 'по этому пути нет файла.'],
+  [/^the file cannot be read \((.+)\)\.$/, (_, why) => `файл не читается (${why}).`],
+  [/^the file is empty\.$/, () => 'файл пустой.'],
+  [/^the (video|file) is larger than (\d+) MB\.$/, (_, what, mb) => `${what === 'video' ? 'видео' : 'файл'} больше ${mb} МБ.`],
+  [/^only PNG, JPEG, GIF and WebP pictures and MP4, MOV, M4V and WebM videos are supported\.$/, () => 'поддерживаются только изображения PNG, JPEG, GIF и WebP и видео MP4, MOV, M4V и WebM.'],
+  [/^declared type (\S+) does not match a (\S+) file\.$/, (_, declared, mime) => `заявленный тип ${declared} не совпадает с файлом ${mime}.`],
+  [/^the content is not a valid (\S+) (video|image)\.$/, (_, mime, kind) => `содержимое не является ${kind === 'video' ? 'видео' : 'изображением'} ${mime}.`]
+]
+function attachmentReason(why: string): string | null {
+  const rule = ATTACHMENT_REASONS.find(([regex]) => regex.test(why))
+  return rule ? why.replace(rule[0], (...groups) => rule[1](...(groups as string[]))) : null
+}
+
 const CHOOSE_BUTTONS: Readonly<Record<string, string>> = {
   'Choose files…': 'Выбрать файлы…',
   'Choose a video…': 'Выбрать видео…',
@@ -468,6 +487,17 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^(.+): drop it from the Finder into the application's window; a video cannot be added from here\.$/, (_, f) => `${f}: перетащите файл из Finder в окно приложения; видео нельзя добавить отсюда.`],
   [/^(.+) is not a video: only MP4, MOV, M4V and WebM videos can be chosen here\.$/, (_, f) => `${f} — не видео: здесь можно выбрать только видео MP4, MOV, M4V и WebM.`],
   [/^(.+): only a video \(MP4, MOV, M4V or WebM\) can be chosen here\.$/, (_, f) => `${f}: здесь можно выбрать только видео (MP4, MOV, M4V или WebM).`],
+  [/^(Vertical|Square|Wide) video, (\d+(?:\.\d+)?:\d+) · (\d+) × (\d+)$/, (_, o, r, w, h) => `${VIDEO_ORIENTATION[o]}, ${r} · ${w} × ${h}`],
+  [/^(Vertical|Square|Wide) video · (\d+) × (\d+)$/, (_, o, w, h) => `${VIDEO_ORIENTATION[o]} · ${w} × ${h}`],
+  [/^The file of "(.+)" is not in the library folder any more\.$/, (_, f) => `Файла «${f}» больше нет в папке медиатеки.`],
+  // `[\s\S]+`, not `.+`: a long text with no `": ` is given up at once instead of tried from every place (a stranger's words reach this list).
+  [/^Attachment "(.+?)": ([\s\S]+)$/, (whole, name, why) => {
+    const reason = attachmentReason(why)
+    return reason ? `Вложение «${name}»: ${reason}` : whole
+  }],
+  [/^The size of (\d+) videos? of the library was read\.$/, (_, n) => `Прочитан размер ${ruCount(n, 'видео', 'видео', 'видео')} медиатеки.`],
+  [/^Play the video: (.+)$/, (_, f) => `Воспроизвести видео: ${f}`],
+  [/^Facebook refuses a Reel smaller than 540 × 960; this video is (\d+) × (\d+)\.$/, (_, w, h) => `Facebook не принимает Reel меньше 540 × 960; это видео — ${w} × ${h}.`],
   [/^(.+) charges your developer app (.+), and (.+)\. This is (.+)'s price list of (.+); today's prices are in its Developer Console\.$/, (_, p, c1, c2, p2, date) => `${p} списывает с вашего developer-приложения ${c1} и ${c2}. Это тарифы ${p2} от ${date}; актуальные цены — в Developer Console.`],
   [/^(.+) charges your developer app about (.+) for this answer\. This is (.+)'s price list of (.+); today's prices are in its Developer Console\.$/, (_, p, c, p2, date) => `${p} списывает с вашего developer-приложения около ${c} за этот ответ. Это тарифы ${p2} от ${date}; актуальные цены — в Developer Console.`],
   [/^at most (\d+) videos?$/, (_, n) => `не более ${ruCount(n, 'видео', 'видео', 'видео')}`],

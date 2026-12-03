@@ -3,7 +3,11 @@ import { judgedForFit, parseBlocks, platformLabel, renderForPlatform, sendPriceN
 import { hasTopicField } from '../../../../shared/topic-tag'
 import { PREVIEW_PLATFORMS, counterFor, fold, initialOf, previewKind, sketchNote, sketchNoteLook, visiblePictures, whereLine, type PreviewKind } from '../../../../shared/post-preview'
 import type { CardShape } from '../../../../shared/quick-post'
-import { isVideoMime } from '../../../../shared/types'
+import { isVideoMime, type MediaItem } from '../../../../shared/types'
+import { videoFrame, videoFrameNote, videoShapeOf, type VideoFrame } from '../../../../shared/video-shape'
+import { useQuery } from '../../hooks'
+import { PlayableVideo } from '../../pictures/PlayableVideo'
+import { frameBox } from '../../pictures/video-frame'
 import { ViewableImage } from '../../pictures/ViewableImage'
 import { CARD_PICTURE_NAME, drawnPicture, mediaPicture } from '../../pictures/picture-viewer'
 import { VideoTile } from '../../pictures/VideoTile'
@@ -143,11 +147,61 @@ export interface LivePicture {
   alt: string
 }
 
-/** The pictures of the post in the layout of the platform: one after another (Reddit), a grid with "+N" (a feed), an album (a chat), the first with a count (Instagram). */
-function Pictures({ rendered, kind, thumbs, live }: { rendered: RenderedPost; kind: PreviewKind; thumbs: Thumbs; live?: LivePicture }) {
+/** The tallest a post's one video is drawn in a sketch; its width follows the frame's shape (a 9:16 screen is about 200 wide). */
+const SKETCH_VIDEO_HEIGHT = 360
+
+/** The one video of a post, as the platform frames it (`frame`), playing where it is. */
+export interface SketchVideo {
+  frame: VideoFrame
+  /** Its size in bytes, when the library knows it: a video too large to load into the window is played by the system. */
+  bytes?: number
+}
+
+/** The one video of a post in the frame its platform gives it (a 9:16 screen, or its own shape); it plays there, whole, on black where it leaves room. */
+export function SketchVideoFrame({ video, mediaId, mime, name, poster }: { video: SketchVideo; mediaId: string; mime: string; name: string; poster: string | undefined }) {
+  const { ratio, screen } = video.frame
+  return (
+    <div className={`pv-picture pv-video${screen ? ' screen' : ''}`} style={frameBox(ratio, SKETCH_VIDEO_HEIGHT)} data-testid="preview-video" data-screen={screen ? 'yes' : 'no'}>
+      <PlayableVideo mediaId={mediaId} mime={mime} name={name} bytes={video.bytes} poster={poster} whole />
+    </div>
+  )
+}
+
+/**
+ * A post that is one video is framed as the platform shows it (a Reel, a feed video), from the shape the library read from its header; `note` is
+ * what the platform does with a video of that shape (Facebook's feed and Reels), said with the post's other notes.
+ */
+function useSketchVideo(rendered: RenderedPost, platform: string, reel: boolean): { video: SketchVideo | undefined; note: string | null } {
+  const only = onlyVideoOf(rendered)
+  const found = useQuery('media.item', { id: only?.mediaId ?? '' }, ['media'], { skip: !only?.mediaId })
+  return sketchVideoOf(rendered, platform, reel, only?.mediaId && found.data?.id === only.mediaId ? found.data : null)
+}
+
+const onlyVideoOf = (rendered: RenderedPost) => (rendered.attachments.length === 1 && isVideoMime(rendered.attachments[0].mime) ? rendered.attachments[0] : null)
+
+/** The frame and the note of a post's one video on `platform`, from its row of the library (`row`: null while it is not known). */
+export function sketchVideoOf(rendered: RenderedPost, platform: string, reel: boolean, row: MediaItem | null): { video: SketchVideo | undefined; note: string | null } {
+  if (!onlyVideoOf(rendered)) return { video: undefined, note: null }
+  const shape = row ? videoShapeOf(row.width, row.height) : null
+  return { video: { frame: videoFrame(platform, reel, shape), bytes: row?.bytes }, note: videoFrameNote(platform, reel, shape) }
+}
+
+/**
+ * The pictures of the post in the layout of the platform: one after another (Reddit), a grid with "+N" (a feed), an album (a chat), the first with a
+ * count (Instagram). A post that is one video shows it in the frame the platform gives it (`video`); every video plays where it is shown.
+ */
+function Pictures({ rendered, kind, thumbs, live, video }: { rendered: RenderedPost; kind: PreviewKind; thumbs: Thumbs; live?: LivePicture; video?: SketchVideo }) {
   const all = rendered.attachments
   const { shown, more } = visiblePictures(kind, all.length)
   if (shown === 0) return null
+  const only = all.length === 1 ? all[0] : null
+  if (video && only?.mediaId && isVideoMime(only.mime)) {
+    return (
+      <div className={`pv-pictures pv-pictures-${kind} pv-pictures-video n1`} data-testid="preview-pictures">
+        <SketchVideoFrame video={video} mediaId={only.mediaId} mime={only.mime} name={only.name} poster={thumbs[only.mediaId]} />
+      </div>
+    )
+  }
   const items = all.slice(0, shown)
   // Every picture of the post that is in the library opens large, among the others of the post (also the ones the layout counts as "+N"); the card of a quick post is drawn on the screen.
   const viewable = all.flatMap((a) => (a.mediaId && !isVideoMime(a.mime) ? [mediaPicture({ id: a.mediaId, name: a.name }, thumbs[a.mediaId])] : []))
@@ -156,7 +210,7 @@ function Pictures({ rendered, kind, thumbs, live }: { rendered: RenderedPost; ki
       {items.map((a, index) => (
         <div key={a.mediaId ?? a.path} className="pv-picture">
           {isVideoMime(a.mime) ? (
-            <VideoTile poster={a.mediaId ? thumbs[a.mediaId] : undefined} name={a.name} />
+            a.mediaId ? <PlayableVideo mediaId={a.mediaId} mime={a.mime} name={a.name} poster={thumbs[a.mediaId]} /> : <VideoTile poster={undefined} name={a.name} />
           ) : a.mediaId && thumbs[a.mediaId] ? (
             <ViewableImage src={thumbs[a.mediaId]} alt={a.name} picture={viewable.find((v) => v.key === a.mediaId) ?? viewable[0]} group={viewable} index={Math.max(0, viewable.findIndex((v) => v.key === a.mediaId))} />
           ) : live && index === 0 && !a.mediaId ? (
@@ -196,9 +250,9 @@ function Words({ rendered, markdown }: { rendered: RenderedPost; markdown: boole
   ) : null
 }
 
-function Sketch({ rendered, kind, author, thumbs, markdown, live, flair, topic }: { rendered: RenderedPost; kind: PreviewKind; author: PostAuthor; thumbs: Thumbs; markdown: boolean; live?: LivePicture; flair?: string | null; topic?: string | null }) {
+function Sketch({ rendered, kind, author, thumbs, markdown, live, flair, topic, video }: { rendered: RenderedPost; kind: PreviewKind; author: PostAuthor; thumbs: Thumbs; markdown: boolean; live?: LivePicture; flair?: string | null; topic?: string | null; video?: SketchVideo }) {
   const link = rendered.link ? <div className="pv-link small" data-no-i18n>{rendered.link}</div> : null
-  const pictures = <Pictures rendered={rendered} kind={kind} thumbs={thumbs} live={live} />
+  const pictures = <Pictures rendered={rendered} kind={kind} thumbs={thumbs} live={live} video={video} />
   switch (kind) {
     case 'reddit':
       return (
@@ -339,6 +393,8 @@ export function PostPreview({
   const price = ways && platform === channelPlatform ? sendPriceNote(platform, rendered, ways) : null
   const ids = rendered.attachments.map((a) => a.mediaId).filter((id): id is string => id !== undefined)
   const thumbs = useThumbs(ids, 320)
+  const { video, note: frameNote } = useSketchVideo(rendered, platform, content.videoAs === 'reel')
+  const notes = frameNote ? [...rendered.notes, frameNote] : rendered.notes
   const empty = !rendered.title && rendered.text.trim() === '' && rendered.attachments.length === 0 && !rendered.link
   const markdown = rendered.format === 'markdown' && content.markup === 'markdown'
   const counter = counterFor(platform, rendered.text)
@@ -363,7 +419,7 @@ export function PostPreview({
         )}
       </div>
       <div className={`pv pv-${kind}`} data-testid="preview-sketch" data-kind={kind}>
-        {empty ? <div className="muted small">Nothing to show yet.</div> : <Sketch rendered={rendered} kind={kind} author={author} thumbs={thumbs} markdown={markdown} live={livePicture} flair={flair} topic={hasTopicField(platform) ? topic : null} />}
+        {empty ? <div className="muted small">Nothing to show yet.</div> : <Sketch rendered={rendered} kind={kind} author={author} thumbs={thumbs} markdown={markdown} live={livePicture} flair={flair} topic={hasTopicField(platform) ? topic : null} video={video} />}
       </div>
       <div className="muted small">{platforms && ticked && !ticked.includes(platform) ? sketchNoteLook(platform) : sketchNote(platform, platforms ? platform : channelPlatform)}</div>
       {!empty && (
@@ -372,9 +428,9 @@ export function PostPreview({
           <span className="muted small">The words as {platformLabel(platform)} receives them, to publish by hand.</span>
         </div>
       )}
-      {rendered.notes.length > 0 && (
+      {notes.length > 0 && (
         <ul className="post-preview-notes muted small" data-testid="post-notes">
-          {rendered.notes.map((note) => (
+          {notes.map((note) => (
             <li key={note}>{note}</li>
           ))}
         </ul>

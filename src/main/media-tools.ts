@@ -29,12 +29,16 @@ export class ElectronMediaTools implements MediaTools {
     return shown.toDataURL()
   }
 
-  /** A frame of a video, made by the system (QuickLook on a Mac): MP4 and QuickTime files; a WebM file gets the system's file icon from it, which is no frame, so none is made. */
+  /**
+   * A frame of a video, made by the system (QuickLook on a Mac): MP4 and QuickTime files; a WebM file gets the system's file icon from it, which is no frame, so none is made.
+   * The frame keeps the video's shape (a 9:16 video gives 202 × 360 in a 360 box). The image Electron returns says it is the size of the box,
+   * and `toDataURL()` stretches the frame to that square, so the PNG QuickLook made is sent as it is.
+   */
   async poster(path: string, mime: string, side: number): Promise<string | null> {
     if (mime === 'video/webm' || typeof nativeImage.createThumbnailFromPath !== 'function') return null
     try {
       const image = await nativeImage.createThumbnailFromPath(path, { width: side, height: side })
-      return image.isEmpty() ? null : image.toDataURL()
+      return image.isEmpty() ? null : `data:image/png;base64,${image.toPNG().toString('base64')}`
     } catch {
       return null
     }

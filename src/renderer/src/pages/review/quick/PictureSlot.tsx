@@ -7,7 +7,7 @@ import type { LivePicture } from '../PostPreview'
 import { CardControls } from './CardControls'
 import { OwnPicture } from './OwnPicture'
 import { OwnVideo } from './OwnVideo'
-import { isCardPicture, chooseCard, chooseFile, choosePicture, chooseVideo, withIllustrationWish, type PictureSource, type QuickForm } from './quick-form'
+import { isCardPicture, chooseCard, chooseFile, choosePicture, chooseVideo, withIllustrationWish, withoutPicture, withoutVideo, type PictureSource, type QuickForm } from './quick-form'
 
 /**
  * The one picture or video of a quick post. It is the card the app draws from the headline (the default: no AI engine is needed), a picture of the
@@ -84,13 +84,14 @@ export function PictureSlot({
           disabled={disabled}
           carried={carried}
           onChoose={(video: Attachment) => onChange((current) => chooseVideo(current, video))}
+          onRemove={() => onChange(withoutVideo)}
         />
       ) : (
         // A video chosen or dropped here (the file dialog lists pictures and videos) becomes the post's video.
         <OwnPicture productId={productId} picture={form.picture} caption={form.caption} platforms={platforms} disabled={disabled} onChoose={(file: Attachment, told: string[]) => {
             setCarried(isVideoMime(file.mime) ? told : [])
             onChange((current) => chooseFile(current, file))
-          }} wish={form.illustrationWish} onWish={(wish) => onChange((current) => withIllustrationWish(current, wish))} extras={extras} />
+          }} onRemove={() => onChange(withoutPicture)} wish={form.illustrationWish} onWish={(wish) => onChange((current) => withIllustrationWish(current, wish))} extras={extras} />
       )}
     </section>
   )

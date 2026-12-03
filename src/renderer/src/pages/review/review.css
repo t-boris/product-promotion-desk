@@ -578,7 +578,9 @@
   height: 100%;
   object-fit: cover;
 }
-.pv-picture .video-tile {
+/* Reddit lays pictures one under another, with no height for their row: a video's tile asks for 160px there. In the other layouts the row has
+   its height (a grid cell, Instagram's square) and the tile fills it. */
+.pv-pictures-reddit .pv-picture .video-tile {
   min-height: 160px;
 }
 .pv-pictures-reddit {
@@ -617,6 +619,28 @@
 .pv-pictures-feed.n3 .pv-picture:first-child {
   grid-row: span 2;
 }
+/* The one video of a post, framed as the platform shows it (videoFrame): a 9:16 screen for a Reel or a Story, its own shape in a feed. The frame
+   sets its own width from its shape and a height of at most 360px, so a tall video does not push the words out of the sketch. */
+.pv-pictures.pv-pictures-video {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  aspect-ratio: auto;
+  overflow: visible;
+  border-radius: 0;
+}
+.pv-pictures-video .pv-video {
+  display: block;
+  flex: none;
+  min-height: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #000;
+}
+/* The tile of a picture slot asks for 160px; a frame of a wide video is shorter than that, and the frame sets the size. */
+.pv-pictures-video .pv-video .video-tile {
+  min-height: 0;
+}
 .pv-more {
   position: absolute;
   inset: 0;
@@ -640,7 +664,9 @@
 }
 
 /* A short post: the mark on the left, the words and pictures to its right. */
-.pv-short {
+/* The row of a short post (avatar, then the words and pictures). Only the row: the sketch around it is `.pv.pv-short` too, and the row's
+   "flex-start" there would size the row to its words, so a picture or a video in it would shrink to the width of a short caption. */
+.pv > .pv-short {
   display: flex;
   gap: var(--space-2);
   align-items: flex-start;
@@ -665,6 +691,10 @@
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--accent-tint);
+}
+/* An album is as wide as the message: a video's tile has no width of its own, and would shrink to the width of a short caption. */
+.pv-bubble:has(> .pv-pictures:not(.pv-pictures-video)) {
+  align-self: stretch;
 }
 
 /* Marked text (Reddit): the blocks and marks of the post as the platform draws them. */
