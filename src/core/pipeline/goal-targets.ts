@@ -38,7 +38,17 @@ export class GoalTargets {
 
   private count(productId: Id, measure: Exclude<GoalMeasure, 'visits'>, since: string, until: string): number {
     const db = this.core.db
-    if (measure === 'people') return (db.prepare('SELECT COUNT(*) AS n FROM people WHERE product_id = ? AND created_at >= ? AND created_at < ?').get(productId, since, until) as { n: number }).n
+    // The people the owner added or wrote about, not everyone the application met: a goal of people is a goal of the owner's own work. Each is counted on
+    // the day the owner added them or first wrote about them (`owner_at`), so a later edit never counts a person twice or moves them into another goal.
+    if (measure === 'people') {
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM people
+            WHERE product_id = ? AND removed_at IS NULL AND owner_at >= ? AND owner_at < ? AND (origin = 'owner' OR note <> '' OR owed <> '' OR testimonial <> '')`
+        )
+        .get(productId, since, until) as { n: number }
+      return row.n
+    }
     const what =
       measure === 'posts' ? "SUM(o.kind = 'standalone')" : measure === 'replies' ? "SUM(o.kind <> 'standalone')" : measure === 'likes' ? 'SUM(COALESCE(a.likes, 0))' : 'SUM(COALESCE(a.comments, 0))'
     const row = db

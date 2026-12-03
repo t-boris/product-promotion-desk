@@ -7,7 +7,7 @@ import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './pro
 import type { SendWays } from './post-format'
 import type { TrialMetric } from './channel-trial'
 import type { CalendarKind } from './seasonal'
-import type { Person, PersonFields } from './people'
+import type { AudienceChannelState, AudienceReadStarted, PeoplePage, PeoplePageQuery, Person, PersonDetail, PersonFields, PersonInteraction } from './people'
 import type { ThemeView } from './post-themes'
 import type { SiteVisitsView, VisitSource } from './site-visits'
 import type { ProductChoices, VenueState, VenueStep } from './product-choices'
@@ -820,9 +820,16 @@ export interface ApiMethods {
   'themes.list': [{ productId: Id }, ThemeView[]]
   'themes.save': [{ productId: Id; id?: Id | null; name: string; message?: string; from: string; to: string }, ThemeView[]]
   'themes.remove': [{ id: Id }, { removed: true }]
+  /** The first 500 of the product's people, the latest met first. Kept for the screen that still lists them whole; `people.page` is the list. */
   'people.list': [{ productId: Id }, Person[]]
+  'people.page': [PeoplePageQuery, PeoplePage]
+  'people.get': [{ id: Id }, PersonDetail]
+  'people.interactions': [{ id: Id; offset?: number; limit?: number }, { total: number; interactions: PersonInteraction[] }]
   'people.save': [{ productId: Id; id?: Id | null } & Partial<PersonFields>, Person]
   'people.remove': [{ id: Id }, { removed: true }]
+  /** Followers and likes: where each channel's come from and how the last reading went; and the owner's press to read them now. */
+  'people.audienceState': [{ productId: Id }, AudienceChannelState[]]
+  'people.readAudience': [{ productId: Id }, AudienceReadStarted]
   'seasonal.get': [{ productId: Id }, SeasonalView]
   'seasonal.setKinds': [{ productId: Id; kinds: CalendarKind[] }, SeasonalView]
   'seasonal.addDate': [{ productId: Id; name: string; month: number; day: number; year?: number | null }, SeasonalView]
@@ -873,6 +880,7 @@ export type ChangeScope =
   | 'settings'
   | 'ai'
   | 'media'
+  | 'people'
 
 /**
  * Pushed from the core to every connected UI. `navigate` is the exception: the main process sends it straight to its own windows

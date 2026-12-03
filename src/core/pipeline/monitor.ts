@@ -42,13 +42,26 @@ export class MonitorFlow implements MonitorService {
     if (this.running.has(channelId)) return { status: 'skipped', summary: 'A check of this channel is already running', newOpportunities: 0 }
     this.running.add(channelId)
     try {
-      return await this.cycle(channelId)
+      const outcome = await this.cycle(channelId)
+      // Whoever wrote the comments this check stored, or the AI read in the browser, is among the people now. Whatever the check came to: a look that
+      // ran out of time keeps what it recorded. It never fails the check (`syncProduct` logs and returns).
+      this.syncPeople(channelId)
+      return outcome
     } catch (error) {
       // Last line of defence: an unexpected bug in one channel must never escape into the scheduler.
       this.core.log.error('monitor', `Unexpected error: ${errorMessage(error)}`, channelId)
       return { status: 'failed', summary: `Unexpected error: ${errorMessage(error)}`, newOpportunities: 0 }
     } finally {
       this.running.delete(channelId)
+    }
+  }
+
+  /** The end of every check, of a channel the application reads itself or one looked at in the browser: the one place the people are filled from while it runs. */
+  private syncPeople(channelId: string): void {
+    try {
+      this.core.services.people?.sync.syncProduct(this.core.repos.channel(channelId).productId)
+    } catch (error) {
+      this.core.log.warn('monitor', `The people could not be filled after the check: ${errorMessage(error)}`, channelId)
     }
   }
 

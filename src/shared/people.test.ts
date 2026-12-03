@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { emptyPerson, personChanged, shownPeople, usableTestimonial, type Person } from './people'
+import { emptyPerson, handleKey, namesNobody, personChanged, profileUrlOf, shownPeople, usableTestimonial, type Person } from './people'
 
-const person = (over: Partial<Person>): Person => ({ id: 'p', productId: 'x', ...emptyPerson(), handle: 'someone', createdAt: '', updatedAt: '', ...over })
+const person = (over: Partial<Person>): Person => ({ id: 'p', productId: 'x', ...emptyPerson(), handle: 'someone', origin: 'owner', profileUrl: '', firstSeenAt: null, lastSeenAt: null, lastKind: '', times: 0, follows: false, followedAt: null, createdAt: '', updatedAt: '', ...over })
 
 describe('people: the plain rules', () => {
   it('filters by what is owed and by testimonials, and searches the notes', () => {
@@ -18,5 +18,30 @@ describe('people: the plain rules', () => {
     expect(usableTestimonial({ testimonial: ' ', permission: 'given' })).toBe(false)
     expect(personChanged({ ...emptyPerson(), handle: ' a ' }, { ...emptyPerson(), handle: 'a' })).toBe(false)
     expect(personChanged({ ...emptyPerson(), handle: 'a', owed: 'x' }, { ...emptyPerson(), handle: 'a' })).toBe(true)
+  })
+
+  it('knows one handle in its spellings', () => {
+    expect(['u/Moon_Reader', ' /u/moon_reader ', '@MOON_READER', 'moon_reader', 'U/Moon_Reader'].map(handleKey)).toEqual(Array(5).fill('moon_reader'))
+    expect(handleKey('Jane Doe')).toBe('jane doe')
+    expect(handleKey(' @ ')).toBe('')
+  })
+
+  it('makes the address of a profile where the platform and the handle give it, and none otherwise', () => {
+    expect(profileUrlOf('instagram', '@clay.pots')).toBe('https://www.instagram.com/clay.pots/')
+    expect(profileUrlOf('threads', '@clay.pots')).toBe('https://www.threads.net/@clay.pots')
+    expect(profileUrlOf('reddit', 'u/Moon_Reader')).toBe('https://www.reddit.com/user/Moon_Reader')
+    expect(profileUrlOf('x', '@clay')).toBe('https://x.com/clay')
+    // Facebook shows a name, not a handle; a site that is not listed has no rule; a name with a space is no handle.
+    expect(profileUrlOf('facebook', 'Jane Doe')).toBe('')
+    expect(profileUrlOf('facebook', 'jane')).toBe('')
+    expect(profileUrlOf('fake', 'jane')).toBe('')
+    expect(profileUrlOf('instagram', 'Jane Doe')).toBe('')
+    expect(profileUrlOf('x', 'a/../b')).toBe('')
+    expect(profileUrlOf('reddit', '')).toBe('')
+  })
+
+  it('tells an author that names nobody', () => {
+    for (const author of ['', '  ', '[deleted]', '[removed]', 'Somebody on Instagram', 'Somebody on Facebook', 'Somebody on Threads', 'Somebody on X', 'someone', 'Anonymous']) expect(namesNobody(author)).toBe(true)
+    for (const author of ['AutoModerator', '@clay', 'Jane Doe', 'somebody_real']) expect(namesNobody(author)).toBe(false)
   })
 })

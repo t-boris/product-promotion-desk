@@ -17,6 +17,11 @@ const MAX_OPTIONS = 40
 const MAX_TEXT = 2500
 const MAX_ALERTS = 8
 const MAX_HREF = 500
+/** The links one look lists; a look at a list of people lists more, because a screen of such a list is 12 to 20 rows with two links each. */
+const MAX_LINKS = 25
+const MAX_LINKS_OF_A_LIST = 120
+/** How many elements of a dialog are looked at to find the box that scrolls in it. */
+const MAX_BOX_NODES = 1500
 /** The pictures of a page that are listed: only the ones big enough to be a picture of a post (not an avatar or an icon), the ones on the screen first. */
 const MAX_PICTURES = 12
 /** The most posts whose numbers one snapshot lists. */
@@ -102,10 +107,21 @@ export interface PageSnapshot {
   post?: SnapshotPost
   /** How far the page is scrolled (the document, not a box inside it): where the screen is on it. Absent when the page did not say. */
   scroll?: { top: number; max: number }
+  /**
+   * How far the box that scrolls inside the open dialog is scrolled (a list of people opens in one, and the document behind it does not move). Only a
+   * look made for a list asks for it (`snapshotScript({ list: true })`); `max` 0 is a dialog whose content fits. Absent when no dialog is open.
+   */
+  box?: { top: number; max: number }
+}
+
+/** `list`: the look is at a list of people: more links are listed, and the scroll state of the open dialog's own box is read. Other looks are as they were. */
+export interface SnapshotOptions {
+  list?: boolean
 }
 
 /** Read-only except for one thing: it writes data-ppd-ref on the elements it lists, so a later step can find them again. */
-export function snapshotScript(): string {
+export function snapshotScript(options: SnapshotOptions = {}): string {
+  const list = options.list === true
   return `(() => {
   /* agent-snapshot */
   const all = (selector, root) => {
@@ -182,7 +198,7 @@ export function snapshotScript(): string {
     if (tag === 'input' && type === 'hidden') continue;
     const rawHref = tag === 'a' ? (el.getAttribute('href') || '').trim() : '';
     const isActionAnchor = tag === 'a' && (rawHref === '' || rawHref === '#');
-    if (tag === 'a' && !isActionAnchor && ++links > 25) continue;
+    if (tag === 'a' && !isActionAnchor && ++links > ${list ? MAX_LINKS_OF_A_LIST : MAX_LINKS}) continue;
     if (el.getAttribute('role') === 'option' && ++options > ${MAX_OPTION_ELEMENTS}) continue;
     let ref = el.getAttribute('data-ppd-ref');
     if (!ref) { ref = 'e' + (++counter); el.setAttribute('data-ppd-ref', ref); }
@@ -322,7 +338,24 @@ export function snapshotScript(): string {
   const text = clean(document.body ? document.body.innerText : '', ${MAX_TEXT});
   if (humanCheck === '' && text.length < 600 && /verify you are (a )?human|are you a robot|not a robot|security check/i.test(text)) humanCheck = 'the page asks to prove you are human';
   const doc = document.scrollingElement || document.documentElement || { scrollTop: 0, scrollHeight: 0 };
-  return { url: location.href, title: clean(document.title, 120), text: text, alerts: alerts, humanCheck: humanCheck, elements: elements, pictures: pictures, stats: stats, post: post, scroll: { top: Math.round(doc.scrollTop), max: Math.max(0, Math.round(doc.scrollHeight - window.innerHeight)) } };
+  // A list of people opens in a dialog and scrolls in a box of its own: where that box is, so the end of the list can be seen.
+  let box = null;
+  if (${list ? 'true' : 'false'}) {
+    for (const d of dialogs) {
+      let best = null;
+      const nodes = [d].concat(all('*', d));
+      for (let i = 0; i < nodes.length && i < ${MAX_BOX_NODES}; i++) {
+        const n = nodes[i];
+        if (n.clientHeight < 40 || n.scrollHeight - n.clientHeight <= 4) continue;
+        const flow = getComputedStyle(n).overflowY;
+        if (flow !== 'auto' && flow !== 'scroll') continue;
+        if (best === null || n.clientHeight > best.clientHeight) best = n;
+      }
+      box = best ? { top: Math.round(best.scrollTop), max: Math.max(0, Math.round(best.scrollHeight - best.clientHeight)) } : { top: 0, max: 0 };
+      break;
+    }
+  }
+  return { box: box, url: location.href, title: clean(document.title, 120), text: text, alerts: alerts, humanCheck: humanCheck, elements: elements, pictures: pictures, stats: stats, post: post, scroll: { top: Math.round(doc.scrollTop), max: Math.max(0, Math.round(doc.scrollHeight - window.innerHeight)) } };
 })()`
 }
 
@@ -330,10 +363,15 @@ const str = (value: unknown, max: number): string => (typeof value === 'string' 
 
 /** Where the screen is on the page, when the page said it in numbers. */
 function scrollOf(raw: unknown): { scroll?: { top: number; max: number } } {
-  if (typeof raw !== 'object' || raw === null) return {}
+  const scroll = scrollPlace(raw)
+  return scroll ? { scroll } : {}
+}
+
+function scrollPlace(raw: unknown): { top: number; max: number } | null {
+  if (typeof raw !== 'object' || raw === null) return null
   const { top, max } = raw as Record<string, unknown>
-  if (typeof top !== 'number' || typeof max !== 'number' || !Number.isFinite(top) || !Number.isFinite(max) || top < 0 || max < 0) return {}
-  return { scroll: { top: Math.round(top), max: Math.round(max) } }
+  if (typeof top !== 'number' || typeof max !== 'number' || !Number.isFinite(top) || !Number.isFinite(max) || top < 0 || max < 0) return null
+  return { top: Math.round(top), max: Math.round(max) }
 }
 
 /** Where the screen is on the page, in words for the AI: at the top, somewhere in the middle (with how far), or at the bottom. */
@@ -344,6 +382,16 @@ export function describeScroll(snapshot: Pick<PageSnapshot, 'scroll'>): string |
   if (scroll.top <= 4) return 'The screen is at the top of the page. There is more below: scroll down to see it.'
   if (scroll.max - scroll.top <= 4) return 'The screen is at the bottom of the page. There is more above.'
   return `The screen is ${Math.round((scroll.top / scroll.max) * 100)}% of the way down the page. There is more above and below.`
+}
+
+/** Where the list in the open dialog is, in words for the AI. Null when the look did not read it (no dialog is open, or the look is not at a list). */
+export function describeBox(snapshot: Pick<PageSnapshot, 'box'>): string | null {
+  const box = snapshot.box
+  if (!box) return null
+  if (box.max <= 4) return 'A dialog is open and what it lists fits in it: there is nothing more to scroll to in it.'
+  if (box.top <= 4) return 'A dialog is open and its list is at the top. There is more below: scroll down to see it.'
+  if (box.max - box.top <= 4) return 'A dialog is open and its list is at the bottom.'
+  return `A dialog is open and its list is ${Math.round((box.top / box.max) * 100)}% of the way down. There is more above and below.`
 }
 
 /** Checks the shape of what the page returned: it is untrusted, so every field is clamped and anything odd is dropped. */
@@ -388,7 +436,8 @@ export function parseSnapshot(raw: unknown): PageSnapshot | null {
     ...(pictures.length > 0 ? { pictures } : {}),
     ...(stats.length > 0 ? { stats } : {}),
     ...(post ? { post } : {}),
-    ...scrollOf(page.scroll)
+    ...scrollOf(page.scroll),
+    ...(scrollPlace(page.box) ? { box: scrollPlace(page.box) as { top: number; max: number } } : {})
   }
 }
 

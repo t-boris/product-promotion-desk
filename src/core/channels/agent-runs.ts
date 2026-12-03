@@ -617,8 +617,11 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
   async watch(request: WatchMissionRequest): Promise<WatchOutcome> {
     const account = this.accounts.account(request.accountId)
     const engine = await this.watchPrerequisites(account)
-    const setup = { watch: { places: request.brief.places.map((place) => place.url), record: request.record, recordStats: request.recordStats, recordBody: request.recordBody, numbers: request.numbers, maxFindings: WATCH_MAX_FINDINGS, minGapMs: WATCH_MIN_GAP_MS, now: () => this.core.clock.now().getTime() } }
-    return this.look('watch', account, engine, { channelId: request.channelId, maxCalls: request.brief.maxCalls, title: request.numbers ? `the AI is reading the numbers under your posts in ${request.brief.channelTarget}` : `the AI is looking at ${request.brief.channelTarget}`, subject: account.profileId ?? account.id, hosts: request.hosts, prompt: watchMissionPrompt(request.brief, this.core.clock.now()), setup })
+    const setup = { watch: { places: request.brief.places.map((place) => place.url), record: request.record, recordStats: request.recordStats, recordBody: request.recordBody, numbers: request.numbers, people: request.people, maxFindings: WATCH_MAX_FINDINGS, minGapMs: WATCH_MIN_GAP_MS, now: () => this.core.clock.now().getTime() } }
+    // A reading of people is named in the AI panel by what it reads; the other looks keep the name they had.
+    const reading = request.people ? (request.people.kind === 'followers' ? `Reading who follows ${request.brief.channelTarget}` : `Reading who liked the posts of ${request.brief.channelTarget}`) : undefined
+    const title = request.people ? `the AI is ${(reading as string).replace(/^R/, 'r')}` : request.numbers ? `the AI is reading the numbers under your posts in ${request.brief.channelTarget}` : `the AI is looking at ${request.brief.channelTarget}`
+    return this.look('watch', account, engine, { channelId: request.channelId, maxCalls: request.brief.maxCalls, title, ...(reading ? { aiTitle: reading } : {}), subject: account.profileId ?? account.id, hosts: request.hosts, prompt: watchMissionPrompt(request.brief, this.core.clock.now()), setup })
   }
 
   /** What a search for trends needs (REQ-004): an account that is signed in, no run going on it, and an engine that can work the browser. */
@@ -657,7 +660,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     kind: 'watch' | 'research',
     account: Account,
     engine: AiEngine,
-    options: { channelId?: string; title: string; subject: string; hosts: string[]; prompt: string; maxCalls?: number; setup: { watch: WatchSetup } | { research: ResearchSetup } }
+    options: { channelId?: string; title: string; aiTitle?: string; subject: string; hosts: string[]; prompt: string; maxCalls?: number; setup: { watch: WatchSetup } | { research: ResearchSetup } }
   ): Promise<WatchOutcome> {
     const spec = MISSIONS[kind]
     const words = LOOKS[kind]
@@ -694,7 +697,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
         rhythm: this.rhythmOf(account.id),
         ...options.setup
       })
-      const said = await this.runEngine(live, engine, toolbox, `agent.${kind}`, options.subject, options.prompt, spec.timeoutMs, true)
+      const said = await this.runEngine(live, engine, toolbox, `agent.${kind}`, options.subject, options.prompt, spec.timeoutMs, true, options.aiTitle)
       lastWords = said.trim().replace(/\s+/g, ' ').slice(0, LAST_WORDS_MAX)
       if (lastWords) this.say(live, `The AI: ${lastWords.slice(0, 240)}`)
     } catch (caught) {
@@ -723,7 +726,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       else this.finish(live, reported?.status ?? 'failed', reported?.reason || 'The AI ended without saying how it went.')
     }
     this.core.log.info('accounts', `${words.did} ${account.label}${reported ? ` (it reported "${reported.status}")` : ''}.`)
-    return { ended, reported, humanCheck: toolbox?.observed.humanCheck ?? null, error, said: lastWords, outOfCalls: toolbox?.progress.outOfCalls ?? false }
+    return { ended, reported, humanCheck: toolbox?.observed.humanCheck ?? null, error, said: lastWords, outOfCalls: toolbox?.progress.outOfCalls ?? false, ...(toolbox?.observed.warning ? { warning: toolbox.observed.warning } : {}) }
   }
 
   /** One line in the log for a look that ended without its report: the calls it made, what it recorded, the last page it was on and what it said last. */
@@ -949,12 +952,12 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
    * Offers the toolbox to the engine, lets the engine work the mission, and closes the tools again, however it ends. Resolves with what the engine said last.
    * A mission that publishes or reads pages of strangers (`strangers`) is quiet for every engine, and held to the application's tools alone when the engine can be.
    */
-  private async runEngine(live: Live, engine: AiEngine, toolbox: BrowserToolbox, label: string, subject: string, prompt: string, timeoutMs: number, strangers = false): Promise<string> {
+  private async runEngine(live: Live, engine: AiEngine, toolbox: BrowserToolbox, label: string, subject: string, prompt: string, timeoutMs: number, strangers = false, title?: string): Promise<string> {
     const bridge = this.core.agentBridge
     if (!bridge) throw new ApiError('no_agent_bridge', 'The AI browser agent is not available in this build.')
     const opened = await bridge.open(toolbox)
     try {
-      return await engine.run({ label, subject, prompt, agent: { server: SERVER_NAME, launch: opened.launch, ...(strangers ? { quiet: true } : {}), ...(strangers && engine.confinesAgent === true ? { confined: true } : {}) }, timeoutMs }, { signal: live.abort.signal })
+      return await engine.run({ label, subject, prompt, ...(title ? { title } : {}), agent: { server: SERVER_NAME, launch: opened.launch, ...(strangers ? { quiet: true } : {}), ...(strangers && engine.confinesAgent === true ? { confined: true } : {}) }, timeoutMs }, { signal: live.abort.signal })
     } finally {
       opened.close()
     }

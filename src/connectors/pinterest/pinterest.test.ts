@@ -12,7 +12,7 @@ import type { PublishRequest } from '../../core/ports'
 import { guideSteps } from '../../shared/connection-guide'
 import { renderForPlatform, sendProblems } from '../../shared/post-format'
 import { UniversalConnector } from '../universal'
-import { PinterestApiConnector, boardOf, boardWords, parseExternalId } from './connector'
+import { FOLLOWERS_CAP, PinterestApiConnector, boardOf, boardWords, parseExternalId } from './connector'
 import { FAKE_PIN_APP_ID, FAKE_PIN_SECRET, FakePinterest } from './fake-pinterest'
 
 let t: TestCore | null = null
@@ -395,5 +395,49 @@ describe('creating a pin', () => {
       'pinterest'
     )
     expect(sendProblems('pinterest', six, ways).join(' ')).toMatch(/at most 5 pictures; this post has 6/)
+  })
+})
+
+describe('who follows the account (GET /user_account/followers)', () => {
+  it('reads the list page by page to its end, each person with the address of their profile', async () => {
+    const w = await connected()
+    w.pinterest.followers = Array.from({ length: 520 }, (_, i) => `follower_${i}`)
+    const read = await w.connector.readFollowers?.(w.ctx)
+    expect(read?.complete).toBe(true)
+    expect(read?.people).toHaveLength(520)
+    expect(read?.people[0]).toEqual({ handle: 'follower_0', profileUrl: 'https://www.pinterest.com/follower_0/' })
+    const pages = w.pinterest.calls.filter((c) => c.path.startsWith('user_account/followers')).map((c) => c.path)
+    expect(pages).toEqual(['user_account/followers?page_size=250', 'user_account/followers?page_size=250&bookmark=250', 'user_account/followers?page_size=250&bookmark=500'])
+    expect(w.pinterest.calls.filter((c) => c.path.startsWith('user_account/followers')).every((c) => c.method === 'GET' && c.auth === 'bearer')).toBe(true)
+  })
+
+  it('stops at the cap and says the list is not whole; an empty list is a whole one', async () => {
+    const w = await connected()
+    expect(await w.connector.readFollowers?.(w.ctx)).toEqual({ people: [], complete: true })
+    w.pinterest.followers = Array.from({ length: FOLLOWERS_CAP + 30 }, (_, i) => `f_${i}`)
+    const read = await w.connector.readFollowers?.(w.ctx)
+    expect(read?.complete).toBe(false)
+    expect(read?.people).toHaveLength(FOLLOWERS_CAP)
+  })
+
+  it('leaves out what is not a user name, counts a name once, and throws in words when Pinterest refuses', async () => {
+    const w = await connected()
+    w.pinterest.followers = ['ann_lee', 'Ann_Lee', '', 'a b', 'bob_9']
+    expect((await w.connector.readFollowers?.(w.ctx))?.people.map((p) => p.handle)).toEqual(['ann_lee', 'bob_9'])
+    w.pinterest.app.secret = 'another-secret-key-0123456789'
+    w.pinterest.withdrawTokens()
+    await expect(w.connector.readFollowers?.(w.ctx)).rejects.toThrow(/does not accept the app id/)
+  })
+
+  it('is what the people of the product are filled from: the channel is read through the API, and the list is kept', async () => {
+    const w = await connected()
+    w.pinterest.followers = ['ann_lee', 'bob_9']
+    expect(await w.call('people.audienceState', { productId: w.productId })).toMatchObject([{ way: 'api', followersReadAt: null, problem: '' }])
+    expect(await w.core.services.audience?.readDue()).toBe(1)
+    expect(await w.call('people.audienceState', { productId: w.productId })).toMatchObject([{ way: 'api', followersSeen: 2, followersComplete: true, problem: '' }])
+    expect(w.core.db.prepare("SELECT handle, platform, profile_url, follows FROM people ORDER BY handle").all()).toEqual([
+      { handle: 'ann_lee', platform: 'pinterest', profile_url: 'https://www.pinterest.com/ann_lee/', follows: 1 },
+      { handle: 'bob_9', platform: 'pinterest', profile_url: 'https://www.pinterest.com/bob_9/', follows: 1 }
+    ])
   })
 })

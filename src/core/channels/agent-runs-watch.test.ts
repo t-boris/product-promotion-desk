@@ -443,3 +443,41 @@ describe('what a watch mission gives the AI, and how it ends', () => {
     expect(await watch(x)).toMatchObject({ reported: { status: 'needs_owner' }, humanCheck: expect.stringContaining('CAPTCHA') })
   })
 })
+
+describe('a reading of people in the watch mission', () => {
+  it('gives the AI people_record in place of watch_record, names the run by what it reads, and hands the people to the caller', async () => {
+    const x = await ready()
+    const profile = { ...feed, url: 'https://www.instagram.com/natalmystic/followers/', elements: [{ ref: 'e1', role: 'link', name: 'moon.reader', to: '/moon.reader/', href: 'https://www.instagram.com/moon.reader/' }, { ref: 'e2', role: 'button', name: 'Remove' }] }
+    x.w.t.browser.page(x.w.account.id).responses = [{ match: 'agent-snapshot', value: profile }]
+    const batches: unknown[] = []
+    const titles: (string | undefined)[] = []
+    x.w.t.browser.page(x.w.account.id).onReveal = (_focus, title) => titles.push(title)
+    asTheAI(x.w, async (call) => {
+      expect(x.w.t.bridge.host.tools.map((tool) => tool.name)).toEqual(['browser_snapshot', 'browser_scroll', 'watch_open', 'watch_back', 'people_record', 'report_result'])
+      expect((await call('browser_click', { ref: 'e2' })).isError).toBe(true)
+      await call('browser_snapshot')
+      expect((await call('people_record', { people: [{ name: 'Moon Reader', profileUrl: 'https://www.instagram.com/moon.reader/' }] })).isError).toBeFalsy()
+      await call('report_result', { status: 'done', reason: 'Read the list.' })
+    })
+    const outcome = await service(x.w).watch({
+      ...x.request,
+      brief: brief({ mode: 'followers', maxCalls: 300, places: [{ label: 'The profile', url: 'https://www.instagram.com/natalmystic/' }] }),
+      people: { kind: 'followers', platform: 'instagram', posts: 0, record: (batch) => (batches.push(batch), { stored: batch.people.length }) }
+    })
+    expect(outcome).toMatchObject({ ended: 'finished', reported: { status: 'done' } })
+    expect(batches).toEqual([{ people: [{ handle: 'moon.reader', profileUrl: 'https://www.instagram.com/moon.reader/' }], post: null, end: false, pages: [] }])
+    const task = x.w.t.engine.calls.find((c) => c.label === 'agent.watch')
+    expect(task?.title).toBe('Reading who follows @natalmystic')
+    expect(task?.prompt).toContain('open the list of the people who FOLLOW it')
+    expect(titles).toContain('the AI is reading who follows @natalmystic')
+  })
+
+  it('names a reading of likes so, and an ordinary look keeps no title of its own', async () => {
+    const x = await ready()
+    asTheAI(x.w, async (call) => void (await call('report_result', { status: 'done', reason: 'Nothing.' })))
+    await service(x.w).watch({ ...x.request, brief: brief({ mode: 'likers', ownPosts: [] }), people: { kind: 'likers', platform: 'instagram', posts: 0, record: () => ({ stored: 0 }) } })
+    expect(x.w.t.engine.calls.at(-1)?.title).toBe('Reading who liked the posts of @natalmystic')
+    await watch(x)
+    expect(x.w.t.engine.calls.at(-1)?.title).toBeUndefined()
+  })
+})

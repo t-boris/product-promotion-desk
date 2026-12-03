@@ -35,6 +35,8 @@ export class FakePinterest implements HttpPort {
   app = { id: FAKE_PIN_APP_ID, secret: FAKE_PIN_SECRET }
   /** False makes the token address refuse the way it does for an account without two-factor authentication. */
   twoFactor = true
+  /** The user names of the people who follow the account. */
+  followers: string[] = []
   /** How many boards one page of the list holds. */
   pageSize = 100
   /** The next request that creates a pin fails this way, once: an error answer, or no answer at all after Pinterest acted. */
@@ -107,6 +109,13 @@ export class FakePinterest implements HttpPort {
       const from = Number(url.searchParams.get('bookmark') ?? '0')
       const items = this.boards.slice(from, from + this.pageSize)
       return this.json(200, { items, bookmark: from + this.pageSize < this.boards.length ? String(from + this.pageSize) : null })
+    }
+
+    if (req.method === 'GET' && path === 'user_account/followers') {
+      const from = Number(url.searchParams.get('bookmark') ?? '0')
+      const size = Math.min(250, Number(url.searchParams.get('page_size') ?? '25'))
+      const items = this.followers.slice(from, from + size).map((username) => ({ type: 'user', username }))
+      return this.json(200, { items, bookmark: from + size < this.followers.length ? String(from + size) : null })
     }
 
     if (req.method === 'GET' && path === 'pins') return this.json(200, { items: this.pins, bookmark: null })

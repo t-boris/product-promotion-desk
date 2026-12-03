@@ -8,6 +8,8 @@ import type { WatchMissionService } from './browser-agent/watch'
 import type { ResearchMissionService } from './browser-agent/research'
 import type { MediaService } from './media/service'
 import type { DownloadDeps } from './pipeline/picture-download'
+import type { PeopleBook } from './pipeline/people-book'
+import type { PeopleSync } from './pipeline/people-sync'
 
 /** Implemented by the passports module (I-1); consumed by drafting and sending (I-5, I-6). */
 export interface KnowledgeProvider {
@@ -163,6 +165,13 @@ export interface CoreServices {
   weekly?: WeeklyReviewService
   answers?: AnswerCheckService
   listening?: ListeningService
+  /**
+   * The people met: `book` is the one way a person is added by what the application read (a comment, a follow, a like); `sync` fills it from the
+   * comments already stored, after a check of a channel and once when the application starts.
+   */
+  people?: { book: PeopleBook; sync: PeopleSync }
+  /** Who follows a channel's account and who liked its posts: the scheduler's job reads the lists that are due (once a day per channel). */
+  audience?: { readDue(stop?: () => boolean): Promise<number> }
   /** Site visits (DEC-073): the scheduler's job reads again when the last reading is old. */
   visits?: { readDue(stop?: () => boolean): Promise<number>; visitorsBetween(productId: string, from: string, to: string): Promise<number> }
 }

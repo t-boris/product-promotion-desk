@@ -6,6 +6,7 @@
 // no question to the owner), what a recorded post must look like, and the shapes the monitor's watch flow and the AI agent service pass between them.
 // The barrier is the toolbox, not the brief (watch-mission.ts): the brief is a courtesy to the model.
 
+import type { PeopleSetup } from './audience'
 import type { NumbersSetup, OwnPostBrief } from './post-numbers'
 import type { FindingLabel, FindingTopic } from '../../shared/types'
 import { isRecord, oneLine } from '../assist/kit'
@@ -194,6 +195,8 @@ export interface WatchSetup {
   recordBody?: (body: WatchBody) => void
   /** Makes the look a numbers look (DEC-075): its record tool takes the numbers under the owner's own posts, not posts. */
   numbers?: NumbersSetup
+  /** Makes the look a reading of people: its record tool takes the people of a list (who follows the account, who liked a post), not posts. Never with `numbers`. */
+  people?: PeopleSetup
   maxFindings: number
   /** The least time between two openings of a page. */
   minGapMs: number
@@ -220,10 +223,11 @@ export interface WatchBrief {
   /**
    * `look`: go through the channel's pages and judge the posts (the usual check). `read`: the owner asked for one post to be read in full: `places` holds
    * that post alone, and the AI records that one post with everything it read. `numbers`: the AI finds the owner's own posts (`ownPosts`) and records the
-   * numbers the site shows under each (DEC-075). Absent means `look`.
+   * numbers the site shows under each (DEC-075). `followers`: the AI opens the account's own profile and reads the list of who follows it. `likers`: it
+   * opens the owner's own posts (`ownPosts`) and reads who liked each. Absent means `look`.
    */
-  mode?: 'look' | 'read' | 'numbers'
-  /** `numbers` only: the owner's own sent posts whose numbers are read, numbered from 1. */
+  mode?: 'look' | 'read' | 'numbers' | 'followers' | 'likers'
+  /** `numbers` and `likers`: the owner's own sent posts that are read, numbered from 1. */
   ownPosts?: OwnPostBrief[]
   /** The first check of the channel: it looks back `lookBackDays` days. */
   firstLook: boolean
@@ -248,6 +252,8 @@ export interface WatchMissionRequest {
   recordBody?: WatchSetup['recordBody']
   /** A numbers look (DEC-075): where the numbers under the owner's own posts go. */
   numbers?: NumbersSetup
+  /** A reading of people: where the people of the list go. */
+  people?: PeopleSetup
 }
 
 export interface WatchOutcome {
@@ -262,6 +268,8 @@ export interface WatchOutcome {
   said: string
   /** A call was refused because the allowance of tool calls was used up: the look did not get to the end of what it set out to do, whatever it reported. */
   outOfCalls: boolean
+  /** What the site said on the last page that tells to wait (a rate limit, "try again later"), as the application read it; absent or null when it said nothing. */
+  warning?: string | null
 }
 
 /** The service the monitor's watch flow starts a check through. Implemented by the AI agent service. */

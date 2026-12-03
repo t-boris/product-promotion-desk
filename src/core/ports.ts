@@ -751,6 +751,12 @@ export interface Connector {
   postNumberKinds?: readonly (keyof PostNumbers)[]
   readPostNumbers?(ctx: ConnectorContext, posts: { externalId: string; url: string | null }[]): Promise<Record<string, PostNumbers>>
   /**
+   * Optional: the people who follow the account of this channel, where the platform's own API gives that list (Pinterest). Read-only, paged to the
+   * end or to the connector's cap. `complete` is true only when the list was read to its end: a list cut at the cap, or one the platform stopped
+   * giving, is partial, and nobody is taken for having stopped following from a partial list. Absent means the platform gives no such list.
+   */
+  readFollowers?(ctx: ConnectorContext): Promise<{ people: { handle: string; profileUrl?: string }[]; complete: boolean }>
+  /**
    * Present on a connector whose platform lets the account hide what somebody wrote under its posts (DEC-089): other readers stop seeing it,
    * nothing is deleted, and `hidden: false` shows it again. Only the owner's press calls it. It throws, in words for the owner, when the
    * platform could not be asked or refused.

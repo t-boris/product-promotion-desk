@@ -1,172 +1,221 @@
-import { useEffect, useState } from 'react'
-import { MAX_HANDLE, MAX_NOTE, MAX_OWED, MAX_SOURCE, MAX_TESTIMONIAL, MAX_WHERE, PEOPLE_FILTERS, PERMISSIONS, PERMISSION_LABEL, emptyPerson, matchesFilter, personChanged, shownPeople, usableTestimonial, type PeopleFilter, type Person, type PersonFields } from '../../../shared/people'
-import type { Product } from '../../../shared/types'
-import { call, useAction, useQuery } from '../hooks'
-import { Badge, Button, Card, ErrorNote, Field, Hint, Loading } from '../ui'
-import { peoplePrefillOf } from '../route'
-import { ProductScreen } from './ProductScreen'
-import './people.css'
-
-const FILTER_LABEL: Record<PeopleFilter, string> = { all: 'All', owed: 'Owed', testimonials: 'Testimonials' }
-const fieldsOf = (person: Person): PersonFields => ({ handle: person.handle, platform: person.platform, where: person.where, note: person.note, owed: person.owed, testimonial: person.testimonial, testimonialSource: person.testimonialSource, permission: person.permission })
+import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import type { AudienceReadStarted, PeopleSort } from "../../../shared/people";
+import type { Product } from "../../../shared/types";
+import { call, useAction, useQuery } from "../hooks";
+import { getLocaleTag, useLanguage } from "../i18n";
+import { peoplePrefillOf } from "../route";
+import { Button, ErrorNote } from "../ui";
+import { ProductScreen } from "./ProductScreen";
+import { AudienceStrip } from "./people/AudienceStrip";
+import { PeopleControls } from "./people/PeopleControls";
+import { PeopleList } from "./people/PeopleTable";
+import { PersonPanel, PersonPanelOf } from "./people/PersonPanel";
+import {
+  NO_FILTERS,
+  SEARCH_DELAY_MS,
+  clearedFilters,
+  isNarrowed,
+  isReading,
+  peopleCountLine,
+  type PeopleFilters,
+} from "./people/people-view";
+import { usePeoplePages } from "./people/usePeoplePages";
+import "./people.css";
 
 /**
- * The people met while promoting the current product (DEC-066): who, where, what was said, what is owed, and their words about the product
- * with their permission. The owner's own notes: typed by hand, kept on this computer, never given to the AI and never posted.
+ * The people of the current product: everybody who commented, answered the owner, named the owner, follows or liked (the application adds them by
+ * itself), and those the owner typed in. The list is long, so it is a table the core searches, narrows and sorts, a page at a time; a person opens in
+ * a panel over its right side, with what they did and the owner's own notes. The notes are kept on this computer, never given to the AI, never posted.
  */
 export function PeoplePage() {
   return (
-    <ProductScreen title="People" subtitle="Who you met, what was said, what you owe" fill nextStage={false}>
+    <ProductScreen
+      title="People"
+      subtitle="Who you met, what was said, what you owe"
+      fill
+      nextStage={false}
+    >
       {(product) => <PeopleBody product={product} />}
     </ProductScreen>
-  )
+  );
+}
+
+/** A value that follows another a moment late: the search box asks the core once the typing pauses. */
+function useLate<T>(value: T, delay: number): T {
+  const [late, setLate] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return late;
 }
 
 function PeopleBody({ product }: { product: Product }) {
-  const list = useQuery('people.list', { productId: product.id }, ['products'])
-  const [filter, setFilter] = useState<PeopleFilter>('all')
-  const [query, setQuery] = useState('')
-  // The chosen person's id, 'new' for the empty form, null for none.
-  const [prefill] = useState(() => peoplePrefillOf(window.location.hash))
-  const [chosen, setChosen] = useState<string | null>(prefill ? 'new' : null)
-  const people = list.data
-  if (!people) return list.error ? <ErrorNote error={list.error} /> : <Loading what="Loading the people" />
-  const shown = shownPeople(people, filter, query)
-  const person = chosen === 'new' ? null : (people.find((p) => p.id === chosen) ?? null)
-  return (
-    <div className="people" data-testid="people">
-      <div className="people-list">
-        <div className="people-bar">
-          <Button variant="primary" onClick={() => setChosen('new')} data-testid="people-add">
-            Add a person
-          </Button>
-          <input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search people" data-testid="people-search" />
-        </div>
-        <div className="people-filters" role="group" aria-label="Filter">
-          {PEOPLE_FILTERS.map((id) => (
-            <Button key={id} variant={filter === id ? 'primary' : 'ghost'} onClick={() => setFilter(id)} data-testid={`people-filter-${id}`}>
-              {FILTER_LABEL[id]} {people.filter((p) => matchesFilter(p, id)).length}
-            </Button>
-          ))}
-        </div>
-        {people.length === 0 ? (
-          <Hint data-testid="people-empty">Nobody yet. Add the first person you talked with: a name is enough to start.</Hint>
-        ) : shown.length === 0 ? (
-          <Hint>Nobody matches.</Hint>
-        ) : (
-          <ul className="people-rows" data-testid="people-rows">
-            {shown.map((p) => (
-              <li key={p.id}>
-                <button type="button" className={`people-row${p.id === chosen ? ' chosen' : ''}`} aria-current={p.id === chosen} onClick={() => setChosen(p.id)} data-testid={`person-${p.id}`}>
-                  <span className="people-handle">{p.handle}</span>
-                  <span className="muted">{[p.platform, p.where].filter(Boolean).join(' · ') || 'no place noted'}</span>
-                  <span className="people-marks">
-                    {p.owed !== '' && <Badge tone="warn">Owed</Badge>}
-                    {p.testimonial !== '' && <Badge tone={usableTestimonial(p) ? 'good' : undefined}>{usableTestimonial(p) ? 'Testimonial, permission given' : 'Testimonial'}</Badge>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <div className="people-detail">
-        {chosen === null || (chosen !== 'new' && !person) ? (
-          <Hint>Choose a person, or add one. These are your own notes: the application gives none of them to the AI and posts none of them.</Hint>
-        ) : (
-          <PersonForm key={chosen} productId={product.id} person={person} start={chosen === 'new' ? prefill : null} onSaved={(id) => setChosen(id)} onGone={() => setChosen(null)} />
-        )}
-      </div>
-    </div>
-  )
-}
+  useLanguage();
+  const locale = getLocaleTag();
+  const [search, setSearch] = useState("");
+  const [chosen, setChosen] =
+    useState<Omit<PeopleFilters, "search">>(NO_FILTERS);
+  const lateSearch = useLate(search, SEARCH_DELAY_MS);
+  const filters: PeopleFilters = { ...chosen, search: lateSearch };
+  const pages = usePeoplePages(product.id, filters);
+  const { list } = pages;
+  const channels = useQuery("channels.list", { productId: product.id }, [
+    "channels",
+    "products",
+  ]);
+  const platforms = useQuery("platforms.list", undefined, []);
+  const knownPlatforms = platforms.data ?? [];
 
-function PersonForm({ productId, person, start, onSaved, onGone }: { productId: string; person: Person | null; /** What a new person's form starts with (a comment in the Feed); nothing is kept until Add. */ start: Partial<PersonFields> | null; onSaved: (id: string) => void; onGone: () => void }) {
-  const kept = person ? fieldsOf(person) : emptyPerson()
-  const [form, setForm] = useState<PersonFields>(person ? kept : { ...kept, ...start })
-  const stamp = person?.updatedAt ?? ''
+  // The person whose panel is open: an id, 'new' for the empty form, null for none.
+  const [prefill] = useState(() => peoplePrefillOf(window.location.hash));
+  const [open, setOpen] = useState<string | null>(prefill ? "new" : null);
+  const close = useCallback(() => {
+    setOpen((was) => {
+      // The focus returns to where the panel was opened from: the person's row, or the button that adds one.
+      const back =
+        was === null || was === "new"
+          ? '[data-testid="people-add"]'
+          : `[data-person-row="${CSS.escape(was)}"]`;
+      requestAnimationFrame(() =>
+        (
+          document.querySelector<HTMLElement>(back) ??
+          document.querySelector<HTMLElement>('[data-testid="people-add"]')
+        )?.focus(),
+      );
+      return null;
+    });
+  }, []);
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && open !== null) {
+      event.stopPropagation();
+      close();
+    }
+  };
+
+  const audience = useQuery("people.audienceState", { productId: product.id }, [
+    "people",
+    "channels",
+  ]);
+  const [audienceOpen, setAudienceOpen] = useState(false);
+  const [started, setStarted] = useState<AudienceReadStarted | null>(null);
+  const [read, reading] = useAction(async () => {
+    setStarted(await call("people.readAudience", { productId: product.id }));
+    audience.reload();
+  });
+  const states = audience.data ?? [];
+  // While a reading runs, "how long ago" would stand still: the strip is asked again from time to time until the reading ends.
+  const running = isReading(states);
   useEffect(() => {
-    if (person) setForm(fieldsOf(person))
-    // The form follows the kept entry when it changes underneath (a save): only its stamp is watched.
-  }, [stamp])
-  const [save, saving] = useAction(async (fields: PersonFields) => {
-    const saved = await call('people.save', { productId, id: person?.id ?? null, ...fields })
-    onSaved(saved.id)
-  })
-  const [remove, removing] = useAction(async () => {
-    if (!person) return
-    await call('people.remove', { id: person.id })
-    onGone()
-  })
-  const [confirming, setConfirming] = useState(false)
-  const busy = saving.busy || removing.busy
-  const set = (patch: Partial<PersonFields>): void => setForm((current) => ({ ...current, ...patch }))
-  const changed = personChanged(form, kept)
+    if (!running) return;
+    const timer = setInterval(audience.reload, 5000);
+    return () => clearInterval(timer);
+  }, [running, audience.reload]);
+
+  const setSort = (sort: PeopleSort): void =>
+    setChosen((current) => ({ ...current, sort }));
+  const clear = (): void => {
+    setSearch("");
+    setChosen((current) => clearedFilters({ ...current, search: "" }));
+  };
+  const now = new Date();
+  const narrowed = isNarrowed(filters) || search.trim() !== "";
   return (
-    <div className="stack" data-testid="person-form">
-      <Card title={person ? person.handle : 'A new person'}>
-        <div className="people-pair">
-          <Field label="Who" hint="A name or a handle, as you know them.">
-            <input className="input" value={form.handle} maxLength={MAX_HANDLE} onChange={(e) => set({ handle: e.target.value })} disabled={busy} autoFocus={!person} data-testid="person-handle" />
-          </Field>
-          <Field label="Platform (optional)">
-            <input className="input" value={form.platform} maxLength={40} onChange={(e) => set({ platform: e.target.value })} disabled={busy} placeholder="Reddit, Instagram, a fair…" data-testid="person-platform" />
-          </Field>
-        </div>
-        <Field label="Where you met (optional)">
-          <input className="input" value={form.where} maxLength={MAX_WHERE} onChange={(e) => set({ where: e.target.value })} disabled={busy} placeholder="A community, a thread, an event" data-testid="person-where" />
-        </Field>
-        <Field label="What was said">
-          <textarea className="input short" value={form.note} maxLength={MAX_NOTE} onChange={(e) => set({ note: e.target.value })} disabled={busy} data-testid="person-note" />
-        </Field>
-        <Field label="What I owe" hint="Empty when nothing is owed.">
-          <input className="input" value={form.owed} maxLength={MAX_OWED} onChange={(e) => set({ owed: e.target.value })} disabled={busy} data-testid="person-owed" />
-        </Field>
-        {person && kept.owed !== '' && (
-          <Button onClick={() => void save({ ...form, owed: '' })} disabled={busy} data-testid="person-owed-done">
-            Done, nothing owed
-          </Button>
-        )}
-      </Card>
-      <Card title="Their words about the product">
-        <Field label="Testimonial (optional)" hint="Their words, as they wrote them.">
-          <textarea className="input short" value={form.testimonial} maxLength={MAX_TESTIMONIAL} onChange={(e) => set({ testimonial: e.target.value })} disabled={busy} data-testid="person-testimonial" />
-        </Field>
-        <Field label="Where they said it (address, optional)">
-          <input className="input" value={form.testimonialSource} maxLength={MAX_SOURCE} onChange={(e) => set({ testimonialSource: e.target.value })} disabled={busy} placeholder="https://…" data-testid="person-source" />
-        </Field>
-        <div className="people-permission" role="radiogroup" aria-label="Permission to quote">
-          <span className="muted">Permission to quote:</span>
-          {PERMISSIONS.map((id) => (
-            <label key={id} className="people-radio">
-              <input type="radio" name="person-permission" checked={form.permission === id} onChange={() => set({ permission: id })} disabled={busy || form.testimonial.trim() === ''} data-testid={`person-permission-${id}`} /> {PERMISSION_LABEL[id]}
-            </label>
-          ))}
-        </div>
-        <Hint>Only words with “Given” are marked as usable. The application never quotes anybody by itself.</Hint>
-      </Card>
-      <div className="people-actions">
-        <Button variant="primary" onClick={() => void save(form)} disabled={busy || form.handle.trim() === '' || !changed} data-testid="person-save">
-          {saving.busy ? 'Saving…' : person ? 'Save' : 'Add'}
+    <div
+      className={`people${open !== null ? " with-panel" : ""}`}
+      onKeyDown={onKeyDown}
+      data-testid="people"
+    >
+      <div className="people-top">
+        <span
+          className="muted people-count"
+          aria-live="polite"
+          data-testid="people-count"
+        >
+          {pages.first ? "" : peopleCountLine(list.total, locale)}
+        </span>
+        <Button
+          variant="primary"
+          onClick={() => setOpen("new")}
+          data-testid="people-add"
+        >
+          Add a person
         </Button>
-        {person &&
-          (confirming ? (
-            <>
-              <span>Delete {person.handle} for good?</span>
-              <Button onClick={() => void remove()} disabled={busy} data-testid="person-delete-yes">
-                {removing.busy ? 'Deleting…' : 'Yes, delete'}
-              </Button>
-              <Button variant="quiet" onClick={() => setConfirming(false)}>
-                Keep
-              </Button>
-            </>
-          ) : (
-            <Button onClick={() => setConfirming(true)} disabled={busy} data-testid="person-delete">
-              Delete
-            </Button>
-          ))}
       </div>
-      <ErrorNote error={saving.error ?? removing.error} />
+      <PeopleControls
+        filters={filters}
+        search={search}
+        counts={list.counts}
+        platforms={list.platforms}
+        knownPlatforms={knownPlatforms}
+        channels={channels.data ?? []}
+        onSearch={setSearch}
+        onChange={({ search: _typed, ...next }) => setChosen(next)}
+      />
+      <AudienceStrip
+        states={states}
+        open={audienceOpen}
+        busy={reading.busy}
+        error={reading.error}
+        started={started}
+        now={now}
+        locale={locale}
+        onToggle={() => setAudienceOpen((was) => !was)}
+        onRead={() => void read()}
+      />
+      <ErrorNote error={pages.error} />
+      {/* The list and, over its right side, the open person: the controls above stay in reach while a panel is open. */}
+      <div className="people-main">
+        <PeopleList
+          first={pages.first}
+          failed={pages.error !== null}
+          people={list.people}
+          total={list.total}
+          narrowed={narrowed}
+          sort={filters.sort}
+          selectedId={open}
+          knownPlatforms={knownPlatforms}
+          busy={pages.loading}
+          loadingMore={pages.loadingMore}
+          now={now}
+          locale={locale}
+          onSort={setSort}
+          onOpen={setOpen}
+          onMore={pages.more}
+          onClear={clear}
+        />
+        {open === "new" ? (
+          <PersonPanel
+            productId={product.id}
+            person={null}
+            start={prefill}
+            interactions={[]}
+            interactionsTotal={0}
+            historyBusy={false}
+            knownPlatforms={knownPlatforms}
+            now={now}
+            locale={locale}
+            onMoreHistory={() => {}}
+            onClose={close}
+            onSaved={setOpen}
+            onGone={close}
+          />
+        ) : (
+          open !== null && (
+            <PersonPanelOf
+              key={open}
+              productId={product.id}
+              id={open}
+              seed={list.people.find((p) => p.id === open) ?? null}
+              knownPlatforms={knownPlatforms}
+              locale={locale}
+              onClose={close}
+              onSaved={setOpen}
+              onGone={close}
+            />
+          )
+        )}
+      </div>
     </div>
-  )
+  );
 }

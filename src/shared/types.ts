@@ -1272,6 +1272,11 @@ export interface AppSettings {
   animatedBackground: boolean
   /** Interface language: English (`en`, default) or Russian (`ru`). */
   language: UiLanguage
+  /**
+   * Whether the AI reads who follows a channel's account and who liked its posts, in the account's browser, where no API gives those lists
+   * (Instagram, Facebook, Threads). On unless the owner turns it off; a list a platform's API gives is read either way.
+   */
+  audienceReads: boolean
 }
 
 /** Supported temporary file hosting providers for platforms whose API fetches media from a public URL (Instagram, Threads). */

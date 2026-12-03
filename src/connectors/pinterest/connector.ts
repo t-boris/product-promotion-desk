@@ -26,6 +26,9 @@ const VIDEO_LOOKS = 120
 /** One page of the account's boards or pins; boards are read to the end, up to this many pages. */
 const PAGE = 100
 const MOST_PAGES = 10
+/** The followers one reading takes: pages of 250 (the most Pinterest gives in one), and a list longer than the cap is kept as partial. */
+export const FOLLOWERS_PAGE = 250
+export const FOLLOWERS_CAP = 5000
 /** Impressions are counted for the days Pinterest gives at most: 90, today included. */
 const NUMBER_DAYS = 90
 const DAY_MS = 24 * 3_600_000
@@ -342,6 +345,31 @@ export class PinterestApiConnector implements Connector {
       found[post.externalId] = { likes: whole(all?.lifetime_metrics?.TOTAL_REACTIONS), comments: whole(all?.lifetime_metrics?.TOTAL_COMMENTS), views: whole(all?.summary_metrics?.IMPRESSION) }
     }
     return found
+  }
+
+  /**
+   * Who follows the account (`GET /user_account/followers`, allowed by `user_accounts:read`), page by page to the end of the list or to the cap. Only a
+   * list Pinterest gave to its end is complete. It throws, in words, when Pinterest refuses.
+   */
+  async readFollowers(ctx: ConnectorContext): Promise<{ people: { handle: string; profileUrl?: string }[]; complete: boolean }> {
+    const people: { handle: string; profileUrl?: string }[] = []
+    const seen = new Set<string>()
+    let bookmark: string | null = null
+    // Two pages past the cap at most: a list that never ends (a bookmark given again and again) is left as partial.
+    for (let page = 0; page < FOLLOWERS_CAP / FOLLOWERS_PAGE + 2; page += 1) {
+      const list: PinterestAnswer<PinterestList<{ type?: string; username?: string }>> = await this.ask(ctx, (api) => api.get('user_account/followers', { page_size: String(FOLLOWERS_PAGE), ...(bookmark ? { bookmark } : {}) }))
+      if (!list.ok) throw unreadable(list)
+      for (const item of list.result.items ?? []) {
+        const name = typeof item.username === 'string' ? item.username.trim() : ''
+        if (!/^[A-Za-z0-9_]{3,30}$/.test(name) || seen.has(name.toLowerCase())) continue
+        if (people.length >= FOLLOWERS_CAP) return { people, complete: false }
+        seen.add(name.toLowerCase())
+        people.push({ handle: name, profileUrl: `https://www.pinterest.com/${name}/` })
+      }
+      bookmark = list.result.bookmark ?? null
+      if (!bookmark) return { people, complete: true }
+    }
+    return { people, complete: false }
   }
 
   async publish(ctx: ConnectorContext, ticket: SendTicket, request: PublishRequest): Promise<PublishOutcome> {

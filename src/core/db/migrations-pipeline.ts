@@ -653,5 +653,74 @@ CREATE INDEX platform_schedules_account ON platform_schedules (account_id, publi
 -- The one topic a post is filed under where the platform's composer has a field for it (Threads); null: none. Part of what an approval binds.
 ALTER TABLE drafts ADD COLUMN topic_tag TEXT;
 `
+  },
+  {
+    id: 333,
+    name: 'people the application met: who commented, answered, named the owner, follows or liked, and each such meeting',
+    sql: `
+-- A person is now also added by the application when it reads that they met the product. origin: 'owner' (typed by the owner's hand) or 'app'.
+-- handle_key: the handle in lower case without "@" or "u/" in front; with the platform it says who is the same person.
+ALTER TABLE people ADD COLUMN origin TEXT NOT NULL DEFAULT 'owner';
+ALTER TABLE people ADD COLUMN handle_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE people ADD COLUMN profile_url TEXT NOT NULL DEFAULT '';
+-- Kept from people_interactions: the first and the last meeting, the kind of the last one and how many are kept.
+ALTER TABLE people ADD COLUMN first_seen_at TEXT;
+ALTER TABLE people ADD COLUMN last_seen_at TEXT;
+ALTER TABLE people ADD COLUMN last_kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE people ADD COLUMN times INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE people ADD COLUMN follows INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE people ADD COLUMN followed_at TEXT;
+-- When the owner added the person or first wrote about them; null for a person the owner never touched. The "people" goal counts by it.
+ALTER TABLE people ADD COLUMN owner_at TEXT;
+-- Set when the owner deleted a person the application met: the row stays so that the same person is not added again, and no list shows it.
+ALTER TABLE people ADD COLUMN removed_at TEXT;
+UPDATE people SET owner_at = created_at, handle_key = lower(trim(handle));
+-- As far as SQL can (lower() knows only ASCII): the application repairs the rest when it starts.
+UPDATE people SET handle_key = substr(handle_key, 4) WHERE handle_key LIKE '/u/%';
+UPDATE people SET handle_key = substr(handle_key, 3) WHERE handle_key LIKE 'u/%';
+UPDATE people SET handle_key = substr(handle_key, 2) WHERE handle_key LIKE '@%';
+CREATE INDEX people_by_last_seen ON people (product_id, last_seen_at);
+CREATE INDEX people_by_times ON people (product_id, times);
+CREATE INDEX people_by_handle ON people (product_id, platform, handle_key);
+-- One row per meeting. kind: comment, reply, mention, follow, like. source_key names what was read (a comment of a channel, a comment of a
+-- post the AI read, a follow through a channel, a like of a post), so reading the same thing again adds nothing.
+CREATE TABLE people_interactions (
+  id INTEGER PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
+  at TEXT NOT NULL,
+  url TEXT NOT NULL DEFAULT '',
+  post_title TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  source_key TEXT NOT NULL,
+  UNIQUE (product_id, source_key)
+);
+CREATE INDEX people_interactions_by_person ON people_interactions (person_id, at);
+CREATE INDEX people_interactions_by_kind ON people_interactions (product_id, kind, at);
+CREATE INDEX people_interactions_by_channel ON people_interactions (product_id, channel_id);
+-- The people are filled from what was read since the last time: comments by when they were last seen, the comments the AI read by when they were stored.
+CREATE INDEX idx_comments_channel_last_seen ON comments (channel_id, last_seen_at);
+CREATE INDEX idx_finding_comments_created ON finding_comments (created_at);
+`
+  },
+  {
+    id: 334,
+    name: 'audience readings: when the followers and the likes of a channel were last read',
+    sql: `
+-- One row per channel whose audience was read or tried. *_tried_at: the last reading that ran, whatever it found (the next one waits a day from it);
+-- *_read_at: the last one that gave people. followers_complete: the list was read to its end. problem: what stopped the last reading, in words.
+CREATE TABLE audience_reads (
+  channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+  followers_read_at TEXT,
+  followers_tried_at TEXT,
+  followers_seen INTEGER NOT NULL DEFAULT 0,
+  followers_complete INTEGER NOT NULL DEFAULT 0,
+  likes_read_at TEXT,
+  likes_tried_at TEXT,
+  problem TEXT NOT NULL DEFAULT ''
+);
+`
   }
 ]

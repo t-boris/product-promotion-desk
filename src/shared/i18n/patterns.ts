@@ -139,7 +139,29 @@ const MONTH_SHORT_RU: Readonly<Record<string, string>> = {
   Dec: 'дек.'
 }
 
+/** "How long ago" inside a longer line of the People screen ("followers read 2 h ago, …"); a day ("Nov 12") is left as the locale wrote it. */
+function ruWhen(when: string): string {
+  if (when === 'just now') return 'только что'
+  const ago = /^(\d+) (min|h|d) ago$/.exec(when)
+  if (!ago) return when
+  return ago[2] === 'min' ? `${ruCount(ago[1], 'минуту', 'минуты', 'минут')} назад` : `${ago[1]} ${ago[2] === 'h' ? 'ч' : 'дн.'} назад`
+}
+
 export const RU_PATTERNS: readonly PatternRule[] = [
+  // ───────────────────────────── People: the table, a person's history, followers and likes ─────────────────────────────
+  // Kept first: each begins with its own words, and the looser rules below would translate only a part of these lines.
+  [/^(\d[\d\s,.]*) (?:person|people)$/, (_, n) => ruCount(n, 'человек', 'человека', 'человек')],
+  [/^(\d[\d\s,.]*) times?$/, (_, n) => ruCount(n, 'раз', 'раза', 'раз')],
+  [/^Showing (\d[\d\s,.]*) of (\d[\d\s,.]*)$/, (_, a, b) => `Показано ${a} из ${b}`],
+  [/^Load (\d+) more$/, (_, n) => `Загрузить ещё ${n}`],
+  [/^First seen ([^·]+)$/, (_, day) => `Впервые замечен: ${day}`],
+  [/^Follows since ([^·]+)$/, (_, day) => `Подписан с ${day}`],
+  [/^commented on “(.+)”$/, (_, title) => `комментарий к «${title}»`],
+  [/^liked “(.+)”$/, (_, title) => `лайк к «${title}»`],
+  [/^started following (.+)$/, (_, channel) => `подписка на ${channel}`],
+  [/^Followers and likes: read for (\d+) of (\d+) channels? · last (.+)$/, (_, a, b, when) => `Подписчики и лайки: прочитаны для ${a} из ${b} каналов · последний раз ${ruWhen(when)}`],
+  [/^followers read (.+), (\d[\d\s,.]*) seen \((the whole list|part of the list)\)$/, (_, when, n, part) => `подписчики прочитаны ${ruWhen(when)}, замечено ${n} (${part === 'the whole list' ? 'весь список' : 'часть списка'})`],
+  [/^likes read ([^·]+)$/, (_, when) => `лайки прочитаны ${ruWhen(when)}`],
   // ───────────────────────────── Calendar months, dates & campaigns ─────────────────────────────
   [/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2}) – (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})$/, (_, m1, d1, m2, d2) => `${d1} ${MONTH_SHORT_RU[m1] ?? m1} – ${d2} ${MONTH_SHORT_RU[m2] ?? m2}`],
   [/^(\d+) sources?$/, (_, n) => ruCount(n, 'источник', 'источника', 'источников')],

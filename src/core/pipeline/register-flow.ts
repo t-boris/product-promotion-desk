@@ -11,10 +11,13 @@ import { accountHealth, setWarmUp } from './account-health'
 import { AnswerCheck } from './answer-check'
 import { outlineDraft, wordsOfDraft } from './draft-outline'
 import { translateDraft } from './draft-translate'
+import { AudienceReads } from './audience'
 import { AudienceWords } from './audience-words'
 import { Listening } from './listening'
 import { GoalTargets } from './goal-targets'
 import { People } from './people'
+import { PeopleBook } from './people-book'
+import { PeopleSync } from './people-sync'
 import { Choices } from './product-choices'
 import { SiteVisits } from './site-visits'
 import { Themes } from './themes'
@@ -54,6 +57,9 @@ import { TriageFlow } from './triage'
  */
 export function registerFlow(core: Core): void {
   const store = new FlowStore(core)
+  // The people met: every reader of a site hands what it read to the one book; the sync fills it from the comments stored.
+  const peopleBook = new PeopleBook(core)
+  core.services.people = { book: peopleBook, sync: new PeopleSync(core, peopleBook) }
   const review = new ReviewFlow(core, store)
   const ingestor = new Ingestor(core, store, review)
   const gate = new SendGate(core, store)
@@ -226,12 +232,20 @@ export function registerFlow(core: Core): void {
     'themes.save': (args) => themes.save(args),
     'themes.remove': (args) => themes.remove(args)
   })
-  // The people met (DEC-066): the owner's own notes; no AI, nothing posted.
+  // The people met: those the owner typed (DEC-066) and those the application read of; the owner's notes on them. No AI, nothing posted.
   const people = new People(core)
+  const audience = new AudienceReads(core, store)
+  core.services.audience = audience
   core.router.register({
     'people.list': (args) => people.list(args),
+    'people.page': (args) => people.page(args),
+    'people.get': (args) => people.get(args),
+    'people.interactions': (args) => people.interactions(args),
     'people.save': (args) => people.save(args),
-    'people.remove': (args) => people.remove(args)
+    'people.remove': (args) => people.remove(args),
+    // Who follows and who liked: read through the platform's API where it gives the list, else by the AI in the account's browser.
+    'people.audienceState': (args) => audience.state({ productId: requireText(args?.productId, 'The product') }),
+    'people.readAudience': (args) => audience.readNow({ productId: requireText(args?.productId, 'The product') })
   })
   // Translate my post (DEC-065): a translation of the editor's title and text; nothing is stored.
   core.router.register({ 'drafts.translate': (args) => translateDraft(core, args), 'drafts.outline': (args) => outlineDraft(core, args), 'drafts.words': (args) => wordsOfDraft(core, args) })

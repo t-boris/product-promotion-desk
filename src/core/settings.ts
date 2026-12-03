@@ -16,7 +16,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keepAwake: true,
   theme: DEFAULT_THEME,
   animatedBackground: false,
-  language: DEFAULT_LANGUAGE
+  language: DEFAULT_LANGUAGE,
+  audienceReads: true
 }
 
 /** Key/value settings persisted in SQLite. Also used for small pieces of runtime state (e.g. pause flag). */

@@ -101,6 +101,9 @@ export class Automation {
     this.scheduler.start()
     this.publishState(true)
     core.log.info('lifecycle', 'Automation started')
+    // Last, and not waited for: the people are filled from everything read before (the history, the first time). It is here because the window is up and
+    // everything that must be settled before work starts is settled; it goes in pieces, gives way between them, never throws, and ends when the application closes.
+    void core.services.people?.sync.syncAll(() => this.stopped)
   }
 
   /** Pause or resume automation (REQ-005). Explicit user actions such as approve/send are unaffected. */

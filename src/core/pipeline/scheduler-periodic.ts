@@ -45,6 +45,7 @@ export class PeriodicTasks {
   private metricsScanAtMs = 0
   private standingScanAtMs = 0
   private numbersScanAtMs = 0
+  private audienceScanAtMs = 0
   private digestScanAtMs = 0
   private mixScanAtMs = 0
   private weeklyScanAtMs = 0
@@ -164,6 +165,12 @@ export class PeriodicTasks {
           this.numbersScanAtMs = nowMs + this.options.scanEveryMs
           this.launch('post-numbers', async () => void (await sending.readPostNumbers(() => this.halted || this.pausedAtTick)))
         }
+      }
+      // Who follows each channel's account and who liked its posts is read once a day per channel, beside the numbers; the readings wait for one another.
+      const { audience } = this.core.services
+      if (audience && nowMs >= this.audienceScanAtMs) {
+        this.audienceScanAtMs = nowMs + this.options.scanEveryMs
+        this.launch('audience', async () => void (await audience.readDue(() => this.halted || this.pausedAtTick)))
       }
       // The content mix prepares drafts that are due. Drafts only: it never approves and never sends (DEC-033).
       const { mix } = this.core.services

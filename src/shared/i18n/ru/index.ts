@@ -5,6 +5,7 @@
  */
 
 import { RU_ACCOUNTS } from './accounts'
+import { RU_AUDIENCE } from './audience'
 import { RU_CHANNELS } from './channels'
 import { RU_FEED } from './feed'
 import { RU_LOGS } from './logs'
@@ -393,6 +394,7 @@ const MODULES: readonly Record<string, string>[] = [
   RU_REVIEW,
   RU_SETTINGS,
   RU_SHELL,
+  RU_AUDIENCE,
   RU_EXTRA
 ]
 

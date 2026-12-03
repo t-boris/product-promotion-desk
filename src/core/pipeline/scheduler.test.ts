@@ -527,3 +527,18 @@ describe('Scheduler: when a channel is next checked (DEC-040)', () => {
     expect(h.core.repos.channel(channel.id).nextCheckAt).toBe(new Date(h.clock.now().getTime() + MINUTE_MS).toISOString())
   })
 })
+
+describe('Scheduler: who follows and who liked', () => {
+  it('asks for the readings that are due about once a minute, and not while automation is paused', async () => {
+    const h = makeHarness()
+    let scans = 0
+    h.core.services.audience = { readDue: async () => ((scans += 1), 0) }
+    await h.start()
+    expect(scans).toBe(1)
+    await h.elapse(MINUTE_MS)
+    expect(scans).toBe(2)
+    h.automation.setPaused(true)
+    await h.elapse(5 * MINUTE_MS)
+    expect(scans).toBe(2)
+  })
+})

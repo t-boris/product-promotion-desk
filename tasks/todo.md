@@ -2188,3 +2188,29 @@ Owner: "why can't I connect a public channel?" (MiamiNewTimes on "Vivaa · Faceb
 
 Owner: "the channel has followers already, why does Insta show 0?" The tile said "No metric history yet" though 3 followers were read today: a line needs two days, and the number was hidden with it (the "0" was "0 waiting").
 - [x] With readings of one day the tile shows the newest number and its label, with no line; "No metric history yet" only with no reading at all. Test added.
+
+## People collected from what happens in the channels (2026-12-03, owner's order; replaces alternative 1 of DEC-066)
+
+Owner's words (translated): "Why do subscribers not get into People? Who gets there at all? Why does a like not add the person?" then "do the second variant" (collect automatically), and "the list will be very large at once: think how to show, filter, search all of it".
+
+Facts (code map and the platforms' documentation, read 2026-12-03):
+- People today: typed by hand only, at most 500 per product, no uniqueness, no source; the list is loaded whole and searched in the window.
+- The app already reads who commented, replied and mentioned (comments.author, finding_comments.author, inbox items), as one string: no id, no profile address. The owner's own logins are told apart (`Ingestor.ownMarks`).
+- Followers by name: Instagram no, Facebook Page no, Threads no, Reddit no, LinkedIn no, Telegram only joins from now on; Pinterest yes (username), X yes (paid per read), YouTube only public subscriptions.
+- Who liked: Instagram no, Facebook no ("unavailable due to privacy"), Threads no, Pinterest no, YouTube no, Reddit no; X yes (paid), Telegram only non-anonymous, LinkedIn ids without names.
+- So on the owner's channels (Instagram, Facebook, Threads) the API names only who commented, replied or mentioned. Followers and likes by name exist there only on the site's own pages, which the AI browser could read (not built, not proven).
+
+Owner's answers (2026-12-03): a full-width table with a person's panel from the right; followers and likes in the same release; X's paid calls: no.
+
+Done (0.131.0, DEC-102):
+- [x] 1. DEC-102 replaces the hand-only rule of DEC-066.
+- [x] 2. Data (migrations 333, 334): a person unique by product, platform and handle; origin; profile address; first and last seen; meetings kept in `people_interactions`; no cap for people the application met; the "people" goal counts only those the owner added or wrote about.
+- [x] 3. A person is added when they turn to the owner: under the owner's own post, in an answer, by a mention (API and browser readings); the owner's logins never; the history already read is put in at start-up.
+- [x] 4. The People screen: a table read in pages of 50 with search, kind chips with counts, platform, channel, period, sort; the person's panel with what they did and the owner's notes.
+- [x] 5. Followers and likes: Pinterest through its API; Instagram (followers, likes), Facebook and X (followers) read in the account's browser by the AI with reading tools only, once a day, only on a page known to be the owner's; "Read now" on the screen.
+- [x] 6. `npm run verify` passes (7137 tests).
+
+Live check on a copy of the owner's data (paused, PPD_DATA_DIR): the first rule made 811 people out of strangers in watched Reddit communities; narrowed to "turned to the owner", after which the owner's history holds nobody yet (2 comments read by connectors, none under an own post). Ways per channel read right after three fixes (Insta Vivaa through its browser, MiamiNewTimes refused as not the owner's page, Threads said as not readable). With 1300 seeded people: the table, the panel, "Load 50 more", search (111 found) and a chip seen on screenshots.
+
+Unproven: every browser reading on a real site (the lists' links, scrolling a dialog, the end of a list, "try later"); the Pinterest followers call; the sign-in check of an API account's browser.
+Left: a switch for `audienceReads` on the Settings screen; Threads followers and likes, Facebook and X likes (they open by a press); Facebook people are display names (same names merge); Escape in the panel drops unsaved notes silently, as the old screen did.

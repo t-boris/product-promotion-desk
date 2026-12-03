@@ -1,6 +1,10 @@
 import type { UiLanguage } from '../language'
 import { RU_EXACT } from './ru'
-import { RU_PATTERNS } from './patterns'
+import { RU_PATTERNS, type PatternRule } from './patterns'
+import { RU_AUDIENCE_PATTERNS } from './ru/audience'
+
+/** The rules of the audience readings begin with their own words, so they are tried first. */
+const PATTERNS: readonly PatternRule[] = [...RU_AUDIENCE_PATTERNS, ...RU_PATTERNS]
 
 const MAX_CACHE_SIZE = 4096
 const ruCache = new Map<string, string>()
@@ -20,7 +24,7 @@ function lookupCore(core: string): string | null {
     if (byNorm !== undefined) return byNorm
   }
 
-  for (const [regex, replace] of RU_PATTERNS) {
+  for (const [regex, replace] of PATTERNS) {
     if (regex.test(normalized)) {
       return normalized.replace(regex, (...args) => replace(...(args as string[])))
     }
