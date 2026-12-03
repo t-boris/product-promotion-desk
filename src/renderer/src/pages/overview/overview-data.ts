@@ -73,6 +73,8 @@ export function mainMetric(history: ResultsHistory, days: readonly string[], off
 }
 
 export interface TileLine {
+  /** The key of the metric the line shows ("followers", "subscribers"). */
+  key: string
   label: string
   values: (number | null)[]
   /** The newest reading of the period. */
@@ -94,7 +96,7 @@ export function tileLine(history: ResultsHistory, channelId: Id, days: readonly 
   if (!chosen) return null
   const values = valuesOver(chosen.series, days, offsetMinutes)
   const known = values.filter((value): value is number => value !== null)
-  return { label: chosen.series.label, values, latest: known.length > 0 ? known[known.length - 1] : null, drawn: chosen.count >= 2 }
+  return { key: chosen.series.key, label: chosen.series.label, values, latest: known.length > 0 ? known[known.length - 1] : null, drawn: chosen.count >= 2 }
 }
 
 /** Where a suggestion's one action leads. */

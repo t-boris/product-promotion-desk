@@ -465,6 +465,10 @@ export interface ApiMethods {
   'channels.connect': [{ productId: Id; accountId: Id; target: string; name?: string | null }, Channel]
   /** Sets or clears (null / empty) the owner's display name for a channel; `target` and `url` stay untouched. */
   'channels.rename': [{ channelId: Id; name: string | null }, Channel]
+  /** The owner's star on a channel (first in the Overview's tiles and in the list of channels). */
+  'channels.setStarred': [{ channelId: Id; starred: boolean }, Channel]
+  /** Hides a channel from the Overview's tiles only (it keeps working); hiding a starred one takes the star off. */
+  'channels.setOverviewHidden': [{ channelId: Id; hidden: boolean }, Channel]
   /**
    * Moves the channel to another account of its platform and keeps everything it has (discussions, drafts, sends, plan, settings). Its abilities
    * start over and it is assessed again; an approval given for the old account no longer covers a send. Refused while a send's result is unknown.

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { Icon } from '../../icons'
 import { filterRows, platformChips, rowLine, type ChannelRow } from './channels-list'
 
 /**
@@ -70,7 +71,14 @@ export function ChannelsList({
           >
             <span className={`dot ${row.tone === 'neutral' ? '' : row.tone}`} role="img" aria-label={row.statusLabel} />
             <span className="channels-row-text">
-              <span className="channels-row-title">{row.target}</span>
+              <span className="channels-row-title">
+                {row.starred && (
+                  <span className="channels-row-star" role="img" aria-label="Favorite" title="Favorite">
+                    <Icon name="starFilled" small />
+                  </span>
+                )}
+                {row.target}
+              </span>
               <span className="channels-row-line">{rowLine(row)}</span>
             </span>
             {row.waiting > 0 && (

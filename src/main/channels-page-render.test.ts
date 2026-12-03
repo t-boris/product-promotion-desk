@@ -50,6 +50,15 @@ describe('the list of channels', () => {
     expect(markup).toContain('aria-label="3 waiting for you"')
   })
 
+  it('marks a favourite with a star that a screen reader names, and draws none on the other rows', () => {
+    const starred = channelRows([channel('c1', 'reddit', 'r/astrology'), channel('c3', 'instagram', '@natalmystic', { starred: true })], new Map(), PLATFORMS)
+    const markup = list({ rows: starred, shownId: 'c3' })
+    expect(markup.match(/class="channels-row-star"/g)).toHaveLength(1)
+    expect(markup).toContain('role="img" aria-label="Favorite"')
+    expect(markup.indexOf('channel-row-c3')).toBeLessThan(markup.indexOf('channel-row-c1'))
+    expect(list()).not.toContain('channels-row-star')
+  })
+
   it('shows only what the search and the chip leave, and says so when nothing fits', () => {
     const only = list({ platform: 'instagram' })
     expect(only.match(/role="option"/g)).toHaveLength(1)

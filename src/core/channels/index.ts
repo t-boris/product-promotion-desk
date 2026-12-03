@@ -149,6 +149,8 @@ export function register(core: Core): void {
     'channels.list': (args) => channels.list(args),
     'channels.connect': (args) => channels.connect(args),
     'channels.rename': (args) => channels.rename(args),
+    'channels.setStarred': (args) => channels.setStarred(args),
+    'channels.setOverviewHidden': (args) => channels.setOverviewHidden(args),
     'channels.setAccount': (args) => channels.setAccount(args),
     'channels.accountAddress': (args) => channels.accountAddress(args.channelId),
     'channels.useAccountAddress': (args) => channels.useAccountAddress(args),

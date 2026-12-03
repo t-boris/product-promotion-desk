@@ -23,6 +23,7 @@ import { webPlaces } from '../channels/web-places'
 import type { Core } from '../core'
 import { TakeoverError } from '../ports'
 import { NOT_STARTED } from './browser-watch'
+import { ownPlace } from './own-place'
 import type { FlowStore } from './store'
 
 /** Each list of a channel is read at most this often by itself: a reading is an AI working a browser (or a paged request), and a list changes slowly. */
@@ -198,18 +199,14 @@ export class AudienceReads {
     if (handle === null || hosts.length === 0 || openProblem(address, hosts) !== null) return none(NOT_OWN_PAGE)
     // A channel of a browser account can be anybody's page (one that is only watched): it is the owner's own when the account is named as the page
     // is, or when the owner publishes there. Otherwise a stranger's followers would be taken for the owner's.
-    if (account.access !== 'api' && !(account.identity && handleKey(account.identity) === handleKey(handle)) && !this.publishesOn(channel)) return none(NOT_KNOWN_OWN)
+    // The rule is `ownPlace`, which the Overview asks too.
+    if (!ownPlace(this.core, channel)) return none(NOT_KNOWN_OWN)
     // A list that opens only by a press is not asked of the AI: a mission that is known to fail is not started.
     const note = notReadNote(channel.platform)
     if (!reads.followers && !reads.likers) return none(note)
     if (!this.core.services.watchMissions) return none('The AI browser is not available in this version.')
     if (!this.enabled()) return { way: 'browser', problem: AUDIENCE_OFF, profileUrl: address, hosts, reads, note, off: true }
     return { way: 'browser', problem: '', profileUrl: address, hosts, reads, note }
-  }
-
-  /** The product has a confirmed post of its own (not a reply) on this channel. */
-  private publishesOn(channel: Channel): boolean {
-    return this.store.sentPostsOfChannel(channel.id, '', true).length > 0
   }
 
   /** The state of every channel of the product, for the People screen. */

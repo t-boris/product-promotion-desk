@@ -832,6 +832,10 @@ export interface Channel {
   target: string
   /** Optional display name chosen by the owner (shown in lists, headers, Feed, Posts, Calendar); null shows `target`. */
   name?: string | null
+  /** The owner's favourite: starred channels come first in the Overview's tiles and in the list of channels. */
+  starred?: boolean
+  /** Hidden from the Overview's tiles, and from nothing else: the channel keeps working and stays in Channels, the Feed and everywhere. */
+  overviewHidden?: boolean
   url: string
   mode: ChannelMode
   settings: ChannelSettings
@@ -2022,6 +2026,12 @@ export interface OverviewChannel {
   nextCheckAt: IsoTime | null
   /** When the last confirmed send of this channel happened, whenever that was; null if nothing was ever sent. */
   lastSentAt: IsoTime | null
+  /** The owner's favourite: it comes first among the tiles. */
+  starred: boolean
+  /** Hidden from the tiles (and from nothing else: the channel keeps working). */
+  overviewHidden: boolean
+  /** The owner's own page (true), or somebody else's place the product only watches: a community, a stranger's page (false). */
+  own: boolean
 }
 
 /** Confirmed sends of one local day: replies and own posts apart. */

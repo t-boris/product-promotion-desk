@@ -30,6 +30,9 @@ export interface ChannelPatch {
   reads?: boolean
   target?: string
   name?: string | null
+  /** When the owner starred the channel; null takes the star off. */
+  starredAt?: string | null
+  overviewHidden?: boolean
   /** Only the settings change moves it (a shorter interval): the scheduler and the monitor own it otherwise. */
   nextCheckAt?: string
 }
@@ -423,6 +426,8 @@ export class ChannelsStore {
     if (patch.reads !== undefined) add('reads', patch.reads ? 1 : 0)
     if (patch.target !== undefined) add('target', patch.target)
     if (patch.name !== undefined) add('name', patch.name)
+    if (patch.starredAt !== undefined) add('starred_at', patch.starredAt)
+    if (patch.overviewHidden !== undefined) add('overview_hidden', patch.overviewHidden ? 1 : 0)
     if (patch.nextCheckAt !== undefined) add('next_check_at', patch.nextCheckAt)
     if (sets.length > 0) this.db.prepare(`UPDATE channels SET ${sets.join(', ')} WHERE id = ?`).run(...values, id)
     return this.repos.channel(id)

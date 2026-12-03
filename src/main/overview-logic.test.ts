@@ -97,7 +97,7 @@ describe('tileLine', () => {
 
   it('shows the main metric where the channel has it, with its newest reading', () => {
     const line = tileLine(h, 'c1', DAYS, 0, 'subs')
-    expect(line).toEqual({ label: 'SUBS', values: [10, null, null, 30, null], latest: 30, drawn: true })
+    expect(line).toEqual({ key: 'subs', label: 'SUBS', values: [10, null, null, 30, null], latest: 30, drawn: true })
     expect(tileLine(h, 'c2', DAYS, 0, 'karma')?.latest).toBe(8)
   })
   it('falls back to the channel’s own best metric when it lacks the main one, ties by key', () => {

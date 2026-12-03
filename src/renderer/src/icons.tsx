@@ -76,6 +76,16 @@ const GLYPHS = {
   ),
   // Actions and chrome.
   plus: <path d="M8 3.25v9.5M3.25 8h9.5" />,
+  // A favourite: the outline, and the same star filled when it is on.
+  star: <path d="M8 2.25l1.7 3.6 3.9.5-2.85 2.7.7 3.9L8 11.05l-3.45 1.9.7-3.9L2.4 6.35l3.9-.5z" />,
+  starFilled: <path d="M8 2.25l1.7 3.6 3.9.5-2.85 2.7.7 3.9L8 11.05l-3.45 1.9.7-3.9L2.4 6.35l3.9-.5z" fill="currentColor" />,
+  // "Hide": an eye with a line through it.
+  eyeOff: (
+    <>
+      <path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4z" />
+      <path d="M8 9.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5zM3 13 13 3" />
+    </>
+  ),
   play: <path d="M5 3.25v9.5L12.5 8z" />,
   pause: <path d="M5.75 3.75v8.5M10.25 3.75v8.5" />,
   chevronRight: <path d="M6 3.75 10.25 8 6 12.25" />,

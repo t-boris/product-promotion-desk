@@ -266,6 +266,29 @@ export class ChannelService {
     return updated
   }
 
+  /** The owner's star: starred channels come first in the Overview's tiles and in the list of channels. Nothing else about the channel changes. */
+  setStarred(args: { channelId: string; starred: boolean }): Channel {
+    if (typeof args?.starred !== 'boolean') throw new ApiError('invalid_input', 'starred must be true or false')
+    const channel = this.channel(args.channelId)
+    if (channel.starred === args.starred) return channel
+    const updated = this.store.updateChannel(channel.id, { starredAt: args.starred ? this.core.clock.now().toISOString() : null })
+    this.core.events.changed('channels')
+    return updated
+  }
+
+  /**
+   * Hides a channel from the Overview's tiles, or shows it there again. Only the tiles: the channel keeps working and stays in Channels, the Feed
+   * and everywhere else. Hiding a starred channel takes its star off too (a favourite is not something to hide); showing it again gives no star back.
+   */
+  setOverviewHidden(args: { channelId: string; hidden: boolean }): Channel {
+    if (typeof args?.hidden !== 'boolean') throw new ApiError('invalid_input', 'hidden must be true or false')
+    const channel = this.channel(args.channelId)
+    if (channel.overviewHidden === args.hidden) return channel
+    const updated = this.store.updateChannel(channel.id, { overviewHidden: args.hidden, ...(args.hidden && channel.starred ? { starredAt: null } : {}) })
+    this.core.events.changed('channels')
+    return updated
+  }
+
   /** Two logins of one product on one platform may not play the same role (DEC-010, checked here since DEC-015). */
   private requireFreeRole(account: Account, product: Product, movingChannelId?: string): void {
     if (!account.role) return

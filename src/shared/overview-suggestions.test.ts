@@ -32,7 +32,7 @@ function channel(id: string, over: Partial<Channel> = {}, mixOn = true): Channel
 }
 
 function tile(c: Channel, over: Partial<OverviewChannel> = {}): OverviewChannel {
-  return { channelId: c.id, platform: c.platform, target: c.target, status: c.status, waiting: 0, sent: 0, lastSuccessAt: null, nextCheckAt: null, lastSentAt: ago(1), ...over }
+  return { channelId: c.id, platform: c.platform, target: c.target, status: c.status, waiting: 0, sent: 0, lastSuccessAt: null, nextCheckAt: null, lastSentAt: ago(1), starred: false, overviewHidden: false, own: true, ...over }
 }
 
 function input(channels: Channel[], over: { tiles?: OverviewChannel[]; attention?: AttentionItem[]; unusedNotes?: number } = {}): SuggestionInput {

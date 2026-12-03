@@ -19,7 +19,8 @@
   font-size: var(--fs-caption);
 }
 
-/* Channel tiles: each one is a link to the channel's page. */
+/* Channel tiles. The words of a tile are a link to the channel's page; the star and "hide" are buttons in the tile's corner, beside the
+   link and never inside it. */
 .ov-tiles {
   list-style: none;
   margin: 0;
@@ -28,20 +29,91 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: var(--space-3);
 }
+.ov-tile-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+.ov-tile-box:hover {
+  background: var(--hover-fill);
+}
 .ov-tile {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: var(--surface-1);
   color: var(--text-1);
   text-decoration: none;
 }
-.ov-tile:hover {
-  background: var(--hover-fill);
+/* The corner holds two buttons: the name and the platform never run under them. */
+.ov-tile-box.with-tools .ov-tile-top {
+  padding-right: calc(var(--control-h) * 2);
+}
+.ov-tile-tools {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: flex;
+}
+/* A button shows while the pointer is on the tile or the focus is inside it; the star of a favourite is always there. Hidden with
+   opacity, so the buttons keep their place in the Tab order and nothing moves when they appear. */
+.ov-tile-tools .icon-btn {
+  opacity: 0;
+}
+.ov-tile-box:hover .ov-tile-tools .icon-btn,
+.ov-tile-box:focus-within .ov-tile-tools .icon-btn,
+.ov-tile-tools .icon-btn:focus-visible,
+.ov-tile-tools .ov-tile-star.on {
+  opacity: 1;
+}
+.ov-tile-star.on {
+  color: var(--attention);
+}
+/* A tile the owner hid, shown again on request: dimmed, with the button that puts it back. */
+.ov-tile-box.dimmed .ov-tile {
+  opacity: 0.6;
+}
+.ov-tile-foot {
+  display: flex;
+  padding: 0 var(--space-3) var(--space-3);
+}
+.ov-hidden {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.ov-hidden-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  min-width: 0;
+  font-size: var(--fs-caption);
+  overflow-wrap: anywhere;
+}
+/* Above the tiles: the filter and the sort, which wrap under the title on a narrow window. */
+.ov-channels .card-head .row {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ov-sort {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ov-sort .input {
+  width: auto;
+  min-width: 160px;
 }
 .ov-tile-top {
   display: flex;

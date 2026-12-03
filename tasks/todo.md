@@ -2229,3 +2229,10 @@ Second live reading (0.131.1): two people who liked the Instagram posts of Insta
 - [x] "Same person as…" in a person's panel: search, confirmation, Join; the joined entry becomes another name of the kept person (migration 335); what both did and the owner's notes are kept together; later meetings under either name go to the person; "Separate" gives a name back with what was done under it.
 - [x] The table shows the other names and every platform; the platform filter and the search find the person by any name.
 - [x] Checked in a paused copy of the owner's data: di_amond_lady (Instagram) joined with Dia Mond (Facebook) through the screen; one row "also Dia Mond · Instagram, Facebook", both meetings in the panel (screenshot). "Separate" was not pressed on the screen (covered by tests).
+
+## Overview: hide, favorites and sort for the channel tiles (2026-12-03, 0.133.0, owner's request, layout approved: star and hide on the tile)
+- [x] A star and "hide" on every tile (kept per channel, migration 217); hiding is only about the Overview, the channel keeps working; hiding a starred channel takes the star off.
+- [x] Above the tiles: All / My pages / Watched with counts, and a sort (favorites first, name, platform, followers, latest read, most sent); starred first in every sort; the choice is remembered per product.
+- [x] Hidden channels in one line "Hidden: N (names)" with "Show".
+- [x] One rule for "the owner's own page" (`own-place.ts`), shared with the reading of followers.
+- [x] `npm run verify` passes (7205 tests). Seen in a paused copy of the owner's data: a star moved Insta Vivaa first, Hide moved MiamiNewTimes to the hidden line, 5 own pages and 3 watched counted (screenshot). Hover and keyboard focus of the two buttons were not looked at.

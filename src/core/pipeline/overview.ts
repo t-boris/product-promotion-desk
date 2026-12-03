@@ -8,6 +8,7 @@ import type { AttentionItem, Id, OverviewChannel, OverviewDay, OverviewFunnel, O
 import { localDay } from '../../shared/local-day'
 import type { Core } from '../core'
 import { getAutomation } from './lifecycle'
+import { ownPlace } from './own-place'
 
 const DAY_MS = 86_400_000
 export const MIN_DAYS = 1
@@ -152,7 +153,10 @@ export function buildOverview(core: Core, args: { productId: Id; days: number; u
         sent: sentByChannel.get(channel.id) ?? 0,
         lastSuccessAt: channel.lastSuccessAt,
         nextCheckAt: channel.nextCheckAt,
-        lastSentAt: lastSentAt(core, channel.id)
+        lastSentAt: lastSentAt(core, channel.id),
+        starred: channel.starred === true,
+        overviewHidden: channel.overviewHidden === true,
+        own: ownPlace(core, channel)
       }
     })
 

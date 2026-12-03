@@ -9,7 +9,7 @@ import { Button, Card, Disclosure, EmptyState, ErrorNote, Loading, SegmentedCont
 import { productHref } from '../route'
 import { FixList } from './inbox/FixList'
 import { fixItemsFor } from './inbox/inbox-groups'
-import { ChannelTiles } from './overview/ChannelTiles'
+import { ChannelsCard } from './overview/ChannelsCard'
 import { unusedNoteCount } from './overview/overview-data'
 import { useOverviewData } from './overview/useOverviewData'
 import { Suggestions } from './overview/Suggestions'
@@ -98,9 +98,7 @@ function OverviewBody({ product, days }: { product: Product; days: number }) {
             </Card>
           </div>
 
-          <Card title="Channels">
-            <ChannelTiles channels={view.channels} lines={lines} days={view.days} details={channels} />
-          </Card>
+          <ChannelsCard key={product.id} productId={product.id} channels={view.channels} lines={lines} days={view.days} details={channels} />
 
           <div className="ov-grid">
             <Card title="What went out each day">

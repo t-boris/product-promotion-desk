@@ -21,12 +21,14 @@ export interface ChannelRow {
   statusLabel: string
   /** How many posts of this channel wait for the owner. */
   waiting: number
+  /** The owner's favourite (starred on the Overview): it comes first and carries the star. */
+  starred?: boolean
 }
 
 /** A note for a status that is not "working"; a working channel that nothing reads, in a connector or in the browser, says that it is for the owner's own posts. */
 const STATUS_NOTE: Partial<Record<Channel['status'], string>> = { paused: 'paused', needs_user: 'needs you', error: 'a problem', setup: 'setting up' }
 
-/** One row for each channel, in the order the owner looks for them in: by platform, then by display name. */
+/** One row for each channel, in the order the owner looks for them in: the favourites first, then by platform, then by display name. */
 export function channelRows(channels: readonly Channel[], waiting: ReadonlyMap<string, number>, platforms: readonly PlatformInfo[]): ChannelRow[] {
   const rows = channels.map((channel) => {
     const shown = channelDisplayName(channel)
@@ -39,10 +41,11 @@ export function channelRows(channels: readonly Channel[], waiting: ReadonlyMap<s
       note: STATUS_NOTE[channel.status] ?? (channel.reads || channel.watchedInBrowser ? null : 'your own posts'),
       tone: CHANNEL_STATUS_TONE[channel.status],
       statusLabel: CHANNEL_STATUS_LABEL[channel.status],
-      waiting: waiting.get(channel.id) ?? 0
+      waiting: waiting.get(channel.id) ?? 0,
+      ...(channel.starred ? { starred: true } : {})
     }
   })
-  return rows.sort((a, b) => a.label.localeCompare(b.label) || a.target.localeCompare(b.target))
+  return rows.sort((a, b) => Number(b.starred ?? false) - Number(a.starred ?? false) || a.label.localeCompare(b.label) || a.target.localeCompare(b.target))
 }
 
 /** What the row says under its address: the platform, and the note when there is one. */

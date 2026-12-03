@@ -281,5 +281,13 @@ ALTER TABLE profiles ADD COLUMN cover_file TEXT;
 ALTER TABLE accounts ADD COLUMN identity_id TEXT;
 ALTER TABLE accounts ADD COLUMN identity_url TEXT;
 `
+  },
+  {
+    id: 217,
+    name: 'channels: the owner\'s star and "hidden from the Overview" (only the Overview\'s tiles; the channel keeps working)',
+    sql: `
+ALTER TABLE channels ADD COLUMN starred_at TEXT;
+ALTER TABLE channels ADD COLUMN overview_hidden INTEGER NOT NULL DEFAULT 0;
+`
   }
 ]

@@ -632,3 +632,47 @@ describe('one place, one account: a key that names a place another account holds
     expect((await w.call('accounts.checkLogin', { accountId: elsewhere.id })).status).toBe('ready')
   })
 })
+
+describe('the owner\'s star and "hidden from the Overview"', () => {
+  it('stars a channel and takes the star off, telling the screens, and changes nothing else about it', async () => {
+    const w = await makeReadyWorld()
+    const channel = await connect(w)
+    expect(channel).toMatchObject({ starred: false, overviewHidden: false })
+    const scopes: string[] = []
+    w.core.events.subscribe((event) => void (event.type === 'changed' && scopes.push(event.scope)))
+    const starred = await w.call('channels.setStarred', { channelId: channel.id, starred: true })
+    expect(starred).toEqual({ ...channel, starred: true })
+    expect(scopes).toEqual(['channels'])
+    // The same again changes nothing and tells nobody.
+    await w.call('channels.setStarred', { channelId: channel.id, starred: true })
+    expect(scopes).toEqual(['channels'])
+    expect(await w.call('channels.setStarred', { channelId: channel.id, starred: false })).toEqual(channel)
+    expect(await w.refusal('channels.setStarred', { channelId: channel.id, starred: 'yes' as never })).toBe('invalid_input')
+    expect(await w.refusal('channels.setStarred', { channelId: 'nope', starred: true })).toBe('not_found')
+  })
+
+  it('hides a channel from the Overview only: it stays in the list, keeps its status, and the Overview says it is hidden', async () => {
+    const w = await makeReadyWorld()
+    const channel = await connect(w)
+    const hidden = await w.call('channels.setOverviewHidden', { channelId: channel.id, hidden: true })
+    expect(hidden).toEqual({ ...channel, overviewHidden: true })
+    expect(await w.call('channels.list', undefined)).toEqual([hidden])
+    const view = await w.call('overview.get', { productId: w.productId, days: 7 })
+    expect(view.channels).toMatchObject([{ channelId: channel.id, overviewHidden: true, starred: false }])
+    expect(await w.call('channels.setOverviewHidden', { channelId: channel.id, hidden: false })).toEqual(channel)
+    expect(await w.refusal('channels.setOverviewHidden', { channelId: channel.id, hidden: 1 as never })).toBe('invalid_input')
+  })
+
+  it('takes the star off a channel that is hidden, and gives none back when it is shown again; a hidden channel can be starred on its own', async () => {
+    const w = await makeReadyWorld()
+    const channel = await connect(w)
+    await w.call('channels.setStarred', { channelId: channel.id, starred: true })
+    expect(await w.call('channels.setOverviewHidden', { channelId: channel.id, hidden: true })).toMatchObject({ starred: false, overviewHidden: true })
+    expect(await w.call('channels.setOverviewHidden', { channelId: channel.id, hidden: false })).toMatchObject({ starred: false, overviewHidden: false })
+    await w.call('channels.setOverviewHidden', { channelId: channel.id, hidden: true })
+    // The two are kept apart: a star does not show a hidden channel.
+    expect(await w.call('channels.setStarred', { channelId: channel.id, starred: true })).toMatchObject({ starred: true, overviewHidden: true })
+    const view = await w.call('overview.get', { productId: w.productId, days: 7 })
+    expect(view.channels).toMatchObject([{ starred: true, overviewHidden: true }])
+  })
+})
