@@ -717,7 +717,8 @@ export interface ApiMethods {
   /** Groups of a product that still have a version, newest first. */
   'postGroups.list': [{ productId: Id }, PostGroupCard[]]
   /** The product's channels with whether this post fits each as it is; the app suggests those that fit. Nothing is chosen for the owner. */
-  'postGroups.channels': [{ productId: Id; draft: DraftInput; chosen?: Id[] }, GroupChannelOption[]]
+  /** `from`: the channel of the post the rows are asked for ("Also post to…"): its own site address is not the other channels'. */
+  'postGroups.channels': [{ productId: Id; draft: DraftInput; chosen?: Id[]; from?: Id }, GroupChannelOption[]]
   /** The AI rewrites the master for each version's platform (the limits, plain text). A version the owner edited by hand stays unless `force`. */
   'postGroups.adapt': [{ id: Id; opportunityIds?: Id[]; force?: boolean }, PostGroupOutcome]
   /** The owner's one press after reading every version: approves each version, each by its own exact content. `seen` is the draft of each version the owner was shown. */

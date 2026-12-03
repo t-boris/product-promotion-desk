@@ -70,6 +70,8 @@ export class FakeInstagram implements HttpPort {
   failNext: { status?: number; code: number; message: string; userMessage?: string } | 'lost' | null = null
   /** What a new container says of itself the first times it is asked. */
   containerStates: string[] = []
+  /** What a container still being prepared says of itself besides its state (Instagram's `status`), when anything. */
+  containerMessage: string | null = null
   /** Whether Instagram can read a file from this address at the moment it is given. */
   reads: (url: string) => boolean = () => true
   /** True makes Instagram publish a post without its caption and say so. */
@@ -224,7 +226,7 @@ export class FakeInstagram implements HttpPort {
       const container = this.containers.find((c) => c.id === first)
       if (container && second === undefined) {
         const said = this.containerStates.shift() ?? container.status
-        return this.ok({ id: container.id, status_code: said, ...(said === 'ERROR' ? { status: 'Error: the aspect ratio of the picture is not supported' } : {}) })
+        return this.ok({ id: container.id, status_code: said, ...(said === 'ERROR' ? { status: 'Error: the aspect ratio of the picture is not supported' } : said === 'IN_PROGRESS' && this.containerMessage ? { status: this.containerMessage } : {}) })
       }
       const item = this.media.find((m) => m.id === first)
       if (item && second === undefined) return this.ok(this.mediaJson(item, fields))

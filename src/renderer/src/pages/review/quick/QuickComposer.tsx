@@ -8,7 +8,7 @@ import { PostPreview, type PostAuthor } from '../PostPreview'
 import { PostVideoAs } from '../PostVideoAs'
 import { CaptionField } from './CaptionField'
 import { PictureSlot } from './PictureSlot'
-import { previewChoices, previewContent } from './preview-model'
+import { previewChoices, previewContent, type PreviewVoice } from './preview-model'
 import { distinctPlatforms } from './kinds'
 import { tightestLimit } from './limits'
 import { drawnCard, followCaption, isCardPicture, withAngle, withCaption, withHeadline, withIllustrationWish, withLook, formAsSent, reelChoice, reelSetAside, REEL_SET_ASIDE, withVideoAs, type QuickForm } from './quick-form'
@@ -62,6 +62,7 @@ export function QuickComposer({
   platforms,
   lookAlso = [],
   author,
+  voices,
   disabled,
   draft = null,
   autoFocus = false,
@@ -79,6 +80,8 @@ export function QuickComposer({
   lookAlso?: readonly string[]
   /** Who speaks and where: the sketch names them. */
   author: PostAuthor
+  /** For a post to several channels: each platform's own account and link (`previewVoices`), so each sketch names its own channel's. */
+  voices?: Readonly<Record<string, PreviewVoice>>
   disabled: boolean
   /** The saved draft this form came from, when it is one: who wrote it is said above the fields. */
   draft?: Draft | null
@@ -152,6 +155,7 @@ export function QuickComposer({
               platforms={previewChoices(platforms, lookAlso).map((c) => c.platform)}
               ticked={distinctPlatforms(platforms)}
               author={author}
+              voices={voices}
               ways={ways}
               livePicture={live ?? undefined}
               pictureShape={isCardPicture(form) ? form.card.shape : undefined}

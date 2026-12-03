@@ -55,7 +55,7 @@ export function contentHash(content: HashableContent, account: HashedAccount, de
       // A key that is not set is left out by JSON.stringify, so a legacy draft hashes exactly as it did before markup existed (DEC-030).
       markup: content.markup === 'markdown' ? `markdown:${RENDER_VERSION}` : undefined,
       // Left out of the hash (as `markup` is) unless the link is placed by a rule, so every hash given before stays as it was.
-      linkPlacement: linkPlacementOf(platform, content.link) ?? undefined,
+      linkPlacement: linkPlacementOf(platform, content.link, content) ?? undefined,
       flair: content.flair ? content.flair : undefined,
       topicTag: content.topicTag ? content.topicTag : undefined,
       videoAs: content.videoAs ? content.videoAs : undefined,

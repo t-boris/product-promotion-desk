@@ -22,6 +22,7 @@ import { PostTopic } from './PostTopic'
 import { PostVideoAs } from './PostVideoAs'
 import { PostPictures, PostTextBox, usePostEditor } from './PostEditorParts'
 import { PostPreview, type PostAuthor } from './PostPreview'
+import type { PreviewVoice } from './quick/preview-model'
 import { SectionAssist } from './SectionAssist'
 import { rangeOf, type Range } from './section-assist'
 
@@ -140,6 +141,8 @@ interface Props {
     productId: Id
     platform: string
     author: PostAuthor
+    /** A new post for several channels: each platform's own account and link (`previewVoices`), so each sketch names its own channel's. */
+    voices?: Readonly<Record<string, PreviewVoice>>
     /** The channel whose way of sending judges the post in the preview: the one it is for, or the one a new post is written on. */
     waysOf: Id
     /** The channel this version of the post is for: its community's own form (the flairs it offers) is read for the Flair line. Left out, there is no such line. */
@@ -249,7 +252,7 @@ export function DraftEditor({ form, onChange, withTitle, disabled, draft, autoFo
             {textField}
             <FoundSources sources={shownFound?.sources ?? []} />
           </div>
-          <PostPreview content={previewContent} flair={form.flair} topic={cleanTopicTag(form.topicTag) || null} channelPlatform={post.platform} author={post.author} ways={ways} />
+          <PostPreview content={previewContent} flair={form.flair} topic={cleanTopicTag(form.topicTag) || null} channelPlatform={post.platform} author={post.author} voices={post.voices} ways={ways} />
         </div>
       ) : (
         <>

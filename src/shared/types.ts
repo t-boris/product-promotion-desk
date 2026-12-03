@@ -1903,6 +1903,10 @@ export interface GroupChannelOption {
   platform: string
   target: string
   accountLabel: string
+  /** The name the account posts under (its identity, else its label): the preview names it as the post's author on this channel. */
+  accountName: string
+  /** The link this channel's version carries: the one written, else the product's site address with this channel's own tags (DEC-044); null for none. */
+  link: string | null
   fits: boolean
   /** One line: why it fits, or what is wrong. */
   reason: string

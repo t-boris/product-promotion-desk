@@ -170,6 +170,24 @@ describe('translateText engine & dynamic patterns', () => {
     }
   })
 
+  it('says the rows of "Where to post" and the notes of the site link in Russian, never half-translated', () => {
+    // "takes it as written" was read by the general "X as Y" rule and shown as "Facebook takes it от имени written."
+    expect(translateText('Facebook takes it as written.', 'ru')).toBe('Facebook примет пост как есть.')
+    expect(translateText('Instagram takes it with its video.', 'ru')).toBe('Instagram примет пост с этим видео.')
+    expect(translateText('99 of 500 characters.', 'ru')).toBe('99 из 500 символов.')
+    expect(translateText('Instagram needs a picture, and this post has 2.', 'ru')).toBe('Instagram: нужна картинка, в этом посте — 2.')
+    expect(translateText('Instagram needs a picture, and this post has one.', 'ru')).toBe('Instagram: нужна картинка, в этом посте — 1.')
+    expect(translateText('Instagram needs a video, and this post has none.', 'ru')).toBe('Instagram: нужно видео, в этом посте — 0.')
+    expect(translateText('Instagram does not make an address in a caption clickable: put the link in the profile.', 'ru')).toBe(
+      'Instagram не делает адрес в подписи кликабельным: поставьте ссылку в профиль.'
+    )
+    expect(translateText("The address in the text carries the tags of the link, so the site's analytics can tell where a visit came from.", 'ru')).toBe(
+      'Адрес в тексте получает метки ссылки, чтобы аналитика сайта видела, откуда пришёл посетитель.'
+    )
+    // The general rule still reads what it was written for.
+    expect(translateText('r/astrology as selena', 'ru')).toBe('r/astrology от имени selena')
+  })
+
   it('translates dynamic templates with correct Russian pluralization', () => {
     expect(translateText('1 min ago', 'ru')).toBe('1 минуту назад')
     expect(translateText('2 min ago', 'ru')).toBe('2 минуты назад')

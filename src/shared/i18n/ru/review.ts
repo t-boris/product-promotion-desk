@@ -574,5 +574,7 @@ export const RU_REVIEW: Record<string, string> = {
   'Only a video is read in pieces; a picture is shown by its copy.': 'По частям читается только видео; изображение показывается своей копией.',
   'Say where in the video to read from.': 'Укажите, с какого места видео читать.',
   'Say how much of the video to read.': 'Укажите, сколько видео прочитать.',
-  'The video ends before that point.': 'Видео заканчивается раньше этого места.'
+  'The video ends before that point.': 'Видео заканчивается раньше этого места.',
+  "The address in the text carries the tags of the link, so the site's analytics can tell where a visit came from.":
+    'Адрес в тексте получает метки ссылки, чтобы аналитика сайта видела, откуда пришёл посетитель.'
 }

@@ -133,12 +133,18 @@ export function registerFlow(core: Core): void {
     'quick.trends': (args) => quickHelp.trends(args)
   })
   const groups = new PostGroupsFlow(core, store, review, sending, draftHelp, publications)
+  void groups
+    .giveVersionsTheirOwnSiteLinks()
+    .then((fixed) => {
+      if (fixed > 0) core.log.info('pipeline', `${fixed} post version(s) were given their own channel's site link`)
+    })
+    .catch((error) => core.log.warn('pipeline', `Giving post versions their own site link failed: ${error instanceof Error ? error.message : String(error)}`))
   core.router.register({
     'postGroups.create': ({ productId, channelIds, draft }) => groups.create(productId, channelIds, draft),
     'postGroups.extend': ({ opportunityId, channelIds }) => groups.extend(opportunityId, channelIds),
     'postGroups.get': ({ id }) => groups.get(id),
     'postGroups.list': ({ productId }) => groups.list(productId),
-    'postGroups.channels': ({ productId, draft, chosen }) => groups.channels(productId, draft, chosen),
+    'postGroups.channels': ({ productId, draft, chosen, from }) => groups.channels(productId, draft, chosen, from),
     'postGroups.adapt': ({ id, opportunityIds, force }) => groups.adapt(id, opportunityIds, force ?? false),
     'postGroups.approve': ({ id, seen }) => groups.approve(id, seen),
     'postGroups.schedule': ({ id, at, seen }) => groups.scheduleAll(id, at, seen),

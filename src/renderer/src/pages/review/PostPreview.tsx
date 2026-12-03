@@ -12,7 +12,7 @@ import { ViewableImage } from '../../pictures/ViewableImage'
 import { CARD_PICTURE_NAME, drawnPicture, mediaPicture } from '../../pictures/picture-viewer'
 import { VideoTile } from '../../pictures/VideoTile'
 import { CopyButton } from '../channels/CopyButton'
-import { previewPlatformOf } from './quick/preview-model'
+import { previewPlatformOf, type PreviewVoice } from './quick/preview-model'
 import { useThumbs } from './useMedia'
 
 /** The marks of a text as React elements: no HTML is ever built from the text, and a link is shown, never followed. */
@@ -353,7 +353,8 @@ export function PostPreview({
   livePicture,
   pictureShape,
   flair = null,
-  topic = null
+  topic = null,
+  voices
 }: {
   content: PostContent
   channelPlatform: string
@@ -375,6 +376,11 @@ export function PostPreview({
   flair?: string | null
   /** The topic of the post: Threads shows it beside the account's name. Nothing for a platform that has no topic field. */
   topic?: string | null
+  /**
+   * For a post going to several channels: who it is from and the link it carries on each platform (`previewVoices`). The platform shown is named with its
+   * own channel's account, and a post with no link of its own shows that channel's. Absent: `author` and the content's link everywhere.
+   */
+  voices?: Readonly<Record<string, PreviewVoice>>
 }) {
   const [picked, setPicked] = useState(channelPlatform)
   // A different channel starts at its own platform again.
@@ -386,7 +392,9 @@ export function PostPreview({
       ? PREVIEW_PLATFORMS
       : [...PREVIEW_PLATFORMS, { platform: channelPlatform, label: platformLabel(channelPlatform) }]
   const kind = previewKind(platform)
-  const rendered = renderForPlatform(content, platform)
+  const voice = voices?.[platform]
+  const speaker = voice?.author ?? author
+  const rendered = renderForPlatform(voice && content.link === null ? { ...content, link: voice.link } : content, platform)
   // An older draft is judged by its connector; the one thing said of it is that a link added to the end of the text took it over the limit (DEC-036). A quick post is judged whole, like a post written in the editor (its picture's own rules are shown by the composer).
   const problems = judgedForFit(content) ? (ways ? sendProblems(platform, rendered, ways) : []) : rendered.problems
   // What the send costs is the channel's own matter: a look at the post as another platform says nothing of money.
@@ -419,7 +427,7 @@ export function PostPreview({
         )}
       </div>
       <div className={`pv pv-${kind}`} data-testid="preview-sketch" data-kind={kind}>
-        {empty ? <div className="muted small">Nothing to show yet.</div> : <Sketch rendered={rendered} kind={kind} author={author} thumbs={thumbs} markdown={markdown} live={livePicture} flair={flair} topic={hasTopicField(platform) ? topic : null} video={video} />}
+        {empty ? <div className="muted small">Nothing to show yet.</div> : <Sketch rendered={rendered} kind={kind} author={speaker} thumbs={thumbs} markdown={markdown} live={livePicture} flair={flair} topic={hasTopicField(platform) ? topic : null} video={video} />}
       </div>
       <div className="muted small">{platforms && ticked && !ticked.includes(platform) ? sketchNoteLook(platform) : sketchNote(platform, platforms ? platform : channelPlatform)}</div>
       {!empty && (

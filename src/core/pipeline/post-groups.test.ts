@@ -706,6 +706,11 @@ describe('what a version says about how it goes out', () => {
     expect(editedByHand({ ...draft, postType: 'quick' } as Draft, { ...master, postType: 'quick' })).toBe(false)
     expect(editedByHand({ ...draft, text: 'B', author: 'ai' } as Draft, master)).toBe(false)
     expect(editedByHand(null, master)).toBe(false)
+    // With no shared link, an address the application wrote is no change of the owner's; any other link is.
+    const siteLinks = new Set(['https://natalmystic.com/?utm_source=threads', 'https://natalmystic.com/?utm_source=facebook'])
+    expect(editedByHand({ ...draft, link: 'https://natalmystic.com/?utm_source=facebook' } as Draft, master, siteLinks)).toBe(false)
+    expect(editedByHand({ ...draft, link: 'https://natalmystic.com/guide' } as Draft, master, siteLinks)).toBe(true)
+    expect(editedByHand({ ...draft, link: 'https://natalmystic.com/?utm_source=facebook' } as Draft, { ...master, link: 'https://natalmystic.com/guide' }, siteLinks)).toBe(true)
   })
 })
 

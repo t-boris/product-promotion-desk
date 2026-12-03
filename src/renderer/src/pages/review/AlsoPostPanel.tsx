@@ -16,7 +16,8 @@ export function AlsoPostPanel({ card, onClose }: { card: OpportunityCard; onClos
   const saveVariant = useOpenForm()
   const [chosen, setChosen] = useState<Id[]>([])
   const draft = useMemo(() => (card.draft ? draftInputOf(card.draft) : { text: '' }), [card.draft])
-  const options = useChannelOptions(opp.productId, draft)
+  // The post's own channel: its site address (Instagram's has no tags) is its own, so each other row is judged with that channel's.
+  const options = useChannelOptions(opp.productId, draft, opp.channelId)
   // The channel the post is in is not offered again.
   const rows = whereRows(options.data, chosen, undefined, [opp.channelId])
   // A picture post and an article never go together: the channels of the other kind than this post's are off, with the reason (as in a new post).

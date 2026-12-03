@@ -16,7 +16,7 @@ import { ApiError, type DraftInput } from '../../shared/api'
 import { channelDisplayName } from '../../shared/channel-name'
 import { mixedKindReasonOfType, postTypeOfPlatform, type PostType } from '../../shared/quick-post'
 import { hasTopicField } from '../../shared/topic-tag'
-import { characterCount, formOf, judgedForFit, kindsOf, platformLabel, renderForPlatform, siteLinkFor, type PostContent, type SendWays } from '../../shared/post-format'
+import { characterCount, deadAddressNote, formOf, judgedForFit, kindsOf, platformLabel, renderForPlatform, siteLinkFor, type PostContent, type SendWays } from '../../shared/post-format'
 import type {
   Channel,
   Draft,
@@ -75,17 +75,20 @@ export function adaptInstruction(platform: string, link: string | null = null): 
   return parts.join(' ')
 }
 
-/** `siteLink`: the site's address the core put at the end of this version's first draft (DEC-044): it is not a change the owner made. */
-const sameMaster = (draft: Draft, master: PostMaster, siteLink: string | null): boolean =>
+/**
+ * `siteLinks`: the site addresses the application writes (DEC-044): this version's own, which the core put at the end of its first draft, and the ones
+ * it tagged for the product's other channels (the form of 0.129.0 gave every version the first channel's). None of them is a change the owner made.
+ */
+const sameMaster = (draft: Draft, master: PostMaster, siteLinks: ReadonlySet<string>): boolean =>
   draft.title === master.title &&
   draft.text === master.text &&
-  (draft.link === master.link || (master.link === null && siteLink !== null && draft.link === siteLink)) &&
+  (draft.link === master.link || (master.link === null && draft.link !== null && siteLinks.has(draft.link))) &&
   draft.markup === master.markup &&
   draft.postType === (master.postType ?? 'article') &&
   JSON.stringify(draft.attachments.map((a) => a.sha256)) === JSON.stringify(master.attachments.map((a) => a.sha256))
 
 /** The owner changed this version by hand: the latest draft is theirs and is not the master any more. */
-export const editedByHand = (draft: Draft | null, master: PostMaster, siteLink: string | null = null): boolean => draft !== null && draft.author === 'user' && !sameMaster(draft, master, siteLink)
+export const editedByHand = (draft: Draft | null, master: PostMaster, siteLinks: ReadonlySet<string> = new Set()): boolean => draft !== null && draft.author === 'user' && !sameMaster(draft, master, siteLinks)
 
 const labelOf = (channel: Channel): string => `${platformLabel(channel.platform)} ${channelDisplayName(channel)}`
 
@@ -130,7 +133,7 @@ export class PostGroupsFlow {
       if (mixed) throw new ApiError('invalid_input', mixed)
     }
     for (const channel of channels) assertQuickPlatformFits(channel.platform, content)
-    const master: PostMaster = { title: content.title, text: content.text, link: content.link, attachments: content.attachments, markup: content.markup ?? 'legacy' }
+    const master: PostMaster = { title: content.title, text: content.text, link: this.masterLink(productId, content.link), attachments: content.attachments, markup: content.markup ?? 'legacy' }
     // A quick post's group carries its type and card, so every version is a quick post with the same picture (DEC-046).
     if (content.postType === 'quick') {
       master.postType = 'quick'
@@ -158,7 +161,7 @@ export class PostGroupsFlow {
       let group: StoredGroup
       if (opp.groupId) group = this.requireGroup(opp.groupId)
       else {
-        const master: PostMaster = { title: draft.title, text: draft.text, link: draft.link, attachments: draft.attachments, markup: draft.markup }
+        const master: PostMaster = { title: draft.title, text: draft.text, link: this.masterLink(opp.productId, draft.link, this.store.requireChannel(opp.channelId)), attachments: draft.attachments, markup: draft.markup }
         if (draft.postType === 'quick') {
           master.postType = 'quick'
           master.card = draft.card
@@ -183,10 +186,58 @@ export class PostGroupsFlow {
     return this.get(id)
   }
 
+  /**
+   * Before 0.129.1 the form gave every version of a picture post the site's address tagged for the first channel ticked, and a picture post has no field
+   * to change it. Each version not yet approved (state draft) whose link carries another channel's tags gets its own channel's, as a new draft by the
+   * same author; nothing approved is changed under the owner. Run at start; how many were given their own link.
+   */
+  async giveVersionsTheirOwnSiteLinks(): Promise<number> {
+    const known = new Map<Id, Set<string>>()
+    const tagged = (productId: Id): Set<string> => known.get(productId) ?? known.set(productId, this.taggedSiteLinks(productId)).get(productId)!
+    // The groups' shared link first: a master that holds one channel's address would call every other version changed by hand, and "Also post to…" would copy it.
+    const groups = this.core.db
+      .prepare("SELECT g.id, g.product_id, g.master_json FROM post_groups g JOIN products p ON p.id = g.product_id WHERE json_extract(g.master_json, '$.link') IS NOT NULL")
+      .all() as { id: string; product_id: string; master_json: string }[]
+    for (const row of groups) {
+      try {
+        const master = JSON.parse(row.master_json) as PostMaster
+        if (master.link && tagged(row.product_id).has(master.link)) {
+          this.core.db.prepare('UPDATE post_groups SET master_json = ? WHERE id = ?').run(toJson({ ...master, link: null }), row.id)
+        }
+      } catch (error) {
+        this.core.log.warn('pipeline', `A post's shared link could not be cleared: ${errorMessage(error)}`)
+      }
+    }
+    // Versions nobody approved yet (being written, or waiting for the approval); an approved one is never changed under the owner.
+    const rows = this.core.db
+      .prepare("SELECT id FROM opportunities WHERE group_id IS NOT NULL AND kind = 'standalone' AND state IN ('draft', 'awaiting_approval')")
+      .all() as { id: string }[]
+    let fixed = 0
+    for (const { id } of rows) {
+      try {
+        const opp = this.store.requireOpportunity(id)
+        const draft = this.core.repos.latestDraft(id)
+        if (!draft || draft.link === null || this.core.repos.activeApproval(draft.id) || !tagged(opp.productId).has(draft.link)) continue
+        const own = this.siteLinkOf(opp.productId, this.store.requireChannel(opp.channelId))
+        if (own === null || own === draft.link) continue
+        await this.review.saveDraft(id, { title: draft.title, text: draft.text, link: own, attachments: draft.attachments, markup: draft.markup }, { author: draft.author, expectDraftId: draft.id })
+        // The line that says what last happened to it (a send that failed) still holds: only the address changed.
+        if (opp.reason) this.store.updateOpportunity(id, { reason: opp.reason })
+        this.core.log.info('pipeline', `Post version ${id} was given its own channel's site link in place of another channel's`)
+        fixed += 1
+      } catch (error) {
+        // One version that cannot be saved (its picture is gone, it changed meanwhile) does not stop the others; it is tried again at the next start.
+        this.core.log.warn('pipeline', `A post version could not be given its own site link: ${errorMessage(error)}`)
+      }
+    }
+    return fixed
+  }
+
   // ───────────── reading ─────────────
 
   get(id: Id): PostGroupCard {
     const { provenance: _provenance, ...group } = this.requireGroup(id)
+    const tagged = this.taggedSiteLinks(group.productId)
     const versions = this.liveVersions(id).map((opp): PostVersion => {
       const card = buildCard(this.core, this.store, opp)
       const channel = this.store.requireChannel(opp.channelId)
@@ -202,7 +253,7 @@ export class PostGroupsFlow {
       return {
         card,
         problems,
-        edited: editedByHand(draft, group.master, this.siteLinkOf(group.productId, channel)),
+        edited: editedByHand(draft, group.master, this.appSiteLinks(tagged, group.productId, channel)),
         // A channel no connector can post to goes out by the AI browser or not at all: the line names that way, and the problems say what stops it now.
         way: ways.noConnector ? 'ai_browser' : draft ? chooseExecutor(ways, draft, channel.platform) : 'connector'
       }
@@ -224,7 +275,7 @@ export class PostGroupsFlow {
    * chosen yet; it chooses nothing. A rule, not the AI: the limits of a platform are facts, and a post that does not fit says what is wrong.
    * It judges what the approval judges (the platform's limits and pictures).
    */
-  channels(productId: Id, input: DraftInput, chosen: Id[] = []): GroupChannelOption[] {
+  channels(productId: Id, input: DraftInput, chosen: Id[] = [], from?: Id): GroupChannelOption[] {
     const content: PostContent = {
       title: (input.title ?? '').trim() || null,
       text: (input.text ?? '').trim(),
@@ -234,21 +285,29 @@ export class PostGroupsFlow {
       ...(input.postType === 'quick' ? { postType: 'quick' as const } : {})
     }
     const options: GroupChannelOption[] = []
+    // The link every row shares, once: a site address the application wrote for one channel (the draft "Also post to…" asks with) is that channel's.
+    const shared = this.masterLink(productId, content.link, from === undefined ? undefined : this.store.requireChannel(from))
     for (const channel of this.core.repos.listChannels().filter((c) => c.productId === productId)) {
       const publish = channel.capabilities.find((c) => c.key === 'publish_post')
       if (publish && NOT_PUBLISHABLE.includes(publish.status)) continue
       const account = this.core.repos.account(channel.accountId)
-      const rendered = renderForPlatform(content, channel.platform)
-      const problems = this.fitProblems(channel.platform, content, sendWays(this.core, undefined, channel))
+      // Judged as this channel's version will be written: with the shared link, else with the site's address tagged for this channel.
+      const own: PostContent = { ...content, link: shared ?? this.siteLinkOf(productId, channel) }
+      const rendered = renderForPlatform(own, channel.platform)
+      const problems = this.fitProblems(channel.platform, own, sendWays(this.core, undefined, channel))
       const unavailable = this.availabilityProblem(channel, account.status)
       const fits = problems.length === 0 && unavailable === null
+      // An address the platform will not open is what the owner must hear on that row, before what it takes.
+      const fit = fits ? (deadAddressNote(channel.platform, own.text) ?? this.fitReason(channel.platform, rendered.text, own)) : null
       options.push({
         channelId: channel.id,
         platform: channel.platform,
         target: channelDisplayName(channel),
         accountLabel: account.label,
+        accountName: account.identity?.trim() || account.label,
+        link: own.link,
         fits,
-        reason: fits ? this.fitReason(channel.platform, rendered.text, content) : (unavailable ?? problems[0] ?? ''),
+        reason: fit ?? unavailable ?? problems[0] ?? '',
         suggested: fits && !chosen.includes(channel.id)
       })
     }
@@ -271,6 +330,7 @@ export class PostGroupsFlow {
     this.claim(id)
     try {
       const results: PostGroupResult[] = []
+      const tagged = this.taggedSiteLinks(group.productId)
       for (const opp of this.liveVersions(id)) {
         const picked = opportunityIds !== undefined
         if (picked && !opportunityIds.includes(opp.id)) continue
@@ -283,22 +343,25 @@ export class PostGroupsFlow {
         if (!draft) skip('It has no text yet.')
         else if (SEND_LOCKED_STATES.includes(opp.state)) skip('It was sent already.')
         else if (group.master.text.trim() === '') skip('The post has no words to adapt (only a picture or a link).')
-        else if (editedByHand(draft, group.master, this.siteLinkOf(group.productId, channel)) && !force) skip('You changed it by hand, so it was left as it is. Start over to let the AI adapt it again.')
+        else if (editedByHand(draft, group.master, this.appSiteLinks(tagged, group.productId, channel)) && !force) skip('You changed it by hand, so it was left as it is. Start over to let the AI adapt it again.')
         else if (!picked && opp.state === 'deferred') skip('You put it off, so it was left as it is. Choose it to adapt it.')
         else if (!picked && this.core.repos.activeApproval(draft.id)) skip('You approved it, so it was left as it is. Choose it to adapt it again (that cancels its approval).')
         else {
+          // The link the version keeps: the shared one, else its own channel's site address, unless the owner took the address out (it stays out, DEC-044);
+          // "Start over" replaces the owner's changes, so the version has its own address again.
+          const link = group.master.link ?? (draft.link === null && !force ? null : this.siteLinkOf(group.productId, channel))
           try {
             const written = await this.help.refine({
               field: 'text',
               opportunityId: opp.id,
               form: { title: group.master.title ?? '', text: group.master.text },
-              instruction: adaptInstruction(channel.platform, group.master.link)
+              instruction: adaptInstruction(channel.platform, link)
             })
             const text = (written.text ?? '').trim()
             if (!text) throw new ApiError('suggest_failed', 'The AI gave back no text.')
             // Only if the version is still the draft that was adapted: a hand edit made while the AI wrote is not replaced.
             // The version stands on the master, with the site's address its first draft was given (DEC-044), so the rewrite does not lose it.
-            await this.review.saveDraft(opp.id, { ...group.master, text, link: group.master.link ?? this.siteLinkOf(group.productId, channel) }, { author: 'ai', expectDraftId: draft.id })
+            await this.review.saveDraft(opp.id, { ...group.master, text, link }, { author: 'ai', expectDraftId: draft.id })
             const saved = this.core.repos.latestDraft(opp.id)
             const problems = saved ? this.fitProblems(channel.platform, saved, sendWays(this.core, undefined, channel)) : []
             results.push({ opportunityId: opp.id, channelLabel: label, status: 'done', reason: problems.length > 0 ? `Adapted, but ${problems[0]}` : 'Adapted. Read it, then approve.' })
@@ -522,6 +585,44 @@ export class PostGroupsFlow {
   /** The site's address that ends a new post on this channel (DEC-044), or null: what the first draft of a version was given besides the master. */
   private siteLinkOf(productId: Id, channel: Channel): string | null {
     return siteLinkFor(channel.platform, this.core.repos.product(productId), channel.target)
+  }
+
+  /**
+   * The link every version shares. The site's address the application wrote for one channel is not shared: each version is given its own channel's
+   * (`siteLinkOf`, when its first draft is written), or a visit from Threads would be counted as one from the channel the post was written for.
+   * `from`: the channel of the post the group is made from; its own site address, tagged or not (Instagram's is not), is that channel's only.
+   */
+  private masterLink(productId: Id, link: string | null, from?: Channel): string | null {
+    if (link === null) return null
+    if (from && link === this.siteLinkOf(productId, from)) return null
+    return this.taggedSiteLinks(productId).has(link) ? null : link
+  }
+
+  /**
+   * Every site address with a channel's tags the application writes for this product: each channel's own (its target), and the one the post form wrote
+   * before 0.129.1 (its display name). A link the owner wrote is never among them, even one to the site with tags of their own (`?utm_campaign=spring`).
+   */
+  private taggedSiteLinks(productId: Id): Set<string> {
+    const product = this.core.repos.product(productId)
+    const bare = product.websiteUrl?.trim() ?? ''
+    const links = new Set<string>()
+    for (const channel of this.core.repos.listChannels().filter((c) => c.productId === productId)) {
+      for (const name of [channel.target, channelDisplayName(channel)]) {
+        const link = siteLinkFor(channel.platform, product, name)
+        if (link !== null && link !== bare) links.add(link)
+      }
+    }
+    return links
+  }
+
+  /**
+   * The site addresses that are no change of the owner's on a version of `channel` (`editedByHand`): any the application tagged for one of the product's
+   * channels, and the version's own. The plain address is the version's own only where its platform takes it so (Instagram, or tagging off): the owner
+   * who takes the tags off a Threads version's address has changed it.
+   */
+  private appSiteLinks(tagged: ReadonlySet<string>, productId: Id, channel: Channel): ReadonlySet<string> {
+    const own = this.siteLinkOf(productId, channel)
+    return own === null || tagged.has(own) ? tagged : new Set([...tagged, own])
   }
 
   /** A version is an ordinary standalone post of one channel, written from the master and standing on the same facts. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Attachment } from './types'
-import { RENDER_VERSION, siteLinkFor, judgedForFit, linkPlacementOf, linkRuleOf, pictureIdsIn, removePictures, characterCount, formOf, kindsOf, marksIn, parseBlocks, parseInline, raisedWords, renderForPlatform, sendProblems, toPlainText, withoutInlinePictures, type PostContent, type SendWays } from './post-format'
+import { RENDER_VERSION, siteLinkFor, deadAddressNote, judgedForFit, linkPlacementOf, linkRuleOf, pictureIdsIn, removePictures, characterCount, formOf, kindsOf, marksIn, parseBlocks, parseInline, raisedWords, renderForPlatform, sendProblems, toPlainText, withoutInlinePictures, type PostContent, type SendWays } from './post-format'
 
 const picture = (id: string): Attachment => ({ name: `${id}.png`, path: `/data/media/${id}.png`, mime: 'image/png', sha256: id.repeat(8), mediaId: id })
 const post = (over: Partial<PostContent> = {}): PostContent => ({ title: 'A title', text: 'Some words', link: null, attachments: [], markup: 'markdown', ...over })
@@ -444,13 +444,13 @@ describe('the link of a post where the platform has no field for it (DEC-036)', 
   })
 
   it('names how a link is placed, for the approval to be bound to it: only where the form has no field and the draft has a link', () => {
-    expect(linkPlacementOf('facebook', 'https://x.io')).toBe('in_text:1')
-    expect(linkPlacementOf('instagram', 'https://x.io')).toBe('in_bio:1')
-    expect(linkPlacementOf('reddit', 'https://x.io')).toBeNull()
-    expect(linkPlacementOf('some-new-site', 'https://x.io')).toBeNull()
-    expect(linkPlacementOf('facebook', null)).toBeNull()
-    expect(linkPlacementOf('facebook', '   ')).toBeNull()
-    expect(linkPlacementOf('instagram', undefined)).toBeNull()
+    expect(linkPlacementOf('facebook', 'https://x.io', { text: 'Hi' })).toBe('in_text:1')
+    expect(linkPlacementOf('instagram', 'https://x.io', { text: 'Hi' })).toBe('in_bio:1')
+    expect(linkPlacementOf('reddit', 'https://x.io', { text: 'Hi' })).toBeNull()
+    expect(linkPlacementOf('some-new-site', 'https://x.io', { text: 'Hi' })).toBeNull()
+    expect(linkPlacementOf('facebook', null, { text: 'Hi' })).toBeNull()
+    expect(linkPlacementOf('facebook', '   ', { text: 'Hi' })).toBeNull()
+    expect(linkPlacementOf('instagram', undefined, { text: 'Hi' })).toBeNull()
   })
 
   it('counts the link against the limit of the text: a post that fits without it and not with it is refused, with the number', () => {
@@ -633,6 +633,65 @@ describe('the site of the product at the end of a new post (DEC-044)', () => {
     expect(siteLinkFor('telegram', tagged)).toBe('https://natalmystic.com')
     expect(siteLinkFor('telegram', { ...tagged, websiteUrl: 'https://natalmystic.com/app?ref=1&utm_source=mine' }, '@x_y')).toBe('https://natalmystic.com/app?ref=1&utm_source=mine&utm_medium=social&utm_campaign=x_y')
     expect(siteLinkFor('telegram', { ...tagged, websiteUrl: 'natalmystic.com' }, '@x')).toBe('natalmystic.com')
+  })
+
+  it('is one address in the post when the owner wrote the site in the words: that address carries the channel\'s tags, and none is added', () => {
+    const tagged = siteLinkFor('threads', { ...site, tagSiteLink: true }, '@vivaallc') as string
+    const post = (text: string, link: string | null = tagged) => renderForPlatform({ title: null, text, link, attachments: [], markup: 'legacy' }, 'threads')
+    // The owner's report (0.129.0): the caption ended with the site and the tagged address was added after it, so the post showed two.
+    const owner = post('We are open!\n\nhttps://natalmystic.com/')
+    expect(owner.text).toBe(`We are open!\n\n${tagged}`)
+    expect(owner.link).toBeNull()
+    expect(owner.shownLink).toBe(tagged)
+    expect(owner.notes).toContain("The address in the text carries the tags of the link, so the site's analytics can tell where a visit came from.")
+    // Without the closing slash, with the host in capitals, and every place it stands; the end of a sentence stays.
+    expect(post('Visit HTTPS://NatalMystic.com. Or https://natalmystic.com').text).toBe(`Visit ${tagged}. Or ${tagged}`)
+    // Another page of the site, or the tagged address itself, is not the site's address: the first gets the link added, the second is left as it is.
+    expect(post('See https://natalmystic.com/pricing').text).toBe(`See https://natalmystic.com/pricing\n\n${tagged}`)
+    expect(post(`Here: ${tagged}`).text).toBe(`Here: ${tagged}`)
+    // A link without tags (the owner's own) is added as before; a text without the site gets the link at its end.
+    expect(post('About https://natalmystic.com', 'https://natalmystic.com/guide').text).toBe('About https://natalmystic.com\n\nhttps://natalmystic.com/guide')
+    expect(post('No address here.').text).toBe(`No address here.\n\n${tagged}`)
+    // The approval is bound to it only where it changes what is sent: every other post keeps the hash it was approved with.
+    const placed = (text: string, markup: 'legacy' | 'markdown' = 'legacy') => linkPlacementOf('threads', tagged, { text, markup })
+    expect(placed('We are open!\n\nhttps://natalmystic.com/')).toBe('in_text:2')
+    expect(placed('No address here.')).toBe('in_text:1')
+    expect(placed(`Here: ${tagged}`)).toBe('in_text:1')
+    expect(placed(`Here: ${tagged} and https://natalmystic.com/`)).toBe('in_text:1')
+    expect(linkPlacementOf('instagram', tagged, { text: 'https://natalmystic.com/' })).toBe('in_bio:1')
+    // The mark in the hash says what is sent: `in_text:2` exactly when the address in the words was given the tags, for a post of the post editor too
+    // (judged by the words a plain platform receives: a picture's name is no address, a crossed-out or slanted address is one).
+    for (const text of ['![https://natalmystic.com](media:abc) Hello', 'Read [our site](https://natalmystic.com/) today', '~~https://natalmystic.com~~', '_https://natalmystic.com_', 'Plain words.']) {
+      const sent = renderForPlatform({ title: null, text, link: tagged, attachments: [], markup: 'markdown' }, 'threads').text
+      expect(placed(text, 'markdown'), text).toBe(sent.endsWith(`\n\n${tagged}`) ? 'in_text:1' : 'in_text:2')
+    }
+    for (const text of ['Visit _https://natalmystic.com_ now', 'Visit https://natalmystic.com/ now', 'Plain words.']) {
+      const sent = renderForPlatform({ title: null, text, link: tagged, attachments: [], markup: 'legacy' }, 'threads').text
+      expect(placed(text), text).toBe(sent.endsWith(`\n\n${tagged}`) ? 'in_text:1' : 'in_text:2')
+    }
+    // A link of the owner's own with tags of their own: the plain address in the words carries them, one address in the post (pinned).
+    const OWNER = 'https://natalmystic.com/?utm_source=newsletter&utm_campaign=spring'
+    expect(renderForPlatform({ title: null, text: 'Visit https://natalmystic.com/ today', link: OWNER, attachments: [], markup: 'legacy' }, 'threads').text).toBe(`Visit ${OWNER} today`)
+    expect(linkPlacementOf('threads', OWNER, { text: 'Visit https://natalmystic.com/ today' })).toBe('in_text:2')
+    expect(placed('~~https://natalmystic.com~~', 'markdown')).toBe('in_text:2')
+    expect(placed('![https://natalmystic.com](media:abc) Hello', 'markdown')).toBe('in_text:1')
+  })
+
+  it('tells the owner that Instagram will not open an address written in the caption', () => {
+    const note = 'Instagram does not make an address in a caption clickable: put the link in the profile.'
+    expect(deadAddressNote('instagram', 'We are open! https://vivaa.ai/')).toBe(note)
+    expect(deadAddressNote('instagram', 'Visit www.vivaa.ai')).toBe(note)
+    expect(deadAddressNote('instagram', 'No address, just vivaa.ai in words')).toBeNull()
+    for (const platform of ['facebook', 'threads', 'reddit']) expect(deadAddressNote(platform, 'https://vivaa.ai/'), platform).toBeNull()
+    // In the sketch, with the site as the link ("Link in bio") and with none, in a written post and in one of the post editor.
+    const sketch = (link: string | null, markup: 'legacy' | 'markdown') => renderForPlatform({ title: null, text: 'Open: https://vivaa.ai/', link, attachments: [], markup } as PostContent, 'instagram').notes
+    for (const markup of ['legacy', 'markdown'] as const) {
+      expect(sketch('https://vivaa.ai/', markup), markup).toContain(note)
+      expect(sketch(null, markup), markup).toContain(note)
+    }
+    expect(renderForPlatform({ title: null, text: 'Open today.', link: null, attachments: [], markup: 'legacy' }, 'instagram').notes).not.toContain(note)
+    // A picture of the post editor named by an address is no address in the caption Instagram receives.
+    expect(renderForPlatform({ title: null, text: '![https://vivaa.ai/](media:abc) Open today.', link: null, attachments: [], markup: 'markdown' }, 'instagram').notes).not.toContain(note)
   })
 
   it('needs the setting on and a site', () => {

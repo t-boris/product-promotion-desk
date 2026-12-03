@@ -2191,6 +2191,8 @@ describe('"Where to post": the ticks and what Save does with them (DEC-032)', ()
     platform: 'reddit',
     target: `r/${channelId}`,
     accountLabel: `account ${channelId}`,
+    accountName: `name ${channelId}`,
+    link: null,
     fits: true,
     reason: 'Reddit takes it as written.',
     suggested: true,

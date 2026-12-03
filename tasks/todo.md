@@ -2048,3 +2048,84 @@ Reports: `logs/working/task-standalone/*-video-play-3.json`. Code: approved with
 | 83 | test | low | `openPlainFile` not closing what it refused would pass | Fixed: the test counts closes | — |
 | 84 | test | low | The hook's two lines cannot run without a DOM | Kept for the live check (item 8): play, switch the preview's platform, choose another video, Remove | No DOM library may be added without approval |
 
+
+## Links and the Threads video after the first video posts (2026-12-03, 0.129.1, owner's report, approved "Да делай")
+
+Owner's report: the Vivaa post of 15:15 "went out with other credentials" on Facebook, Threads failed, "links in text are not working at least in Instagram".
+
+Facts (read-only DB, the live Reel page):
+- Facebook: confirmed as the VIVAA Page (Reel 2208250016486919 shows "VIVAA", profile 61596741765979 = Graph Page 1463573286846963). The form's preview named "Boris Marenko" (the account of the channel the form was opened from) for every ticked channel: `PublicationForm` passes one `author` to every sketch.
+- Every version got the Facebook link (`utm_source=facebook&utm_campaign=facebook-vivaa`): the form fills the link with `siteLinkFor(platforms[0], …, display name)` and saves it as the group's master link, so each version copies it. The quick form has no link field, so the owner cannot correct it. The Threads version (state draft) still holds it.
+- Facebook showed two links: the caption ends with "https://vivaa.ai/", and `placeLink` appends the tagged link because the text does not hold that exact address.
+- Instagram: a link in a caption is never clickable (Instagram's rule); the app ends the caption with "Link in bio", but nothing told the owner that the address typed in the caption will not work.
+- Threads: the video container stayed IN_PROGRESS for the 5 minutes Meta's page says to ask; the failure names no container and no status. The sends run one after another, so Instagram waited for those 5 minutes.
+
+Plan:
+- [x] 1. Each channel gets its own site link. The core answers the channel options with each channel's own site link and account name (`siteLink`, `accountName`) and judges the fit with that link; the form saves the owner's link (none) so the core writes each version's own link (`withSiteLink`); a group made from a draft keeps an app-made site link out of the master. The preview shows, for the platform shown, the ticked channel's account name and its own link.
+- [x] 2. One link, not two: where the text already holds the site's address without tags, that address in the text gets the channel's tags and nothing is appended. The placement marker in the content hash is `in_text:2` only for a post this changes, so no other approval stops matching.
+- [x] 3. Instagram: when the caption holds a web address, the preview and the "Where to post" row say that Instagram does not make it clickable and that the link belongs in the profile.
+- [x] 4a. Threads (and Instagram): the failure after the wait names the container and the last status Threads gave, so the cause can be read and asked of Meta.
+- [ ] 4b. Threads keeps the container and publishes it when it is ready, without holding the other channels' sends (design below; next release, 0.130.0).
+- [x] 5. Repair: an unsent draft (state draft) whose site link carries another channel's tags gets its own channel's link at start (today: Threads Vivaa).
+- [ ] Tests, typecheck, lint, reviews; release 0.129.1; live check of the form's preview (author and link per platform) in the owner's app.
+
+### Review round 1 of 0.129.1 (code-reviewer-1, test-reviewer-1)
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|--------|----------|---------|--------|--------|
+| 1 | code + test | critical | Any link to the site with a `utm_*` tag counted as app-made: an owner's own tracking link (`?utm_campaign=spring`) was dropped from a group, or replaced at start | Fixed | Only the exact addresses `siteLinkFor` writes for the product's channels (by target, and by display name as the 0.129.0 form did) count (`taggedSiteLinks`); tests with the owner's link, switch on and off, and the repair |
+| 2 | code | major | Groups made before 0.129.1 keep Facebook's link as their shared link: Threads shows as changed by hand, Adapt writes Facebook's link back, "Also post to…" copies it | Fixed | The start-up repair clears such a shared link first; test with the owner's stored group shape |
+| 3 | code | major | The AI's adapt wish no longer counted the room the link takes (shared link is null) | Fixed | `adaptInstruction(platform, master.link ?? siteLinkOf(channel))`; test |
+| 4 | code | major | Extending from Instagram gave the others the untagged address | Fixed | `masterLink(…, from)` drops the source channel's own site address; test |
+| 5 | code + test | minor | Hash judged the raw markdown, sending the plain text (`~~url~~`, `![url](media:)`) | Fixed | `linkPlacementOf` reads the words as a plain platform receives them; test compares with `renderForPlatform` for five texts |
+| 6 | code | minor | Form's own channel not among the rows (cannot post) took another channel's account and link | Fixed | `previewVoices(…, own)` leaves that platform to the form's author; render test |
+| 7 | code | minor | Repair: one failing version stops the rest; only `draft` state; runs every start | Fixed / kept | Per-version catch with a log line; `awaiting_approval` without an approval included; running at start kept (two indexed reads when nothing is left) |
+| 8 | code | minor | A site address the URL parser rewrites (`?ref=a/b`) is never recognised | Skipped | Out of scope: the owner's sites have no such address; recognition now compares exact strings `siteLinkFor` writes, so no wrong match |
+| 9 | code + test | minor | `www.vivaa.ai`, `vivaa.ai`, `http://` in the text still get a second address | Asked the owner | A rule about what counts as the same address in the words; the owner's post used `https://vivaa.ai/`, which is fixed |
+| 10 | code | minor | Article form's preview still named the opened channel's account | Fixed | `voices` passed through `DraftEditor`'s `post` |
+| 11 | test | major | Hash wiring untested | Fixed | Two pinned hashes in hash.test (unaffected and affected post) |
+| 12 | test | minor | Form no longer filling in a link untested | Fixed | `publication-form-link-render.test.ts`; fails on the 0.129.0 form |
+| 13 | test | minor | Repair scope and wiring untested | Fixed / live | A one-channel post and the owner's own link stay, the topic survives; the start-up call is on the live check (log line) |
+| 14 | test | minor | Channel rows used the draft's tagged link for every row | Fixed | Rows go through `masterLink`, and "Also post to…" passes its channel (`from`); tests |
+| 15 | test | minor | Timeout message did not check what Meta said | Fixed | Fakes answer a message while preparing; exact message with the asked container id, Threads video and Instagram |
+| 16 | test | minor | Account name fallback and paused Instagram row untested | Fixed | Tests |
+| 17 | test | minor | Mixed text (tagged link and bare site) | Fixed | `in_text:1` pinned |
+| 18 | test | minor | Weak assertion in the voices render test | Fixed | Fallback author has another name; the channel's tags asserted |
+| 19 | test | minor | Patch stale | Fixed | Regenerated for round 2 |
+
+### Review round 2 of 0.129.1 (code-reviewer-2)
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|--------|----------|---------|--------|--------|
+| 1 | code | major | One group row of a deleted product stopped the whole start-up repair | Fixed | Groups joined to products, each group in its own catch, the application's links worked out once per product; test with a left-behind group |
+| 2 | code | major | With the shared link cleared, sent and approved versions carrying an application-written link showed "Edited by you" | Fixed | `editedByHand` takes every site address the application writes for the product (any channel's, with or without tags); test with the owner's group shape and unit cases |
+| 3 | code | minor | A send left unresolved under 0.129.0 would be looked for with the new text | Checked, skipped | Read-only: the owner has no send in 'sending' or 'unknown'; the lasting fix (look for the old text form too) is not needed for this install |
+| 4 | code | minor | The repair emptied the version's line ("Sending failed: …") | Fixed | The line is kept; the repair logs each version it changed; test |
+| 5 | code | minor | `channels()` worked out the shared link per channel | Fixed | Once per call |
+| 6 | code | minor | Tagging in place covers any link with tags, the note said "this channel" | Fixed | The note says "the tags of the link" (with Russian); DEC-094 updated |
+| 7 | code | minor | `linkPlacementOf`'s text had a default | Fixed | Required |
+| 8 | code | minor | A link the owner took out came back with "Adapt with AI" | Fixed | Adapt keeps no link when the version has none (DEC-044: a link the owner takes out stays out); test |
+| 9 | code | minor | Older Instagram-first picture groups keep the bare address as shared link | Skipped | Read-only: those groups (Natal Mystic) have only sent versions; new ones are handled by `from` |
+
+### Review round 2 of 0.129.1 (test-reviewer-2)
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|--------|----------|---------|--------|--------|
+| 1 | test | major | The display-name address (the owner's "facebook-vivaa") never tested: fixture names equal targets | Fixed | Test with a channel named "Facebook Vivaa" and its own target: name-form and target-form versions repaired, plain address kept, one-channel post kept |
+| 2 | test | major | The repair could clear the owner's own shared links unnoticed | Fixed | Same test: groups with the owner's tracking link and another page keep shared link, version links, and no "edited" mark |
+| 3 | test | major | Preview voices wiring (form → composer/editor → sketch) untested | Fixed | The form test renders with the core's answer (account and link of the channel) and the article editor with voices; each fails when its prop is dropped; the form reads `options.data ?? known` so the latest answer is used |
+| 4 | test | minor | A put-off version is not repaired | Kept, pinned | Put off is the owner's to come back to; saving would bring it back to draft. The owner has none |
+| 5 | test | minor | Repair keeps the author; one failing save does not stop the others | Fixed | Test (AI-written version stays the AI's; the failed one is repaired at the next start) |
+| 6 | test | minor | `from` through the API untested | Fixed | Router test with and without `from`; the panel's own query is covered by its one-line call |
+| 7 | test | minor | `previewVoices` with the form's own channel unticked | Fixed | Assertion added |
+| 8 | test | minor | The owner's own tagged link with the plain address in the caption | Pinned | The address in the words carries the owner's tags; one address |
+| 9 | test | minor | Plain-text placement loop, picture named by an address on Instagram, "has one." in Russian | Fixed | Tests; K1 (a changing message) skipped: the fake's one message already proves the last one is named |
+| 10 | test | minor | Parts of the form test could not fail (no `tagSiteLink`, the article case) | Fixed | `tagSiteLink: true`; the article case replaced by the editor's voices test; verified failing on the 0.129.0 form |
+
+### Review round 3 of 0.129.1 (code-reviewer-3, final)
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|--------|----------|---------|--------|--------|
+| 1 | code | minor | With an Instagram channel in the product, the plain address counted as the application's on every version: tags taken off by hand were not an edit, and Adapt put them back | Fixed | A version's application addresses are the tagged ones plus its own (`appSiteLinks`); test with X + LinkedIn + Instagram |
+| 2 | code | minor | "Start over" kept out a link the owner removed | Fixed | Only an ordinary adapt keeps it out; "Start over" gives the version its own address again; test; DEC-094 item 6 |
+

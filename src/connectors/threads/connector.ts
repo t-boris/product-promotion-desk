@@ -508,9 +508,13 @@ export class ThreadsApiConnector implements Connector {
     }
   }
 
-  /** Waits until Threads says the container may be published; null when it may, the reason in words when it never will. Nothing is published either way. */
+  /**
+   * Waits until Threads says the container may be published; null when it may, the reason in words when it never will. Nothing is published either way.
+   * A wait that runs out names the container and what Threads last said of it, so the cause can be looked up and asked of Meta.
+   */
   private async whenReady(ctx: ConnectorContext, api: ThreadsApi, containerId: string, video = false): Promise<string | null> {
     const looks = video ? VIDEO_LOOKS : CONTAINER_LOOKS
+    let said = 'IN_PROGRESS'
     for (let look = 0; look < looks; look += 1) {
       const state = await api.get<ThreadsContainer>(containerId, { fields: 'status,error_message' })
       if (!state.ok) return `${refusal(state)} Nothing was published.`
@@ -518,9 +522,10 @@ export class ThreadsApiConnector implements Connector {
       if (status === 'FINISHED') return null
       if (status === 'ERROR' || status === 'EXPIRED') return `Threads could not prepare the post (${state.result.error_message ?? status}). Nothing was published.`
       if (status !== 'IN_PROGRESS') return `Threads answered with a state of the post this application does not know (${String(status)}). Nothing was published.`
+      said = state.result.error_message ? `IN_PROGRESS, ${state.result.error_message}` : 'IN_PROGRESS'
       await ctx.pause(video ? VIDEO_WAIT_MS : CONTAINER_WAIT_MS)
     }
-    return `Threads was still preparing the post after ${video ? 'five minutes' : 'a minute'}. Nothing was published; send it again.`
+    return `Threads was still preparing the post after ${video ? 'five minutes' : 'a minute'} (container ${containerId}: ${said}). Nothing was published; send it again.`
   }
 
   /** The request that publishes. No answer to it, or an error of Threads' own side, leaves it unknown whether Threads made it. */

@@ -13,11 +13,11 @@ export const TYPING_PAUSE_MS = 500
  * The product's channels that can post, and whether the post as it is now fits each (a rule of the platform, not the AI, so it is cheap).
  * The draft is settled for a moment first, so typing does not ask at every key. `undefined` until the first answer.
  */
-export function useChannelOptions(productId: Id, draft: DraftInput) {
+export function useChannelOptions(productId: Id, draft: DraftInput, from?: Id) {
   const serialized = useDebounced(JSON.stringify(draft), TYPING_PAUSE_MS)
   const settled = useMemo(() => JSON.parse(serialized) as DraftInput, [serialized])
   // A channel that goes on pause or loses its account changes the answer too.
-  return useQuery('postGroups.channels', { productId, draft: settled }, ['channels', 'accounts'])
+  return useQuery('postGroups.channels', from === undefined ? { productId, draft: settled } : { productId, draft: settled, from }, ['channels', 'accounts'])
 }
 
 interface Props {

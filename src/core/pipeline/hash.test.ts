@@ -59,6 +59,15 @@ describe('content hash (REQ-004 criterion 1)', () => {
     expect(onInstagram).toBe('1995d869449761eb6eb693c84a940890fbca74cfd3a625654e830bec9c73ed2b')
   })
 
+  it('binds a post whose words hold the site\'s address to that address getting the tags (0.129.1), and no other post', () => {
+    const tagged = 'https://natalmystic.com/?utm_source=threads&utm_medium=social&utm_campaign=natalmystic'
+    const onThreads = (text: string) => hash({ title: null, text, link: tagged, attachments: [] }, account, 'https://x/y', 'threads')
+    // A post that does not hold the plain address keeps the hash it was approved with before 0.129.1 (pinned).
+    expect(onThreads('We are open today.')).toBe('a8675555770194b21eb8d961edd3f14112e76fc845cae33807404c56885a8151')
+    // One that does is sent with one tagged address instead of two, so what was approved before is approved again (pinned).
+    expect(onThreads('We are open https://natalmystic.com/')).toBe('0c4d6311c6315e59a59deff86264885af9d440e7a7c0b548d38eacb13a118e12')
+  })
+
   it('binds a markdown draft to its markup, and so to what each platform will be shown', () => {
     expect(hash({ ...base, markup: 'markdown' })).not.toBe(hash())
     expect(hash({ ...base, markup: 'markdown' })).toBe(hash({ ...base, attachments: [{ name: 'a.png', sha256: 'aa' }], markup: 'markdown' }))

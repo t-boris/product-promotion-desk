@@ -88,6 +88,17 @@ describe('pictures and videos through the place for files', () => {
     expect(w.logged()).not.toContain('X-Amz-Signature')
   })
 
+  it('gives up on a video Threads is still preparing after five minutes, naming the container and what Threads last said of it', async () => {
+    const w = await withPlace()
+    w.threads.containerStates = Array.from({ length: 30 }, () => 'IN_PROGRESS')
+    w.threads.containerMessage = 'Processing'
+    const outcome = await w.send({ text: 'A reel.', attachments: [video('a.mp4')] })
+    const asked = w.threads.calls.filter((c) => c.params.fields === 'status,error_message')
+    expect(asked).toHaveLength(30)
+    expect(outcome).toEqual({ status: 'failed', error: `Threads was still preparing the post after five minutes (container ${asked[0]?.path}: IN_PROGRESS, Processing). Nothing was published; send it again.` })
+    expect(w.threads.posts).toHaveLength(0)
+  })
+
   it('sends a video as a video, waiting longer for it, and several files as one post in their order', async () => {
     const w = await withPlace()
     w.threads.containerStates = ['IN_PROGRESS', 'IN_PROGRESS', 'FINISHED']
@@ -301,7 +312,7 @@ describe('posting as the profile', () => {
     w.threads.containerStates = ['ERROR']
     expect(await w.send({ text: 'One.' })).toMatchObject({ status: 'failed', error: expect.stringMatching(/could not prepare the post \(UNKNOWN\)\. Nothing was published/) })
     w.threads.containerStates = Array.from({ length: 12 }, () => 'IN_PROGRESS')
-    expect(await w.send({ text: 'Two.' })).toMatchObject({ status: 'failed', error: expect.stringMatching(/still preparing the post after a minute/) })
+    expect(await w.send({ text: 'Two.' })).toMatchObject({ status: 'failed', error: expect.stringMatching(/still preparing the post after a minute \(container \d+: IN_PROGRESS\)\. Nothing was published/) })
     expect(w.threads.posts).toHaveLength(0)
     expect(made(w).filter((c) => c.path.endsWith('threads_publish'))).toHaveLength(0)
   })

@@ -45,6 +45,8 @@ export class FakeThreads implements HttpPort {
   tellsTokenFacts = true
   /** What a new container says of itself the first times it is asked. */
   containerStates: string[] = []
+  /** What a container still being prepared says of itself besides its state (Threads' `error_message`), when anything. */
+  containerMessage: string | null = null
   /** Whether Threads can read a file from this address at the moment it is given: an address nobody serves is refused, as the real one's fetch would fail. */
   reads: (url: string) => boolean = () => true
   followers = 120
@@ -198,7 +200,7 @@ export class FakeThreads implements HttpPort {
       const container = this.containers.find((c) => c.id === first)
       if (container && second === undefined) {
         const said = this.containerStates.shift() ?? container.status
-        return this.ok({ id: container.id, status: said, ...(said === 'ERROR' ? { error_message: 'UNKNOWN' } : {}) })
+        return this.ok({ id: container.id, status: said, ...(said === 'ERROR' ? { error_message: 'UNKNOWN' } : said === 'IN_PROGRESS' && this.containerMessage ? { error_message: this.containerMessage } : {}) })
       }
       const item = this.media.find((m) => m.id === first)
       if (!item) return this.error(400, 100, `Unsupported get request. Object with ID '${first}' does not exist`)

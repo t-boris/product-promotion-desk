@@ -581,9 +581,13 @@ export class InstagramApiConnector implements Connector {
     }
   }
 
-  /** Waits until Instagram says the container may be published; null when it may, the reason in words when it never will. Nothing is published either way. */
+  /**
+   * Waits until Instagram says the container may be published; null when it may, the reason in words when it never will. Nothing is published either way.
+   * A wait that runs out names the container and what Instagram last said of it, so the cause can be looked up and asked of Meta.
+   */
   private async whenReady(ctx: ConnectorContext, api: InstagramApi, containerId: string, video: boolean): Promise<string | null> {
     const looks = video ? VIDEO_LOOKS : CONTAINER_LOOKS
+    let said = 'IN_PROGRESS'
     for (let look = 0; look < looks; look += 1) {
       const state = await api.get<InstagramContainer>(containerId, { fields: 'status_code,status' })
       if (!state.ok) return `${refusal(state)} Nothing was published.`
@@ -591,9 +595,10 @@ export class InstagramApiConnector implements Connector {
       if (status === 'FINISHED') return null
       if (status === 'ERROR' || status === 'EXPIRED') return `Instagram could not prepare the post (${state.result.status ?? status}). Nothing was published.`
       if (status !== 'IN_PROGRESS') return `Instagram answered with a state of the post this application does not know (${String(status)}). Nothing was published.`
+      said = state.result.status ? `IN_PROGRESS, ${state.result.status}` : 'IN_PROGRESS'
       await ctx.pause(video ? VIDEO_WAIT_MS : CONTAINER_WAIT_MS)
     }
-    return `Instagram was still preparing the post after ${video ? 'five minutes' : 'a minute'}. Nothing was published; send it again.`
+    return `Instagram was still preparing the post after ${video ? 'five minutes' : 'a minute'} (container ${containerId}: ${said}). Nothing was published; send it again.`
   }
 
   /** The request that publishes. No answer to it, or an error of Instagram's own side, leaves it unknown whether Instagram made it. */

@@ -2,6 +2,7 @@
 // the sketches themselves are `PostPreview`, which reads this.
 
 import type { PostContent } from '../../../../../shared/post-format'
+import type { GroupChannelOption, Id } from '../../../../../shared/types'
 import { drawnCard, isCardPicture, quickInput, type QuickForm } from './quick-form'
 
 /** The platform the preview shows: the one the owner picked while it is still among the channels ticked, else the first of them. Null with nothing ticked. */
@@ -49,3 +50,27 @@ export function previewChoices(ticked: readonly string[], alsoConnected: readonl
   return [...chosen.map((platform) => ({ platform, ticked: true })), ...others.map((platform) => ({ platform, ticked: false }))]
 }
 
+
+/** Who a post is from on one platform, and the link it carries there. */
+export interface PreviewVoice {
+  /** As `PostAuthor` of the preview: the account's name, and the channel's address. */
+  author: { name: string; target: string }
+  link: string | null
+}
+
+/**
+ * Who the post is from, and the link it carries, on each platform the preview can show: the first ticked channel of that platform, else the product's
+ * first channel of it (a look only). Each channel's own account and its own link, as the core writes each version: the sketch of Threads never names
+ * the account of the Facebook channel the form was opened on, nor carries that channel's tags. Empty until the channels are known.
+ */
+export function previewVoices(rows: readonly GroupChannelOption[] | undefined, chosen: readonly Id[], own?: { channelId: Id; platform: string }): Record<string, PreviewVoice> {
+  const voices: Record<string, PreviewVoice> = {}
+  if (!rows) return voices
+  const ticked = chosen.map((id) => rows.find((row) => row.channelId === id)).filter((row): row is GroupChannelOption => row !== undefined)
+  // The form's own channel, ticked but not among the answer's rows (it cannot post now): its platform shows the form's own author, never another channel's.
+  const ownMissing = own !== undefined && chosen.includes(own.channelId) && !rows.some((row) => row.channelId === own.channelId) ? own.platform : null
+  for (const row of [...ticked, ...rows]) {
+    if (row.platform !== ownMissing && voices[row.platform] === undefined) voices[row.platform] = { author: { name: row.accountName, target: row.target }, link: row.link }
+  }
+  return voices
+}

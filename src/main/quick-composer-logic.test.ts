@@ -126,7 +126,7 @@ describe('the post type follows the channels', () => {
   })
 
   it('keeps the save intent of the picker: one tick is one post, two or more are a group', () => {
-    const options: GroupChannelOption[] = rows.slice(0, 3).map((r) => ({ channelId: r.channelId, platform: r.platform, target: '@x', accountLabel: 'a', fits: true, reason: '', suggested: false }))
+    const options: GroupChannelOption[] = rows.slice(0, 3).map((r) => ({ channelId: r.channelId, platform: r.platform, target: '@x', accountLabel: 'a', accountName: 'a', link: null, fits: true, reason: '', suggested: false }))
     const list = whereRows(options, ['ig', 'th'])
     expect(saveIntent(['ig'], list)).toEqual({ kind: 'single', channelId: 'ig' })
     expect(saveIntent(['ig', 'th'], list)).toEqual({ kind: 'group', channelIds: ['ig', 'th'] })

@@ -277,7 +277,11 @@ describe('posting as the account', () => {
     w.instagram.containerStates = ['ERROR']
     expect(await w.send({ text: 'A.', attachments: [picture('a.jpg')] })).toMatchObject({ status: 'failed', error: expect.stringMatching(/could not prepare the post \(Error: the aspect ratio of the picture is not supported\)\. Nothing was published/) })
     w.instagram.containerStates = Array.from({ length: 40 }, () => 'IN_PROGRESS')
-    expect(await w.send({ text: 'B.', attachments: [picture('b.jpg')] })).toMatchObject({ status: 'failed', error: expect.stringMatching(/still preparing the post after a minute/) })
+    w.instagram.containerMessage = 'In Progress: Media is still being processed.'
+    const late = await w.send({ text: 'B.', attachments: [picture('b.jpg')] })
+    const asked = w.instagram.calls.filter((c) => c.params.fields === 'status_code,status').at(-1)?.path
+    expect(late).toMatchObject({ status: 'failed', error: `Instagram was still preparing the post after a minute (container ${asked}: IN_PROGRESS, In Progress: Media is still being processed.). Nothing was published; send it again.` })
+    w.instagram.containerMessage = null
     w.instagram.containerStates = []
     w.instagram.reads = () => false
     expect(await w.send({ text: 'C.', attachments: [picture('c.jpg')] })).toMatchObject({ status: 'failed', error: expect.stringMatching(/Instagram refused it: The media could not be fetched from this URI Nothing was sent/) })

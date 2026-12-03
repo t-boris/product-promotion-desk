@@ -767,14 +767,46 @@ export function linkRuleOf(platform: string): string | null {
  * address is not, because a path can be case-sensitive: "https://x.io/Docs" is not "https://x.io/docs".
  */
 function holdsAddress(text: string, address: string): boolean {
+  return addressPattern(address)?.test(text) ?? false
+}
+
+/** The pattern `holdsAddress` reads with (`g`: every place the address stands); null for an empty address. */
+function addressPattern(address: string, flags = 'u'): RegExp | null {
   const base = address.replace(/\/+$/, '')
-  if (base === '') return false
+  if (base === '') return null
   const origin = /^(?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#]*/i.exec(base)?.[0].length ?? 0
   const pattern = [...base]
     .map((c, i) => (i < origin && /[A-Za-z]/.test(c) ? `[${c.toLowerCase()}${c.toUpperCase()}]` : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     .join('')
   const more = '[\\p{L}\\p{N}_%~@+/?#&=-]'
-  return new RegExp(`(?<![\\p{L}\\p{N}_@./:-])${pattern}(?:/(?!${more}|\\.[\\p{L}\\p{N}]|:\\d))?(?!${more}|\\.[\\p{L}\\p{N}]|:\\d)`, 'u').test(text)
+  return new RegExp(`(?<![\\p{L}\\p{N}_@./:-])${pattern}(?:/(?!${more}|\\.[\\p{L}\\p{N}]|:\\d))?(?!${more}|\\.[\\p{L}\\p{N}]|:\\d)`, flags)
+}
+
+/** The tags `taggedLink` adds to the site's address. */
+const SITE_TAGS = ['utm_source', 'utm_medium', 'utm_campaign'] as const
+
+/** The address without the tags `taggedLink` adds; null when it carries none of them or is not a web address. */
+function withoutSiteTags(address: string): string | null {
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return null
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !SITE_TAGS.some((key) => url.searchParams.has(key))) return null
+  for (const key of SITE_TAGS) url.searchParams.delete(key)
+  return url.toString()
+}
+
+/**
+ * Where the text holds the link's address without its tags, and not the tagged link itself: the owner wrote the site's address in the words, and the link
+ * is that address tagged for the channel. That address in the text then carries the tags, and no second address is added (`placeLink`). Null: it does not.
+ */
+function untaggedAddressIn(text: string, link: string): RegExp | null {
+  if (holdsAddress(text, link)) return null
+  const bare = withoutSiteTags(link)
+  const pattern = bare === null ? null : addressPattern(bare, 'gu')
+  return pattern !== null && pattern.test(text) ? pattern : null
 }
 
 /** The closing line of a caption on a platform that does not make a link in a post work: the link is in the account's profile (DEC-044). */
@@ -797,21 +829,41 @@ function placeLink(form: PlatformForm, label: string, text: string, link: string
     return { text: `${text.trimEnd()}\n\n${BIO_LINE}`, link: null, shown: null, note: `${label} does not make a link in a post clickable and has no field for it: the caption ends with "${BIO_LINE}", and the link belongs in the profile.` }
   }
   if (holdsAddress(text, address)) return { text, link: null, shown: link, note: null }
+  const untagged = untaggedAddressIn(text, address)
+  if (untagged !== null) {
+    // The owner wrote the site's address in the words: that address carries the channel's tags, and the post holds one address, not two.
+    untagged.lastIndex = 0
+    return { text: text.replace(untagged, () => address), link: null, shown: link, note: `The address in the text carries the tags of the link, so the site's analytics can tell where a visit came from.` }
+  }
   return { text: text.trim() === '' ? address : `${text.trimEnd()}\n\n${address}`, link: null, shown: link, note: `${label} has no link field: the link is added at the end of the text.` }
+}
+
+const WEB_ADDRESS = /(?:\bhttps?:\/\/|\bwww\.)[^\s]/i
+
+/** What a platform that never opens an address in a post (Instagram) says when the caption holds one: the reader cannot open it. */
+export function deadAddressNote(platform: string, text: string): string | null {
+  if (formOf(platform).link !== 'in_bio' || !WEB_ADDRESS.test(text)) return null
+  return `${platformLabel(platform)} does not make an address in a caption clickable: put the link in the profile.`
 }
 
 /** Raised when where a link goes on a platform, or what is said of it, changes: an approval given under the old placement stops matching. */
 export const LINK_PLACEMENT_VERSION = 1
+/** The placement of a post whose text holds the site's address without tags: that address gets the channel's tags (one address, not two). */
+export const TAGGED_IN_TEXT_VERSION = 2
 
 /**
  * How the link of a draft is placed on `platform` when its form has no field for it (`in_text:1`, `in_bio:1`), or null when the draft has no link
  * or the form has a field. The approval hash carries it (DEC-036): a draft approved before the rule existed, or under another placement, was
  * approved for a different post than the one this rule types, and is approved again. Reddit and a draft without a link are never touched.
+ * `in_text:2`: the text holds the site's address without tags, and that address gets them; only a post this changes is approved again.
  */
-export function linkPlacementOf(platform: string, link: string | null | undefined): string | null {
-  const how = formOf(platform).link
+export function linkPlacementOf(platform: string, link: string | null | undefined, content: { text: string; markup?: PostMarkup }): string | null {
+  const form = formOf(platform)
+  const how = form.link
   if (how === 'field' || !link || link.trim() === '') return null
-  return `${how}:${LINK_PLACEMENT_VERSION}`
+  // The words as `renderForPlatform` places the link in them: a post of the post editor reaches a plain platform as plain text.
+  const words = content.markup === 'markdown' && form.format === 'plain' ? toPlainText(content.text) : content.text
+  return `${how}:${how === 'in_text' && untaggedAddressIn(words, link.trim()) !== null ? TAGGED_IN_TEXT_VERSION : LINK_PLACEMENT_VERSION}`
 }
 
 /**
@@ -921,7 +973,7 @@ export function renderForPlatform(content: PostContent, platform: string, option
     // A quick post is judged whole, by the rules of the platform, on the caption as it is written (plus the link where it is placed in the text).
     const problems = content.postType === 'quick' ? formProblems(form, label, { title, text: placed.text, link: placed.link, ...kindsOf(content.attachments) }) : over ? [`The text is ${characterCount(placed.text)} characters; ${label} allows ${form.textLimit}.`] : []
     const igNotes = platform === 'instagram' ? instagramMediaNotes(content, placed.text) : []
-    const notes = [placed.note, reelNote, ...igNotes, titleNote].filter((note): note is string => note !== null)
+    const notes = [placed.note, deadAddressNote(platform, content.text), reelNote, ...igNotes, titleNote].filter((note): note is string => note !== null)
     return {
       title,
       text: placed.text,
@@ -940,6 +992,8 @@ export function renderForPlatform(content: PostContent, platform: string, option
   const linked = igStory ? { text: words, link: null, shown: null, note: null } : placeLink(form, label, words, content.link)
   const text = linked.text
   if (linked.note) notes.push(linked.note)
+  const dead = deadAddressNote(platform, words)
+  if (dead) notes.push(dead)
   if (reelNote) notes.push(reelNote)
   if (platform === 'instagram') notes.push(...instagramMediaNotes(content, text))
   // A picture or a video in the text is written as ![alt](media:ID), which is not formatting: only the marks of the words count here.

@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
-import { siteLinkFor } from '../../../../shared/post-format'
 import { postTypeOfPlatform } from '../../../../shared/quick-post'
 import { hasTopicField } from '../../../../shared/topic-tag'
 import type { GroupChannelOption, Id, IsoTime } from '../../../../shared/types'
-import { call, useAction, useQuery } from '../../hooks'
+import { call, useAction } from '../../hooks'
 import { Button, Card, ErrorNote, useOpenForm } from '../../ui'
 import { DraftEditor, emptyForm, toInput, type DraftForm } from './DraftEditor'
 import { PostDrafter } from './PostDrafter'
@@ -15,6 +14,7 @@ import { plannedTimeNote } from '../posts/planned-note'
 import { blockedChannels, chosenPlatforms, kindOfChannels } from './quick/kinds'
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
+import { previewVoices } from './quick/preview-model'
 import { emptyQuickForm, formAsSent, isCardPicture, quickInput, quickQuestion, quickReason, reelChoice, type QuickForm } from './quick/quick-form'
 import { useSendWays } from './send-ways'
 import { savePlan, saveReason } from './quick/save-plan'
@@ -34,8 +34,9 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const saveVariant = useOpenForm()
   // One form for each kind of post; the channels ticked decide which one is shown.
   const [form, setForm] = useState<DraftForm>(emptyForm(true))
-  const [typed, setQuick] = useState<QuickForm>(emptyQuickForm())
-  const products = useQuery('products.list', undefined, ['products'])
+  // A picture post is saved with the link the owner wrote (none): the core gives each version its own channel's site address with that channel's tags
+  // (DEC-044), and the preview shows each platform's own, with its own account's name, from the core's answer about the channels (`previewVoices`).
+  const [quick, setQuick] = useState<QuickForm>(emptyQuickForm())
   // The channel the screen is on is ticked until the owner ticks anything; nothing else is ticked for them.
   const [picked, setPicked] = useState<Id[] | null>(null)
   const chosen = picked ?? [channelId]
@@ -46,12 +47,6 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const kind = kindOfChannels(platforms)
   // The preview can also look at the post as the product's other connected channels of the same kind (nothing is sent to them): Threads next to Instagram.
   const lookAlso = [...new Set([own.platform, ...(known ?? []).map((row) => row.platform)])].filter((p) => postTypeOfPlatform(p) === kind)
-  // A new picture post ends with the product's site, as the core writes it into the first draft (DEC-044): the preview and the limits count it already.
-  const product = products.data?.find((p) => p.id === productId)
-  // With the tags on, the address names the channel it stands on: the preview shows the first ticked channel's, as the core writes each version its own.
-  const firstTarget = chosen[0] === undefined || chosen[0] === channelId ? author.target : (known?.find((row) => row.channelId === chosen[0])?.target ?? author.target)
-  const siteLink = product && platforms.length > 0 ? siteLinkFor(platforms[0]!, product, firstTarget) : null
-  const quick: QuickForm = typed.link === null && siteLink ? { ...typed, link: siteLink } : typed
   // A topic is sent only when one of the chosen channels has a field for it (Threads): for the others it would be a part of the post nothing can type.
   const whole = toInput(form, true)
   const input = platforms.some(hasTopicField) ? whole : { ...whole, topicTag: null }
@@ -64,6 +59,8 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   // The same count the composer asks with (one platform a ticked channel), so the save sends exactly what the composer shows.
   const reelShown = reelChoice(firstWays?.reels === true, platforms.length, quick)
   const rows = whereRows(options.data, chosen, { channelId, platform, target: author.target, accountLabel: author.name })
+  // Each sketch names its own channel's account from the latest answer (the last one while the next is asked).
+  const voices = previewVoices(options.data ?? known, chosen, own)
   const blocked = blockedChannels(rows, chosen, own)
   const intent = saveIntent(chosen, rows)
   const [create, creating] = useAction(async () => {
@@ -97,12 +94,12 @@ export function PublicationForm({ productId, channelId, platform, author, planne
     <Card title="New publication">
       <div className="review-body">
         {kind === 'quick' ? (
-          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} disabled={creating.busy} autoFocus={picked === null} />
+          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} />
         ) : (
           <>
             <PostFromMaterial productId={productId} channelId={channelId} form={form} onChange={setForm} />
             <PostDrafter productId={productId} channelId={channelId} form={form} onChange={setForm} />
-            <DraftEditor form={form} onChange={setForm} withTitle disabled={creating.busy} draft={null} autoFocus={picked === null} ai={{ channelId }} post={{ productId, platform, author, waysOf: channelId, platforms }} />
+            <DraftEditor form={form} onChange={setForm} withTitle disabled={creating.busy} draft={null} autoFocus={picked === null} ai={{ channelId }} post={{ productId, platform, author, voices, waysOf: channelId, platforms }} />
           </>
         )}
         <WhereToPost
