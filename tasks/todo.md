@@ -1849,7 +1849,7 @@ vertical video of up to 3 minutes posted to a YouTube channel through it; nothin
       API; Threads: a video post). "Publish the video as" (Video post / Reel) for one Facebook API channel. The Own picture library lists pictures only.
 - [x] 5. The AI helps: the picture help is not shown for a video; the marketer is told "a video the owner chose (cannot be seen)".
 - [x] 6. Tests (shared, core, form, composer render), typecheck, lint, reviews.
-- [ ] 7. Release 0.128.0 (bump, tag, deploy:local).
+- [x] 7. Release 0.128.0 (bump, tag, deploy:local). Installed 2026-12-03; the Video tab and its Russian notes seen in the installed app's form (no file chosen, nothing sent).
 - Left out (would change DEC-041): one post that goes as a Reel and as a YouTube Short together (YouTube and TikTok are article channels, they
   cannot be ticked with Instagram/Facebook/Threads); proof with a real video on the owner's channels.
 
