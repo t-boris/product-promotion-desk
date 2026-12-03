@@ -418,6 +418,20 @@ describe('quick.assess: the marketer', () => {
     expect(prompt).not.toContain('signups')
   })
 
+  it('tells the caption help that the post shows a video it cannot see, and refuses a "video" that is not a yes or no', async () => {
+    const channel = setup()
+    world.engine.on('quick.caption', json({ caption: 'Watch the chart turn.' }))
+    await call('quick.caption', captionArgs(channel, { caption: 'Watch this.', video: true }))
+    const task = last('quick.caption')
+    expect(task?.prompt).toContain('The owner is working on the caption of a video post for Instagram.')
+    expect(task?.prompt).toContain('The post shows a video the owner chose. You cannot see or hear it')
+    expect(task?.system).toContain('ONE picture or ONE video')
+    await call('quick.caption', captionArgs(channel, { caption: 'Watch this.' }))
+    expect(last('quick.caption')?.prompt).toContain('caption of a picture post')
+    expect(last('quick.caption')?.prompt).not.toContain('The post shows a video')
+    expect(await refusal('quick.caption', { ...captionArgs(channel, { caption: 'x' }), video: 'yes' })).toBe('invalid_input')
+  })
+
   it('tells the platform\'s form, and the picture a file is: the marketer cannot see it', async () => {
     const channel = withGoal()
     world.engine.on('quick.assess', verdict())
@@ -425,6 +439,10 @@ describe('quick.assess: the marketer', () => {
     const task = last('quick.assess')
     expect(block(task?.prompt ?? '', 'picture')).toBe('A picture file the owner chose. You cannot see it.')
     expect(JSON.parse(block(task?.prompt ?? '', 'context')).platform.captionLimit).toBe(2200)
+    // A video in place of the picture: the marketer is told it is a video it cannot see or hear, and nothing more.
+    await call('quick.assess', assessArgs(channel, { picture: { kind: 'video' } }))
+    expect(block(last('quick.assess')?.prompt ?? '', 'picture')).toBe('A video the owner chose instead of a picture. You cannot see or hear it.')
+    expect(JSON.parse(block(last('quick.assess')?.prompt ?? '', 'context')).platform.pictures).toBe('the post has exactly one picture or one video')
     await call('quick.assess', assessArgs(channel, { picture: { kind: 'none' }, caption: '' }))
     expect(block(last('quick.assess')?.prompt ?? '', 'picture')).toBe('No picture has been chosen yet.')
     await call('quick.assess', assessArgs(channel, { picture: { kind: 'illustration', description: 'A night sky' } }))

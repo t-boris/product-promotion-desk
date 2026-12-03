@@ -9,6 +9,7 @@
 // acceptance, issue #8): a rule here that a real form turns out not to need is one line of this table.
 
 import { platformLabel } from './post-format'
+import { isVideoMime } from './types'
 
 /** What is known of a picture without looking at its pixels: from the library row (type, bytes, pixels) or from the attachment (type only). */
 export interface PictureFacts {
@@ -50,10 +51,13 @@ const list = (items: string[]): string => (items.length <= 1 ? (items[0] ?? '') 
 
 const megabytes = (bytes: number): string => `${Math.round((bytes / MB) * 10) / 10} MB`
 
-/** What a platform refuses about one picture, in the owner's words; empty when it takes it, or when nothing is known that it refuses. */
+/**
+ * What a platform refuses about one picture, in the owner's words; empty when it takes it, or when nothing is known that it refuses. A video is not
+ * judged here: these are the rules of pictures, and the platform says what it refuses about a video when it is sent.
+ */
 export function pictureProblems(platform: string, picture: PictureFacts): string[] {
   const rules = PICTURE_RULES[platform]
-  if (!rules) return []
+  if (!rules || isVideoMime(picture.mime)) return []
   const label = platformLabel(platform)
   const problems: string[] = []
   if (picture.mime !== '' && !rules.types.includes(picture.mime)) {

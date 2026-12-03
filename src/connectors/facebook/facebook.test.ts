@@ -614,6 +614,27 @@ describe('a Reel on a Facebook Page (DEC-092)', () => {
     expect(JSON.stringify(w.core.db.prepare('SELECT * FROM log_events').all())).not.toContain(FAKE_PAGE_TOKEN)
   })
 
+  it('publishes the video of a quick post (the composer of Instagram, Facebook and Threads) as a Reel when the owner chose one, and as a video post otherwise', async () => {
+    const w = await connected()
+    const clip = makeVideoFile('quick-reel.mp4', 80)
+    const attachment = { name: clip.name, path: clip.path, mime: clip.mime, sha256: clip.sha256 }
+    const quick = { title: null, attachments: [attachment], markup: 'legacy' as const, postType: 'quick' as const, card: null }
+
+    w.facebook.reelLooks = 1
+    const reel = await w.call('publications.create', { channelId: w.channel.id, draft: { ...quick, text: 'A Reel from the composer.', videoAs: 'reel' } })
+    expect(w.core.repos.latestDraft(reel.opportunity.id)).toMatchObject({ postType: 'quick', card: null, videoAs: 'reel', attachments: [expect.objectContaining({ mime: 'video/mp4' })] })
+    await w.call('opportunities.approve', { id: reel.opportunity.id })
+    let asked = w.facebook.calls.length
+    expect(await w.sending.send(reel.opportunity.id)).toMatchObject({ state: 'confirmed', resultUrl: expect.stringMatching(/\/reel\/\d+\/$/) })
+    expect(w.facebook.calls.slice(asked).filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([`${PAGE_ID}/video_reels`, expect.stringMatching(/^rupload\//), `${PAGE_ID}/video_reels`])
+
+    const plain = await w.call('publications.create', { channelId: w.channel.id, draft: { ...quick, text: 'A video post from the composer.' } })
+    await w.call('opportunities.approve', { id: plain.opportunity.id })
+    asked = w.facebook.calls.length
+    expect(await w.sending.send(plain.opportunity.id)).toMatchObject({ state: 'confirmed' })
+    expect(w.facebook.calls.slice(asked).filter((c) => c.method === 'POST')).toEqual([{ method: 'POST', path: `${PAGE_ID}/videos`, params: { description: 'A video post from the composer.' }, files: ['source:quick-reel.mp4'] }])
+  })
+
   it('fails with Facebook\'s processing error, fails cleanly before finish, and reconciles a slow or lost finish from video_reels', async () => {
     const w = await connected()
     const clip = makeVideoFile('bad-ratio.mp4', 72)

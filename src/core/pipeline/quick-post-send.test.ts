@@ -16,7 +16,7 @@ import { BrowserToolbox } from '../browser-agent/toolbox'
 import type { PostMissionOutcome, PostMissionRequest, PostMissionService } from '../browser-agent/post-submit'
 import { ControlledSession } from '../browser-session'
 import type { PageStep, PageStepResult } from '../ports'
-import { FakePage } from '../testing/fakes'
+import { FakePage, mp4Bytes } from '../testing/fakes'
 import { chooseExecutor, sendWays } from './send-ways'
 import { closeWorld, makeWorld, type World } from './test-fixture'
 
@@ -445,12 +445,12 @@ describe('the picture is judged by the platform that has to take it', () => {
     expect(await refusal('instagram', 'A caption.', png(0, 0))).toBeNull()
   })
 
-  it('Instagram needs a picture: a quick post that lost it is refused with the words, and so is a text-only post with none to send', async () => {
+  it('Instagram needs a picture or a video: a quick post that lost it is refused with the words', async () => {
     setUp('instagram')
     const picture = await addPicture(png(1080, 1080))
     const { id } = await quick('A caption.', picture)
     world.core.db.prepare("UPDATE drafts SET attachments_json = '[]' WHERE opportunity_id = ?").run(id)
-    await expect(approve(id)).rejects.toMatchObject({ code: 'post_does_not_fit', message: expect.stringMatching(/Instagram needs a picture: add one/) })
+    await expect(approve(id)).rejects.toMatchObject({ code: 'post_does_not_fit', message: expect.stringMatching(/Instagram needs a picture or a video: add one/) })
   })
 })
 
@@ -537,5 +537,57 @@ describe('who carries a quick post on a channel the app CAN read (a site profile
     expect(chooseExecutor(sendWays(world.core, undefined, channel), draft, 'facebook')).toBe('ai_browser')
     // an older draft with a picture keeps going through its connector, as before
     expect(chooseExecutor(sendWays(world.core, undefined, channel), { ...draft, postType: 'article' }, 'facebook')).toBe('connector')
+  })
+})
+
+// ───────────────────────────── a video instead of the picture: a Reel on Instagram, a video post on Facebook and Threads ─────────────────────────────
+
+/** A small MP4 (its first box is `ftyp`) added to the library the way a video chosen in the file dialog is. */
+async function addVideo(tag: string): Promise<MediaItem> {
+  const { mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const path = join(mkdtempSync(join(tmpdir(), 'ppd-quick-send-video-')), `${tag}.mp4`)
+  writeFileSync(path, mp4Bytes(tag))
+  return (await call()('media.addPath', { productId: world.product.id, path, origin: 'picked' })) as MediaItem
+}
+
+describe.each(PLATFORMS.map((p) => p.platform))('%s: an approved quick post with a video is sent with that video and its caption', (name) => {
+  it('is approved with no picture rule in the way, and the page is given the approved video once', async () => {
+    const { missions } = setUp(name)
+    const clip = await addVideo('reel')
+    const { id } = await quick('Behind the scenes #reel', clip)
+    const draft = world.core.repos.latestDraft(id)!
+    expect(draft).toMatchObject({ postType: 'quick', card: null })
+    expect(draft.attachments).toEqual([expect.objectContaining({ mime: 'video/mp4', mediaId: clip.id })])
+
+    await expect(approve(id)).resolves.toBeDefined()
+    const action = await world.sending.send(id)
+
+    expect(missions.requests).toHaveLength(1)
+    const content = missions.requests[0]!.authority.content
+    expect(content.attachments).toEqual([expect.objectContaining({ path: clip.path, sha256: clip.sha256 })])
+    const page = missions.pages[0]!
+    expect(page.uploaded).toEqual([[clip.path]])
+    expect(sha(page.uploaded[0]![0]!)).toBe(clip.sha256)
+    expect(page.published).toEqual([{ caption: 'Behind the scenes #reel', files: [clip.path] }])
+    expect(action.state).toBe('unknown')
+  })
+
+  it('another video, or a changed file, withdraws the approval: nothing is sent until the owner approves the post again', async () => {
+    const { missions } = setUp(name)
+    const clip = await addVideo('first')
+    const other = await addVideo('second')
+    const { id } = await quick('Behind the scenes #reel', clip)
+    await approve(id)
+    await call()('opportunities.saveDraft', { id, draft: { text: 'Behind the scenes #reel', attachments: [attach(other)] } })
+    // The edit made the post a draft again: it is held, not sent, until the owner approves it.
+    await expect(world.sending.send(id)).rejects.toMatchObject({ block: { code: 'not_ready', effect: 'hold' } })
+    expect(world.core.repos.latestDraft(id)?.attachments).toEqual([expect.objectContaining({ mediaId: other.id })])
+    expect(missions.requests).toHaveLength(0)
+    await approve(id)
+    writeFileSync(other.path, mp4Bytes('changed on disk'))
+    await expect(world.sending.send(id)).rejects.toMatchObject({ block: { code: 'attachment_changed', effect: 'review' } })
+    expect(missions.requests).toHaveLength(0)
   })
 })

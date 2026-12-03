@@ -1031,11 +1031,12 @@ export type MediaShape = 'square' | 'wide' | 'tall'
 
 /**
  * What a file is being chosen for (the system's file dialog opens differently for each): a document or an image or a project folder as a source of a product,
- * one picture, or several pictures. The dialog's title, its filters and whether it picks a folder or many files follow from this, never from the screen.
+ * one picture, several pictures, the pictures and videos of a post, one video (the video of a quick post), or the material of a post. The dialog's title,
+ * its filters and whether it picks a folder or many files follow from this, never from the screen.
  */
-export type FilePurpose = 'source_document' | 'source_image' | 'source_folder' | 'picture' | 'pictures' | 'attachments' | 'material'
+export type FilePurpose = 'source_document' | 'source_image' | 'source_folder' | 'picture' | 'pictures' | 'attachments' | 'video' | 'material'
 
-export const FILE_PURPOSES: readonly FilePurpose[] = ['source_document', 'source_image', 'source_folder', 'picture', 'pictures', 'attachments', 'material']
+export const FILE_PURPOSES: readonly FilePurpose[] = ['source_document', 'source_image', 'source_folder', 'picture', 'pictures', 'attachments', 'video', 'material']
 
 /** A picture of a product's library. The file lives in the application's data folder and never changes; a draft that uses it is bound to its bytes. */
 export interface MediaItem {

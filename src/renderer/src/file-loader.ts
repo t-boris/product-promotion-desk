@@ -12,6 +12,7 @@ export function fileParts(path: string): { name: string; folder: string } {
 
 const PICTURE_EXTENSION = /\.(png|jpe?g|gif|webp)$/i
 const ATTACHMENT_EXTENSION = /\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm)$/i
+const VIDEO_EXTENSION = /\.(mp4|m4v|mov|webm)$/i
 
 /** The purposes that take a picture only: a file of another kind is refused in words, not passed on. */
 export function takesPicturesOnly(purpose: FilePurpose): boolean {
@@ -61,6 +62,11 @@ export function acceptDrop(purpose: FilePurpose, paths: readonly string[], skipp
     if (taken.length < accepted.length) notes.push('Only PNG, JPEG, GIF and WebP pictures and MP4, MOV, M4V and WebM videos can be chosen here.')
     accepted = taken
   }
+  if (purpose === 'video') {
+    const videos = accepted.filter((path) => VIDEO_EXTENSION.test(path))
+    if (videos.length < accepted.length) notes.push('Only MP4, MOV, M4V and WebM videos can be chosen here.')
+    accepted = videos
+  }
   if (!takesMany(purpose) && accepted.length > 1) {
     notes.push('One was taken: the first.')
     accepted = accepted.slice(0, 1)
@@ -93,7 +99,16 @@ export function loaderWords(purpose: FilePurpose): LoaderWords {
       return { choose: 'Choose pictures…', change: 'Choose more…', drop: 'Drop pictures here, or', typed: 'Path of a picture' }
     case 'attachments':
       return { choose: 'Choose pictures or videos…', change: 'Choose more…', drop: 'Drop pictures or videos here, or', typed: 'Path of a picture or a video' }
+    case 'video':
+      return { choose: 'Choose a video…', change: 'Change…', drop: 'Drop a video here, or', typed: 'Path of the video' }
     case 'material':
       return { choose: 'Choose files or a folder…', change: 'Add more…', drop: 'Drop files or a folder here, or', typed: 'Path of a file or a folder' }
   }
 }
+
+/**
+ * Why a dropped video was not added: it came with no place on this computer (dragged out of a browser, or the window is open in a browser), and a
+ * video is copied from where it is, never read into the window. `choose` is the button of the screen that can add it, null where none is shown.
+ */
+export const noPathRefusal = (name: string, choose: string | null): string =>
+  choose === null ? `${name}: drop it from the Finder into the application's window; a video cannot be added from here.` : `${name}: drop it from the Finder, or press “${choose}”; a video cannot be added from here.`

@@ -1,4 +1,4 @@
-// The quick post (REQ-001..REQ-003, DEC-038, DEC-045, DEC-046): one picture plus a short caption for Instagram, Threads or Facebook.
+// The quick post (REQ-001..REQ-003, DEC-038, DEC-045, DEC-046): one picture or one video plus a short caption for Instagram, Threads or Facebook.
 // One pure module for what every layer must agree on: which channels make a quick post, what the template card is made of, where its
 // headline comes from and how a quick post is named where a title would be. The core stores and validates these, the composer edits them.
 
@@ -6,10 +6,10 @@ import { characterCount } from './post-format'
 
 // ───────────────────────────── the post type follows the channel ─────────────────────────────
 
-/** `article`: the long form (title, Markdown text, pictures in the text); `quick`: one picture and a short caption. */
+/** `article`: the long form (title, Markdown text, pictures in the text); `quick`: one picture or one video and a short caption. */
 export type PostType = 'article' | 'quick'
 
-/** The platforms whose posts are one picture and a caption (DEC-038). Every other platform takes the article form. */
+/** The platforms whose posts are one picture or one video and a caption (DEC-038). Every other platform takes the article form. */
 export const QUICK_PLATFORMS: readonly string[] = ['instagram', 'threads', 'facebook']
 
 /** The post type a channel of this platform makes. */

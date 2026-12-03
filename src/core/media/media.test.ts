@@ -8,6 +8,7 @@ import type { MediaItem } from '../../shared/types'
 import type { AiTask, MediaTools } from '../ports'
 import { contentHash } from '../pipeline/hash'
 import { closeWorld, makeWorld, type World } from '../pipeline/test-fixture'
+import { mp4Bytes } from '../testing/fakes'
 import { imageSize } from './image-size'
 
 let world: World
@@ -96,6 +97,52 @@ describe('adding a picture', () => {
     expect(picked[0]).toMatchObject({ name: 'holiday.png', origin: 'picked' })
     expect(picked[0].path.startsWith(folder(world))).toBe(true)
     expect(existsSync(original)).toBe(true)
+  })
+
+  it('opens the dialog of videos only when the screen asks for a video, and refuses another kind', async () => {
+    world = makeWorld()
+    const clip = join(mkdtempSync(join(tmpdir(), 'ppd-pick-video-')), 'reel.mp4')
+    writeFileSync(clip, mp4Bytes())
+    const asked: string[] = []
+    const tools: MediaTools = {
+      pick: async () => {
+        asked.push('attachments')
+        return []
+      },
+      choose: async (purpose) => {
+        asked.push(purpose)
+        return [clip]
+      },
+      thumbnail: async () => 'data:image/png;base64,AAAA',
+      reveal: () => undefined,
+      save: async () => null
+    }
+    Object.assign(world.core, { mediaTools: tools })
+    const picked = (await call('media.pick', { productId: world.product.id, only: 'video' })) as MediaItem[]
+    expect(asked).toEqual(['video'])
+    expect(picked).toEqual([expect.objectContaining({ name: 'reel.mp4', mime: 'video/mp4', origin: 'picked' })])
+    expect(await refusal('media.pick', { productId: world.product.id, only: 'pdf' })).toBe('invalid_input')
+    expect(asked).toEqual(['video'])
+  })
+
+  it('takes a video named in capitals, as an iPhone names it (IMG_0001.MOV)', async () => {
+    world = makeWorld()
+    const clip = join(mkdtempSync(join(tmpdir(), 'ppd-pick-upper-')), 'IMG_0001.MOV')
+    writeFileSync(clip, mp4Bytes())
+    Object.assign(world.core, { mediaTools: { pick: async () => [], choose: async () => [clip], thumbnail: async () => '', reveal: () => undefined, save: async () => null } satisfies MediaTools })
+    expect(await call('media.pick', { productId: world.product.id, only: 'video' })).toEqual([expect.objectContaining({ name: 'IMG_0001.MOV' })])
+  })
+
+  it('refuses a picture the dialog of videos returned, and copies nothing of it into the library', async () => {
+    world = makeWorld()
+    const picture = join(mkdtempSync(join(tmpdir(), 'ppd-pick-not-video-')), 'photo.png')
+    writeFileSync(picture, png())
+    const tools: MediaTools = { pick: async () => [picture], choose: async () => [picture], thumbnail: async () => '', reveal: () => undefined, save: async () => null }
+    Object.assign(world.core, { mediaTools: tools })
+    await expect(call('media.pick', { productId: world.product.id, only: 'video' })).rejects.toMatchObject({ code: 'invalid_attachment', message: expect.stringMatching(/photo\.png: only a video/) })
+    expect(await call('media.list', { productId: world.product.id })).toEqual([])
+    // The same file through the dialog of pictures and videos is taken.
+    expect(await call('media.pick', { productId: world.product.id })).toEqual([expect.objectContaining({ name: 'photo.png', mime: 'image/png' })])
   })
 
   it('says there is no dialog when the application has none, and nothing was chosen when it is closed', async () => {

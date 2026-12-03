@@ -8,7 +8,7 @@ import { ApiError } from '../../shared/api'
 import { FILE_PURPOSES, isVideoMime, type FilePurpose, type Id, type MediaItem, type MediaOrigin, type MediaShape } from '../../shared/types'
 import type { Core } from '../core'
 import { found, requireText } from '../channels/errors'
-import { EXTENSION_BY_MIME, ATTACHMENT_MAX_BYTES, sniffMime, validateAttachments } from '../pipeline/attachments'
+import { EXTENSION_BY_MIME, ATTACHMENT_MAX_BYTES, mimeOfPath, sniffMime, validateAttachments } from '../pipeline/attachments'
 import { sha256OfFile } from '../pipeline/util'
 import { imageEngine, isShape, mediaPrompt, withMadeImage } from './make'
 import { imageSize } from './image-size'
@@ -66,15 +66,24 @@ export class MediaService {
     return tools.choose(args.purpose)
   }
 
-  /** The file dialog; every file the owner chose is added, the others are named in one refusal. */
-  async pick(args: { productId: Id }): Promise<MediaItem[]> {
+  /**
+   * The file dialog: pictures and videos, or only a video (`only: 'video'`, the video of a quick post). Every file the owner chose is added, the others are
+   * named in one refusal.
+   */
+  async pick(args: { productId: Id; only?: 'video' }): Promise<MediaItem[]> {
     const productId = this.product(args.productId)
+    if (args.only !== undefined && args.only !== 'video') throw new ApiError('invalid_input', 'The file dialog lists pictures and videos, or only videos.')
     const tools = this.core.mediaTools
-    if (!tools) throw new ApiError('no_picker', 'This version cannot open a file dialog here. Paste the picture (Command-V) or drop it on the editor.')
-    const chosen = await tools.pick()
+    if (!tools) throw new ApiError('no_picker', args.only === 'video' ? 'This version cannot open a file dialog here. Drop the video from the Finder.' : 'This version cannot open a file dialog here. Paste the picture (Command-V) or drop it on the editor.')
+    const chosen = args.only === 'video' ? await tools.choose('video') : await tools.pick()
     const added: MediaItem[] = []
     const refused: string[] = []
     for (const path of chosen) {
+      // The dialog of videos lists only videos, but what it returns is checked here too: a picture is never copied in as "the video".
+      if (args.only === 'video' && !isVideoMime(mimeOfPath(path) ?? '')) {
+        refused.push(`${basename(path)}: only a video (MP4, MOV, M4V or WebM) can be chosen here.`)
+        continue
+      }
       try {
         added.push(await this.addFile(productId, path, cleanName(path, 'picture'), 'picked', ''))
       } catch (error) {

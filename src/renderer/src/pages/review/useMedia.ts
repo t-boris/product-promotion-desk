@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import type { MediaItem, MediaOrigin } from '../../../../shared/types'
 import { call } from '../../hooks'
+import { noPathRefusal } from '../../file-loader'
 
 const copies = new Map<string, Promise<string | null>>()
 
@@ -98,9 +99,10 @@ export function videoFilesOf(files: ArrayLike<File> | null | undefined): File[] 
 
 /**
  * Adds dropped videos to the library. A video is never read into the window: the application copies it from where it is on this computer, so the file's path is
- * needed (the application's bridge gives it); a file with no path (dragged out of a browser, or the window is open in a browser) is named and left out.
+ * needed (the application's bridge gives it); a file with no path (dragged out of a browser, or the window is open in a browser) is named and left out,
+ * with the button of the screen that can add it (`choose`; null where the screen shows none).
  */
-export async function addVideoFiles(productId: string, files: File[]): Promise<{ items: MediaItem[]; refused: string[] }> {
+export async function addVideoFiles(productId: string, files: File[], choose: string | null = 'Choose files…'): Promise<{ items: MediaItem[]; refused: string[] }> {
   const items: MediaItem[] = []
   const refused: string[] = []
   for (const file of files) {
@@ -111,7 +113,7 @@ export async function addVideoFiles(productId: string, files: File[]): Promise<{
       path = ''
     }
     if (!path) {
-      refused.push(`${file.name || 'The video'}: drop it from the Finder, or press “Choose files…”; a video cannot be added from here.`)
+      refused.push(noPathRefusal(file.name || 'The video', choose))
       continue
     }
     try {

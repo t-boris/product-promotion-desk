@@ -1,5 +1,5 @@
 // What pressing "Save as draft" sends for a quick post (REQ-001): one channel ticked saves the post of that channel, several save one post for all of
-// them (a group, DEC-032). Both carry the same draft: the caption in `text`, no title, one picture, the card. Pure; the screen only makes the call.
+// them (a group, DEC-032). Both carry the same draft: the caption in `text`, no title, one picture (and the card) or one video. Pure; the screen only makes the call.
 
 import type { DraftInput } from '../../../../../shared/api'
 import type { Id } from '../../../../../shared/types'

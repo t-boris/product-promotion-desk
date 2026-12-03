@@ -5,6 +5,7 @@ import type { OpportunityCard } from '../../../../shared/types'
 import { useQuery } from '../../hooks'
 import { useDraftForm, type DraftForm } from './DraftEditor'
 import { useQuickDraft, type QuickEdit } from './quick/use-quick-draft'
+import { useSendWays } from './send-ways'
 import { LOCKED_STATES, LOGIN_CONFLICT_HINT, isLoginConflict, stateHintFor } from './labels'
 import { alsoPostAllowed } from './post-group'
 import { useReviewActions, type ReviewActions } from './useReviewActions'
@@ -54,7 +55,10 @@ export function useReviewItem(card: OpportunityCard, options: { frozen?: boolean
   const standalone = opp.kind === 'standalone'
   const classic = useDraftForm(card.draft, standalone)
   // A quick post is edited in the composer: its form replaces the editor's, and saving it draws a new card first when the card changed.
-  const quick = useQuickDraft(card.draft, opp.productId, standalone && card.draft?.postType === 'quick')
+  const quickPost = standalone && card.draft?.postType === 'quick'
+  // Whether the post's channel publishes a Reel (a Facebook Page through its API): the composer offers the choice for its video only then.
+  const ways = useSendWays(quickPost ? opp.channelId : null)
+  const quick = useQuickDraft(card.draft, opp.productId, quickPost, ways === undefined ? null : ways.reels === true)
   const { form, setForm } = classic
   const dirty = quick ? quick.dirty : classic.dirty
   const input = quick ? quick.input : classic.input

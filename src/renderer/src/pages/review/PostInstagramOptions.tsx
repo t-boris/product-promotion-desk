@@ -43,7 +43,7 @@ export function PostInstagramOptions({
   const [tagError, setTagError] = useState<string | null>(null)
 
   const canStory = storyProblem(attachments) === null
-  const { pictures } = kindsOf(attachments)
+  const { pictures, videos } = kindsOf(attachments)
   const isStory = postForm === 'story' && canStory
 
   if (!canStory && pictures === 0) return null
@@ -81,7 +81,8 @@ export function PostInstagramOptions({
             label="Publish on Instagram as"
             name={`ig-form-${id}`}
             options={[
-              { value: 'feed', label: 'Feed post' },
+              // One video goes out as a Reel that is shown in the feed too (DEC-082): it is named so, not "Feed post".
+              { value: 'feed', label: videos > 0 ? 'Reel' : 'Feed post' },
               { value: 'story', label: 'Story' }
             ]}
             value={isStory ? 'story' : 'feed'}

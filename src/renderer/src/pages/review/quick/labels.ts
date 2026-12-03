@@ -1,7 +1,9 @@
 // How a post is named where a title would be (REQ-002): by its type, never by an empty title. A quick post has no title, so the first words of its
 // caption stand in; an article is its title as before. Pure, so every screen that names a post asks the same function and the rule is tested once.
 
+import { kindsOf } from '../../../../../shared/post-format'
 import { captionLabel, postLabel, type PostType } from '../../../../../shared/quick-post'
+import type { Attachment } from '../../../../../shared/types'
 
 /** What a screen reads of a draft to name it. */
 export interface Nameable {
@@ -12,6 +14,9 @@ export interface Nameable {
 
 /** The name of a post for a row, a heading or a notice: its title (an article), else the first words of its caption (a quick post). Empty when there is nothing to name it by. */
 export const nameOf = (draft: Nameable): string => postLabel(draft)
+
+/** What a post with no words to name it by is called: by what it shows, a video or pictures. */
+export const wordlessName = (attachments: readonly Pick<Attachment, 'mime'>[]): string => (kindsOf(attachments).videos > 0 ? 'Video post' : 'Picture post')
 
 /**
  * The bold line of a post in a list that shows the post's own words under it, and whether those words still add anything. An article keeps its

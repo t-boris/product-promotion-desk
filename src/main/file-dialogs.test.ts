@@ -10,6 +10,10 @@ describe('the system dialog for each purpose', () => {
     expect(filters[2].extensions).toEqual(['mp4', 'm4v', 'mov', 'webm'])
   })
 
+  it('lists only videos, one at a time, for the video of a quick post', () => {
+    expect(dialogShape('video')).toEqual({ title: 'Choose a video', properties: ['openFile'], filters: [{ name: 'Videos', extensions: ['mp4', 'm4v', 'mov', 'webm'] }] })
+  })
+
   it('opens a folder dialog for a project folder and a file dialog for everything else', () => {
     expect(dialogShape('source_folder').properties).toEqual(['openDirectory'])
     for (const purpose of FILE_PURPOSES.filter((p) => p !== 'source_folder')) expect(dialogShape(purpose).properties).toContain('openFile')

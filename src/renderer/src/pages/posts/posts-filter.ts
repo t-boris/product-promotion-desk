@@ -4,9 +4,8 @@
 
 import { numbersLine } from '../../../../shared/post-numbers'
 import { isTakenDown } from '../../../../shared/standing'
-import { kindsOf } from '../../../../shared/post-format'
 import type { Attachment, Id, IsoTime, OpportunityCard, OpportunityState, PostGroupCard } from '../../../../shared/types'
-import { nameOf } from '../review/quick/labels'
+import { nameOf, wordlessName } from '../review/quick/labels'
 
 /** The states the owner filters by. `deleted` is a post the owner took back (the record of it stays). */
 export type PostState = 'draft' | 'approved' | 'scheduled' | 'sent' | 'deleted'
@@ -101,17 +100,17 @@ const TITLE_LIMIT = 80
 
 /**
  * The post's name in a row, by its type: an article is its title, else the first line of its text, cut to a row (as it always was); a quick post
- * has no title, and is the first words of its caption (a picture alone is "Picture post").
+ * has no title, and is the first words of its caption (a picture alone is "Picture post", a video alone "Video post").
  */
 export function titleOf(card: OpportunityCard): string {
   const draft = card.draft
-  if (draft?.postType === 'quick') return nameOf(draft) || 'Picture post'
+  if (draft?.postType === 'quick') return nameOf(draft) || wordlessName(draft.attachments)
   const title = draft?.title?.trim()
   if (title) return title
   const first = (draft?.text ?? '').split('\n').map((line) => line.trim()).find((line) => line !== '')
   if (!first) {
     if (card.opportunity.kind === 'reply') return 'Scheduled comment'
-    return draft && draft.attachments.length > 0 ? (kindsOf(draft.attachments).videos > 0 ? 'Video post' : 'Picture post') : 'Empty draft'
+    return draft && draft.attachments.length > 0 ? wordlessName(draft.attachments) : 'Empty draft'
   }
   return first.length > TITLE_LIMIT ? `${first.slice(0, TITLE_LIMIT - 1)}…` : first
 }

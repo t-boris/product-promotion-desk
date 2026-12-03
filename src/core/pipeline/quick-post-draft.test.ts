@@ -10,6 +10,7 @@ import type { DraftHelp } from './draft-help'
 import type { ReviewFlow } from './review'
 import type { SendingFlow } from './sending'
 import { closeWorld, makeWorld, type World } from './test-fixture'
+import { mp4Bytes } from '../testing/fakes'
 
 let world: World
 afterEach(async () => {
@@ -31,6 +32,15 @@ async function picture(tag = 'a'): Promise<MediaItem> {
   return (await call('media.add', { productId: world.product.id, name: `${tag}.png`, base64: Buffer.concat([header, Buffer.from(tag)]).toString('base64'), origin: 'card' })) as MediaItem
 }
 const attach = (m: MediaItem) => ({ name: m.name, path: m.path, mime: '', sha256: '', mediaId: m.id })
+/** A small MP4 (its first box is `ftyp`) added to the library the way a dropped video is. */
+async function video(tag = 'clip'): Promise<MediaItem> {
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const clip = join(mkdtempSync(join(tmpdir(), 'ppd-quick-video-')), `${tag}.mp4`)
+  writeFileSync(clip, mp4Bytes(tag))
+  return (await call('media.addPath', { productId: world.product.id, path: clip, origin: 'dropped' })) as MediaItem
+}
 const CARD: QuickCard = { style: 'bold', colour: 'sunset', shape: 'portrait', headline: 'Launch day', headlineEdited: false }
 const latest = (oppId: string): Draft => world.core.repos.latestDraft(oppId) as Draft
 const makeQuickWorld = (platform = 'instagram'): World => {
@@ -70,17 +80,9 @@ describe('a quick post is saved with its type, its caption and its card', () => 
     const a = await picture('a')
     const b = await picture('b')
     expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', title: 'No', text: 'x', attachments: [attach(a)] } }))?.message).toMatch(/no title/)
-    expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [] } }))?.message).toMatch(/exactly one picture/)
-    expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [attach(a), attach(b)] } }))?.message).toMatch(/exactly one picture/)
+    expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [] } }))?.message).toMatch(/one picture or one video and a caption: it needs exactly one of them/)
+    expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [attach(a), attach(b)] } }))?.message).toMatch(/exactly one of them/)
     expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [attach(a)], card: { ...CARD, style: 'neon' } } }))?.message).toMatch(/card parameters/)
-    // A video is not a quick post's picture: it is said in words, and an article may carry it.
-    const { mkdtempSync, writeFileSync } = await import('node:fs')
-    const { tmpdir } = await import('node:os')
-    const { join } = await import('node:path')
-    const clip = join(mkdtempSync(join(tmpdir(), 'ppd-quick-video-')), 'clip.mp4')
-    writeFileSync(clip, Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(40)]))
-    const video = (await call('media.addPath', { productId: world.product.id, path: clip, origin: 'dropped' })) as MediaItem
-    expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [attach(video)] } }))?.message).toMatch(/a video cannot be one/)
     expect((await refusal('publications.create', { channelId: world.channel.id, draft: { title: 'T', text: 'x', card: CARD } }))?.message).toMatch(/belong to a quick post/)
     expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'story', text: 'x' } }))?.message).toMatch(/"article" or "quick"/)
   })
@@ -117,7 +119,7 @@ describe('editing a saved draft never changes its type (DEC-046)', () => {
     const opp = await quick()
     const extra = await picture('extra')
     const twice = await refusal('opportunities.saveDraft', { id: opp.id, draft: { text: 'c', attachments: [...latest(opp.id).attachments, attach(extra)] } })
-    expect(twice?.message).toMatch(/exactly one picture/)
+    expect(twice?.message).toMatch(/exactly one of them/)
     const titled = await refusal('opportunities.saveDraft', { id: opp.id, draft: { title: 'T', text: 'c', attachments: latest(opp.id).attachments } })
     expect(titled?.message).toMatch(/no title/)
     expect(latest(opp.id)).toMatchObject({ postType: 'quick', title: null })
@@ -258,5 +260,59 @@ describe('a quick post for several channels is a group of quick posts with the s
     const extended = await flow.extend(opp.id, [channels[1].id])
     expect(extended.group.master).toMatchObject({ postType: 'quick', card: CARD })
     for (const v of extended.versions) expect(v.card.draft).toMatchObject({ postType: 'quick', title: null, card: CARD })
+  })
+})
+
+describe('a quick post may be one video instead of a picture (Reels, Facebook video, Threads video)', () => {
+  it('stores one video and a caption as a quick post with no card', async () => {
+    world = makeQuickWorld()
+    const clip = await video()
+    const opp = ((await call('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'Behind the scenes', attachments: [attach(clip)], card: null } })) as { opportunity: { id: string } }).opportunity
+    const draft = latest(opp.id)
+    expect(draft).toMatchObject({ postType: 'quick', title: null, text: 'Behind the scenes', card: null, markup: 'legacy' })
+    expect(draft.attachments).toEqual([expect.objectContaining({ mediaId: clip.id, mime: 'video/mp4' })])
+  })
+
+  it('refuses a card with a video, and a video with a picture beside it', async () => {
+    world = makeQuickWorld()
+    const clip = await video()
+    const a = await picture('a')
+    expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [attach(clip)], card: CARD } }))?.message).toBe('A card is a picture: a post with a video has no card.')
+    expect((await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [attach(a), attach(clip)] } }))?.message).toMatch(/exactly one of them/)
+  })
+
+  it('drops the card when an edit puts a video in place of the card, without the edit saying so', async () => {
+    world = makeQuickWorld()
+    const opp = await quick()
+    const clip = await video()
+    await call('opportunities.saveDraft', { id: opp.id, draft: { text: 'Now a video', attachments: [attach(clip)] } })
+    expect(latest(opp.id)).toMatchObject({ postType: 'quick', card: null, text: 'Now a video' })
+    expect(latest(opp.id).attachments[0]?.mediaId).toBe(clip.id)
+  })
+
+  it('refuses the choice of a Reel on a channel that does not publish one, in words', async () => {
+    world = makeQuickWorld('instagram')
+    const clip = await video()
+    const refused = await refusal('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'x', attachments: [attach(clip)], videoAs: 'reel' } })
+    expect(refused?.message).toMatch(/does not publish a Reel on this Instagram channel/)
+  })
+
+  it('goes to a group of picture channels as one video for each of them', async () => {
+    world = makeQuickWorld('instagram')
+    const second = world.addChannel({ accountId: world.addAccount({ label: 'FB', identity: 'fb_page' }).id, target: 'fb-page', platform: 'facebook' })
+    const clip = await video()
+    const group = (await call('postGroups.create', { productId: world.product.id, channelIds: [world.channel.id, second.id], draft: { postType: 'quick', text: 'One clip, two places', attachments: [attach(clip)], card: null } })) as PostGroupCard
+    expect(group.versions).toHaveLength(2)
+    for (const version of group.versions) expect(latest(version.card.opportunity.id)).toMatchObject({ postType: 'quick', card: null, attachments: [expect.objectContaining({ mediaId: clip.id })] })
+  })
+
+  it('is posted to more channels with "Also post to…" as the same video', async () => {
+    world = makeQuickWorld('instagram')
+    const threads = world.addChannel({ accountId: world.addAccount({ label: 'TH', identity: 'th_user' }).id, target: 'th-user', platform: 'threads' })
+    const clip = await video()
+    const { opportunity } = (await call('publications.create', { channelId: world.channel.id, draft: { postType: 'quick', text: 'One clip', attachments: [attach(clip)], card: null } })) as { opportunity: { id: string } }
+    const group = (await call('postGroups.extend', { opportunityId: opportunity.id, channelIds: [threads.id] })) as PostGroupCard
+    expect(group.versions).toHaveLength(2)
+    for (const version of group.versions) expect(latest(version.card.opportunity.id)).toMatchObject({ postType: 'quick', card: null, text: 'One clip', attachments: [expect.objectContaining({ mediaId: clip.id, mime: 'video/mp4' })] })
   })
 })

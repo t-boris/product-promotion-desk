@@ -20,6 +20,8 @@ export function pictureFacts(source: QuickPictureSource, card: QuickCard | null,
       return illustrationWish.trim() ? { kind: 'illustration', description: illustrationWish.trim() } : { kind: 'none' }
     case 'file':
       return { kind: 'file' }
+    case 'video':
+      return { kind: 'video' }
     case 'none':
       return { kind: 'none' }
   }

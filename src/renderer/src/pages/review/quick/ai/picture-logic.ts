@@ -21,6 +21,8 @@ export function pictureAction(source: QuickPictureSource, platform: string | nul
       return { ok: true, kind: 'illustration', label: illustrationWish.trim() ? 'Improve the description with AI' : 'Suggest a description with AI' }
     case 'file':
       return { ok: false, hint: 'The AI does not change a picture you chose. Use the card, or let the AI make an illustration, to get a proposal.' }
+    case 'video':
+      return { ok: false, hint: 'The AI does not change a video you chose. Use the card, or let the AI make an illustration, to get a proposal for a picture.' }
     case 'none':
       return { ok: false, hint: 'Choose the card, or an illustration the AI makes, to get a proposal for the picture.' }
   }

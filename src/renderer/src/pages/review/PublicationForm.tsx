@@ -15,7 +15,8 @@ import { plannedTimeNote } from '../posts/planned-note'
 import { blockedChannels, chosenPlatforms, kindOfChannels } from './quick/kinds'
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
-import { emptyQuickForm, isCardPicture, quickInput, quickQuestion, quickReason, type QuickForm } from './quick/quick-form'
+import { emptyQuickForm, formAsSent, isCardPicture, quickInput, quickQuestion, quickReason, reelChoice, type QuickForm } from './quick/quick-form'
+import { useSendWays } from './send-ways'
 import { savePlan, saveReason } from './quick/save-plan'
 import { storeCard } from './quick/store-card'
 
@@ -58,12 +59,17 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   useEffect(() => {
     if (options.data) setKnown(options.data)
   }, [options.data])
+  // The choice of a Reel is shown, and sent, only for the video of a post to one channel that publishes a Reel (the composer asks the same rule).
+  const firstWays = useSendWays(chosen[0] ?? null)
+  // The same count the composer asks with (one platform a ticked channel), so the save sends exactly what the composer shows.
+  const reelShown = reelChoice(firstWays?.reels === true, platforms.length, quick)
   const rows = whereRows(options.data, chosen, { channelId, platform, target: author.target, accountLabel: author.name })
   const blocked = blockedChannels(rows, chosen, own)
   const intent = saveIntent(chosen, rows)
   const [create, creating] = useAction(async () => {
     // A card is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
-    const draft = kind === 'quick' ? quickInput(quick, isCardPicture(quick) ? await storeCard(productId, quick) : undefined) : input
+    const sent = formAsSent(quick, reelShown)
+    const draft = kind === 'quick' ? quickInput(sent, isCardPicture(sent) ? await storeCard(productId, sent) : undefined) : input
     const plan = savePlan(intent, productId, draft)
     if (!plan) return
     const made = plan.method === 'publications.create' ? [(await call('publications.create', plan.args)).opportunity.id] : (await call('postGroups.create', plan.args)).versions.map((v) => v.card.opportunity.id)

@@ -1,5 +1,5 @@
 import { useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
-import type { Attachment, MediaItem } from '../../../../../shared/types'
+import { isVideoMime, type Attachment, type MediaItem } from '../../../../../shared/types'
 import { pictureRulesText } from '../../../../../shared/post-pictures'
 import { call, useAction, useQuery } from '../../../hooks'
 import { ViewableImage } from '../../../pictures/ViewableImage'
@@ -8,7 +8,8 @@ import { Badge, Button, ErrorNote, Hint } from '../../../ui'
 import { imageFilesOf } from '../editor-marks'
 import { MakePicture } from '../MakePicture'
 import { toAttachment } from '../PostEditorParts'
-import { addImageFiles, useThumb } from '../useMedia'
+import { addImageFiles, addVideoFiles, useThumb, videoFilesOf } from '../useMedia'
+import { afterAdding, libraryPictures, videoDrop } from './own-files'
 import { factsOfMedia, pictureCheck, shapeHint } from './picture-check'
 
 /** The picture the owner chose, as a frame the size of a thumbnail. */
@@ -29,7 +30,8 @@ function Chosen({ picture }: { picture: Attachment }) {
 /**
  * The picture of a quick post when it is not the card: one picture, from the AI ("Make a picture"), from a file, pasted or dropped, or from the
  * library of the product. Choosing one replaces the one before; the card stays as it was in case the owner goes back. What the ticked platforms
- * refuse about the picture is said under it, from the one table the approval reads (`pictureCheck`).
+ * refuse about the picture is said under it, from the one table the approval reads (`pictureCheck`). A video dropped here is taken as the post's
+ * video (`onChoose` then moves the post to "Video", with the lines to say about it there), as a video chosen in the file dialog is.
  */
 export function OwnPicture({
   productId,
@@ -47,7 +49,8 @@ export function OwnPicture({
   caption: string
   platforms: readonly string[]
   disabled: boolean
-  onChoose: (picture: Attachment) => void
+  /** `told`: what to say about the file; for a video it is said under "Video", where the post moves. */
+  onChoose: (file: Attachment, told: string[]) => void
   /** The description an illustration is made from, kept by the form (the AI's help proposes one into it). */
   wish: string
   onWish: (wish: string) => void
@@ -57,26 +60,32 @@ export function OwnPicture({
   const library = useQuery('media.list', { productId }, ['media'])
   const [making, setMaking] = useState(false)
   const [showLibrary, setShowLibrary] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  // Each line is said on its own, so each is read (and translated) whole.
+  const [notices, setNotices] = useState<string[]>([])
   const [over, setOver] = useState(false)
   const canPick = status.data?.canPick === true
-  const use = (item: MediaItem): void => {
-    onChoose(toAttachment(item))
-    setNotice(null)
+  const use = (item: MediaItem, told: string[] = []): void => {
+    onChoose(toAttachment(item), told)
+    // A video moves the post to "Video", which says the lines; a picture stays here, and so do they.
+    setNotices(isVideoMime(item.mime) ? [] : told)
   }
   const [pick, picking] = useAction(async () => {
+    setNotices([])
     const items = await call('media.pick', { productId })
-    if (items.length === 0) return
-    use(items[0])
-    if (items.length > 1) setNotice('A quick post has one picture: the first of the files you chose is used.')
+    if (items.length > 0) use(items[0], items.length > 1 ? ['A post has one picture or one video: the first of the files you chose is used.'] : [])
   })
   const [add, adding] = useAction(async (files: File[], origin: 'pasted' | 'dropped', skipped?: number) => {
     const { items, refused } = await addImageFiles(productId, files, origin)
-    if (items.length > 0) use(items[0])
     const told = [...refused]
     if (items.length > 1) told.push('A quick post has one picture: the first was used.')
     if (skipped !== undefined && skipped > 0) told.push(`${skipped} file${skipped === 1 ? ' that is' : 's that are'} not a picture ${skipped === 1 ? 'was' : 'were'} left out.`)
-    if (told.length > 0) setNotice(told.join(' '))
+    if (items.length > 0) use(items[0], told)
+    else setNotices(told)
+  })
+  const [addVideo, addingVideo] = useAction(async (file: File, told: string[]) => {
+    const { items, refused } = await addVideoFiles(productId, [file], canPick ? 'Choose a file…' : null)
+    if (items.length > 0) use(items[0], told)
+    else setNotices(afterAdding(false, refused, told))
   })
   const onPaste = (event: ClipboardEvent<HTMLDivElement>): void => {
     const images = imageFilesOf(event.clipboardData.files)
@@ -91,7 +100,9 @@ export function OwnPicture({
     if (disabled) return
     const images = imageFilesOf(event.dataTransfer.files)
     if (images.length === 0) {
-      if (event.dataTransfer.files.length > 0) setNotice('Only PNG, JPEG, GIF and WebP pictures can be added to a post.')
+      const { take, notices } = videoDrop(event.dataTransfer.files.length, videoFilesOf(event.dataTransfer.files))
+      if (take !== null) void addVideo(take, notices)
+      else if (event.dataTransfer.files.length > 0) setNotices(['Only PNG, JPEG, GIF and WebP pictures, or one video, can be added to a post.'])
       return
     }
     void add(images, 'dropped', event.dataTransfer.files.length - images.length)
@@ -100,7 +111,7 @@ export function OwnPicture({
   const problems = row ? pictureCheck(platforms, factsOfMedia(row)) : []
   const hint = shapeHint(platforms)
   const rules = [...new Set(platforms)].map(pictureRulesText).filter((line): line is string => line !== null)
-  const unused = (library.data ?? []).filter((item) => item.id !== picture?.mediaId)
+  const unused = libraryPictures(library.data ?? [], picture?.mediaId)
 
   return (
     <div className="quick-own" data-testid="quick-own-picture">
@@ -135,7 +146,7 @@ export function OwnPicture({
             Make a picture…
           </Button>
           {canPick && (
-            <Button onClick={() => void pick()} disabled={picking.busy || adding.busy} data-testid="quick-choose">
+            <Button onClick={() => void pick()} disabled={picking.busy || adding.busy || addingVideo.busy} data-testid="quick-choose">
               Choose a file…
             </Button>
           )}
@@ -147,6 +158,7 @@ export function OwnPicture({
         </div>
       )}
       {adding.busy && <Hint>Adding the picture…</Hint>}
+      {addingVideo.busy && <Hint>Adding the video…</Hint>}
       {showLibrary && !disabled && unused.length > 0 && (
         <div className="post-thumbs post-library" data-testid="quick-library-list">
           {unused.map((item) => (
@@ -184,7 +196,10 @@ export function OwnPicture({
         </ul>
       )}
       {picture && row === undefined && library.data !== undefined && <Badge tone="warn">This picture is not in the library any more.</Badge>}
-      <ErrorNote error={picking.error ?? adding.error ?? notice} />
+      <ErrorNote error={picking.error ?? adding.error ?? addingVideo.error} />
+      {notices.map((line) => (
+        <ErrorNote key={line} error={line} />
+      ))}
       {extras}
     </div>
   )

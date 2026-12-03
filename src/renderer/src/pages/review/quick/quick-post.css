@@ -1,4 +1,4 @@
-/* The quick-post composer (REQ-002, REQ-003): a caption, one picture (the card the app draws, or the owner's own) and the post as the channel shows
+/* The quick-post composer (REQ-002, REQ-003): a caption, one picture (the card the app draws, or the owner's own) or one video, and the post as the channel shows
    it. Only tokens of the visual system are used; the colours of the card itself are canvas gradients (card-colours.ts), the one thing here that is not
    a theme token, because the card is a picture that is sent. The filled button of the form is the screen's Save; nothing in here is filled.
    Every rule that restyles a shared one is one step more specific than it, because the order of the bundle is not guaranteed. */
@@ -218,6 +218,15 @@
   max-height: 240px;
   object-fit: contain;
   border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-thumb);
+}
+.quick-composer .quick-video-frame {
+  /* A video tile takes the size of its box: the frame is the 9:16 of a Reel, a frame of a wide video is cropped to it. */
+  width: 160px;
+  max-width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
   box-shadow: var(--shadow-thumb);
 }
 .quick-composer .quick-chosen-name {

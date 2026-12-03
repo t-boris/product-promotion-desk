@@ -28,6 +28,9 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   '.webm': 'video/webm'
 }
 
+/** The kind a file's name says it is (a picture or a video the application takes), before its first bytes are read; undefined for any other file. */
+export const mimeOfPath = (path: string): string | undefined => MIME_BY_EXTENSION[extname(path).toLowerCase()]
+
 /** The boxes a QuickTime file may begin with when it has no `ftyp` (older cameras and editors). */
 const QUICKTIME_FIRST_BOXES = ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot']
 

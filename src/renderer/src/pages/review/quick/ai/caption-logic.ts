@@ -32,14 +32,15 @@ const clean = (text: string): string => text.trim()
 
 /**
  * The question to the core. The wish steers an improvement only (a caption written from nothing has nothing to change); the angle and the card's
- * headline are sent only when there are some, so the AI is never told about an empty one.
+ * headline are sent only when there are some, so the AI is never told about an empty one; a video is said only for a post that shows one.
  */
-export function captionArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; headline: string }, wish: string): QuickCaptionArgs {
+export function captionArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; headline: string; video: boolean }, wish: string): QuickCaptionArgs {
   const improving = captionAction(post.caption).kind === 'improve'
   const args: QuickCaptionArgs = { productId: post.productId, channelId: post.channelId, platform: post.platform, caption: post.caption }
   if (improving && clean(wish)) args.wish = clean(wish).slice(0, QUICK_WISH_MAX)
   if (clean(post.angle)) args.angle = clean(post.angle).slice(0, QUICK_ANGLE_MAX)
   if (clean(post.headline)) args.headline = clean(post.headline)
+  if (post.video) args.video = true
   return args
 }
 

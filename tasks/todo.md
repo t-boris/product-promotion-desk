@@ -1784,7 +1784,8 @@ Checked and ruled out: Graph cannot read the 615… number (error 100/33 with a 
 - [x] 2. Add a channel with a Facebook API account: the address field is filled from the token's Page (name and address shown), so a new channel cannot mismatch. The owner can still type another address.
 - [x] 3. Check that changing a channel's address keeps its history (discussions, sends, plan, numbers) before the action is offered; if the address is a key anywhere, keep the old one as an alias instead of rewriting it.
 - [x] 4. Tests: fake Page with two numbers (address 615…, Graph id 146…); assess says "cannot say" and does not claim another Page; the action makes it verified; a username Page and a different Page behave as before; the add-channel flow fills the address.
-- [ ] 5. Release 0.127.0 (bump, tag, `npm run deploy:local`), then on the owner's data: Facebook Vivaa, Natal Mystic, Facebook Boris each show the action; after it, assess is verified and sending is no longer blocked.
+- [x] 5. Release 0.127.0 (bump, tag, `npm run deploy:local`), then on the owner's data: Facebook Vivaa, Natal Mystic, Facebook Boris each show the action; after it, assess is verified and sending is no longer blocked.
+  - Done 2026-12-03 on 0.127.0: Facebook Vivaa was needs_user with the two-number note; the offer named "VIVAA" (1463573286846963), Natal Mystic (1510780812119063) and Boris Marenko (1486598477868133), each the Page its discussions come from. After "Use the account's address" all three are active, read_posts/read_comments/detect_changes/metrics verified, publish needs_check (confirmed by the first send).
 
 Not chosen: open `facebook.com/<graphId>` in a signed-in Facebook browser session and read the profile number from the page. It is a real check with no press, but it breaks the rule that an API account uses no browser (`ports.ts:771-772`), works only where that account's browser is signed in to Facebook, and depends on Facebook's page code.
 
@@ -1796,7 +1797,8 @@ Not chosen: open `facebook.com/<graphId>` in a signed-in Facebook browser sessio
 Cause: the channel "Insta Vivaa" (@vivaallc) was connected on 2026-12-01 with "Boris CoFounder · Instagram" (browser, signed in as borisbuildsparties) instead of "Vivaa · Instagram" (API, @vivaallc): the add-channel form chose the first account of the platform. The same default showed "Boris CoFounder · Threads" when Threads Vivaa was connected. A channel's account cannot be changed today; removing the channel would lose its 3 waiting drafts.
 - [x] 8. Change the account of a channel, keeping its history (drafts, discussions, sends, plan, settings): same platform, address valid for the new account's connector, no duplicate, role rules as at connect; capabilities start over and the channel is assessed again. On the channel page, beside the account.
 - [x] 9. Add a channel: when the address names a handle that one of the platform's accounts is known as (its identity, or the address its key names), that account is chosen; otherwise the current default stays.
-- [ ] 10. On the owner's data after release: move "Insta Vivaa" to "Vivaa · Instagram", check that its 3 drafts stay and it assesses as the API account.
+- [x] 10. On the owner's data after release: move "Insta Vivaa" to "Vivaa · Instagram", check that its 3 drafts stay and it assesses as the API account.
+  - Done 2026-12-03: moved; connector instagram-api, reads, not watched in the browser, status setup ("Assessed… activate when ready"), 3 drafts kept. Activate is left to the owner.
 
 **Approved by the owner 2026-12-03: items 1-10 ("Да все пункты делай").**
 
@@ -1828,3 +1830,81 @@ Cause: the channel "Insta Vivaa" (@vivaallc) was connected on 2026-12-01 with "B
 **Review**
 - Typecheck, lint, 6682 tests pass.
 - Unproven live until item 5/10: the Facebook two-number note and "Use the account's address" on the owner's three Pages; moving Insta Vivaa to the API account.
+
+## Video in the post form: Reels, Facebook video, Shorts (2026-12-03, 0.128.0, owner's goal)
+
+Owner: "Allow to load videos to make reels, shorts, facebook with video" / "In post form there is no way to upload video".
+Cause: a post for Instagram, Facebook or Threads opens the quick composer, which is "one picture and a caption" (DEC-046); the core refuses a video
+there ("a video cannot be one"), so the connectors' Reels and Facebook video (DEC-082, DEC-088, DEC-092) were unreachable from the post form.
+The article form (YouTube, TikTok, Reddit...) already takes a video ("Pictures and videos" → "Choose files…"), so a YouTube Short is a
+vertical video of up to 3 minutes posted to a YouTube channel through it; nothing new is needed there.
+
+- [x] 1. Core: a quick post is one picture OR one video and a caption (`assertQuickPost`); a card is a picture, never with a video; the picture rules
+      of a platform judge pictures only (a video is not refused as "not PNG/JPEG").
+- [x] 2. File dialog for videos only (`FilePurpose` 'video'); `media.pick` takes `only: 'video'`.
+- [x] 3. Quick form: a third source "Video" beside "Card" and "Own picture" (kept separately, switching loses nothing); the chosen video, the
+      Reel choice (`videoAs`) and the reason "Choose a video, or go back to the card."; a video chosen under "Own picture" moves to "Video".
+- [x] 4. Composer: "Video" slot — drop a video from the Finder, "Choose a video…", "From the library (n)" (videos only), the chosen video as a tile
+      with "Show file"; what each ticked platform does with it (Instagram: a Reel, also in the feed; Facebook: a video post, or a Reel through a Page's
+      API; Threads: a video post). "Publish the video as" (Video post / Reel) for one Facebook API channel. The Own picture library lists pictures only.
+- [x] 5. The AI helps: the picture help is not shown for a video; the marketer is told "a video the owner chose (cannot be seen)".
+- [x] 6. Tests (shared, core, form, composer render), typecheck, lint, reviews.
+- [ ] 7. Release 0.128.0 (bump, tag, deploy:local).
+- Left out (would change DEC-041): one post that goes as a Reel and as a YouTube Short together (YouTube and TikTok are article channels, they
+  cannot be ticked with Instagram/Facebook/Threads); proof with a real video on the owner's channels.
+
+### Review (0.128.0)
+
+Built as planned; decision recorded as DEC-050 of the quick composer feature ("A quick post may be one video instead of one picture").
+Reviews round 1 (logs/working/task-standalone/*-video-1.json) and what was done:
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|--------|----------|---------|--------|--------|
+| 1 | code, test | critical | Alt text / people tags set for a picture block saving a video (fields hidden) | fixed | sent and compared only for a picture (`isPicturePost`) |
+| 2 | code, test | major | Preview says Reel while the save drops it; a saved Reel on a channel that no longer takes one dead-ends | fixed | one rule `reelChoice` + `formAsSent` for preview, new-post save, review |
+| 3 | code | critical (size) | OwnVideo.tsx over 100 lines, copies OwnPicture's drop zone | partly | pure rules moved to own-files.ts and tested; the drop-zone markup stays a sibling of OwnPicture (200+ lines) — merging would rewrite OwnPicture outside this change |
+| 4 | code, test | minor | Wordless video quick post named "Picture post" | fixed | `wordlessName` in Posts and Inbox |
+| 5 | code, test | minor | Caption/trends helps never told the post is a video | fixed | `video` flag to the caption help; prompts reworded |
+| 6 | code | minor | Several dropped videos all copied into the library | fixed | only the first is added (`videoDrop`) |
+| 7 | code, test, security | minor | `media.pick only:'video'` and the slot accept a picture | fixed | core refuses before copying; slot refuses any non-video (`notAVideo`) |
+| 8 | code | minor | Notice names "Choose files…", not on screen | fixed | `addVideoFiles` names the screen's button |
+| 9 | code | minor | Video dropped on Own picture refused, chosen by dialog moves to Video | fixed | a dropped video is taken and moves the post to Video |
+| 10 | code, test | minor | file-loader 'video' branch used only by tests | no change | keeps every FilePurpose handled whole; a FileLoader for videos works as-is |
+| 11 | code | minor | Facebook note promises a Reel when not offered; Instagram says "Feed post" for a Reel | fixed | note follows `reelOffered`; option named "Reel" for a video |
+| 12 | code | minor | Docs drift ('videos', "one picture" comments, no decision) | fixed | plan, comments, DEC-050 |
+| 13 | test | major | API path for a quick video untested | fixed | Facebook API pipeline test: Reel and video post |
+| 14 | test | major | Swapping a video not proven to mark changed | fixed | test with no Reel choice |
+| 15 | test | minor | Approval staleness, Also post to, AI-help branches, library lists untested | fixed | tests added |
+| 16 | test | minor | Joined notices not translated | fixed | each notice on its own line; patterns added |
+| 17 | test | minor | MP4 helper copied in three files | fixed | `mp4Bytes` in src/core/testing/fakes.ts |
+| 18 | security | minor | Videos skip every platform fit rule (9:16, length, size) | out of scope | the platform's limits are found at the send; noted as unproven |
+| 19 | security | minor | 4-byte video sniff; drop path trust over web mode; re-add skips hash | out of scope | pre-existing, not widened past what the approval re-checks; LOCAL_ONLY_METHODS is for secrets (DEC-014) |
+
+
+Reviews round 2 (logs/working/task-standalone/*-video-2.json):
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|--------|----------|---------|--------|--------|
+| 20 | code | critical (size) | OwnVideo still over 100 lines | fixed | split into VideoDropzone, VideoNotes, ChosenVideo, LibraryVideo inside OwnVideo.tsx; OwnPicture untouched in shape |
+| 21 | code | minor (bug) | Lines about a video dropped on Own picture were lost (the slot is replaced by Video) | fixed | PictureSlot carries them to Video (`carried`); a tab the owner opens starts clean |
+| 22 | code, test | major | Review card treats "channel not answered yet" as "no Reel": a saved Reel shows as changed, a press could save it without the Reel | fixed | `reviewedForm(form, takesReel | null)` keeps the saved choice until the answer comes |
+| 23 | code | minor | Nothing says a saved Reel will go out as a video post | fixed | `reelSetAside` + REEL_SET_ASIDE under the video, once the channel answered |
+| 24 | code | minor | AI told "a video" with the Video tab empty | fixed | `pictureSourceOf` gives 'none'; the picture help stays hidden in the Video tab |
+| 25 | code | minor | Instagram note says Reel when Story is chosen | fixed | `videoNotes(..., { story })` |
+| 26 | code | minor | "Only the first was added" after the first was refused; old lines after a failed pick | fixed | `afterAdding`; lines cleared at a new pick or drop |
+| 27 | code | minor | Own picture's multi-select dialog copies every chosen file | out of scope | pre-existing for pictures (the dialog of pictures and videos takes several); noted |
+| 28 | code | minor | No Russian for the video no-dialog line; button named when not shown | fixed | shell.ts entries; `noPathRefusal(name, null)` |
+| 29 | code | minor | DEC reference ambiguous | fixed | draft-input cites the quick composer's DEC-050 |
+| 30 | test | major | Review hook and the one-channel Reel rule reached by no test | fixed | decisions are pure (`reviewedForm`, `reelChoice`, `formAsSent`, `reelSetAside`) and tested; hooks only call them (SSR cannot run effects) |
+| 31 | test | major | Caption help's video flag untested in the core | fixed | prompt lines and refusal of a non-boolean tested |
+| 32 | test | minor | Russian patterns, capital extensions, exact hold of an edited post untested | fixed | i18n.test, media.test (IMG_0001.MOV), quick-post-send (not_ready / hold) |
+| 33 | test | minor | Core stores no Reel for a group without a word | no change | a group never offers the Reel (several channels); the screen sends none |
+| 34 | test | minor | Component wiring (segments, drops) untested | out of scope | SSR render cannot press; the rules behind them are tested |
+
+Result: 6728 tests pass, typecheck and lint clean.
+
+Reviews round 3 (logs/working/task-standalone/code-reviewer-video-3.json): the round-2 fixes hold, no regression. Fixed: the set-aside hint is said only
+while Facebook is ticked and in Facebook's words; the Facebook note says a Reel is available before the video is chosen (`reelAvailable`); the Story
+line follows what is sent (`postForm`); the dead "first of the files" line of the one-file video dialog removed. Left: OwnVideo is 84 lines (under
+the 100 limit); a Story chosen for one Instagram API channel is still sent when another channel is ticked (older than this change, pictures too).
+6728 tests pass, typecheck and lint clean.

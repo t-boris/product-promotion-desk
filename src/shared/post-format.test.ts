@@ -588,15 +588,15 @@ describe('a quick post (DEC-046): a caption sent as it is written, judged whole 
     expect(renderForPlatform(quick({ text: 'x'.repeat(2200), link }), 'instagram').link).toBeNull()
   })
 
-  it('says Instagram needs a picture, and that a platform takes at most so many', () => {
-    expect(renderForPlatform(quick({ attachments: [] }), 'instagram').problems).toEqual(['Instagram needs a picture: add one.'])
+  it('says Instagram needs a picture or a video, and that a platform takes at most so many', () => {
+    expect(renderForPlatform(quick({ attachments: [] }), 'instagram').problems).toEqual(['Instagram needs a picture or a video: add one.'])
     expect(renderForPlatform(quick({ attachments: [] }), 'threads').problems).toEqual([])
     expect(renderForPlatform(quick({ attachments: Array.from({ length: 11 }, (_, i) => picture(`p${i}`)) }), 'instagram').problems).toEqual(['Instagram takes at most 10 pictures; this post has 11.'])
   })
 
   it('a picture alone is a post, and a post with nothing in it is not', () => {
     expect(renderForPlatform(quick({ text: '' }), 'instagram').problems).toEqual([])
-    expect(renderForPlatform(quick({ text: '', attachments: [] }), 'threads').problems).toEqual(['There is nothing to post: no words and no picture.'])
+    expect(renderForPlatform(quick({ text: '', attachments: [] }), 'threads').problems).toEqual(['There is nothing to post: no words, no picture and no video.'])
   })
 
   it('goes through sendProblems like a post of the editor: the way that carries the picture is said too', () => {

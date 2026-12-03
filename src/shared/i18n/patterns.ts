@@ -98,6 +98,13 @@ const MONTH_GEN_RU: Readonly<Record<string, string>> = {
   December: 'декабря'
 }
 
+/** The buttons that add a file, named in a notice about a video that could not be added from where it was dropped. */
+const CHOOSE_BUTTONS: Readonly<Record<string, string>> = {
+  'Choose files…': 'Выбрать файлы…',
+  'Choose a video…': 'Выбрать видео…',
+  'Choose a file…': 'Выбрать файл…'
+}
+
 const MONTH_SHORT_RU: Readonly<Record<string, string>> = {
   Jan: 'янв.',
   Feb: 'февр.',
@@ -216,6 +223,7 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^(\d+) more characters? needed\.$/, (_, n) => `Нужно ещё ${ruCount(n, 'символ', 'символа', 'символов')}.`],
   [/^(\d+) more need a look first: unknown, conflicting or unconfirmed\.$/, (_, n) => `Ещё ${n} требуют проверки: неизвестные, противоречивые или неподтверждённые.`],
   [/^(\d+) files? neither a picture nor a video (?:was|were) left out\.$/, (_, n) => `${ruCount(n, 'файл', 'файла', 'файлов')} (не изображение и не видео) ${pluralRu(nOf(n), 'пропущен', 'пропущены', 'пропущено')}.`],
+  [/^(\d+) files? that (?:is|are) not a video (?:was|were) left out\.$/, (_, n) => `${ruCount(n, 'файл', 'файла', 'файлов')} (не видео) ${pluralRu(nOf(n), 'пропущен', 'пропущены', 'пропущено')}.`],
   [/^(\d+) files? not a picture (?:was|were) left out\.$/, (_, n) => `${ruCount(n, 'файл', 'файла', 'файлов')} не ${pluralRu(nOf(n), 'является изображением', 'являются изображениями', 'являются изображениями')} и ${pluralRu(nOf(n), 'пропущен', 'пропущены', 'пропущено')}.`],
   [/^\((\d+) waiting now\)$/, (_, n) => `(сейчас ждут ${n})`],
   [/^used in (\d+) missions?$/, (_, n) => `использовано в ${ruCount(n, 'задаче', 'задачах', 'задачах')}`],
@@ -453,7 +461,13 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^(.+) go to (.+) only through the AI browser, on a send of your own \(a press of Send, or a time you set\)\. It is not available in this build: use “Copy post” and publish it by hand\.$/, (_, what, p) => `${what} отправляются на ${p} только через ИИ-браузер. В этой сборке он недоступен: используйте «Копировать пост» и опубликуйте вручную.`],
   [/^(.+): larger than (\d+) MB\.$/, (_, f, mb) => `${f}: больше ${mb} МБ.`],
   [/^(.+) could not be read\.$/, (_, f) => `Не удалось прочитать ${f}.`],
-  [/^(.+): drop it from the Finder, or press “Choose files…”; a video cannot be added from here\.$/, (_, f) => `${f}: перетащите файл из Finder или нажмите «Выбрать файлы…»; видео нельзя добавить отсюда.`],
+  [
+    /^(.+): drop it from the Finder, or press “(Choose files…|Choose a video…|Choose a file…)”; a video cannot be added from here\.$/,
+    (_, f, button) => `${f}: перетащите файл из Finder или нажмите «${CHOOSE_BUTTONS[button]}»; видео нельзя добавить отсюда.`
+  ],
+  [/^(.+): drop it from the Finder into the application's window; a video cannot be added from here\.$/, (_, f) => `${f}: перетащите файл из Finder в окно приложения; видео нельзя добавить отсюда.`],
+  [/^(.+) is not a video: only MP4, MOV, M4V and WebM videos can be chosen here\.$/, (_, f) => `${f} — не видео: здесь можно выбрать только видео MP4, MOV, M4V и WebM.`],
+  [/^(.+): only a video \(MP4, MOV, M4V or WebM\) can be chosen here\.$/, (_, f) => `${f}: здесь можно выбрать только видео (MP4, MOV, M4V или WebM).`],
   [/^(.+) charges your developer app (.+), and (.+)\. This is (.+)'s price list of (.+); today's prices are in its Developer Console\.$/, (_, p, c1, c2, p2, date) => `${p} списывает с вашего developer-приложения ${c1} и ${c2}. Это тарифы ${p2} от ${date}; актуальные цены — в Developer Console.`],
   [/^(.+) charges your developer app about (.+) for this answer\. This is (.+)'s price list of (.+); today's prices are in its Developer Console\.$/, (_, p, c, p2, date) => `${p} списывает с вашего developer-приложения около ${c} за этот ответ. Это тарифы ${p2} от ${date}; актуальные цены — в Developer Console.`],
   [/^at most (\d+) videos?$/, (_, n) => `не более ${ruCount(n, 'видео', 'видео', 'видео')}`],

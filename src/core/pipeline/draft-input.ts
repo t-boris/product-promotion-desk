@@ -62,7 +62,7 @@ export async function normalizeDraftInput(input: DraftInput, ctx: DraftInputCont
   const link = (input.link ?? '').trim() || null
   if (input.postType !== undefined && input.postType !== 'article' && input.postType !== 'quick') throw new ApiError('invalid_input', 'The post type must be "article" or "quick".')
   const postType: PostType | undefined = input.postType
-  // A quick post is a caption and one picture, with no title and no marks of its own: the caption is sent as it is written (DEC-046).
+  // A quick post is a caption and one picture or one video, with no title and no marks of its own: the caption is sent as it is written (DEC-046).
   const markup = postType === 'quick' ? 'legacy' : input.markup === 'markdown' ? 'markdown' : 'legacy'
   if (postType === 'quick' && title) throw new ApiError('invalid_input', 'A quick post has no title: the caption is the text.')
   if (input.card !== undefined && input.card !== null && postType !== 'quick') throw new ApiError('invalid_input', 'Card parameters belong to a quick post.')
@@ -141,12 +141,13 @@ export async function normalizeDraftInput(input: DraftInput, ctx: DraftInputCont
 }
 
 /**
- * What makes a draft a quick post (DEC-046): exactly one picture, no title, and no marks of its own. Stated once, so the first save, an edit that
- * keeps the type and a group's versions all hold to it.
+ * What makes a draft a quick post (DEC-046; a video since the quick composer's DEC-050, 0.128.0): exactly one picture or one video, no title, and no marks of its own; a card is a
+ * picture, so a video post has none. Stated once, so the first save, an edit that keeps the type and a group's versions all hold to it.
  */
 export function assertQuickPost(content: DraftContent): void {
   if (content.title) throw new ApiError('invalid_input', 'A quick post has no title: the caption is the text.')
-  if (content.attachments.length !== 1 || kindsOf(content.attachments).videos > 0) throw new ApiError('invalid_input', 'A quick post is one picture and a caption: it needs exactly one picture, and a video cannot be one.')
+  if (content.attachments.length !== 1) throw new ApiError('invalid_input', 'A quick post is one picture or one video and a caption: it needs exactly one of them.')
+  if (content.card && kindsOf(content.attachments).videos > 0) throw new ApiError('invalid_input', 'A card is a picture: a post with a video has no card.')
 }
 
 /**
@@ -184,7 +185,8 @@ export function inheritPostType(
   }
   if (postType === 'quick') {
     next.markup = 'legacy'
-    if (content.card === undefined) next.card = previous?.postType === 'quick' ? previous.card : null
+    // The card stays with a rewrite of the words while the post is still a picture; a video put in its place has no card.
+    if (content.card === undefined) next.card = previous?.postType === 'quick' && kindsOf(next.attachments).videos === 0 ? previous.card : null
     assertQuickPost(next)
   } else next.card = null
   return next

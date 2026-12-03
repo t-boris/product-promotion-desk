@@ -919,7 +919,7 @@ export function renderForPlatform(content: PostContent, platform: string, option
     // Only what the link caused: a draft that was over the limit without it was never judged here, and is not now.
     const over = placed.text !== content.text && form.textLimit !== null && characterCount(content.text) <= form.textLimit && characterCount(placed.text) > form.textLimit
     // A quick post is judged whole, by the rules of the platform, on the caption as it is written (plus the link where it is placed in the text).
-    const problems = content.postType === 'quick' ? formProblems(form, label, { title, text: placed.text, link: placed.link, ...kindsOf(content.attachments), quick: true }) : over ? [`The text is ${characterCount(placed.text)} characters; ${label} allows ${form.textLimit}.`] : []
+    const problems = content.postType === 'quick' ? formProblems(form, label, { title, text: placed.text, link: placed.link, ...kindsOf(content.attachments) }) : over ? [`The text is ${characterCount(placed.text)} characters; ${label} allows ${form.textLimit}.`] : []
     const igNotes = platform === 'instagram' ? instagramMediaNotes(content, placed.text) : []
     const notes = [placed.note, reelNote, ...igNotes, titleNote].filter((note): note is string => note !== null)
     return {
@@ -966,12 +966,12 @@ export function renderForPlatform(content: PostContent, platform: string, option
  * text (`text` is what is typed, the link included where it is placed in the text), a post with nothing in it. One list for a post written in
  * the post editor and for a quick post, so the two cannot be judged by different rules.
  */
-function formProblems(form: PlatformForm, label: string, post: { title: string | null; text: string; link: string | null; pictures: number; videos?: number; quick?: boolean }): string[] {
+function formProblems(form: PlatformForm, label: string, post: { title: string | null; text: string; link: string | null; pictures: number; videos?: number }): string[] {
   const problems: string[] = []
   const videos = post.videos ?? 0
   const takesVideos = form.videos !== 'none'
-  // A quick post is a picture and a caption, so what it lacks is a picture; any other post may have a video in its place.
-  const orVideo = takesVideos && !post.quick ? ' or a video' : ''
+  // A post that lacks its picture may have a video in its place wherever the platform takes one, a quick post as well (one picture or one video).
+  const orVideo = takesVideos ? ' or a video' : ''
   if (form.pictures === 'none' && post.pictures > 0) problems.push(`${label} takes no pictures with a post.`)
   if (form.pictures === 'required' && post.pictures === 0 && videos === 0) problems.push(`${label} needs a picture${orVideo}: add one.`)
   if (post.pictures > form.maxPictures && form.maxPictures > 0) problems.push(`${label} takes at most ${form.maxPictures} picture${form.maxPictures === 1 ? '' : 's'}; this post has ${post.pictures}.`)

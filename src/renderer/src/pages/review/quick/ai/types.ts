@@ -9,9 +9,10 @@ import type { Id } from '../../../../../../shared/types'
  *   card          the app draws it from a headline; the AI proposes the headline, the style and the colour;
  *   illustration  the owner's own picture is to be made by the AI from a description; the AI proposes the description;
  *   file          a picture the owner chose or made: the AI cannot change it, and the marketer is told only that it exists;
+ *   video         a video the owner chose instead of a picture: the AI cannot change it, and the marketer is told only that it exists;
  *   none          nothing for the AI to propose for yet.
  */
-export type QuickPictureSource = 'card' | 'illustration' | 'file' | 'none'
+export type QuickPictureSource = 'card' | 'illustration' | 'file' | 'video' | 'none'
 
 /** What every help knows of the post. */
 export interface QuickAiPost {
@@ -31,6 +32,8 @@ export interface QuickAiPost {
 export interface QuickCaptionAiProps extends QuickAiPost {
   /** The headline the card shows now; '' when the picture is not a card. The caption goes with it and does not repeat it. */
   headline: string
+  /** The post shows a video the owner chose instead of a picture. */
+  video: boolean
   onCaption: (caption: string) => void
 }
 

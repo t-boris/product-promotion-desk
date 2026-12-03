@@ -57,6 +57,18 @@ class FakeElement implements DomElementLike {
   }
 }
 
+describe('the words about a video of a post, in Russian', () => {
+  it('names each button that adds a video, the window when none is shown, and a file that is not a video', () => {
+    expect(translateText('clip.mov: drop it from the Finder, or press “Choose a video…”; a video cannot be added from here.', 'ru')).toBe('clip.mov: перетащите файл из Finder или нажмите «Выбрать видео…»; видео нельзя добавить отсюда.')
+    expect(translateText('clip.mov: drop it from the Finder, or press “Choose files…”; a video cannot be added from here.', 'ru')).toBe('clip.mov: перетащите файл из Finder или нажмите «Выбрать файлы…»; видео нельзя добавить отсюда.')
+    expect(translateText('clip.mov: drop it from the Finder, or press “Choose a file…”; a video cannot be added from here.', 'ru')).toBe('clip.mov: перетащите файл из Finder или нажмите «Выбрать файл…»; видео нельзя добавить отсюда.')
+    expect(translateText("clip.mov: drop it from the Finder into the application's window; a video cannot be added from here.", 'ru')).toBe('clip.mov: перетащите файл из Finder в окно приложения; видео нельзя добавить отсюда.')
+    expect(translateText('photo.png is not a video: only MP4, MOV, M4V and WebM videos can be chosen here.', 'ru')).toBe('photo.png — не видео: здесь можно выбрать только видео MP4, MOV, M4V и WebM.')
+    expect(translateText('photo.png: only a video (MP4, MOV, M4V or WebM) can be chosen here.', 'ru')).toBe('photo.png: здесь можно выбрать только видео (MP4, MOV, M4V или WebM).')
+    expect(translateText('2 files that are not a video were left out.', 'ru')).not.toBe('2 files that are not a video were left out.')
+  })
+})
+
 describe('Russian dictionary integrity (RU_EXACT)', () => {
   it('has broad coverage with non-empty Russian values and no leaked HTML entities', () => {
     const entries = Object.entries(RU_EXACT)

@@ -6,10 +6,13 @@ import type { DraftInput } from '../../../../../shared/api'
 import { normalizeAltText } from '../../../../../shared/instagram-media'
 import { characterCount } from '../../../../../shared/post-format'
 import { CARD_HEADLINE_MAX, cardHeadline, DEFAULT_CARD, type CardColour, type CardShape, type CardStyle, type QuickCard } from '../../../../../shared/quick-post'
-import type { Attachment, Draft, InstagramPostForm, InstagramUserTag } from '../../../../../shared/types'
+import { isVideoMime, type Attachment, type Draft, type InstagramPostForm, type InstagramUserTag, type VideoAs } from '../../../../../shared/types'
 
-/** `card`: the app draws the picture from the headline (the default). `picture`: the owner's own, an AI illustration, a file or a library picture. */
-export type PictureSource = 'card' | 'picture'
+/**
+ * `card`: the app draws the picture from the headline (the default). `picture`: the owner's own, an AI illustration, a file or a library picture.
+ * `video`: one video instead of a picture (a Reel on Instagram, a video post or a Reel on Facebook, a video post on Threads).
+ */
+export type PictureSource = 'card' | 'picture' | 'video'
 
 export interface QuickForm {
   caption: string
@@ -18,6 +21,10 @@ export interface QuickForm {
   source: PictureSource
   /** The picture of the library the owner chose. Kept when the owner goes back to the card, so changing their mind loses nothing. */
   picture: Attachment | null
+  /** The video of the library the owner chose; kept the same way while another source is shown. */
+  video: Attachment | null
+  /** How a Facebook Page publishes the video through its API: null is the usual video post, `reel` a Reel (DEC-092). Sent only with the video. */
+  videoAs: VideoAs | null
   /** A link a saved draft carries. The composer has no field for it (a link goes in the caption), so a saved one stays as it was. */
   link: string | null
   /**
@@ -38,6 +45,8 @@ export const emptyQuickForm = (): QuickForm => ({
   card: { ...DEFAULT_CARD },
   source: 'card',
   picture: null,
+  video: null,
+  videoAs: null,
   link: null,
   angle: '',
   illustrationWish: '',
@@ -47,17 +56,21 @@ export const emptyQuickForm = (): QuickForm => ({
 })
 
 /**
- * A saved quick post as the form: its card parameters when the picture is a card, its picture otherwise. A draft that is not a quick post (or none)
- * gives the empty form, so the form never shows an article's title as a caption.
+ * A saved quick post as the form: its card parameters when the picture is a card, its video when it has one, its picture otherwise. A draft that is not
+ * a quick post (or none) gives the empty form, so the form never shows an article's title as a caption.
  */
 export function quickFormOf(draft: Draft | null): QuickForm {
   if (!draft || draft.postType !== 'quick') return emptyQuickForm()
-  const picture = draft.attachments[0] ?? null
+  const first = draft.attachments[0] ?? null
+  const video = first && isVideoMime(first.mime) ? first : null
+  const picture = draft.card || video ? null : first
   return {
     caption: draft.text,
     card: draft.card ? { ...draft.card } : { ...DEFAULT_CARD },
-    source: draft.card ? 'card' : picture ? 'picture' : 'card',
-    picture: draft.card ? null : picture,
+    source: draft.card ? 'card' : video ? 'video' : picture ? 'picture' : 'card',
+    picture,
+    video,
+    videoAs: video ? (draft.videoAs ?? null) : null,
     link: draft.link,
     angle: '',
     illustrationWish: '',
@@ -104,10 +117,13 @@ export const withLook = (form: QuickForm, look: { style?: CardStyle; colour?: Ca
 
 /**
  * What the picture is, in the words the helps know (`QuickPictureSource`): the card the app draws; a picture the owner chose, made or pasted (the AI cannot
- * change it); or no picture yet, where the AI can propose the description of one to make. Pure, so the mapping is tested once.
+ * change it); no picture yet, where the AI can propose the description of one to make; a video the owner chose; or nothing chosen in the Video tab yet.
+ * Pure, so the mapping is tested once.
  */
-export function pictureSourceOf(form: Pick<QuickForm, 'source' | 'picture'>): 'card' | 'illustration' | 'file' {
+export function pictureSourceOf(form: Pick<QuickForm, 'source' | 'picture' | 'video'>): 'card' | 'illustration' | 'file' | 'video' | 'none' {
   if (form.source === 'card') return 'card'
+  // The Video tab with no video yet shows nothing: the AI is told that, never that a video was chosen.
+  if (form.source === 'video') return form.video ? 'video' : 'none'
   return form.picture ? 'file' : 'illustration'
 }
 
@@ -120,6 +136,60 @@ export const choosePicture = (form: QuickForm, picture: Attachment | null = form
 /** The picture is taken out; the card is not touched. */
 export const withoutPicture = (form: QuickForm): QuickForm => ({ ...form, picture: null })
 
+const keyOf = (a: Attachment): string => a.mediaId ?? a.path
+
+/** The file the post carries now, the card aside: the picture or the video of the source shown. */
+const ownFile = (form: QuickForm): Attachment | null => (form.source === 'video' ? form.video : form.source === 'picture' ? form.picture : null)
+
+/** A video makes the post instead of a picture: one the owner chose now, or the one chosen before. A different video is a new choice of its form too. */
+export const chooseVideo = (form: QuickForm, video: Attachment | null = form.video): QuickForm => ({
+  ...form,
+  source: 'video',
+  video,
+  videoAs: video && form.video && keyOf(video) === keyOf(form.video) ? form.videoAs : null
+})
+
+/** The owner chose how the video is published (a Facebook Page through its API): the usual video post (null) or a Reel. */
+export const withVideoAs = (form: QuickForm, videoAs: VideoAs | null): QuickForm => ({ ...form, videoAs })
+
+/** What a file the owner chose becomes: a video goes to the video, anything else is the picture. */
+export const chooseFile = (form: QuickForm, file: Attachment): QuickForm => (isVideoMime(file.mime) ? chooseVideo(form, file) : choosePicture(form, file))
+
+/**
+ * Whether the owner chooses how the video goes out (a video post or a Reel): only for the video of a post to one channel (`channels`, the count ticked)
+ * that publishes a Reel (`takesReel`: a Facebook Page through its API, DEC-092). With several channels ticked each goes out as its platform's video post,
+ * and the form's choice is not sent. The composer, the new-post form and the review of a saved post all ask this one rule.
+ */
+export function reelChoice(takesReel: boolean, channels: number, form: Pick<QuickForm, 'source' | 'video'>): boolean {
+  return takesReel && channels === 1 && form.source === 'video' && form.video !== null
+}
+
+/**
+ * The form as it is shown in the preview, saved and compared with the saved draft: the choice of a Reel counts only where it is offered (`reelChoice`).
+ * Hidden, it is kept in the form (ticking the one Page again shows it as it was) but nothing says or sends it, so the preview never promises a Reel the
+ * save would not send, and a saved Reel on a channel that no longer publishes one is offered for saving without it.
+ */
+export const formAsSent = (form: QuickForm, reelShown: boolean): QuickForm => (reelShown || form.videoAs === null ? form : { ...form, videoAs: null })
+
+/**
+ * The form of a saved quick post as it is compared and saved in its review: its one channel publishes a Reel (`takesReel`) or not, and null while the
+ * channel's answer has not come, when the saved choice is kept as it is (a saved Reel is not shown as changed, nor saved without it, in the meantime).
+ */
+export const reviewedForm = (form: QuickForm, takesReel: boolean | null): QuickForm => (takesReel === null ? form : formAsSent(form, reelChoice(takesReel, 1, form)))
+
+/**
+ * A Reel was chosen for the video, the post still goes to Facebook, and the choice is not offered there now (another channel ticked, or the Page no
+ * longer publishes a Reel): Facebook gets the video as a video post, and the owner is told so. Without Facebook the Reel was never theirs to lose.
+ */
+export const reelSetAside = (form: QuickForm, reelShown: boolean, platforms: readonly string[]): boolean =>
+  form.source === 'video' && form.video !== null && form.videoAs === 'reel' && !reelShown && platforms.includes('facebook')
+
+/** Said under the video when `reelSetAside`: why the Reel chosen before is not sent. */
+export const REEL_SET_ASIDE = 'The Reel chosen before is not offered here: Facebook gets the video as a video post.'
+
+/** The post is a picture (the card or the owner's own): alt text and people tags are a picture's, and a video post carries neither (as in the article editor). */
+const isPicturePost = (form: Pick<QuickForm, 'source'>): boolean => form.source !== 'video'
+
 // ───────────────────────────── what the form becomes ─────────────────────────────
 
 /** Stands for the card that is drawn when the post is saved: the questions asked before that (where it fits, whether it can be saved) count it as the one picture. */
@@ -131,8 +201,11 @@ export const CARD_TO_DRAW: Attachment = { name: 'card.png', path: '', mime: 'ima
  */
 export function quickInput(form: QuickForm, drawn: Attachment = CARD_TO_DRAW): DraftInput {
   const card = isCardPicture(form)
-  const attachments = card ? [drawn] : form.picture ? [form.picture] : []
+  const own = ownFile(form)
+  const attachments = card ? [drawn] : own ? [own] : []
   const isStory = form.postForm === 'story' && attachments.length === 1
+  // Alt text and people tags set for a picture stay in the form but are not sent with a video: hidden there, they could only stop the save.
+  const tagged = !isStory && isPicturePost(form)
   return {
     title: null,
     text: form.caption.trim(),
@@ -141,15 +214,19 @@ export function quickInput(form: QuickForm, drawn: Attachment = CARD_TO_DRAW): D
     markup: 'legacy',
     postType: 'quick',
     card: card ? drawnCard(form) : null,
+    videoAs: form.source === 'video' && form.video ? form.videoAs : null,
     postForm: isStory ? 'story' : null,
-    altText: isStory ? null : normalizeAltText(form.altText),
-    userTags: isStory ? [] : form.userTags
+    altText: tagged ? normalizeAltText(form.altText) : null,
+    userTags: tagged ? form.userTags : []
   }
 }
 
-/** What the channels are asked about the post: its words and its picture, never the card's colours (changing a colour does not change what fits where). */
+/**
+ * What the channels are asked about the post: its words and its picture or video, never the card's colours (changing a colour does not change what fits
+ * where) and never the choice of a Reel, which is made for one Facebook Page after the channel is ticked.
+ */
 export function quickQuestion(form: QuickForm): DraftInput {
-  const { card: _card, ...question } = quickInput(form)
+  const { card: _card, videoAs: _videoAs, ...question } = quickInput(form)
   return question
 }
 
@@ -168,14 +245,17 @@ export const cardSignature = (card: QuickCard): string => JSON.stringify([card.s
 /** The whole form as one string, to tell a changed form from the saved one. */
 export function quickSignature(form: QuickForm): string {
   const isStory = form.postForm === 'story'
+  // What is sent, and nothing that is not: alt text and people tags count only for a picture (`quickInput`).
+  const tagged = !isStory && isPicturePost(form)
   return JSON.stringify([
     form.caption.trim(),
     form.link,
     form.source,
-    form.source === 'card' ? [cardSignature(drawnCard(form)), form.card.headlineEdited] : (form.picture?.mediaId ?? form.picture?.path ?? null),
+    form.source === 'card' ? [cardSignature(drawnCard(form)), form.card.headlineEdited] : (ownFile(form)?.mediaId ?? ownFile(form)?.path ?? null),
+    form.source === 'video' && form.video ? form.videoAs : null,
     isStory ? 'story' : null,
-    isStory ? null : normalizeAltText(form.altText),
-    isStory ? [] : form.userTags
+    tagged ? normalizeAltText(form.altText) : null,
+    tagged ? form.userTags : []
   ])
 }
 
@@ -201,12 +281,13 @@ export function needsNewCard(form: QuickForm, saved: Draft | null): boolean {
 
 export const WRITE_A_CAPTION = 'Write a caption first.'
 export const CHOOSE_A_PICTURE = 'Choose a picture, or go back to the card.'
+export const CHOOSE_A_VIDEO = 'Choose a video, or go back to the card.'
 export const WRITE_A_HEADLINE = 'Write a headline for the card, or choose a picture of your own.'
 export const HEADLINE_TOO_LONG = `The headline is longer than ${CARD_HEADLINE_MAX} characters. Shorten it before saving.`
 
 /**
- * Why the post cannot be saved yet, or null: nothing to say (no caption and no headline on the card), a card without a headline, or a picture
- * that was not chosen. The platform's own limits are not here: a post over a limit is saved, and its version says what is wrong.
+ * Why the post cannot be saved yet, or null: nothing to say (no caption and no headline on the card), a card without a headline, or a picture or a
+ * video that was not chosen. The platform's own limits are not here: a post over a limit is saved, and its version says what is wrong.
  */
 export function quickReason(form: QuickForm): string | null {
   const caption = form.caption.trim()
@@ -217,6 +298,7 @@ export function quickReason(form: QuickForm): string | null {
     if (characterCount(drawnCard(form).headline) > CARD_HEADLINE_MAX) return HEADLINE_TOO_LONG
     return null
   }
+  if (form.source === 'video') return form.video ? null : CHOOSE_A_VIDEO
   return form.picture ? null : CHOOSE_A_PICTURE
 }
 

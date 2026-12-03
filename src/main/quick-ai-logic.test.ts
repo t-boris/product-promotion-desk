@@ -36,7 +36,7 @@ describe('the caption help', () => {
   })
 
   it('asks with the wish of an improvement only, and with an angle or a headline only when there is one', () => {
-    const base = { ...post, headline: '' }
+    const base = { ...post, headline: '', video: false }
     expect(captionArgs({ ...base, caption: '' }, 'shorter')).toEqual({ productId: 'p1', channelId: 'c1', platform: 'instagram', caption: '' })
     expect(captionArgs(base, '  shorter ')).toEqual({ productId: 'p1', channelId: 'c1', platform: 'instagram', caption: 'Read your chart.', wish: 'shorter' })
     expect(captionArgs(base, '   ')).not.toHaveProperty('wish')
@@ -44,8 +44,14 @@ describe('the caption help', () => {
     expect(captionArgs({ ...base, channelId: null }, '').channelId).toBeNull()
   })
 
+  it('tells the AI that the post shows a video only when it does', () => {
+    const base = { ...post, headline: '', video: false }
+    expect(captionArgs({ ...base, video: true }, '')).toMatchObject({ video: true })
+    expect(captionArgs(base, '')).not.toHaveProperty('video')
+  })
+
   it('never sends a wish or an angle longer than the core takes', () => {
-    const args = captionArgs({ ...post, headline: '', angle: 'a'.repeat(400) }, 'w'.repeat(400))
+    const args = captionArgs({ ...post, headline: '', video: false, angle: 'a'.repeat(400) }, 'w'.repeat(400))
     expect(args.wish).toHaveLength(300)
     expect(args.angle).toHaveLength(300)
   })
@@ -71,6 +77,7 @@ describe('the picture help', () => {
     expect(pictureAction('illustration', 'instagram', '')).toEqual({ ok: true, kind: 'illustration', label: 'Suggest a description with AI' })
     expect(pictureAction('illustration', 'instagram', 'A night sky')).toEqual({ ok: true, kind: 'illustration', label: 'Improve the description with AI' })
     expect(pictureAction('file', 'instagram', '')).toEqual({ ok: false, hint: expect.stringContaining('does not change a picture you chose') })
+    expect(pictureAction('video', 'instagram', '')).toEqual({ ok: false, hint: expect.stringContaining('does not change a video you chose') })
     expect(pictureAction('none', 'instagram', '')).toEqual({ ok: false, hint: expect.stringContaining('Choose the card') })
     expect(pictureAction('card', null, '')).toEqual({ ok: false, hint: 'Choose where to post first, so the AI plans the picture for that platform.' })
   })
@@ -171,6 +178,8 @@ describe('the marketer', () => {
     expect(pictureFacts('card', card({ headline: '  ' }), '')).toEqual({ kind: 'none' })
     expect(pictureFacts('card', null, '')).toEqual({ kind: 'none' })
     expect(pictureFacts('illustration', null, ' A night sky ')).toEqual({ kind: 'illustration', description: 'A night sky' })
+    // A video is said as a video, never as a picture file: the AI cannot see either, but a caption for a video is not one for a picture.
+    expect(pictureFacts('video', null, 'A night sky')).toEqual({ kind: 'video' })
     expect(pictureFacts('illustration', null, '')).toEqual({ kind: 'none' })
     expect(pictureFacts('file', null, '')).toEqual({ kind: 'file' })
     expect(pictureFacts('none', card(), 'ignored')).toEqual({ kind: 'none' })
@@ -251,11 +260,12 @@ describe('what the interface asks, the core takes', () => {
     world.engine.on('quick.assess', JSON.stringify({ goal: 'Get people to try the natal chart.', goalClaimIds: ['c1'], verdict: 'partly', summary: 'Warm, but no next step.', points: [], suggestions: [] }))
 
     const call = (method: string, args: unknown): Promise<unknown> => world.core.router.call(method as never, args as never)
-    expect(await call('quick.caption', captionArgs({ ...base, headline: 'Your chart' }, 'shorter'))).toEqual({ caption: 'Your chart in a minute. #astrology' })
+    expect(await call('quick.caption', captionArgs({ ...base, headline: 'Your chart', video: false }, 'shorter'))).toEqual({ caption: 'Your chart in a minute. #astrology' })
+    expect(await call('quick.caption', captionArgs({ ...base, headline: '', video: true }, 'shorter'))).toEqual({ caption: 'Your chart in a minute. #astrology' })
     expect(await call('quick.picture', pictureArgs(base, { kind: 'card' }, { headline: 'Your chart', description: '' }))).toMatchObject({ kind: 'card', style: 'quote' })
     world.engine.on('quick.picture', json({ description: 'A night sky with a star chart.', why: 'It shows the app.' }))
     expect(await call('quick.picture', pictureArgs(base, { kind: 'illustration' }, { headline: '', description: '' }))).toMatchObject({ kind: 'illustration' })
-    for (const facts of [pictureFacts('card', card(), ''), pictureFacts('illustration', null, 'A night sky'), pictureFacts('file', null, ''), pictureFacts('none', null, '')]) {
+    for (const facts of [pictureFacts('card', card(), ''), pictureFacts('illustration', null, 'A night sky'), pictureFacts('file', null, ''), pictureFacts('video', null, ''), pictureFacts('none', null, '')]) {
       expect(await call('quick.assess', assessArgs(base, facts))).toMatchObject({ verdict: 'partly', goal: 'Get people to try the natal chart.' })
     }
     // no search service is mounted: the core answers with a state in words, which the interface shows
@@ -267,7 +277,7 @@ describe('what the interface asks, the core takes', () => {
     world = makeWorld()
     world.engine.on('quick.caption', json({ caption: 'Your chart in a minute.' }))
     for (const platform of ['instagram', 'threads', 'facebook']) {
-      expect(await world.core.router.call('quick.caption', captionArgs({ productId: world.product.id, channelId: null, platform, caption: '', angle: '', headline: '' }, ''))).toEqual({ caption: 'Your chart in a minute.' })
+      expect(await world.core.router.call('quick.caption', captionArgs({ productId: world.product.id, channelId: null, platform, caption: '', angle: '', headline: '', video: false }, ''))).toEqual({ caption: 'Your chart in a minute.' })
     }
   })
 })

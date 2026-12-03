@@ -2,15 +2,16 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import type { CardColour, CardShape, CardStyle } from '../../../../../shared/quick-post'
 import type { Draft, Id } from '../../../../../shared/types'
 import { useSendWays } from '../send-ways'
-import { Badge } from '../../../ui'
+import { Badge, Hint } from '../../../ui'
 import { PostInstagramOptions } from '../PostInstagramOptions'
 import { PostPreview, type PostAuthor } from '../PostPreview'
+import { PostVideoAs } from '../PostVideoAs'
 import { CaptionField } from './CaptionField'
 import { PictureSlot } from './PictureSlot'
 import { previewChoices, previewContent } from './preview-model'
 import { distinctPlatforms } from './kinds'
 import { tightestLimit } from './limits'
-import { drawnCard, followCaption, isCardPicture, withAngle, withCaption, withHeadline, withIllustrationWish, withLook, type QuickForm } from './quick-form'
+import { drawnCard, followCaption, isCardPicture, withAngle, withCaption, withHeadline, withIllustrationWish, withLook, formAsSent, reelChoice, reelSetAside, REEL_SET_ASIDE, withVideoAs, type QuickForm } from './quick-form'
 import { useLiveCard } from './use-live-card'
 import './quick-post.css'
 
@@ -46,7 +47,7 @@ export interface QuickSlotContext {
 }
 
 /**
- * The quick-post composer (REQ-002, REQ-003): one caption, one picture (the card the app draws, or the owner's own), and the post as the chosen
+ * The quick-post composer (REQ-002, REQ-003): one caption, one picture (the card the app draws, or the owner's own) or one video, and the post as the chosen
  * channel shows it, live. It holds nothing of its own: the form is the parent's, so the new-post form and the review of a saved post use it the
  * same way, and what is saved is decided there.
  *
@@ -88,7 +89,11 @@ export function QuickComposer({
 }) {
   const ways = useSendWays(channelId)
   const live = useLiveCard(form)
-  const { content } = previewContent(form)
+  // The choice of a Reel is offered for one Facebook Page through its API; where it is not, the preview does not say it (`formAsSent`).
+  const reelShown = reelChoice(ways?.reels === true, platforms.length, form)
+  // Whether a Reel can be chosen here once there is a video: the video's notes say so before one is chosen too.
+  const reelAvailable = ways?.reels === true && platforms.length === 1
+  const { content } = previewContent(formAsSent(form, reelShown))
   const tight = tightestLimit(platforms).platform ?? platforms[0] ?? null
   const context: QuickSlotContext = {
     productId,
@@ -124,7 +129,10 @@ export function QuickComposer({
       <div className="quick-pair">
         <div className="quick-fields">
           <CaptionField value={form.caption} onChange={context.setCaption} platforms={platforms} disabled={disabled} autoFocus={autoFocus} extras={captionExtras?.(context)} />
-          <PictureSlot productId={productId} form={form} onChange={onChange} platforms={platforms} live={live} disabled={disabled} extras={pictureExtras?.(context)} />
+          <PictureSlot productId={productId} form={form} onChange={onChange} platforms={platforms} live={live} disabled={disabled} reelOffered={reelAvailable} extras={pictureExtras?.(context)} />
+          {reelShown && <PostVideoAs value={form.videoAs} onChange={(videoAs) => onChange((current) => withVideoAs(current, videoAs))} disabled={disabled} />}
+          {/* Said only once the channel has answered, so a saved Reel is not called set aside while its channel is asked. */}
+          {ways !== undefined && reelSetAside(form, reelShown, platforms) && <Hint data-testid="quick-reel-set-aside">{REEL_SET_ASIDE}</Hint>}
           {channelId && ways?.instagramMedia && platforms.length === 1 && platforms[0] === 'instagram' && (
             <PostInstagramOptions
               attachments={content.attachments}

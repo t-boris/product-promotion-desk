@@ -60,6 +60,8 @@ export interface QuickCaptionArgs {
   angle?: string | null
   /** The card's headline, when the picture is a card: the caption goes with it and does not repeat it. */
   headline?: string | null
+  /** True when the post shows a video the owner chose instead of a picture: the AI cannot see it and does not guess what it shows. */
+  video?: boolean
 }
 
 export interface QuickCaptionResult {
@@ -135,11 +137,15 @@ export const quickTrendsSubject = (channelId: Id): string => `quick-trends:${cha
 
 // ───────────────────────────── the marketer ─────────────────────────────
 
-/** The picture as the marketer is told of it: the card's words and look, an illustration's description, or only that a file was chosen. The marketer cannot see pixels. */
+/**
+ * The picture as the marketer is told of it: the card's words and look, an illustration's description, or only that a picture file or a video was
+ * chosen. The marketer cannot see pixels or play a video.
+ */
 export type QuickPictureFacts =
   | { kind: 'card'; headline: string; style: CardStyle; colour: CardColour }
   | { kind: 'illustration'; description: string }
   | { kind: 'file' }
+  | { kind: 'video' }
   | { kind: 'none' }
 
 export interface QuickAssessArgs {

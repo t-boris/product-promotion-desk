@@ -739,7 +739,7 @@ export interface ApiMethods {
    */
   'media.status': [{ checkEngine?: boolean }, { canPick: boolean; canReveal: boolean; canMake: boolean | null; makeReason: string | null }]
   /** Opens the system's file dialog (main process) and adds what the owner chose; an empty list when the dialog was closed. */
-  'media.pick': [{ productId: Id }, MediaItem[]]
+  'media.pick': [{ productId: Id; only?: 'video' }, MediaItem[]]
   /**
    * Opens the system's file dialog for `purpose` and returns the absolute paths the owner chose (one, unless the purpose takes many); an empty list when the
    * dialog was closed. The path is only handed to the screen that asked: nothing is read or copied here.

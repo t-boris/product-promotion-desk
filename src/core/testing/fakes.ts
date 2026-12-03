@@ -399,3 +399,6 @@ export function makeTestCore(overrides: Partial<CoreDeps> & { connectors?: Conne
   core.settings.updateApp({ engineId: engine.id })
   return { core, clock, engine, browser, secrets, clipboard, bridge }
 }
+
+/** The bytes of a small MP4 the application takes as a video (its first box is `ftyp`); a different `tag` gives a different file. */
+export const mp4Bytes = (tag = ''): Buffer => Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.from(tag), Buffer.alloc(40)])

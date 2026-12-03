@@ -16,7 +16,7 @@ import './quick-ai.css'
  * "Undo" puts back what was there, for as long as the owner has not typed over the AI's text; an answer that arrives after the owner typed is dropped.
  * The picture has its own help: this one never touches the card. The control is never the filled button.
  */
-export function QuickCaptionAi({ productId, channelId, platform, caption, angle, headline, disabled, onCaption }: QuickCaptionAiProps) {
+export function QuickCaptionAi({ productId, channelId, platform, caption, angle, headline, video, disabled, onCaption }: QuickCaptionAiProps) {
   const id = useId()
   const [wishOpen, setWishOpen] = useState(false)
   const [wish, setWish] = useState('')
@@ -45,7 +45,7 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
     const asked = { value: caption, around }
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setSkipped(null)
-    const result = await call('quick.caption', captionArgs({ productId, channelId, platform, caption, angle, headline }, wish))
+    const result = await call('quick.caption', captionArgs({ productId, channelId, platform, caption, angle, headline, video }, wish))
     if (!mounted.current) return // the composer was closed: nothing is left to fill
     setWishOpen(false)
     setWish('')

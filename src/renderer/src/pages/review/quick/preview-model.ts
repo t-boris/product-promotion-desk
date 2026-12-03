@@ -24,6 +24,7 @@ export function previewContent(form: QuickForm): { content: PostContent; live: b
       attachments: input.attachments ?? [],
       markup: 'legacy',
       postType: 'quick',
+      videoAs: input.videoAs ?? null,
       postForm: input.postForm ?? null,
       altText: input.altText ?? null,
       userTags: input.userTags ?? []

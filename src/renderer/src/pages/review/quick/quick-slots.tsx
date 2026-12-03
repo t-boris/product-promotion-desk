@@ -17,13 +17,17 @@ function postOf(context: QuickSlotContext): QuickAiPost {
  *
  * Each slot is a function of `QuickSlotContext` (the post as it is, and ways to change the caption and the card), returning what is shown:
  *   captionExtras   beside the caption's label: the help that writes or improves the caption
- *   pictureExtras   under the picture: the help that proposes a headline, a style and a colour, or an illustration's description
+ *   pictureExtras   under the picture: the help that proposes a headline, a style and a colour, or an illustration's description (none for a video)
  *   thinkItThrough  under the preview: what is talked about now (trends) and the marketer's read of the whole post
  * A slot left out shows nothing, and the composer works as it is. Nothing mounted here may save, approve or send anything.
  */
 export const QUICK_SLOTS: QuickSlots = {
-  captionExtras: (context) => <QuickCaptionAi {...postOf(context)} headline={context.cardPicture ? context.headline : ''} onCaption={context.setCaption} />,
+  captionExtras: (context) => (
+    <QuickCaptionAi {...postOf(context)} headline={context.cardPicture ? context.headline : ''} video={pictureSourceOf(context.form) === 'video'} onCaption={context.setCaption} />
+  ),
   pictureExtras: (context) => {
+    // A video is the owner's own: there is nothing for the picture's help to propose, with a video chosen or not yet.
+    if (context.form.source === 'video') return null
     const source = pictureSourceOf(context.form)
     return <QuickPictureAi {...postOf(context)} source={source} card={context.cardPicture ? drawnCard(context.form) : null} illustrationWish={context.illustrationWish} onHeadline={context.setHeadline} onIllustrationWish={context.setIllustrationWish} />
   },

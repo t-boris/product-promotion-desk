@@ -30,6 +30,9 @@ export function dialogShape(purpose: FilePurpose): DialogShape {
     case 'attachments':
       // What a post carries: pictures and videos, many at once; one list shows both kinds.
       return { title: 'Choose pictures or videos', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Pictures and videos', extensions: [...PICTURES.extensions, ...VIDEOS.extensions] }, PICTURES, VIDEOS] }
+    case 'video':
+      // The one video of a quick post (a Reel, a Facebook video): only videos are listed.
+      return { title: 'Choose a video', properties: ['openFile'], filters: [VIDEOS] }
     case 'material':
       // The material of a post: any mix of documents, pictures, videos and folders (one dialog takes files and folders together on a Mac).
       return { title: 'Choose files or a folder for the post', properties: ['openFile', 'openDirectory', 'multiSelections'] }
