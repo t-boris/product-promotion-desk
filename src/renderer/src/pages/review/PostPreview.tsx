@@ -1,3 +1,4 @@
+import { coverTakenOn, videoCoverNote } from '../../../../shared/video-cover'
 import { useEffect, useState, type ReactNode } from 'react'
 import { judgedForFit, parseBlocks, platformLabel, renderForPlatform, sendPriceNote, sendProblems, type Block, type Inline, type PostContent, type RenderedPost, type SendWays } from '../../../../shared/post-format'
 import { hasTopicField } from '../../../../shared/topic-tag'
@@ -399,10 +400,16 @@ export function PostPreview({
   const problems = judgedForFit(content) ? (ways ? sendProblems(platform, rendered, ways) : []) : rendered.problems
   // What the send costs is the channel's own matter: a look at the post as another platform says nothing of money.
   const price = ways && platform === channelPlatform ? sendPriceNote(platform, rendered, ways) : null
-  const ids = rendered.attachments.map((a) => a.mediaId).filter((id): id is string => id !== undefined)
-  const thumbs = useThumbs(ids, 320)
+  // The cover the owner chose stands for the video until it plays, wherever the post is one video; where the channel cannot be given it, that is said.
+  const only = onlyVideoOf(rendered)
+  const cover = only ? (content.videoCover ?? null) : null
+  const coverId = cover?.picture.mediaId
+  const ids = [...rendered.attachments.map((a) => a.mediaId), coverId].filter((id): id is string => id !== undefined)
+  const loaded = useThumbs(ids, 320)
+  const thumbs = only?.mediaId && coverId && loaded[coverId] ? { ...loaded, [only.mediaId]: loaded[coverId] } : loaded
+  const coverNote = videoCoverNote(cover, coverTakenOn(platform, { story: content.postForm === 'story', own: platform === channelPlatform ? ways : null }), platformLabel(platform))
   const { video, note: frameNote } = useSketchVideo(rendered, platform, content.videoAs === 'reel')
-  const notes = frameNote ? [...rendered.notes, frameNote] : rendered.notes
+  const notes = [...rendered.notes, frameNote, coverNote].filter((note): note is string => note !== null)
   const empty = !rendered.title && rendered.text.trim() === '' && rendered.attachments.length === 0 && !rendered.link
   const markdown = rendered.format === 'markdown' && content.markup === 'markdown'
   const counter = counterFor(platform, rendered.text)

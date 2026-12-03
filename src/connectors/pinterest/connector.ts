@@ -144,6 +144,7 @@ export class PinterestApiConnector implements Connector {
   readonly version = '1'
   readonly label = 'Pinterest'
   readonly api = API
+  readonly videoCover = true
   readonly postNumberKinds = ['likes', 'comments', 'views'] as const
 
   /** The token Pinterest gave each account's app, kept in memory only, and when it ends. */
@@ -350,10 +351,12 @@ export class PinterestApiConnector implements Connector {
     const words = request.text.trim()
     const link = (request.link ?? '').trim()
     const videos = request.attachments.filter((file) => isVideoMime(file.mime))
-    const pictures = request.attachments.filter((file) => !isVideoMime(file.mime))
+    // The cover of a video pin is one picture: the frame the owner chose for the video, else the picture that stands beside it on the post.
+    const beside = request.attachments.filter((file) => !isVideoMime(file.mime))
+    const pictures = videos.length === 1 && request.videoCover ? [request.videoCover.picture] : beside
     const count = (n: number, one: string, many: string): string => (n === 0 ? `no ${one}` : n === 1 ? `one ${one}` : `${n} ${many}`)
     const validPictures = videos.length === 0 && pictures.length >= 1 && pictures.length <= MOST_CAROUSEL_PICTURES
-    const validVideo = videos.length === 1 && pictures.length === 1
+    const validVideo = videos.length === 1 && pictures.length === 1 && beside.length <= 1
     if (!validPictures && !validVideo) {
       const has = `${count(pictures.length, 'picture', 'pictures')}${videos.length > 0 ? ` and ${count(videos.length, 'video', 'videos')}` : ''}`
       return failed(`A pin made through Pinterest's API is 1 to ${MOST_CAROUSEL_PICTURES} pictures (carousel for 2–${MOST_CAROUSEL_PICTURES}), or one video with one picture as its cover; this post has ${has}. Nothing was sent.`)

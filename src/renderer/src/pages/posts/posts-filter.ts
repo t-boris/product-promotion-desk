@@ -4,7 +4,7 @@
 
 import { numbersLine } from '../../../../shared/post-numbers'
 import { isTakenDown } from '../../../../shared/standing'
-import type { Attachment, Id, IsoTime, OpportunityCard, OpportunityState, PostGroupCard } from '../../../../shared/types'
+import { isVideoMime, type Attachment, type Draft, type Id, type IsoTime, type OpportunityCard, type OpportunityState, type PostGroupCard } from '../../../../shared/types'
 import { nameOf, wordlessName } from '../review/quick/labels'
 
 /** The states the owner filters by. `deleted` is a post the owner took back (the record of it stays). */
@@ -64,6 +64,13 @@ export function removedFlag(card: OpportunityCard): string | null {
 }
 
 /** One post, group, or scheduled comment (DEC-098), as a row of the list. */
+/** The small picture of a post in the list: its first file, and for a video the cover the owner chose for it, when there is one. */
+function thumbnailOf(cards: readonly { draft: Draft | null }[]): Attachment | null {
+  const draft = cards.find((c) => (c.draft?.attachments.length ?? 0) > 0)?.draft
+  const first = draft?.attachments[0] ?? null
+  return first && isVideoMime(first.mime) && draft?.videoCover ? draft.videoCover.picture : first
+}
+
 export interface PostRow {
   /** The group's id for a group, else the opportunity's id. */
   id: Id
@@ -169,7 +176,7 @@ function rowOf(id: Id, kind: PostRow['kind'], cards: OpportunityCard[], masterTe
     channelIds: [...new Set(cards.map((c) => c.opportunity.channelId))],
     targets: cards.map((c) => c.channelTarget),
     platforms: [...new Set(cards.map((c) => c.channelPlatform))],
-    thumbnail: cards.flatMap((c) => c.draft?.attachments ?? [])[0] ?? null,
+    thumbnail: thumbnailOf(cards),
     updatedAt: cards.map((c) => c.opportunity.updatedAt).sort().reverse()[0],
     scheduledAt: scheduled[0] ?? null,
     sentAt: sent[sent.length - 1] ?? null,

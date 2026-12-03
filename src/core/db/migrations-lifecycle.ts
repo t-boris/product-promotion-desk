@@ -255,5 +255,13 @@ ALTER TABLE profiles ADD COLUMN kind TEXT NOT NULL DEFAULT 'personal';
 -- NULL falls back to channel.target; target and url stay untouched for connectors and duplicate checks.
 ALTER TABLE channels ADD COLUMN name TEXT;
 `
+  },
+  {
+    id: 415,
+    name: 'drafts: the cover of the post\'s video',
+    sql: `
+-- The frame the owner chose as the cover of the post's one video: {"atMs": moment, "picture": the frame as a picture of the library}. NULL: none.
+ALTER TABLE drafts ADD COLUMN video_cover_json TEXT;
+`
   }
 ]

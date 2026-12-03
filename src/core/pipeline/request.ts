@@ -20,6 +20,7 @@ export function buildPublishRequest(opp: Opportunity, draft: Draft, parent: { ex
     flair: draft.flair,
     topicTag: draft.topicTag,
     videoAs: draft.videoAs,
+    videoCover: draft.videoCover,
     postForm: draft.postForm,
     altText: draft.altText,
     userTags: draft.userTags

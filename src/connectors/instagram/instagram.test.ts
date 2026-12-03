@@ -221,6 +221,32 @@ describe('posting as the account', () => {
     expect(w.store.objects.size).toBe(0)
   })
 
+  it('gives a reel the moment of the cover the owner chose, and nothing of a cover to a reel without one, a Story or a carousel', async () => {
+    const w = await connected()
+    expect(sendWays(w.core, undefined, w.channel)).toMatchObject({ api: true, videoCover: true })
+    const videoCover = { atMs: 2_500, picture: picture('cover.jpg') }
+    expect(await w.send({ text: 'A reel.', attachments: [video('a.mp4')], videoCover })).toMatchObject({ status: 'confirmed' })
+    expect(w.instagram.containers.at(-1)?.body).toMatchObject({ media_type: 'REELS', share_to_feed: true, thumb_offset: 2_500, caption: 'A reel.' })
+    // The frame itself is not sent: Instagram takes the moment, so only the video is put on an address.
+    expect(w.store.everPut.map((key) => key.split('/').pop())).toEqual(['a.mp4'])
+
+    expect(await w.send({ text: 'No cover.', attachments: [video('b.mp4')] })).toMatchObject({ status: 'confirmed' })
+    expect(w.instagram.containers.at(-1)?.body).toMatchObject({ media_type: 'REELS' })
+    expect(w.instagram.containers.at(-1)?.body).not.toHaveProperty('thumb_offset')
+    expect(await w.send({ text: 'No cover.', attachments: [video('c.mp4')], videoCover: null })).toMatchObject({ status: 'confirmed' })
+    expect(w.instagram.containers.at(-1)?.body).not.toHaveProperty('thumb_offset')
+
+    expect(await w.send({ attachments: [video('clip.mp4')], postForm: 'story', videoCover })).toMatchObject({ status: 'confirmed' })
+    expect(w.instagram.containers.at(-1)?.body).toMatchObject({ media_type: 'STORIES' })
+    expect(w.instagram.containers.at(-1)?.body).not.toHaveProperty('thumb_offset')
+
+    const before = w.instagram.containers.length
+    expect(await w.send({ text: 'Two.', attachments: [video('1.mp4'), picture('2.jpg')], videoCover })).toMatchObject({ status: 'confirmed' })
+    const carousel = w.instagram.containers.slice(before)
+    expect(carousel.map((c) => c.body.media_type ?? 'IMAGE')).toEqual(['VIDEO', 'IMAGE', 'CAROUSEL'])
+    expect(carousel.every((c) => c.body.thumb_offset === undefined)).toBe(true)
+  })
+
   it('sends a JPEG copy of a picture that is not JPEG, made for the send and deleted after it; and says in words when no copy can be made', async () => {
     const copies: string[] = []
     const shrinker: ImageShrinker = {

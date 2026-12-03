@@ -66,6 +66,7 @@ export class ReviewFlow implements PipelineHooks {
     assertTopicFits(channel.platform, content)
     if (opp.kind === 'reply' && content.videoAs) throw new ApiError('invalid_input', 'A reply is not a Reel: only a post is.')
     assertVideoAsFits(channel.platform, takesReel(this.core, channel), content)
+    if (opp.kind === 'reply' && content.videoCover) throw new ApiError('invalid_input', 'A reply has no cover: only a post\'s video has one.')
     if (opp.kind === 'reply' && hasInstagramMediaOptions(content)) throw new ApiError('invalid_input', 'A reply cannot use Instagram Story, alt text or people tags: only a post can.')
     assertInstagramMediaFits(channel.platform, takesInstagramMedia(this.core, channel), content)
 
@@ -106,7 +107,8 @@ export class ReviewFlow implements PipelineHooks {
     const draft = this.core.repos.latestDraft(id)
     if (!draft) throw new ApiError('no_draft', 'There is no draft to approve. Write or prepare one first.')
     if (opp.kind === 'reply' && !draft.text.trim()) throw new ApiError('invalid_input', 'The reply is empty.')
-    const problem = await attachmentProblem(draft.attachments)
+    // The frame chosen as the video's cover is sent too, so it is read again like every file of the post.
+    const problem = await attachmentProblem(draft.videoCover ? [...draft.attachments, draft.videoCover.picture] : draft.attachments)
     if (problem) throw new ApiError('invalid_attachment', problem)
     // A post written in the post editor, and a quick post, is approved only when its platform can show it and this application can send it (DEC-030, DEC-044).
     if (judgedForFit(draft)) {

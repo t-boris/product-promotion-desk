@@ -2065,7 +2065,7 @@ Plan:
 - [x] 2. One link, not two: where the text already holds the site's address without tags, that address in the text gets the channel's tags and nothing is appended. The placement marker in the content hash is `in_text:2` only for a post this changes, so no other approval stops matching.
 - [x] 3. Instagram: when the caption holds a web address, the preview and the "Where to post" row say that Instagram does not make it clickable and that the link belongs in the profile.
 - [x] 4a. Threads (and Instagram): the failure after the wait names the container and the last status Threads gave, so the cause can be read and asked of Meta.
-- [ ] 4b. Threads keeps the container and publishes it when it is ready, without holding the other channels' sends (design below; next release, 0.130.0).
+- [ ] 4b. Threads keeps the container and publishes it when it is ready, without holding the other channels' sends (design below; next release).
 - [x] 5. Repair: an unsent draft (state draft) whose site link carries another channel's tags gets its own channel's link at start (today: Threads Vivaa).
 - [x] Tests, typecheck, lint, reviews; release 0.129.1; live check of the form's preview (author and link per platform) in the owner's app.
   - Released 2026-12-03 as fe4a64e, installed. Live (read-only, the installed app's own API over the debug port): the start-up repair gave the Threads Vivaa version its own address (utm_campaign=vivaallc), cleared the group's shared Facebook link, kept "Sending failed: …" and the author; the channel rows name each account (VIVAA, @vivaallc) with its own address, Instagram rows carry the caption-address note, Threads counts 397 of 500 with its own link. The three versions show "Edited by you" because their text differs from the shared text ("We are open!!!"), not because of the link.
@@ -2131,3 +2131,42 @@ Plan:
 | 1 | code | minor | With an Instagram channel in the product, the plain address counted as the application's on every version: tags taken off by hand were not an edit, and Adapt put them back | Fixed | A version's application addresses are the tagged ones plus its own (`appSiteLinks`); test with X + LinkedIn + Instagram |
 | 2 | code | minor | "Start over" kept out a link the owner removed | Fixed | Only an ordinary adapt keeps it out; "Start over" gives the version its own address again; test; DEC-094 item 6 |
 
+
+## The cover of a post's video: a frame the owner picks (2026-12-03, 0.130.0, owner's goal)
+
+Owner's words (translated): "when we publish a video, e.g. on Instagram (check the other platforms), we can choose a frame of the video that will be its cover, the frame shown as a plain picture. I need to be able to choose this frame while making the post, when the post has a video."
+
+Owner's answers (2026-12-03): the choice is made in a window (video large, a row of frames, a slider), not by a slider inside the slot; the cover is sent on every platform whose API can take one.
+
+Facts (code map and the platforms' own documentation, read 2026-12-03):
+- Nothing held a cover: not the attachment, not the draft, not the library. Only Pinterest was given one (the post's picture). The only still frame was QuickLook's, chosen by the system; no ffmpeg or video library is shipped.
+- Instagram Reel: `thumb_offset` (milliseconds) or `cover_url` (JPEG, 8 MB; wins over the offset). A Story has no cover.
+- Facebook video post: `thumb` (picture) on `/{page}/videos`. Facebook Reel: nothing at publish; `POST /{video}/thumbnails` (`source`, `is_preferred`) afterwards.
+- Pinterest: `cover_image_key_frame_time` (seconds) or picture data. Telegram: `cover` picture on sendVideo. LinkedIn: only through its Videos API (`uploadThumbnail`), which the connector does not use.
+- Threads and X: no cover can be set through the API. A channel sent by the AI browser: the site's own editor chooses.
+
+Plan (DEC-095 of the quick composer feature):
+- [x] 1. Draft carries `videoCover: { atMs, picture }` (migration 415): the moment and the frame kept in the library as a JPEG (origin `frame`). Reset with another video, cleared with the video, part of the form's signature and of the approval hash (only when set); a group's master carries it; `usedByDraft` counts the frame.
+- [x] 2. The frame is taken in the window from the video loaded for playing (seek, canvas, JPEG), no new library. A video over 300 MB says it has no cover choice here.
+- [x] 3. Post form (quick composer and the article editor): "Cover" under the video, "Choose the cover…" opens the window, "Back to the first frame" takes it off. The slot, every sketch and the posts list show the chosen frame before play.
+- [x] 4. Connector ability `videoCover` in `SendWays`; the preview says where a channel cannot take the cover (Threads, X, LinkedIn, Reddit, a Story, a channel sent in the browser).
+- [x] 5. Connectors: Instagram Reel `thumb_offset`; Facebook video `thumb`, Facebook Reel thumbnails edge after publish (a refusal never fails a Reel that is out); Pinterest the cover picture (a video pin needs no picture beside it any more); Telegram `cover`.
+- [ ] 5b. LinkedIn: left out. Its cover needs the Videos API, another API than the connector's; not tried without a LinkedIn channel that posts video.
+- [x] 6. Tests: core (11), connectors (each proven against a mutation), form and screen (17 mutations), Russian for every new string; `npm run verify` passes.
+- [x] 7. Live check in a scratch copy of the built app on an empty data folder (PPD_DATA_DIR, debug port), with the owner's files: a wide 1920 × 1080 kling video and a vertical 1080 × 1920 one. Seen on screenshots: the window shows the video in its shape, 8 frames, the slider moves the frame; "Use this frame" kept a 1920 × 1080 JPEG (205 kB, origin `frame`), the row said "The frame at 0:03", the slot showed that frame; another video dropped in took the cover off; the browser Instagram channel's preview said Instagram chooses the cover itself.
+
+Unproven live: that each platform shows the chosen frame after a real publish (Instagram's offset, Facebook's `thumb`, the Reel's thumbnails edge, Pinterest, Telegram's `cover`); the article editor's row on a real post; Escape and Tab in the window.
+
+### Review round 1 of 0.130.0 (code reviewer; test agents for connectors and for the form and screen)
+
+| # | Source | Severity | Finding | Action | Reason |
+|---|---|---|---|---|---|
+| 1 | code | major | A cover the owner changed on one version of a group did not count as a change by hand, so "Adapt" put the shared one back | Fixed: `sameMaster` compares the cover's moment and picture | A hand edit is left alone |
+| 2 | code | major | The frame's file was not read again at the approval and at the gate, though it is sent | Fixed: the cover's picture is checked with the attachments in both places; test added | What is approved is what is sent |
+| 3 | code | major | A cover was accepted for a video among pictures, where the preview showed none and an album or carousel sends none | Fixed: one rule, a cover is for a post that is one video and nothing else (`coverVideoOf`) | The same rule as the preview's one-video frame |
+| 4 | code | minor | Pinterest: with a cover, pictures beside the video were dropped silently | Fixed: refused as before when more than one picture stands beside the video | No silent partial publish |
+| 5 | code | minor | Facebook Reel: a Reel confirmed only later (after "unknown") gets no cover; a refusal of the cover is not logged | Left: the connector context has no log, and the later confirmation has no request to read the cover from | Said in "Unproven"; to do with the owner's first real Reel |
+| 6 | code | minor | The window: Cancel during the save still chose the frame; Tab left the window; the unseen player was not released after a failed seek | Fixed: all three | Cancel means cancel |
+| 7 | code | minor | The preview's note about a browser channel is right only for the channel the form was opened on; another ticked browser channel of a platform whose API takes a cover shows no note | Left: the form knows the send ways of one channel | Needs ways for each ticked channel; next release |
+| 8 | code | minor | A reply with a video accepted a cover | Fixed: refused in words, with Russian | As the other post-only options |
+| 9 | tests | — | `VideoCoverChooser` and `cover-frame.ts` (seek, canvas, JPEG) cannot be reached by a static render | Covered by the live check on two real videos (plan item 7) | Needs a real video element |

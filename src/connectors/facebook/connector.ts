@@ -189,6 +189,7 @@ export class FacebookPageConnector implements Connector {
    */
   /** A video goes out as a Reel when the owner chose so on the post (DEC-092). */
   readonly reels = true
+  readonly videoCover = true
   readonly ownSchedule = { ...OWN_SCHEDULE, takes: (request: PublishRequest): boolean => request.videoAs !== 'reel' && !request.attachments.some((file) => isVideoMime(file.mime)) }
 
   /** The Page each account's token belongs to, as Facebook named it at the last check. */
@@ -475,11 +476,12 @@ export class FacebookPageConnector implements Connector {
     if (request.videoAs === 'reel') {
       const notReel = reelProblem(files)
       if (notReel || !video) return failed(`${notReel ?? 'A Reel is one video.'} Nothing was sent.`)
-      return this.reel(ctx, api, page, video, words)
+      return this.reel(ctx, api, page, video, words, request.videoCover?.picture ?? null)
     }
     if (video && files.length > 1) return failed('A post to a Page through its API holds photos or one video, not both and not two videos. Nothing was sent.')
     if (files.length === 0 && !words) return failed('The post is empty. Nothing was sent.')
-    if (video) return this.video(ctx, api, page, request, { source: part(video), ...(words ? { description: words } : {}) })
+    // The cover the owner chose goes with the video as its picture (`thumb`); with none, Facebook chooses a frame itself.
+    if (video) return this.video(ctx, api, page, request, { source: part(video), ...(request.videoCover ? { thumb: part(request.videoCover.picture) } : {}), ...(words ? { description: words } : {}) })
     if (files.length === 0) return this.lastStep(api, () => api.post(`${page.id}/feed`, { message: words, ...(request.link ? { link: request.link } : {}), ...later }), kept)
     if (files.length === 1 && !kept) return this.lastStep(api, () => api.post(`${page.id}/photos`, { source: part(files[0] as (typeof files)[number]), ...(words ? { caption: words } : {}) }))
     // Several photos, or any photo of a kept post: each is uploaded unpublished, then one post names them all. A photo that fails leaves nothing published.
@@ -533,7 +535,7 @@ export class FacebookPageConnector implements Connector {
    * publishes a Reel once it has processed it, so its state is asked until it is published or Facebook names what is wrong with the video.
    * Whatever stops before the last request publishes nothing.
    */
-  private async reel(ctx: ConnectorContext, api: GraphApi, page: GraphPage, video: { name: string; path: string; mime: string }, words: string): Promise<PublishOutcome> {
+  private async reel(ctx: ConnectorContext, api: GraphApi, page: GraphPage, video: { name: string; path: string; mime: string }, words: string, cover: { name: string; path: string; mime: string } | null): Promise<PublishOutcome> {
     let bytes: number
     try {
       bytes = statSync(video.path).size
@@ -581,6 +583,7 @@ export class FacebookPageConnector implements Connector {
           return failed(`Facebook did not publish the Reel: ${detail}${end} Nothing was published.`)
         }
         if (publishing?.publish_status === 'published' || ((publishing?.status === 'complete' || publishing?.status === 'completed') && publishing.publish_status !== 'draft')) {
+          await this.coverOfReel(api, videoId, cover)
           return { status: 'confirmed', url: await this.addressOf(api, videoId), externalId: externalIdOf(videoId) }
         }
       } catch {
@@ -588,6 +591,19 @@ export class FacebookPageConnector implements Connector {
       }
     }
     return { status: 'unknown', error: 'Facebook took the Reel and has not published it yet: it publishes a Reel once it has processed it. The application looks for it again; you can also look at the Page and say whether it is there.' }
+  }
+
+  /**
+   * The cover of a Reel: its publishing takes none, so the owner's frame is added to the video's pictures as the preferred one once the Reel is
+   * out (the `thumbnails` edge of the video). A Reel is out whether or not Facebook takes the picture: a refusal changes nothing of the send.
+   */
+  private async coverOfReel(api: GraphApi, videoId: string, cover: { name: string; path: string; mime: string } | null): Promise<void> {
+    if (!cover) return
+    try {
+      await api.post(`${videoId}/thumbnails`, { source: { path: cover.path, name: cover.name, mime: cover.mime }, is_preferred: 'true' })
+    } catch {
+      // The Reel is published; without the picture Facebook keeps the frame it chose itself.
+    }
   }
 
   /** What became of a post Facebook was given for a time: it is out, it still waits, or Facebook has it no more. */

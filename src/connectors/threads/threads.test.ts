@@ -75,6 +75,7 @@ describe('pictures and videos through the place for files', () => {
   it('puts one picture on its address, gives Threads the address, publishes, and deletes the file', async () => {
     const w = await withPlace()
     expect(sendWays(w.core, undefined, w.channel)).toMatchObject({ api: true, publicFiles: true })
+    expect(sendWays(w.core, undefined, w.channel)).not.toHaveProperty('videoCover')
     const out = await w.send({ text: 'A chart.', link: 'https://natalmystic.com', topicTag: 'astrology', attachments: [picture('chart one.jpg')] })
     expect(out).toMatchObject({ status: 'confirmed' })
     const post = w.threads.posts[0]

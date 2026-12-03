@@ -1,5 +1,5 @@
 import { useState, type DragEvent } from 'react'
-import type { Attachment, MediaItem } from '../../../../../shared/types'
+import type { Attachment, MediaItem, VideoCover } from '../../../../../shared/types'
 import { videoShapeHint, videoShapeLabel, videoShapeOf, type VideoShape } from '../../../../../shared/video-shape'
 import { call, useAction, useQuery } from '../../../hooks'
 import { PlayableVideo } from '../../../pictures/PlayableVideo'
@@ -7,6 +7,7 @@ import { frameBox } from '../../../pictures/video-frame'
 import { VideoTile } from '../../../pictures/VideoTile'
 import { Badge, Button, ErrorNote, Hint } from '../../../ui'
 import { toAttachment } from '../PostEditorParts'
+import { PostVideoCover } from '../PostVideoCover'
 import { addVideoFiles, useThumb, videoFilesOf } from '../useMedia'
 import { afterAdding, libraryVideos, notAVideo, videoDrop } from './own-files'
 import { videoNotes } from './video-notes'
@@ -18,8 +19,11 @@ const FRAME_HEIGHT = 284
  * The video the owner chose, in a frame of its own shape (9:16 until its shape is known), with its shape and size in words under it. Pressing the
  * frame plays it here, whole; `item` is its row of the library (its bytes: a video too large to load into the window says so).
  */
-export function ChosenVideo({ video, item, shape }: { video: Attachment; item: MediaItem | undefined; shape: VideoShape | null }) {
-  const poster = useThumb(video.mediaId, 360)
+export function ChosenVideo({ video, item, shape, cover = null }: { video: Attachment; item: MediaItem | undefined; shape: VideoShape | null; cover?: VideoCover | null }) {
+  // Before it plays, the video shows its cover when the owner chose one: the frame a reader will see first.
+  const own = useThumb(video.mediaId, 360)
+  const chosen = useThumb(cover?.picture.mediaId, 360)
+  const poster = cover ? (chosen ?? own) : own
   return (
     <div className="quick-chosen quick-chosen-video" data-testid="quick-chosen-video">
       <div className="quick-video-frame" style={frameBox(shape?.ratio ?? 9 / 16, FRAME_HEIGHT)} data-testid="quick-video-frame">
@@ -41,7 +45,7 @@ export function ChosenVideo({ video, item, shape }: { video: Attachment; item: M
  * Where a video is dropped from the Finder, showing the one chosen. A file that is dropped and not taken would open in this window and lose the post
  * being written: every drop of files is taken here and handed on (`onFiles`), which takes or refuses them in words.
  */
-function VideoDropzone({ video, item, shape, disabled, canPick, onFiles }: { video: Attachment | null; item: MediaItem | undefined; shape: VideoShape | null; disabled: boolean; canPick: boolean; onFiles: (files: FileList) => void }) {
+function VideoDropzone({ video, item, shape, cover, disabled, canPick, onFiles }: { video: Attachment | null; item: MediaItem | undefined; shape: VideoShape | null; cover: VideoCover | null; disabled: boolean; canPick: boolean; onFiles: (files: FileList) => void }) {
   const [over, setOver] = useState(false)
   const onDrop = (event: DragEvent<HTMLDivElement>): void => {
     setOver(false)
@@ -65,7 +69,7 @@ function VideoDropzone({ video, item, shape, disabled, canPick, onFiles }: { vid
       data-testid="quick-video-dropzone"
     >
       {video ? (
-        <ChosenVideo video={video} item={item} shape={shape} />
+        <ChosenVideo video={video} item={item} shape={shape} cover={cover} />
       ) : (
         <span className="muted" data-testid="quick-no-video">
           No video chosen yet.
@@ -97,6 +101,7 @@ function VideoNotes({ platforms, reelOffered, story, shape }: { platforms: reado
  * with it is said under it (`reelOffered`: a Reel can be chosen below; `story`: Instagram publishes it as a Story). `carried` are lines about a video
  * taken under "Own picture", which moved the post here: they are said here, where the owner now looks. The video plays where it is shown, its shape
  * is said from the size the library read from its header, and "Remove from the post" takes it out of the post (`onRemove`); the library keeps it.
+ * Under the buttons stands its cover (`cover`, `onCover`): the frame the owner chose to be shown before the video plays.
  */
 export function OwnVideo(props: {
   productId: string
@@ -108,6 +113,8 @@ export function OwnVideo(props: {
   carried?: readonly string[]
   onChoose: (video: Attachment) => void
   onRemove: () => void
+  cover?: VideoCover | null
+  onCover?: (cover: VideoCover | null) => void
 }) {
   const { productId, video, disabled, onChoose, onRemove } = props
   const status = useQuery('media.status', {}, [])
@@ -160,8 +167,9 @@ export function OwnVideo(props: {
 
   return (
     <div className="quick-own" data-testid="quick-own-video">
-      <VideoDropzone video={video} item={row} shape={shape} disabled={disabled} canPick={canPick} onFiles={onFiles} />
+      <VideoDropzone video={video} item={row} shape={shape} cover={props.cover ?? null} disabled={disabled} canPick={canPick} onFiles={onFiles} />
       {!disabled && <VideoActions {...actions} />}
+      {video && props.onCover && <PostVideoCover productId={productId} video={video} bytes={row?.bytes} ratio={shape?.ratio ?? 9 / 16} cover={props.cover ?? null} onChange={props.onCover} disabled={disabled} />}
       {adding.busy && <Hint>Adding the video…</Hint>}
       {showLibrary && !disabled && unused.length > 0 && (
         <div className="post-thumbs post-library" data-testid="quick-video-library-list">

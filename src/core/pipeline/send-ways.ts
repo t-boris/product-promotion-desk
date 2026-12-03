@@ -55,6 +55,7 @@ export function sendWays(core: Core, send?: { automatic: boolean; approvedBy: st
       api: true,
       publicFiles: core.services.publicFiles?.ready() === true,
       ...(connector.reels ? { reels: true } : {}),
+      ...(connector.videoCover ? { videoCover: true } : {}),
       ...(connector.instagramMedia ? { instagramMedia: true } : {})
     }
   }

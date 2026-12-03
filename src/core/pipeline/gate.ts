@@ -113,7 +113,8 @@ export class SendGate {
 
     // (c) content on disk and the live thread.
     const draft = first.draft as Draft
-    const attachments = await attachmentProblem(draft.attachments)
+    // The frame chosen as the video's cover is sent too, so it is read again like every file of the post.
+    const attachments = await attachmentProblem(draft.videoCover ? [...draft.attachments, draft.videoCover.picture] : draft.attachments)
     if (attachments) return block('review', 'attachment_changed', attachments)
     // The same fit check the approval made, asked again at the send: what a platform can show and what this application can send are decided
     // in code, and the code may have changed since the approval (a rule of the platform, a way of publishing the application no longer has).

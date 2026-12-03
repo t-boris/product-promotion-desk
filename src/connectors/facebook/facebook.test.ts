@@ -294,6 +294,20 @@ describe('posting as the Page', () => {
     expect([...w.facebook.videos.keys()]).not.toContain(post?.id.split('_')[1])
   })
 
+  it('sends the cover the owner chose beside the video as its picture, and no picture with a video that has no cover', async () => {
+    const w = await connected()
+    expect(await w.call('channels.sendWays', { channelId: w.channel.id })).toMatchObject({ api: true, videoCover: true })
+    const video = { name: 'a.mp4', path: '/tmp/a.mp4', mime: 'video/mp4', sha256: 'x' }
+    let asked = w.facebook.calls.length
+    expect(await w.send({ text: 'With a cover.', attachments: [video], videoCover: { atMs: 1_500, picture: picture('cover.jpg') } })).toMatchObject({ status: 'confirmed' })
+    expect(w.facebook.calls.slice(asked).filter((c) => c.method === 'POST')).toEqual([{ method: 'POST', path: `${PAGE_ID}/videos`, params: { description: 'With a cover.' }, files: ['source:a.mp4', 'thumb:cover.jpg'] }])
+
+    asked = w.facebook.calls.length
+    expect(await w.send({ text: 'Without one.', attachments: [video] })).toMatchObject({ status: 'confirmed' })
+    expect(await w.send({ text: 'Taken away.', attachments: [video], videoCover: null })).toMatchObject({ status: 'confirmed' })
+    expect(w.facebook.calls.slice(asked).filter((c) => c.method === 'POST').map((c) => c.files)).toEqual([['source:a.mp4'], ['source:a.mp4']])
+  })
+
   it('leaves a video whose post has not appeared in three minutes as not known, and finds it on the next look; a refusal of the video is a failure', async () => {
     const w = await connected()
     const video = { name: 'long.mp4', path: '/tmp/long.mp4', mime: 'video/mp4', sha256: 'x' }
@@ -680,6 +694,55 @@ describe('a Reel on a Facebook Page (DEC-092)', () => {
     const slowReel = [...w.facebook.reels.values()].find((r) => r.description === 'Slow reel.')!
     slowReel.published = true
     expect(await w.connector.findPublished(w.ctx, slowReq)).toMatchObject({ url: `https://www.facebook.com/reel/${slowReel.id}/`, externalId: `fb:${slowReel.id}` })
+  })
+
+  it('gives a published Reel the cover the owner chose as its preferred picture, after the Reel is out, and asks nothing more for a Reel without a cover', async () => {
+    const w = await connected()
+    const clip = makeVideoFile('covered.mp4', 80)
+    w.facebook.reelLooks = 2
+    let asked = w.facebook.calls.length
+    const sent = await w.send({ text: 'A Reel with a cover.', attachments: [clip], videoAs: 'reel', videoCover: { atMs: 3_000, picture: picture('cover.jpg') } })
+    expect(sent).toMatchObject({ status: 'confirmed', url: expect.stringMatching(/^https:\/\/www\.facebook\.com\/reel\/\d+\/$/), externalId: expect.stringMatching(/^fb:\d+$/) })
+    const videoId = [...w.facebook.reels.keys()].at(-1) as string
+    expect(sent).toMatchObject({ externalId: `fb:${videoId}` })
+    const calls = w.facebook.calls.slice(asked)
+    expect(calls.filter((c) => c.method === 'POST').map((c) => [c.path, c.files])).toEqual([
+      [`${PAGE_ID}/video_reels`, []],
+      [`rupload/${videoId}`, ['covered.mp4']],
+      [`${PAGE_ID}/video_reels`, []],
+      [`${videoId}/thumbnails`, ['source:cover.jpg']]
+    ])
+    expect(calls.find((c) => c.path === `${videoId}/thumbnails`)).toMatchObject({ method: 'POST', params: { is_preferred: 'true' } })
+    // The picture is given only once Facebook has said the Reel is published: after the last look at its state.
+    const lastLook = calls.map((c) => c.method === 'GET' && c.params.fields === 'status').lastIndexOf(true)
+    expect(calls.findIndex((c) => c.path === `${videoId}/thumbnails`)).toBeGreaterThan(lastLook)
+    expect([...w.facebook.covers]).toEqual([[videoId, 'cover.jpg']])
+
+    asked = w.facebook.calls.length
+    expect(await w.send({ text: 'A Reel without one.', attachments: [clip], videoAs: 'reel' })).toMatchObject({ status: 'confirmed' })
+    expect(await w.send({ text: 'A Reel whose cover was taken away.', attachments: [clip], videoAs: 'reel', videoCover: null })).toMatchObject({ status: 'confirmed' })
+    expect(w.facebook.calls.slice(asked).some((c) => c.path.endsWith('/thumbnails'))).toBe(false)
+    expect(w.facebook.covers.size).toBe(1)
+  })
+
+  it('calls a Reel published all the same when Facebook refuses its cover or does not answer about it', async () => {
+    const w = await connected()
+    const clip = makeVideoFile('covered.mp4', 80)
+    const videoCover = { atMs: 3_000, picture: picture('cover.jpg') }
+
+    w.facebook.coverFails = { code: 100, message: '(#100) The thumbnail could not be taken' }
+    const refused = await w.send({ text: 'Cover refused.', attachments: [clip], videoAs: 'reel', videoCover })
+    expect(refused).toEqual({ status: 'confirmed', url: expect.stringMatching(/^https:\/\/www\.facebook\.com\/reel\/\d+\/$/), externalId: expect.stringMatching(/^fb:\d+$/) })
+
+    w.facebook.coverFails = 'lost'
+    const lost = await w.send({ text: 'Cover lost.', attachments: [clip], videoAs: 'reel', videoCover })
+    expect(lost).toEqual({ status: 'confirmed', url: expect.stringMatching(/^https:\/\/www\.facebook\.com\/reel\/\d+\/$/), externalId: expect.stringMatching(/^fb:\d+$/) })
+
+    // Both were asked, and neither picture was kept.
+    expect(w.facebook.calls.filter((c) => c.path.endsWith('/thumbnails'))).toHaveLength(2)
+    expect(w.facebook.coverFails).toBeNull()
+    expect(w.facebook.covers.size).toBe(0)
+    expect([...w.facebook.reels.values()].map((r) => r.published)).toEqual([true, true])
   })
 
   it('refuses a Reel with a picture beside it, a Reel on a reply, a Reel for Facebook\'s schedule, and unreadable or empty files before asking Facebook', async () => {

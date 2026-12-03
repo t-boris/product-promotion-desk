@@ -19,7 +19,8 @@ import {
 import { parseQuickCard, QUICK_PLATFORMS, type PostType, type QuickCard } from '../../shared/quick-post'
 import { cleanTopicTag, hasTopicField, topicTagProblem } from '../../shared/topic-tag'
 import { reelProblem } from '../../shared/video-as'
-import type { Attachment, Id, InstagramPostForm, InstagramUserTag, VideoAs } from '../../shared/types'
+import { COVER_MAX_AT_MS, COVER_PICTURE_MIMES, coverVideoOf, videoCoverProblem } from '../../shared/video-cover'
+import type { Attachment, Id, InstagramPostForm, InstagramUserTag, VideoAs, VideoCover } from '../../shared/types'
 import type { MediaService } from '../media/service'
 import { ATTACHMENT_MAX_COUNT, validateAttachments } from './attachments'
 import type { DraftContent } from './store'
@@ -129,6 +130,8 @@ export async function normalizeDraftInput(input: DraftInput, ctx: DraftInputCont
   if (flair !== undefined) content.flair = flair
   if (topicTag !== undefined) content.topicTag = topicTag
   if (videoAs !== undefined) content.videoAs = videoAs
+  // The cover of the video: left out keeps the earlier draft's, null takes it off. The frame is a picture of this product's library, read again like an attachment.
+  if (input.videoCover !== undefined) content.videoCover = input.videoCover === null ? null : await coverOf(input.videoCover, content.attachments, ctx)
   if (postForm !== undefined) content.postForm = postForm
   if (altText !== undefined) content.altText = altText
   if (userTags !== undefined) content.userTags = userTags
@@ -162,6 +165,8 @@ export function inheritPostType(
     flair?: string | null
     topicTag?: string | null
     videoAs?: VideoAs | null
+    videoCover?: VideoCover | null
+    attachments?: Attachment[]
     postForm?: InstagramPostForm | null
     altText?: string | null
     userTags?: InstagramUserTag[]
@@ -174,6 +179,12 @@ export function inheritPostType(
   if (content.topicTag === undefined && previous?.topicTag) next.topicTag = previous.topicTag
   // The choice of a Reel stays with the post while the post is still one video: whoever rewrites the words does not say it.
   if (content.videoAs === undefined && previous?.videoAs && reelProblem(next.attachments) === null) next.videoAs = previous.videoAs
+  // The cover stays with the video: whoever rewrites the words does not say it, and it stays while the post still carries that very video.
+  if (content.videoCover === undefined && previous?.videoCover) {
+    const video = coverVideoOf(next.attachments)
+    const before = coverVideoOf(previous.attachments ?? [])
+    if (video && before && video.sha256 === before.sha256) next.videoCover = previous.videoCover
+  }
   // Instagram Story, alt text and people tags stay across word rewrites while the attachments still fit and nothing conflicts.
   if (content.postForm === undefined && previous?.postForm === 'story' && storyProblem(next.attachments) === null && !next.altText && (next.userTags?.length ?? 0) === 0) {
     next.postForm = previous.postForm
@@ -190,6 +201,20 @@ export function inheritPostType(
     assertQuickPost(next)
   } else next.card = null
   return next
+}
+
+/** The cover as it is stored: the moment as given, the frame as the library holds it now (its bytes are what the approval binds). */
+async function coverOf(input: VideoCover, attachments: Attachment[], ctx: DraftInputContext): Promise<VideoCover> {
+  const wrong = videoCoverProblem(attachments)
+  if (wrong) throw new ApiError('invalid_input', wrong)
+  const atMs = (input as { atMs?: unknown }).atMs
+  if (typeof atMs !== 'number' || !Number.isInteger(atMs) || atMs < 0 || atMs > COVER_MAX_AT_MS) throw new ApiError('invalid_input', 'The moment of the cover is not a moment of the video.')
+  const mediaId = (input as { picture?: { mediaId?: unknown } }).picture?.mediaId
+  const item = typeof mediaId === 'string' ? ctx.media.store.get(mediaId) : null
+  if (!item || item.productId !== ctx.productId) throw new ApiError('invalid_attachment', 'The cover of the video is not in this product\'s library. Choose the cover again.')
+  if (!COVER_PICTURE_MIMES.includes(item.mime)) throw new ApiError('invalid_attachment', 'The cover of a video is a JPEG or PNG picture.')
+  const [checked] = await validateAttachments([{ name: item.name, path: item.path, mime: item.mime, sha256: item.sha256 }])
+  return { atMs, picture: { ...(checked as Attachment), mediaId: item.id } }
 }
 
 /**

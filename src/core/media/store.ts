@@ -102,11 +102,13 @@ export class MediaStore {
    */
   usedByDraft(item: MediaItem): boolean {
     const live = `SELECT 1 FROM drafts d JOIN opportunities o ON o.id = d.opportunity_id
-      WHERE o.state <> 'cancelled' AND d.attachments_json LIKE ?
+      WHERE o.state <> 'cancelled' AND (d.attachments_json LIKE ? OR d.video_cover_json LIKE ?)
         AND d.id = (SELECT d2.id FROM drafts d2 WHERE d2.opportunity_id = d.opportunity_id ORDER BY d2.created_at DESC, d2.rowid DESC LIMIT 1)
       LIMIT 1`
-    if (this.db.prepare(live).get(`%"mediaId":${JSON.stringify(item.id)}%`)) return true
-    return this.db.prepare(live).get(`%${JSON.stringify(item.path).slice(1, -1)}%`) !== undefined
+    const byId = `%"mediaId":${JSON.stringify(item.id)}%`
+    if (this.db.prepare(live).get(byId, byId)) return true
+    const byFile = `%${JSON.stringify(item.path).slice(1, -1)}%`
+    return this.db.prepare(live).get(byFile, byFile) !== undefined
   }
 
   /** Pictures older than `before` that no draft carries. */

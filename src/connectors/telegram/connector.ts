@@ -95,6 +95,7 @@ export class TelegramBotConnector implements Connector {
   readonly version = '1'
   readonly label = 'Telegram'
   readonly api = API
+  readonly videoCover = true
 
   private storage: { store: TelegramStore; clock: Clock } | null = null
   /** One reading of a bot's updates at a time: two would hand the same updates to both. */
@@ -296,7 +297,10 @@ export class TelegramBotConnector implements Connector {
       const file = files[0]!
       const video = isVideoMime(file.mime)
       const part: HttpFile = { path: file.path, name: file.name, mime: file.mime }
-      answer = await api.upload<TgMessage>(video ? 'sendVideo' : 'sendPhoto', { chat_id: chatId, ...(words ? { caption: words } : {}), [video ? 'video' : 'photo']: part })
+      // The cover the owner chose for the video goes with it as a picture (`cover` of sendVideo); with none, Telegram shows the first frame.
+      const cover = video && request.videoCover ? request.videoCover.picture : null
+      const coverPart: Record<string, HttpFile> = cover ? { cover: { path: cover.path, name: cover.name, mime: cover.mime } } : {}
+      answer = await api.upload<TgMessage>(video ? 'sendVideo' : 'sendPhoto', { chat_id: chatId, ...(words ? { caption: words } : {}), [video ? 'video' : 'photo']: part, ...coverPart })
     } else {
       const form: Record<string, string | HttpFile> = { chat_id: chatId }
       const media = files.map((file, index) => {

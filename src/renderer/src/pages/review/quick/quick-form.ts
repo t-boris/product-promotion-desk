@@ -6,7 +6,7 @@ import type { DraftInput } from '../../../../../shared/api'
 import { normalizeAltText } from '../../../../../shared/instagram-media'
 import { characterCount } from '../../../../../shared/post-format'
 import { CARD_HEADLINE_MAX, cardHeadline, DEFAULT_CARD, type CardColour, type CardShape, type CardStyle, type QuickCard } from '../../../../../shared/quick-post'
-import { isVideoMime, type Attachment, type Draft, type InstagramPostForm, type InstagramUserTag, type VideoAs } from '../../../../../shared/types'
+import { isVideoMime, type Attachment, type Draft, type InstagramPostForm, type InstagramUserTag, type VideoAs, type VideoCover } from '../../../../../shared/types'
 
 /**
  * `card`: the app draws the picture from the headline (the default). `picture`: the owner's own, an AI illustration, a file or a library picture.
@@ -25,6 +25,8 @@ export interface QuickForm {
   video: Attachment | null
   /** How a Facebook Page publishes the video through its API: null is the usual video post, `reel` a Reel (DEC-092). Sent only with the video. */
   videoAs: VideoAs | null
+  /** The cover of the video: the frame the owner chose and its moment; null: each site's own choice. It belongs to the video, and goes with it. */
+  videoCover: VideoCover | null
   /** A link a saved draft carries. The composer has no field for it (a link goes in the caption), so a saved one stays as it was. */
   link: string | null
   /**
@@ -47,6 +49,7 @@ export const emptyQuickForm = (): QuickForm => ({
   picture: null,
   video: null,
   videoAs: null,
+  videoCover: null,
   link: null,
   angle: '',
   illustrationWish: '',
@@ -71,6 +74,7 @@ export function quickFormOf(draft: Draft | null): QuickForm {
     picture,
     video,
     videoAs: video ? (draft.videoAs ?? null) : null,
+    videoCover: video ? (draft.videoCover ?? null) : null,
     link: draft.link,
     angle: '',
     illustrationWish: '',
@@ -136,8 +140,8 @@ export const choosePicture = (form: QuickForm, picture: Attachment | null = form
 /** The picture is taken out; the card is not touched. */
 export const withoutPicture = (form: QuickForm): QuickForm => ({ ...form, picture: null })
 
-/** The video is taken out of the post ("Remove from the post"), and with it how it was to be published; the post stays on "Video", empty. */
-export const withoutVideo = (form: QuickForm): QuickForm => ({ ...form, video: null, videoAs: null })
+/** The video is taken out of the post ("Remove from the post"), and with it how it was to be published and its cover; the post stays on "Video", empty. */
+export const withoutVideo = (form: QuickForm): QuickForm => ({ ...form, video: null, videoAs: null, videoCover: null })
 
 const keyOf = (a: Attachment): string => a.mediaId ?? a.path
 
@@ -149,8 +153,13 @@ export const chooseVideo = (form: QuickForm, video: Attachment | null = form.vid
   ...form,
   source: 'video',
   video,
-  videoAs: video && form.video && keyOf(video) === keyOf(form.video) ? form.videoAs : null
+  videoAs: video && form.video && keyOf(video) === keyOf(form.video) ? form.videoAs : null,
+  // A cover is a frame of one video: another video has none yet.
+  videoCover: video && form.video && keyOf(video) === keyOf(form.video) ? form.videoCover : null
 })
+
+/** The owner chose the cover of the video (a frame and its moment), or took the choice off (null). */
+export const withVideoCover = (form: QuickForm, videoCover: VideoCover | null): QuickForm => ({ ...form, videoCover })
 
 /** The owner chose how the video is published (a Facebook Page through its API): the usual video post (null) or a Reel. */
 export const withVideoAs = (form: QuickForm, videoAs: VideoAs | null): QuickForm => ({ ...form, videoAs })
@@ -218,6 +227,7 @@ export function quickInput(form: QuickForm, drawn: Attachment = CARD_TO_DRAW): D
     postType: 'quick',
     card: card ? drawnCard(form) : null,
     videoAs: form.source === 'video' && form.video ? form.videoAs : null,
+    videoCover: form.source === 'video' && form.video ? form.videoCover : null,
     postForm: isStory ? 'story' : null,
     altText: tagged ? normalizeAltText(form.altText) : null,
     userTags: tagged ? form.userTags : []
@@ -226,10 +236,10 @@ export function quickInput(form: QuickForm, drawn: Attachment = CARD_TO_DRAW): D
 
 /**
  * What the channels are asked about the post: its words and its picture or video, never the card's colours (changing a colour does not change what fits
- * where) and never the choice of a Reel, which is made for one Facebook Page after the channel is ticked.
+ * where), never the choice of a Reel, which is made for one Facebook Page after the channel is ticked, and never the cover of the video (no channel refuses one).
  */
 export function quickQuestion(form: QuickForm): DraftInput {
-  const { card: _card, videoAs: _videoAs, ...question } = quickInput(form)
+  const { card: _card, videoAs: _videoAs, videoCover: _videoCover, ...question } = quickInput(form)
   return question
 }
 
@@ -256,6 +266,7 @@ export function quickSignature(form: QuickForm): string {
     form.source,
     form.source === 'card' ? [cardSignature(drawnCard(form)), form.card.headlineEdited] : (ownFile(form)?.mediaId ?? ownFile(form)?.path ?? null),
     form.source === 'video' && form.video ? form.videoAs : null,
+    form.source === 'video' && form.video && form.videoCover ? [form.videoCover.atMs, form.videoCover.picture.mediaId ?? form.videoCover.picture.sha256] : null,
     isStory ? 'story' : null,
     tagged ? normalizeAltText(form.altText) : null,
     tagged ? form.userTags : []

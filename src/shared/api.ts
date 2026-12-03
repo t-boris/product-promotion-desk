@@ -124,7 +124,7 @@ import type {
   OverviewView
 } from './types'
 import type { PostType, QuickCard } from './quick-post'
-import type { AccountAccess, InstagramPostForm, InstagramUserTag, VideoAs } from './types'
+import type { AccountAccess, InstagramPostForm, InstagramUserTag, VideoAs, VideoCover } from './types'
 import type { QuickAssessArgs, QuickAssessment, QuickCaptionArgs, QuickCaptionResult, QuickPictureArgs, QuickPictureResult, QuickTrendsArgs, QuickTrendsResult } from './quick-ai'
 
 export interface SourcePreview {
@@ -233,6 +233,8 @@ export interface DraftInput {
   topicTag?: string | null
   /** `reel`: the post's one video goes out as a Reel where the channel takes one (a Facebook Page through its API); null: the usual video post. Left out on a replacing draft, the earlier draft's choice stays while the post is still one video. */
   videoAs?: VideoAs | null
+  /** The cover of the post's one video: the moment and the frame (a picture of the product's library, found by `picture.mediaId`); null takes it off. Left out on a replacing draft, the earlier draft's cover stays while the post is still that video. */
+  videoCover?: VideoCover | null
   /** `story`: publish a single picture or video as a 24-hour Instagram Story through the Instagram API; null: feed post. Left out on a replacing draft, the earlier draft's choice stays while the attachments still fit. */
   postForm?: InstagramPostForm | null
   /** Custom accessibility alt text for an Instagram API picture post (up to 1000 chars); null clears it. Left out on a replacing draft, the earlier draft's text stays while pictures remain. */

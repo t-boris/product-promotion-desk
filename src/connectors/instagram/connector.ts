@@ -190,6 +190,7 @@ export class InstagramApiConnector implements Connector {
   readonly api = API
   readonly postNumberKinds = ['likes', 'comments', 'views'] as const
   readonly instagramMedia = true
+  readonly videoCover = true
 
   /** The account each token belongs to, as Instagram named it at the last check. */
   private readonly profiles = new Map<string, InstagramProfile>()
@@ -536,9 +537,11 @@ export class InstagramApiConnector implements Connector {
       if (postForm === 'story') {
         whole = isVideo(0) ? await make({ media_type: 'STORIES', video_url: urlOf(0) }, true) : await make({ media_type: 'STORIES', image_url: urlOf(0) }, false)
       } else if (files.length === 1) {
-        // One video is a reel; `share_to_feed` keeps it in the profile's feed as well, where a post is expected.
+        // One video is a reel; `share_to_feed` keeps it in the profile's feed as well, where a post is expected. Its cover is the frame at the
+        // moment the owner chose (`thumb_offset`, in milliseconds); with none, Instagram takes the first frame.
+        const cover: Record<string, unknown> = request.videoCover ? { thumb_offset: request.videoCover.atMs } : {}
         whole = isVideo(0)
-          ? await make({ media_type: 'REELS', video_url: urlOf(0), share_to_feed: true, ...caption }, true)
+          ? await make({ media_type: 'REELS', video_url: urlOf(0), share_to_feed: true, ...cover, ...caption }, true)
           : await make({ image_url: urlOf(0), ...caption, ...altField, ...tagsField }, false)
       } else {
         // Several: each is a container of its own, and one more container names them all. One that fails leaves nothing published.

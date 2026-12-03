@@ -29,6 +29,8 @@ export interface HashableContent {
   topicTag?: string | null
   /** The form the post's video goes out in (a Reel); part of the hash only when set, so every approval given before the choice keeps its hash. */
   videoAs?: string | null
+  /** The cover of the post's video (the moment and the frame's bytes); part of the hash only when set, so every approval given before covers keeps its hash. */
+  videoCover?: { atMs: number; picture: Pick<Attachment, 'sha256'> } | null
   /** Instagram post form (`story`); part of the hash only when set. */
   postForm?: string | null
   /** Custom picture alt text (Instagram); part of the hash only when set. */
@@ -59,6 +61,7 @@ export function contentHash(content: HashableContent, account: HashedAccount, de
       flair: content.flair ? content.flair : undefined,
       topicTag: content.topicTag ? content.topicTag : undefined,
       videoAs: content.videoAs ? content.videoAs : undefined,
+      videoCover: content.videoCover ? { atMs: content.videoCover.atMs, sha256: content.videoCover.picture.sha256 } : undefined,
       postForm: content.postForm ? content.postForm : undefined,
       altText: content.altText ? content.altText : undefined,
       userTags: content.userTags && content.userTags.length > 0 ? content.userTags : undefined,

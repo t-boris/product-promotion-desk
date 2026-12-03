@@ -71,6 +71,10 @@ export class FakeFacebook implements HttpPort {
   readonly videos = new Map<string, string>()
   /** The Reels started on the Page, by their video id. */
   readonly reels = new Map<string, FakeReel>()
+  /** The preferred picture each Reel was given after it was published, by its video id: the file's name. */
+  readonly covers = new Map<string, string>()
+  /** The next picture given to a Reel is refused in Facebook's words, or gets no answer at all. */
+  coverFails: { code: number; message: string } | 'lost' | null = null
   /** The posts of videos that are still processed, with the readings left before each shows. */
   private readonly processing = new Map<string, number>()
   /** Facebook's pages disagree on whether every app may delete a post: true makes it refuse. */
@@ -344,6 +348,19 @@ export class FakeFacebook implements HttpPort {
         return ok({ id: photoId })
       }
       return ok({ id: photoId, post_id: this.newPost(params.caption ?? '', this.page, { photos: 1 }).id })
+    }
+    const thumbnails = /^(\d+)\/thumbnails$/.exec(path)
+    if (thumbnails) {
+      const reel = this.reels.get(thumbnails[1] as string)
+      if (!reel?.published) return no(100, `Unsupported post request. Object with ID '${thumbnails[1]}' does not exist`)
+      const failure = this.coverFails
+      this.coverFails = null
+      if (failure === 'lost') throw new HttpNoAnswerError('no answer within 30 seconds')
+      if (failure) return no(failure.code, failure.message)
+      const source = files.find((f) => f.startsWith('source:'))
+      if (!source) return no(100, '(#100) A thumbnail needs a file')
+      if (params.is_preferred === 'true') this.covers.set(reel.id, source.slice('source:'.length))
+      return ok({ success: true })
     }
     const under = /^(\d+(?:_\d+)?)\/comments$/.exec(path)
     if (under) {

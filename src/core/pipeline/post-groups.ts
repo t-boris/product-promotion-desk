@@ -85,6 +85,9 @@ const sameMaster = (draft: Draft, master: PostMaster, siteLinks: ReadonlySet<str
   (draft.link === master.link || (master.link === null && draft.link !== null && siteLinks.has(draft.link))) &&
   draft.markup === master.markup &&
   draft.postType === (master.postType ?? 'article') &&
+  // A cover the owner changed, or took off, on one version is a change by hand: the AI's adaptation must not put the shared one back.
+  (draft.videoCover?.atMs ?? null) === (master.videoCover?.atMs ?? null) &&
+  (draft.videoCover?.picture.sha256 ?? null) === (master.videoCover?.picture.sha256 ?? null) &&
   JSON.stringify(draft.attachments.map((a) => a.sha256)) === JSON.stringify(master.attachments.map((a) => a.sha256))
 
 /** The owner changed this version by hand: the latest draft is theirs and is not the master any more. */
@@ -139,6 +142,8 @@ export class PostGroupsFlow {
       master.postType = 'quick'
       master.card = content.card ?? null
     }
+    // The cover belongs to the video, so every version carries it; a channel that cannot be given it says so on its preview.
+    if (content.videoCover) master.videoCover = content.videoCover
     const id = this.core.db.transaction(() => {
       const group = this.insertGroup(productId, master, OWN_WORDS)
       // The topic the owner typed is no part of the master (it is not words): it goes to the versions of the platforms that have a field for it.
@@ -166,6 +171,7 @@ export class PostGroupsFlow {
           master.postType = 'quick'
           master.card = draft.card
         }
+        if (draft.videoCover) master.videoCover = draft.videoCover
         const provenance: Provenance = { knowledgeVersionId: draft.knowledgeVersionId, usedClaimLineageIds: draft.usedClaimLineageIds, rationale: draft.rationale, author: draft.author }
         group = this.insertGroup(opp.productId, master, provenance)
         this.store.updateOpportunity(opp.id, { groupId: group.id })

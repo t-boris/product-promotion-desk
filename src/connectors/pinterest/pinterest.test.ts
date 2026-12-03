@@ -147,7 +147,7 @@ describe('a Pinterest account that works through Pinterest\'s API (DEC-085)', ()
     expect(w.core.db.prepare('SELECT COUNT(*) AS n FROM opportunities WHERE channel_id = ?').get(w.channel.id)).toEqual({ n: 0 })
     expect(sendWays(w.core, undefined, w.channel)).toMatchObject({ aiBrowser: false, api: true })
     // The preview asks the application the same question the approval does.
-    expect(await w.call('channels.sendWays', { channelId: w.channel.id })).toEqual({ aiBrowser: false, api: true, publicFiles: false })
+    expect(await w.call('channels.sendWays', { channelId: w.channel.id })).toEqual({ aiBrowser: false, api: true, publicFiles: false, videoCover: true })
     await expect(w.call('channels.sendWays', { channelId: 'nope' })).rejects.toMatchObject({ code: 'not_found' })
     expect(await w.connector.fetchMetrics(w.ctx)).toEqual([])
   })
@@ -223,6 +223,39 @@ describe('creating a pin', () => {
     expect(w.pinterest.calls.find((c) => c.path === 'upload')?.body).toEqual(['x-amz-date', 'x-amz-signature', 'x-amz-security-token', 'x-amz-algorithm', 'key', 'policy', 'x-amz-credential', 'Content-Type', 'file'])
     expect(w.pinterest.pins[0]).toMatchObject({ board_id: '549755885175', title: 'A chart in a minute', description: 'Twelve houses.', link: 'https://natalmystic.com/chart', picture: { type: 'image/jpeg', bytes: 300 }, video: 'clip.mov' })
     expect(w.logged()).not.toContain(FAKE_PIN_SECRET)
+  })
+
+  it('sends one video with the cover the owner chose and no picture beside it; with a picture beside it too, the chosen cover is the one sent; with neither, nothing is sent', async () => {
+    const w = await connected()
+    expect(sendWays(w.core, undefined, w.channel)).toMatchObject({ aiBrowser: false, api: true, videoCover: true })
+    w.pinterest.videoLooks = 0
+    const pinsMade = () => w.pinterest.calls.filter((c) => c.method === 'POST' && c.path === 'pins')
+    const chosen = picture('frame.jpg', 'image/jpeg', 700)
+
+    const alone = await w.send({ title: 'A clip', text: 'Twelve houses.', attachments: [file('clip.mp4', 'video/mp4', 4000)], videoCover: { atMs: 1_200, picture: chosen } })
+    expect(alone).toMatchObject({ status: 'confirmed', externalId: expect.stringMatching(/^pin:\d+$/) })
+    expect(w.pinterest.pins[0]).toMatchObject({ title: 'A clip', description: 'Twelve houses.', picture: { type: 'image/jpeg', bytes: 700 }, video: 'clip.mp4' })
+    expect(pinsMade()).toHaveLength(1)
+
+    // A picture stands beside the video and the owner chose a frame too: the frame is the cover, the picture beside is not sent.
+    const both = await w.send({ title: 'Another clip', attachments: [file('clip.mov', 'video/quicktime', 4000), picture('beside.png', 'image/png', 300)], videoCover: { atMs: 0, picture: chosen } })
+    expect(both).toMatchObject({ status: 'confirmed' })
+    expect(w.pinterest.pins[0]).toMatchObject({ title: 'Another clip', picture: { type: 'image/jpeg', bytes: 700 }, video: 'clip.mov' })
+    expect(pinsMade()).toHaveLength(2)
+
+    // No cover chosen: the picture beside the video is the cover, as before.
+    expect(await w.send({ title: 'A third clip', attachments: [file('clip.mp4', 'video/mp4', 4000), picture('beside.png', 'image/png', 300)], videoCover: null })).toMatchObject({ status: 'confirmed' })
+    expect(w.pinterest.pins[0]).toMatchObject({ title: 'A third clip', picture: { type: 'image/png', bytes: 300 }, video: 'clip.mp4' })
+
+    // Neither a cover nor a picture: refused before anything is asked of Pinterest.
+    const asked = w.pinterest.calls.length
+    const refusal = /^A pin made through Pinterest's API is 1 to 5 pictures \(carousel for 2–5\), or one video with one picture as its cover; this post has no picture and one video\. Nothing was sent\.$/
+    expect(await w.send({ attachments: [file('clip.mp4', 'video/mp4')] })).toEqual({ status: 'failed', error: expect.stringMatching(refusal) })
+    expect(await w.send({ attachments: [file('clip.mp4', 'video/mp4')], videoCover: null })).toEqual({ status: 'failed', error: expect.stringMatching(refusal) })
+    expect(w.pinterest.calls.length).toBe(asked)
+    // A chosen cover that is no JPEG or PNG is refused as any cover is.
+    expect(await w.send({ attachments: [file('clip.mp4', 'video/mp4')], videoCover: { atMs: 0, picture: picture('frame.webp', 'image/webp') } })).toMatchObject({ status: 'failed', error: expect.stringMatching(/takes a JPEG or PNG picture through its API; “frame.webp” is neither/) })
+    expect(w.pinterest.pins).toHaveLength(3)
   })
 
   it('creates no pin when the video is not taken: a refused upload, a video Pinterest cannot process, a lost answer before the pin', async () => {

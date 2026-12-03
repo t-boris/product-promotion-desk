@@ -20,7 +20,7 @@ import type {
   PageReport,
   VaultUnavailable
 } from '../shared/types'
-import type { InstagramPostForm, InstagramUserTag, VideoAs } from '../shared/types'
+import type { InstagramPostForm, InstagramUserTag, VideoAs, VideoCover } from '../shared/types'
 import type { McpLaunch } from './mcp/protocol'
 import type { PostNumbers } from '../shared/post-numbers'
 
@@ -633,6 +633,11 @@ export interface PublishRequest {
   topicTag?: string | null
   /** `reel`: the owner chose that the post's one video goes out as a Reel (only for a connector that says `reels`); null or left out: the usual video post. */
   videoAs?: VideoAs | null
+  /**
+   * The cover the owner chose for the post's one video: the moment (`atMs`) and the frame as a picture file. A connector that says `videoCover` gives
+   * the platform whichever it takes; any other connector leaves it out. Null or left out: the platform's own choice.
+   */
+  videoCover?: VideoCover | null
   /** `story`: publish a single picture or video as a 24-hour Instagram Story (only for a connector that says `instagramMedia`). */
   postForm?: InstagramPostForm | null
   /** Custom accessibility alt text sent on an Instagram API picture post (DEC-097). */
@@ -753,6 +758,8 @@ export interface Connector {
   hideComment?(ctx: ConnectorContext, externalId: string, hidden: boolean): Promise<void>
   /** With `hideComment`: the platform hides only a comment that answers the post itself, together with everything under it (Threads). */
   hidesTopLevelOnly?: true
+  /** The connector gives the platform the cover the owner chose for a post's one video (`request.videoCover`): as a moment of the video or as a picture. */
+  readonly videoCover?: true
   /** The platform has a second form for a post's one video, a Reel, and the connector publishes it when the request says `videoAs: 'reel'`. */
   reels?: true
   /** The connector publishes Instagram API Stories (`postForm: 'story'`), custom picture `alt_text`, and picture `user_tags` (DEC-097). */

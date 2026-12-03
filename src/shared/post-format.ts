@@ -8,7 +8,7 @@
 import { NUMBERS_WINDOW_MS } from './post-numbers'
 import type { PostType } from './quick-post'
 import { instagramMediaNotes, type InstagramPostForm, type InstagramUserTag } from './instagram-media'
-import { isVideoMime, type Attachment, type PostMarkup, type VideoAs } from './types'
+import { isVideoMime, type Attachment, type PostMarkup, type VideoAs, type VideoCover } from './types'
 import { reelProblem, videoAsNote } from './video-as'
 
 /**
@@ -913,6 +913,8 @@ export interface PostContent {
   postType?: PostType
   /** `reel`: the owner chose that the one video goes out as a Reel; the preview says so. */
   videoAs?: VideoAs | null
+  /** The cover the owner chose for the post's one video: the preview shows it before the video plays, and says where it cannot be set. */
+  videoCover?: VideoCover | null
   /** `story`: publish a single picture or video as a 24-hour Instagram Story; the preview says so. */
   postForm?: InstagramPostForm | null
   /** Custom picture alt text for an Instagram API post; the preview notes it. */
@@ -1057,6 +1059,8 @@ export interface SendWays {
   api?: boolean
   /** The channel's connector publishes a video as a Reel when the owner chooses so on the post (a Facebook Page through its API). */
   reels?: boolean
+  /** The channel's connector gives the platform the cover the owner chose for a post's video (a moment of it, or the frame as a picture). */
+  videoCover?: boolean
   /** The channel's connector supports Instagram API publishing options: Stories, picture alt text, and people tags (DEC-097). */
   instagramMedia?: boolean
   /** The owner's place for files on a public address is set up (DEC-081): a platform whose API takes a picture only from an address gets it from there. */

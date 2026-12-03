@@ -1023,8 +1023,8 @@ export interface Attachment {
 /** A video is kept in the library and carried with a post like a picture, but is judged by its own rules (size, how many, which platforms take it). One answer to "is it a video". */
 export const isVideoMime = (mime: string | null | undefined): boolean => typeof mime === 'string' && mime.startsWith('video/')
 
-/** `card`: the template card of a quick post, drawn by the application (DEC-045). */
-export type MediaOrigin = 'picked' | 'pasted' | 'dropped' | 'generated' | 'card'
+/** `card`: the template card of a quick post, drawn by the application (DEC-045). `frame`: a frame of a post's video the owner chose as its cover. */
+export type MediaOrigin = 'picked' | 'pasted' | 'dropped' | 'generated' | 'card' | 'frame'
 
 /** The shape of a picture the AI makes: a square one, a wide one (landscape) or a tall one (portrait). */
 export type MediaShape = 'square' | 'wide' | 'tall'
@@ -1066,6 +1066,15 @@ export type PostMarkup = 'legacy' | 'markdown'
 /** A form a platform gives a video besides the usual video post. */
 export type VideoAs = 'reel'
 
+/**
+ * The cover of a post's one video: the frame the owner chose, shown as a plain picture before the video plays. `atMs` is the moment of the frame in the
+ * video; `picture` is that frame itself, kept in the library. A platform takes whichever it knows (a moment, or a picture), or neither.
+ */
+export interface VideoCover {
+  atMs: number
+  picture: Attachment
+}
+
 export interface Draft {
   id: Id
   opportunityId: Id
@@ -1081,6 +1090,8 @@ export interface Draft {
   topicTag: string | null
   /** How the post's one video goes out where the platform has two forms for it (a Facebook Page through its API): `reel`, or null for the usual video post. Chosen by the owner on the post. Part of what an approval binds when set. */
   videoAs: VideoAs | null
+  /** The cover of the post's one video, chosen by the owner on the post; null: the platform's own choice (the first frame). Part of what an approval binds when set. */
+  videoCover: VideoCover | null
   /** Instagram API post form (`story` for a 24-hour Story, null for a feed post/reel/carousel — DEC-097). Part of what an approval binds when set. */
   postForm: InstagramPostForm | null
   /** Custom accessibility alt text sent on an Instagram API picture post (DEC-097). Part of what an approval binds when set. */
@@ -1832,6 +1843,8 @@ export interface PostMaster {
   /** Left out in a group made before DEC-046: `article`. */
   postType?: PostType
   card?: QuickCard | null
+  /** The cover of the post's video: it belongs to the video, so every version carries it. */
+  videoCover?: VideoCover | null
 }
 
 /** A wrapper around ordinary posts: each version is a standalone opportunity of one channel with its own drafts, approval, send and failure. */

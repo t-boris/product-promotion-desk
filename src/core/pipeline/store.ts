@@ -31,7 +31,7 @@ import type {
   PostMarkup,
   SendAction
 } from '../../shared/types'
-import type { VideoAs } from '../../shared/types'
+import type { VideoAs, VideoCover } from '../../shared/types'
 import type { Core } from '../core'
 import { newId, toJson, type Db } from '../db/database'
 import { mapAccount, mapAction, mapApproval, mapComment, mapDiscussion, mapOpportunity } from '../repos'
@@ -94,6 +94,8 @@ export interface DraftContent {
   topicTag?: string | null
   /** `reel`: the one video goes out as a Reel; left out or null: the usual video post. A replacing draft that leaves it out keeps the earlier draft's. */
   videoAs?: VideoAs | null
+  /** The cover of the post's one video; left out or null: none. A replacing draft that leaves it out keeps the earlier draft's while the video is the same. */
+  videoCover?: VideoCover | null
   /** `story`: publish as a 24-hour Instagram Story; left out or null: feed post. */
   postForm?: InstagramPostForm | null
   /** Custom accessibility alt text for an Instagram API picture post; left out or null: none. */
@@ -586,8 +588,8 @@ export class FlowStore {
     const id = newId()
     this.db
       .prepare(
-        `INSERT INTO drafts (id, opportunity_id, title, text, link, attachments_json, markup, post_type, card_json, knowledge_version_id, used_claims_json, rationale, author, created_at, flair, topic_tag, video_as, post_form, alt_text, user_tags_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO drafts (id, opportunity_id, title, text, link, attachments_json, markup, post_type, card_json, knowledge_version_id, used_claims_json, rationale, author, created_at, flair, topic_tag, video_as, post_form, alt_text, user_tags_json, video_cover_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -609,7 +611,8 @@ export class FlowStore {
         content.videoAs === 'reel' ? 'reel' : null,
         content.postForm === 'story' ? 'story' : null,
         content.altText ? content.altText : null,
-        toJson(content.userTags ?? [])
+        toJson(content.userTags ?? []),
+        content.videoCover ? toJson(content.videoCover) : null
       )
     return this.core.repos.draft(id)
   }

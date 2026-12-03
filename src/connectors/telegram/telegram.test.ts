@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { newId } from '../../core/db/database'
 import { FakeKnowledge, makeClaim } from '../../core/pipeline/test-fixture'
+import { sendWays } from '../../core/pipeline/send-ways'
 import { makeTestCore, type TestCore } from '../../core/testing/fakes'
 import { apiKeyKey, passwordKey } from '../../core/vault'
 import type { MonitorService, SendingService } from '../../core/services'
+import type { PublishRequest } from '../../core/ports'
 import { UniversalConnector } from '../universal'
 import { TelegramBotConnector, channelName, parseExternalId } from './connector'
 import { CHANNEL_ID, FAKE_TOKEN, FakeTelegram, GROUP_ID } from './fake-telegram'
@@ -113,6 +115,31 @@ describe('posting through the bot', () => {
     const action = w.core.db.prepare('SELECT state, result_url AS url, result_external_id AS id, authorization_basis AS basis FROM send_actions').get() as { state: string; url: string; id: string; basis: string }
     expect(action).toMatchObject({ state: 'confirmed', url: expect.stringMatching(/^https:\/\/t\.me\/natalmystic\/\d+$/), id: expect.stringMatching(new RegExp(`^tg:${CHANNEL_ID}:\\d+$`)) })
     expect(w.telegram.calls.filter((c) => c.method === 'sendMessage')).toEqual([{ method: 'sendMessage', params: { chat_id: '@natalmystic', text: 'Mercury turns direct today.' }, files: [] }])
+  })
+
+  it('sends the cover the owner chose with one video as its picture, none with a video that has no cover, and never one with a photo', async () => {
+    const w = await connected()
+    expect(sendWays(w.core, undefined, w.channel)).toMatchObject({ aiBrowser: false, api: true, videoCover: true })
+    const { connector, ctx } = w.core.connectorContext(w.channel.id)
+    const loose = { ...ctx, tickets: { assertValid: () => undefined } }
+    const ticket = { id: 't', actionId: 'a', contentHash: 'h', accountId: w.account.id, destination: w.channel.url, expiresAt: 0, signature: '' }
+    const send = (request: Partial<PublishRequest>) => connector.publish(loose, ticket, { kind: 'post', destination: w.channel.url, parentExternalId: null, title: null, text: '', link: null, attachments: [], ...request })
+    const video = { name: 'a.mp4', path: '/tmp/a.mp4', mime: 'video/mp4', sha256: 'x' }
+    const photo = { name: 'chart.jpg', path: '/tmp/chart.jpg', mime: 'image/jpeg', sha256: 'x' }
+    const videoCover = { atMs: 2_000, picture: { name: 'cover.jpg', path: '/tmp/cover.jpg', mime: 'image/jpeg', sha256: 'y' } }
+    const sent = () => w.telegram.calls.filter((c) => c.method.startsWith('send'))
+
+    expect(await send({ text: 'With a cover.', attachments: [video], videoCover })).toMatchObject({ status: 'confirmed' })
+    expect(sent().at(-1)).toEqual({ method: 'sendVideo', params: { chat_id: '@natalmystic', caption: 'With a cover.' }, files: ['video:a.mp4', 'cover:cover.jpg'] })
+
+    expect(await send({ text: 'Without one.', attachments: [video] })).toMatchObject({ status: 'confirmed' })
+    expect(sent().at(-1)).toEqual({ method: 'sendVideo', params: { chat_id: '@natalmystic', caption: 'Without one.' }, files: ['video:a.mp4'] })
+    expect(await send({ text: 'Taken away.', attachments: [video], videoCover: null })).toMatchObject({ status: 'confirmed' })
+    expect(sent().at(-1)?.files).toEqual(['video:a.mp4'])
+
+    expect(await send({ text: 'A photo.', attachments: [photo], videoCover })).toMatchObject({ status: 'confirmed' })
+    expect(sent().at(-1)).toEqual({ method: 'sendPhoto', params: { chat_id: '@natalmystic', caption: 'A photo.' }, files: ['photo:chart.jpg'] })
+    expect(sent()).toHaveLength(4)
   })
 
   it('says a refusal as a failure and a lost answer as unknown, which is then found through the discussion group', async () => {

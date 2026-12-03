@@ -200,6 +200,7 @@ describe('an X account that works through X\'s API (DEC-086)', () => {
     await expect(w.call('channels.connect', { productId: w.productId, accountId: w.account.id, target: 'https://x.com/natalmystic/status/1' })).rejects.toMatchObject({ code: 'platform_mismatch', message: expect.stringMatching(/It takes the address of the profile that signed in.*https:\/\/x\.com\/yourbrand/s) })
     expect((await w.monitor.runChannel(w.channel.id)).status).toBe('ok')
     expect(sendWays(w.core, undefined, w.channel)).toMatchObject({ aiBrowser: false, api: true })
+    expect(sendWays(w.core, undefined, w.channel)).not.toHaveProperty('videoCover')
   })
 
   it('renews the two-hour access token when it is used after its end, once for requests that come together, and keeps the new pair', async () => {

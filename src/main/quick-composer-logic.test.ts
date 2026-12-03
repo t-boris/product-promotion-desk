@@ -163,6 +163,7 @@ const drawn: Attachment = { name: 'card-x.png', path: '/data/media/card-x.png', 
 
 function saved(over: Partial<Draft> = {}): Draft {
   return {
+    videoCover: null,
     id: 'd1',
     opportunityId: 'o1',
     title: null,
@@ -251,6 +252,7 @@ describe('when the picture is a card', () => {
       postType: 'quick',
       card: { style: 'bold', colour: 'ocean', shape: 'square', headline: 'Mercury is in retrograde', headlineEdited: false },
       videoAs: null,
+      videoCover: null,
       postForm: null,
       altText: null,
       userTags: []
