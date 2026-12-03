@@ -2067,7 +2067,9 @@ Plan:
 - [x] 4a. Threads (and Instagram): the failure after the wait names the container and the last status Threads gave, so the cause can be read and asked of Meta.
 - [ ] 4b. Threads keeps the container and publishes it when it is ready, without holding the other channels' sends (design below; next release, 0.130.0).
 - [x] 5. Repair: an unsent draft (state draft) whose site link carries another channel's tags gets its own channel's link at start (today: Threads Vivaa).
-- [ ] Tests, typecheck, lint, reviews; release 0.129.1; live check of the form's preview (author and link per platform) in the owner's app.
+- [x] Tests, typecheck, lint, reviews; release 0.129.1; live check of the form's preview (author and link per platform) in the owner's app.
+  - Released 2026-12-03 as fe4a64e, installed. Live (read-only, the installed app's own API over the debug port): the start-up repair gave the Threads Vivaa version its own address (utm_campaign=vivaallc), cleared the group's shared Facebook link, kept "Sending failed: …" and the author; the channel rows name each account (VIVAA, @vivaallc) with its own address, Instagram rows carry the caption-address note, Threads counts 397 of 500 with its own link. The three versions show "Edited by you" because their text differs from the shared text ("We are open!!!"), not because of the link.
+  - Not looked at on screen: the sketches of the form itself (render tests cover them); a real send of the repaired Threads version.
 
 ### Review round 1 of 0.129.1 (code-reviewer-1, test-reviewer-1)
 
