@@ -463,6 +463,18 @@ export interface ApiMethods {
   'channels.connect': [{ productId: Id; accountId: Id; target: string; name?: string | null }, Channel]
   /** Sets or clears (null / empty) the owner's display name for a channel; `target` and `url` stay untouched. */
   'channels.rename': [{ channelId: Id; name: string | null }, Channel]
+  /**
+   * Moves the channel to another account of its platform and keeps everything it has (discussions, drafts, sends, plan, settings). Its abilities
+   * start over and it is assessed again; an approval given for the old account no longer covers a send. Refused while a send's result is unknown.
+   */
+  'channels.setAccount': [{ channelId: Id; accountId: Id }, Channel]
+  /**
+   * The address of the place the channel's account holds, only where the platform cannot tell whether the channel is that place (a newer Facebook
+   * Page has two numbers); null everywhere else.
+   */
+  'channels.accountAddress': [{ channelId: Id }, { name: string; url: string } | null]
+  /** Gives the channel the address `channels.accountAddress` offers, keeping its history; then it is assessed again. Refused when none is offered. */
+  'channels.useAccountAddress': [{ channelId: Id }, Channel]
   /** AI ideas for channels of this product, from its approved passport. Unverified; nothing is connected. */
   'channels.preparePlan': [{ channelId: Id }, Channel]
   /** `platform`: ideas for that platform only (the add-a-channel flow), a key of `platforms.list` or "other"; without it the AI may name any. */

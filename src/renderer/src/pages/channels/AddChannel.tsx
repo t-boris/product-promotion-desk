@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { CHANNEL_NAME_LIMIT } from '../../../../shared/channel-name'
+import { CHANNEL_NAME_LIMIT, channelDisplayName } from '../../../../shared/channel-name'
 import type { Account, Channel, ChannelSuggestion, PlatformInfo, Product } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { accountsNewHref } from '../../route'
 import { Badge, Button, ErrorNote, Field, Hint, ObjectHeader, useOpenForm } from '../../ui'
-import { FIND_WITH_AI_NOTE, accountsFor, addressLabel, chosenAccount, connectReason, ideasForPlatform, needsSiteProfile, platformChoices, platformLine } from './add-channel'
+import { FIND_WITH_AI_NOTE, accountAddress, accountsFor, addressLabel, chosenAccount, connectReason, followAccountAddress, ideasForPlatform, needsSiteProfile, platformChoices, platformLine } from './add-channel'
 import { accountOptionLabel, addressExample, isSameAddress, typedAddress } from './model'
 import { browseAddress, browseBlocker, browseHint } from './open-browser'
 import { OpenAccountBrowser } from './OpenAccountBrowser'
@@ -12,6 +12,7 @@ import { PrepareSiteProfile } from './PrepareSiteProfile'
 import type { Blocked } from './suggestion-block'
 
 export const ONE_LOGIN_SPEAKS = 'Only one login of this product speaks in a discussion. The other logins stay quiet in it.'
+const ACCOUNT_ADDRESS_HINT = 'The address of the place this account’s key belongs to. You can type another one.'
 
 /**
  * "Add a channel": the one way to connect any platform, in four short steps. Where (the platform, each with a line on what the application does
@@ -68,9 +69,17 @@ export function AddChannel({
 
   const info = platforms.find((p) => p.platform === platformKey)
   const choices = accountsFor(platformKey, accounts, product.id, channels)
-  const account = chosenAccount(choices, accountId)
-  const many = choices.mine.length + choices.others.length > 1
   const address = typedAddress(info, target)
+  // Until the owner picks one, the account is the one the address belongs to: the brand's Instagram is not connected with the founder's login.
+  const account = chosenAccount(choices, accountId, address)
+  const many = choices.mine.length + choices.others.length > 1
+  // An account that works through the platform's API holds one place (a Page, a profile): the field starts at its address, so the channel is that place.
+  const ownAddress = accountAddress(account)
+  const prefilled = useRef<string | null>(null)
+  // Once the owner types in the field, the address is theirs: the flow no longer fills it.
+  const [typed, setTyped] = useState(false)
+  // An account that holds one place usually has one channel per product: a second one is most often the same Page under another number.
+  const placeChannel = ownAddress !== null && account ? channels.find((c) => c.productId === product.id && c.accountId === account.id) : undefined
   // An account that works through the platform's API may take another address than a browser account does: its own example and hint are shown.
   const apiAddress = account?.access === 'api' ? info?.api?.channel : undefined
   const reason = connectReason({ platformLabel: info?.label ?? null, hasAccount: account !== undefined, target })
@@ -84,11 +93,20 @@ export function AddChannel({
     setIdeas(null)
   }, [platformKey])
 
+  // The address the flow put in the field follows the account; one the owner typed or chose stays.
+  useEffect(() => {
+    const previous = prefilled.current
+    prefilled.current = ownAddress
+    setTarget((current) => followAccountAddress({ current, previous, own: ownAddress, typed }))
+    // Only a change of the account's address moves the field; typing is read as it is at that moment.
+  }, [ownAddress])
+
   function pick(key: string): void {
     if (key === platformKey) return
     setPlatformKey(key)
     // An address the flow was opened with (a place found elsewhere) is the owner's subject, whatever the platform: it stays.
     setTarget((current) => (startTarget && current === startTarget ? current : ''))
+    setTyped(false)
     setFromIdea(null)
   }
 
@@ -100,6 +118,7 @@ export function AddChannel({
 
   function useIdea(idea: ChannelSuggestion): void {
     setTarget(idea.target)
+    setTyped(true)
     setFromIdea(idea.target)
     targetRef.current?.focus({ preventScroll: true })
   }
@@ -201,13 +220,17 @@ export function AddChannel({
 
       <section className={`add-step${info && account ? '' : ' off'}`} aria-labelledby="add-step-address">
         <h3 id="add-step-address">{addressLabel(info) === 'Community' ? '3. Which community?' : '3. Which address?'}</h3>
-        <Field label={addressLabel(info)} hint={address !== target.trim() ? `Address: ${address}.` : (apiAddress?.hint ?? info?.hint)}>
+        <Field
+          label={addressLabel(info)}
+          hint={address !== target.trim() ? `Address: ${address}.` : ownAddress !== null && target === ownAddress ? ACCOUNT_ADDRESS_HINT : (apiAddress?.hint ?? info?.hint)}
+        >
           <input
             className="input"
             value={target}
             ref={targetRef}
             onChange={(e) => {
               setTarget(e.target.value)
+              setTyped(true)
               setFromIdea(null)
             }}
             placeholder={apiAddress?.example ?? addressExample(info)}
@@ -215,6 +238,11 @@ export function AddChannel({
             data-testid="connect-target"
           />
         </Field>
+        {placeChannel && (
+          <Hint tone="warn" data-testid="add-place-channel">
+            This account already has a channel in this product: <span data-no-i18n>{channelDisplayName(placeChannel)}</span>. If it is the same place under another address, open that channel instead: a second one would show and post the same things twice.
+          </Hint>
+        )}
         <Field label="Display name (optional)" hint="Only for you, e.g. Astrology Beginners Group. Leave empty to show the address; you can rename it anytime.">
           <input
             className="input"
@@ -234,6 +262,7 @@ export function AddChannel({
               open={() => call('accounts.browseChannels', { accountId: account.id, address: browseAddress(info, target) })}
               onUsePage={(url) => {
                 setTarget(url)
+                setTyped(true)
                 setFromIdea(null)
               }}
               blockedReason={browseBlocker(info, address)}

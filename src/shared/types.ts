@@ -343,6 +343,11 @@ export interface Account {
   lastCheckedAt: IsoTime | null
   /** Plain-language summary of what the last sign-in check saw; never holds credentials (DEC-095). */
   lastCheckSignal: string | null
+  /**
+   * The address of the one place the account's key names, as the platform gives it (a Facebook Page token's Page, an Instagram or Threads
+   * profile): the address a channel of the account takes. Null when the account's connector does not say (a browser login, a Telegram bot).
+   */
+  identityUrl: string | null
 }
 
 /** IMAP status of a base mailbox (REQ-013, DEC-100). */

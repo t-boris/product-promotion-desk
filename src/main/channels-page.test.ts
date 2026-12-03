@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest'
 import { channelDisplayName, channelRenameProblem } from '../shared/channel-name'
 import type { Account, Channel, ChannelSuggestion, PlatformInfo } from '../shared/types'
-import { accountsFor, addressLabel, chosenAccount, connectReason, ideasForPlatform, needsSiteProfile, platformChoices, platformLine } from '../renderer/src/pages/channels/add-channel'
+import { handleInAddress, samePage } from '../renderer/src/pages/channels/address'
+import { accountAddress, accountOfAddress, accountsFor, followAccountAddress, addressLabel, chosenAccount, connectReason, ideasForPlatform, needsSiteProfile, platformChoices, platformLine } from '../renderer/src/pages/channels/add-channel'
 import { channelRows, filterRows, neighbour, platformChips, rowLine, shownChannelId } from '../renderer/src/pages/channels/channels-list'
 
 const info = (platform: string, over: Partial<PlatformInfo> = {}): PlatformInfo => ({ connectorId: platform === 'reddit' ? 'reddit' : 'universal', platform, label: platform === 'web' ? 'Other website' : platform[0].toUpperCase() + platform.slice(1), prepared: platform === 'reddit', loginUrl: '', ...over })
@@ -144,6 +145,53 @@ describe('the account of the flow', () => {
     expect(chosenAccount(reddit, null)?.id).toBe('r-mine')
     expect(chosenAccount({ mine: [], others: [] }, 'r-mine')).toBeUndefined()
   })
+
+  describe('an address that belongs to one of the accounts', () => {
+    // The owner's case (2026-12-03): the Instagram of the product was connected with the founder's login, the first in the list.
+    const login = (id: string, over: Partial<Account>): Account => ({ ...account(id, 'instagram', 'p1'), identity: null, identityUrl: null, access: 'browser', ...over }) as Account
+    const founder = login('founder', { identity: 'borisbuildsparties' })
+    const brand = login('brand', { identity: '@vivaallc', access: 'api', identityUrl: 'https://www.instagram.com/vivaallc/' })
+    const instagram = { mine: [founder, brand], others: [] }
+
+    it('chooses the account signed in as the handle, or whose key names the address, when the owner chose none', () => {
+      expect(chosenAccount(instagram, null, 'https://www.instagram.com/vivaallc')?.id).toBe('brand')
+      expect(chosenAccount(instagram, null, 'instagram.com/VIVAALLC/')?.id).toBe('brand')
+      expect(chosenAccount(instagram, null, 'https://www.instagram.com/borisbuildsparties/')?.id).toBe('founder')
+      const page = { ...brand, platform: 'facebook', identity: 'VIVAA', identityUrl: 'https://www.facebook.com/1463573286846963' }
+      expect(chosenAccount({ mine: [founder, page], others: [] }, null, 'facebook.com/1463573286846963')?.id).toBe('brand')
+    })
+
+    it('keeps the owner\'s own choice, and the first account when the address is nobody\'s or two accounts\'', () => {
+      expect(chosenAccount(instagram, 'founder', 'https://www.instagram.com/vivaallc')?.id).toBe('founder')
+      expect(chosenAccount(instagram, null, 'https://www.instagram.com/someone')?.id).toBe('founder')
+      expect(chosenAccount(instagram, null, '')?.id).toBe('founder')
+      const twin = login('twin', { identity: 'vivaallc' })
+      expect(accountOfAddress('https://www.instagram.com/vivaallc', [founder, brand, twin])).toBeNull()
+      // A community is no handle: r/astrology is nobody's page.
+      expect(accountOfAddress('https://www.reddit.com/r/astrology', [login('r', { identity: 'astrology' })])).toBeNull()
+    })
+
+    it('start a new channel of an API account at the place its key names; a browser login starts empty', () => {
+      expect(accountAddress(brand)).toBe('https://www.instagram.com/vivaallc/')
+      expect(accountAddress(founder)).toBeNull()
+      expect(accountAddress(undefined)).toBeNull()
+      // A login that once had a key keeps no place in the browser: its old address steers nothing.
+      expect(accountOfAddress('https://www.instagram.com/old', [login('was-api', { identityUrl: 'https://www.instagram.com/old/' })])).toBeNull()
+    })
+
+    it('fill the address field from the account while the owner has not typed in it', () => {
+      const own = 'https://www.facebook.com/1463573286846963'
+      const founderPage = 'https://www.facebook.com/100200300'
+      expect(followAccountAddress({ current: '', previous: null, own, typed: false })).toBe(own)
+      // Another account chosen: the address the flow put there follows it, and a browser login empties it.
+      expect(followAccountAddress({ current: founderPage, previous: founderPage, own, typed: false })).toBe(own)
+      expect(followAccountAddress({ current: own, previous: own, own: null, typed: false })).toBe('')
+      // What the owner typed, or the place the flow was opened with, stays; so does a field the owner emptied.
+      expect(followAccountAddress({ current: 'https://www.facebook.com/mine', previous: own, own: founderPage, typed: true })).toBe('https://www.facebook.com/mine')
+      expect(followAccountAddress({ current: 'https://www.instagram.com/found', previous: null, own, typed: false })).toBe('https://www.instagram.com/found')
+      expect(followAccountAddress({ current: '', previous: own, own: founderPage, typed: true })).toBe('')
+    })
+  })
 })
 
 describe('why Connect channel is off', () => {
@@ -179,5 +227,22 @@ describe('the site profile', () => {
     expect(needsSiteProfile(info('instagram'), 'https://www.instagram.com/brand/')).toBe(false)
     expect(needsSiteProfile(info('reddit'), 'https://www.reddit.com/r/astrology/')).toBe(false)
     expect(needsSiteProfile(undefined, 'https://example.com')).toBe(false)
+  })
+})
+
+describe('two spellings of one page', () => {
+  it('are the same page without scheme, "www.", a closing slash or the case; a profile.php page keeps its number', () => {
+    expect(samePage('https://www.instagram.com/brand/', 'instagram.com/Brand')).toBe(true)
+    expect(samePage('https://www.facebook.com/profile.php?id=61596741765979', 'https://www.facebook.com/1463573286846963')).toBe(false)
+    expect(samePage('https://www.facebook.com/profile.php?id=1', 'https://www.facebook.com/profile.php?id=2')).toBe(false)
+    expect(samePage('', '')).toBe(false)
+  })
+
+  it('names the handle a profile page is of, and nothing for any other address', () => {
+    expect(handleInAddress('https://www.threads.net/@vivaallc')).toBe('vivaallc')
+    expect(handleInAddress('https://www.instagram.com/vivaallc/?hl=en')).toBe('vivaallc')
+    expect(handleInAddress('https://www.instagram.com/p/C123/')).toBeNull()
+    expect(handleInAddress('r/astrology')).toBeNull()
+    expect(handleInAddress('@vivaallc')).toBeNull()
   })
 })

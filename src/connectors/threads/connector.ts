@@ -283,7 +283,13 @@ export class ThreadsApiConnector implements Connector {
     const me = await api.get<ThreadsProfile>('me', { fields: PROFILE_FIELDS })
     if (!me.ok) return { loggedIn: false, identity: null, captcha: false, signal: tokenRefused(me) ? 'Threads does not accept the token (it ended or was withdrawn)' : refusal(me) }
     this.profiles.set(ctx.account.id, me.result)
-    return { loggedIn: true, identity: me.result.username ? `@${me.result.username}` : (me.result.name ?? me.result.id), captcha: false }
+    return {
+      loggedIn: true,
+      identity: me.result.username ? `@${me.result.username}` : (me.result.name ?? me.result.id),
+      captcha: false,
+      identityId: me.result.id,
+      ...(me.result.username ? { identityUrl: `https://www.threads.net/@${me.result.username}` } : {})
+    }
   }
 
   async assess(ctx: ConnectorContext): Promise<Capability[]> {

@@ -14,6 +14,11 @@ describe('the handle an address stands for (DEC-034)', () => {
     expect(handleOf(preset('instagram'), 'https://instagram.com/brand.official')).toBe('@brand.official')
     expect(handleOf(preset('threads'), 'https://www.threads.net/@brand')).toBe('@brand')
     expect(handleOf(preset('facebook'), 'https://www.facebook.com/brandpage')).toBe('@brandpage')
+    // The number Facebook's API gives a Page is not a name: such a page stays named by its address.
+    expect(handleOf(preset('facebook'), 'https://www.facebook.com/1463573286846963')).toBeNull()
+    expect(handleOf(preset('facebook'), 'https://www.facebook.com/1234567')).toBe('@1234567')
+    // Elsewhere a name may be all digits.
+    expect(handleOf(preset('x'), 'https://x.com/1463573286846963')).toBe('@1463573286846963')
   })
 
   it('is nothing for a page that is not one handle: a group, a tag, the home page, a script', () => {

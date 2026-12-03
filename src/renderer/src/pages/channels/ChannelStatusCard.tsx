@@ -4,6 +4,7 @@ import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ConfirmAction, ErrorNote, formatTime, Hint, useMainVariant } from '../../ui'
 import { useWatchingContext } from '../feed/useWatching'
 import { isWatchable, isWatchedInBrowser, watchingLine } from '../feed/watching-line'
+import { ChannelAccount, ChannelAddress } from './ChannelPlace'
 import { JoinChannel } from './JoinChannel'
 import { CHANNEL_STATUS_LABEL, CHANNEL_STATUS_TONE, capabilityOf, membershipWord, nextCheckText, publishingQuotaText } from './model'
 import { BROWSER_WATCH_READING, OWN_POSTS_READING, activateHint } from './own-posts'
@@ -14,7 +15,7 @@ import { activateBlocker, canActivate, canPause } from './setup-stage'
  * so and has them, DEC-042), plus Activate / Pause and removal. "Activate" is the tab's filled button only at its stage (`filled`:
  * the channel was assessed and is still to be started); "Pause", "Resume" and "Pause this channel instead" are never filled.
  */
-export function ChannelStatusCard({ channel, product, account, platform, accountLabel, filled, onRemoved }: { channel: Channel; product: Product | undefined; account: Account | undefined; platform?: PlatformInfo; accountLabel: string; filled: boolean; onRemoved: () => void }) {
+export function ChannelStatusCard({ channel, product, account, accounts, platforms, platform, filled, onRemoved }: { channel: Channel; product: Product | undefined; account: Account | undefined; accounts: Account[]; platforms: PlatformInfo[]; platform?: PlatformInfo; filled: boolean; onRemoved: () => void }) {
   const main = useMainVariant()
   const runs = useQuery('runs.list', { channelId: channel.id, limit: 1 }, ['logs', 'channels'])
   const quota = useQuery('channels.publishingQuota', { channelId: channel.id }, ['channels', 'accounts', 'opportunities'])
@@ -53,7 +54,9 @@ export function ChannelStatusCard({ channel, product, account, platform, account
         <dt>Product</dt>
         <dd>{product?.name ?? 'Unknown product'}</dd>
         <dt>Account</dt>
-        <dd>{accountLabel}</dd>
+        <dd>
+          <ChannelAccount channel={channel} account={account} accounts={accounts} platforms={platforms} />
+        </dd>
         {/* Whether the account joined (DEC-029): only where the platform can tell. */}
         {platform?.canJoin && (
           <>
@@ -62,7 +65,9 @@ export function ChannelStatusCard({ channel, product, account, platform, account
           </>
         )}
         <dt>Address</dt>
-        <dd className="small">{channel.url}</dd>
+        <dd className="small">
+          <ChannelAddress channel={channel} />
+        </dd>
         <dt>Status</dt>
         <dd data-testid="channel-status">
           <Badge tone={CHANNEL_STATUS_TONE[channel.status]}>{CHANNEL_STATUS_LABEL[channel.status]}</Badge> <span className="muted">{channel.statusDetail}</span>

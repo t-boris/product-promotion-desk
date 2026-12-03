@@ -51,7 +51,8 @@ function guideBrowserAccount(nowIso: string): Account {
     status: 'ready',
     createdAt: nowIso,
     lastCheckedAt: null,
-    lastCheckSignal: null
+    lastCheckSignal: null,
+    identityUrl: null
   }
 }
 

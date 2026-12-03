@@ -42,7 +42,7 @@ function account(id: string, seed: { platform?: string; label?: string; profileI
     profileId: seed.profileId === undefined ? null : seed.profileId,
     browser: 'internal',
     access: 'browser', signsInVia: null, kind: null,
-    lastCheckedAt: null, lastCheckSignal: null
+    lastCheckedAt: null, lastCheckSignal: null, identityUrl: null
   }
 }
 

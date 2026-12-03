@@ -1773,3 +1773,58 @@ Owner answered all open questions on 2026-11-28: single access mode per account 
 - [x] **0.99.0 (`DEC-099`)**: Browser watching B4 (`FindingStore.syncOwnPublished`, `ownPostsToWatch` placed first in `BrowserWatchFlow.brief()`, comment refresh resets `seen_at` only on new comments) + tabbed account browser window (`+`/`×`/tab switching, `target="_blank"` opens new tab, `ownerPage`/`pageReport` follow active tab, `DEC-038` preserved).
 - [x] **0.100.0 (`DEC-100`)**: Mailboxes & unified Mail Inbox via read-only IMAP (`imapflow`, `mailparser`, `@types/mailparser`, migration 214 header-only `mail_messages` with redacted previews, vault-only password `mailbox:<id>`, password redaction in errors, `MailboxesCard` presets, `Accounts → Mail` unified inbox with plain-text viewer and verification code/link extractor, per-account `Check verification code` & `View mail`).
 - [x] **0.101.0**: Audited all 44 previously unchecked lines in `tasks/todo.md` (15 done, 18 historical/obsolete, 11 genuine live owner-verification items left unchecked); tested migrations 213, 214, 410, 411 on a scratch copy of the owner's real DB (`integrity_check = ok`, 0 foreign-key errors, all row counts preserved); updated `docs/design/remaining-work.md` and `docs/design/publishing-api-and-schedule-plan.md`; `npm run verify`, local deploy, installed-app smoke test, push to `origin/main`.
+
+## Facebook Pages with two numbers (2026-12-03, 0.127.0, approved)
+
+**Problem (verified live 2026-12-03).** A new-style Facebook Page has two numbers: the address `facebook.com/profile.php?id=61596741765979` and the Graph Page id `1463573286846963` (Graph `link` = `facebook.com/1463573286846963`, which opens the same Page). `assess()` in `src/connectors/facebook/connector.ts:276-282` compares the address number with `page.id`, so every API Facebook channel addressed by `profile.php?id` is "needs_user" ("The token of this account belongs to the Page …") and sending is blocked (`gate.ts:290-309`). Today: Facebook Vivaa, Natal Mystic Official @facebook, Facebook Boris. The test never caught it because the fake gives the Page one number (`fake-facebook.ts:53`, `facebook.test.ts:113-132`).
+Checked and ruled out: Graph cannot read the 615… number (error 100/33 with a Page token and a user token); no Page field returns it (`profile_id`, `vanity_url` do not exist); post permalinks carry a third number; a signed-out GET of `facebook.com/<graphId>` answers 400. Only a signed-in Facebook page shows both numbers.
+
+**Recommended design: the Page comes from the token, the owner confirms once.**
+- [x] 1. `assess()`: when the address number differs from the token's Page id, say what is true: "Facebook names the Page of this token “VIVAA” (https://www.facebook.com/1463573286846963) and cannot say whether profile.php?id=61596741765979 is the same Page." Offer one action on the channel, "Use this Page's address", which sets the channel's address to the token's Page address after the owner presses it. A username or an equal number still matches as today; a different username stays a plain mismatch.
+- [x] 2. Add a channel with a Facebook API account: the address field is filled from the token's Page (name and address shown), so a new channel cannot mismatch. The owner can still type another address.
+- [x] 3. Check that changing a channel's address keeps its history (discussions, sends, plan, numbers) before the action is offered; if the address is a key anywhere, keep the old one as an alias instead of rewriting it.
+- [x] 4. Tests: fake Page with two numbers (address 615…, Graph id 146…); assess says "cannot say" and does not claim another Page; the action makes it verified; a username Page and a different Page behave as before; the add-channel flow fills the address.
+- [ ] 5. Release 0.127.0 (bump, tag, `npm run deploy:local`), then on the owner's data: Facebook Vivaa, Natal Mystic, Facebook Boris each show the action; after it, assess is verified and sending is no longer blocked.
+
+Not chosen: open `facebook.com/<graphId>` in a signed-in Facebook browser session and read the profile number from the page. It is a real check with no press, but it breaks the rule that an API account uses no browser (`ports.ts:771-772`), works only where that account's browser is signed in to Facebook, and depends on Facebook's page code.
+
+**Also proposed, separate yes needed**
+- [x] 6. One Page, one account: remember the Graph id of the key's owner on the account (optional `identityId` in the sign-in check, new column `accounts.identity_id`), and when a saved Page token belongs to a Page another account already holds, the account is not ready and says so: "This is the Page “Boris Marenko”, which “Personal Boris” already holds." (This is exactly how Vivaa · Facebook ended up with the founder's Page.)
+- [x] 7. Connection steps for a Facebook Page: ask for `business_management` from the start, because a Page inside a Business portfolio (VIVAA) is missing from `me/accounts` without it, and Facebook does not ask about Pages again when the token already covers all Pages.
+
+**Added 2026-12-03 after the owner's report (Instagram of Vivaa published through the founder's browser)**
+Cause: the channel "Insta Vivaa" (@vivaallc) was connected on 2026-12-01 with "Boris CoFounder · Instagram" (browser, signed in as borisbuildsparties) instead of "Vivaa · Instagram" (API, @vivaallc): the add-channel form chose the first account of the platform. The same default showed "Boris CoFounder · Threads" when Threads Vivaa was connected. A channel's account cannot be changed today; removing the channel would lose its 3 waiting drafts.
+- [x] 8. Change the account of a channel, keeping its history (drafts, discussions, sends, plan, settings): same platform, address valid for the new account's connector, no duplicate, role rules as at connect; capabilities start over and the channel is assessed again. On the channel page, beside the account.
+- [x] 9. Add a channel: when the address names a handle that one of the platform's accounts is known as (its identity, or the address its key names), that account is chosen; otherwise the current default stays.
+- [ ] 10. On the owner's data after release: move "Insta Vivaa" to "Vivaa · Instagram", check that its 3 drafts stay and it assesses as the API account.
+
+**Approved by the owner 2026-12-03: items 1-10 ("Да все пункты делай").**
+
+**Review round 1 (2026-12-03): code, security and test reviews — fixes before release** (reports in logs/working/task-standalone/)
+- [x] R1. A move to another account is refused while the platform holds a post of the channel for its time (platform_schedules): the old Page would still publish it and the app could no longer reach it. Safe choice; taking held posts back automatically is a separate question for the owner.
+- [x] R2. One login per discussion (DEC-010): who spoke is the account of the send, not the channel's current account (pipeline store `otherLoginSpeaking`).
+- [x] R3. A move to another account clears the inbox first-read mark, puts the channel in setup (as switching an account's access does), refuses while the AI works on the old account, and does not count the moved channel in the role check.
+- [x] R4. "Use the account's address" only where the platform cannot tell (connector `mayBeKeyPlace`, Facebook: the address is a number other than the Page's); the screen asks the server (`channels.accountAddress`), so a different username or handle is never offered.
+- [x] R5. The place of a key: cleared when the account's access changes, stored only when it is an https address on the platform's own site, own wording when another account holds it; only API accounts steer the add-channel choice.
+- [x] R6. Small screen fixes: the Change panel forgets a stale choice after a move; the add-channel field is pre-filled only until the owner types; a note when the API account already has a channel in this product; hints say approved posts are approved again.
+- [x] R7. A long number is not a handle on Facebook only (X allows all-digit handles).
+- [x] R8. Tests the reviews asked for: held post refusal, speaking rule after a move, approval stale after a move through the service, Instagram browser→API move, pre-fill rule, one-account cases on the fake connector, exact messages, guide step order, normalizeTarget inputs.
+
+**Review round 2 (2026-12-03)** — tests: all round-1 gaps closed; code: approved with suggestions.
+- [x] R9. Who spoke in a discussion counts only a send that went out or may have (sending/unknown/confirmed), through the one-open index (the round-1 query scanned all sends: 160 ms on 4000 sends, now an index lookup).
+- [x] R10. A moved channel never comes back running without the owner's press: the move clears the first look (activation takes it through the new account) and what the scheduler noted about the old account; a failed assessment after a move keeps the status and only says why.
+- [x] R11. A move is refused while a read of the channel is working (`busy`).
+- [x] R12. An account refused a place another account holds no longer keeps the place it had.
+- [x] R13. The product's voices include the logins it sent with; a sent reply is labelled with the login it went out with.
+- [x] R14. Texts: posts_held names the platform; the address note says a post the platform already holds goes out as planned; the add-channel note no longer promises a button other platforms do not have.
+- [x] R15. Tests: access switch frees a Page, duplicate on "Use the account's address", busy during an assessment, add-channel account choice and note, failed send after a move, scheduler state forgotten, running read refused, place cleared on refusal.
+- Left out: switching an account's access (setAccess) does not refuse while the platform holds posts (pre-existing, same hazard as R1; owner's data has none).
+
+**Review round 3 (2026-12-03)** — one real problem, fixed.
+- [x] R16. A card of a reply sent with a login removed after the move said "Account not found" and broke the whole review list: it now reads "(removed account)", as history does (`Repos.findAccount`); tested.
+- [x] R17. The add-channel note has Russian; the busy refusal names what is in progress.
+- Left as it was before this change: a channel the app does not read becomes active after a successful Assess from "needs you" (any setup channel, not only a moved one); a scheduled read that timed out may still be finishing when a move is allowed.
+
+**Review**
+- Typecheck, lint, 6682 tests pass.
+- Unproven live until item 5/10: the Facebook two-number note and "Use the account's address" on the owner's three Pages; moving Insta Vivaa to the API account.

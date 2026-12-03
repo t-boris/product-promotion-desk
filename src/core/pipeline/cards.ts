@@ -12,7 +12,10 @@ const MAX_ANCESTORS = 8
 
 export function buildCard(core: Core, store: FlowStore, opp: Opportunity): OpportunityCard {
   const channel = store.requireChannel(opp.channelId)
-  const account = core.repos.account(channel.accountId)
+  const lastAction = core.repos.lastAction(opp.id)
+  // What went out is labelled with the login it went out with, even after the channel moved to another one and that login was removed.
+  const sentWith = lastAction && lastAction.state !== 'failed' ? lastAction.accountId : null
+  const account = sentWith ? core.repos.findAccount(sentWith) : core.repos.account(channel.accountId)
   const draft = core.repos.latestDraft(opp.id)
   const comment = opp.commentId ? store.comment(opp.commentId) : null
 
@@ -32,14 +35,14 @@ export function buildCard(core: Core, store: FlowStore, opp: Opportunity): Oppor
     channelPlatform: channel.platform,
     channelReads: channel.reads,
     channelPostingSlots: channel.settings.postingSlots.length,
-    accountLabel: account.identity ? `${account.label} (${account.identity})` : account.label,
+    accountLabel: !account ? '(removed account)' : account.identity ? `${account.label} (${account.identity})` : account.label,
     comment,
     commentHiding: commentHiding(core, channel, comment, discussion),
     discussion,
     thread: comment ? threadAround(core, store, comment) : [],
     draft,
     approval: draft ? core.repos.activeApproval(draft.id) : null,
-    lastAction: core.repos.lastAction(opp.id)
+    lastAction
   }
 }
 

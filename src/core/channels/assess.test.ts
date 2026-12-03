@@ -229,6 +229,9 @@ describe('assessment failures and exclusivity', () => {
     const first = w.call('channels.assess', { channelId: channel.id })
     expect(await w.refusal('channels.assess', { channelId: channel.id })).toBe('busy')
     expect(await w.refusal('channels.remove', { id: channel.id })).toBe('busy')
+    // An assessment with the old account could otherwise finish after the move and set the moved channel's status.
+    const other = await w.addAccount('Other login')
+    expect(await w.refusal('channels.setAccount', { channelId: channel.id, accountId: other.id })).toBe('busy')
     release()
     await first
     await w.call('channels.assess', { channelId: channel.id })

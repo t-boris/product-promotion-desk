@@ -168,7 +168,7 @@ describe('a Threads account that works through the Threads API (DEC-080)', () =>
     expect(account).toMatchObject({ access: 'api', status: 'login_required' })
     await expect(w.call('vault.saveApiKey', { accountId: account.id, key: 'not a token' })).rejects.toMatchObject({ code: 'invalid_input' })
     const ready = await w.call('vault.saveApiKey', { accountId: account.id, key: ` ${FAKE_LONG_TOKEN} ` })
-    expect(ready).toMatchObject({ status: 'ready', identity: '@natalmystic' })
+    expect(ready).toMatchObject({ status: 'ready', identity: '@natalmystic', identityUrl: 'https://www.threads.net/@natalmystic' })
     expect(w.secrets.values.get(apiKeyKey(account.id))).toBe(FAKE_LONG_TOKEN)
     expect(w.logged()).toMatch(/it lasts until \d{4}-\d{2}-\d{2} and the application renews it by itself/)
     expect(w.logged()).not.toContain(FAKE_LONG_TOKEN)

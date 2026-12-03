@@ -53,9 +53,42 @@ export class ChannelService {
     const productId = requireText(args.productId, 'The product')
     const product = found(() => this.core.repos.product(productId), 'The product')
     const account = this.accounts.account(args.accountId)
+    const { connector, target, url, alias } = this.placeFor(account, args.target)
+    if (this.store.findDuplicate(productId, account.id, target) || this.store.findDuplicate(productId, account.id, alias)) {
+      throw new ApiError('duplicate', `${target} is already connected for this product with ${account.label}.`)
+    }
+    this.requireFreeRole(account, product)
+    this.noteSharedUse(account, product)
+    const initialSettings = structuredClone(DEFAULT_CHANNEL_SETTINGS)
+    const profileKind = account.profileId ? (this.store.profile(account.profileId)?.profile.kind ?? null) : null
+    initialSettings.mix = withDefaultPersonalMix(initialSettings.mix, account, profileKind)
+    const name = parseChannelName(args.name, target)
+    const connected = this.store.insertChannel({
+      productId,
+      accountId: account.id,
+      platform: account.platform,
+      connectorId: connector.id,
+      target,
+      name,
+      url,
+      settings: initialSettings,
+      capabilities: blankCapabilities(),
+      statusDetail: 'Not assessed yet. Assess the channel to see what this account can do here.'
+    })
+    const channel = refreshReads(this.core, this.store, connected)
+    this.core.log.info('channels', `Channel connected: ${channelDisplayName(channel)} with ${account.label}. Nothing was posted.`, channel.id)
+    this.core.events.changed('channels', 'attention')
+    return channel
+  }
+
+  /**
+   * Where an address is for an account: the connector that serves it, the channel's target and url, and the connector's own form of the target
+   * (`alias`, which an older channel may still carry). Throws, in words, when the account cannot work there.
+   */
+  private placeFor(account: Account, typedTarget: unknown): { connector: Connector; target: string; url: string; alias: string } {
     // A named platform (DEC-013) accepts a short handle: "@brand" is the address of that handle on the platform.
     const preset = presetFor(account.platform)
-    const typed = requireText(args.target, 'The channel address')
+    const typed = requireText(typedTarget, 'The channel address')
     const raw = preset ? expandHandle(preset, typed) : typed
 
     // An account connected with a key works through its platform's API connector, whatever else could serve the address (DEC-055).
@@ -86,31 +119,122 @@ export class ChannelService {
 
     // A page of one handle on a named platform is called by its handle ("@brand"), the way its owner says it, not by the address's host and path.
     const target = (preset && handleOf(preset, normalized.url)) || normalized.target
-    if (this.store.findDuplicate(productId, account.id, target) || this.store.findDuplicate(productId, account.id, normalized.target)) {
-      throw new ApiError('duplicate', `${target} is already connected for this product with ${account.label}.`)
+    return { connector, target, url: normalized.url, alias: normalized.target }
+  }
+
+  /**
+   * Moves a channel to another account of its platform (a channel connected with the wrong login). Everything the channel has stays: it is the
+   * same channel. It goes back to setup, as when an account changes how it works (`AccountsService.setAccess`): its abilities start over, it is
+   * assessed again, and nothing goes out until the owner activates it; activating takes a first look through the new account, so nothing the
+   * old account had noted (a first look, a problem the scheduler would resume after) makes it run before. An approval given for the old account
+   * no longer covers a send (the gate binds the account), so nothing the owner approved for one login goes out through another.
+   */
+  async setAccount(args: { channelId: string; accountId: string }): Promise<Channel> {
+    const channel = this.channel(args.channelId)
+    const account = this.accounts.account(args.accountId)
+    if (account.id === channel.accountId) return channel
+    if (account.platform !== channel.platform) {
+      throw new ApiError('platform_mismatch', `${account.label} is an account of “${account.platform}”, and this channel is on “${channel.platform}”.`)
     }
-    this.requireFreeRole(account, product)
+    const product = found(() => this.core.repos.product(channel.productId), 'The product')
+    const before = this.core.repos.listAccounts().find((a) => a.id === channel.accountId)
+    const place = this.placeFor(account, channel.url)
+    this.requireMovable(channel, account, place)
+    if (before && this.core.services.agent?.working(before.id)) {
+      throw new ApiError('agent_running', `The AI is working with ${before.label}. Move the channel when it is done.`)
+    }
+    // A post the platform holds for its time goes out from the account that handed it over, and only that account can take it back (DEC-077).
+    const held = this.store.postsHeldByPlatform(channel.id)
+    if (held > 0) {
+      throw new ApiError(
+        'posts_held',
+        `${channelDisplayName(channel)} has ${held} post${held === 1 ? '' : 's'} that ${presetFor(channel.platform)?.label ?? 'the platform'} holds to publish at ${held === 1 ? 'its' : 'their'} time through ${before?.label ?? 'the current account'}. Take ${held === 1 ? 'it' : 'them'} back first (change the time or the text), then move the channel.`
+      )
+    }
+    this.requireFreeRole(account, product, channel.id)
     this.noteSharedUse(account, product)
-    const initialSettings = structuredClone(DEFAULT_CHANNEL_SETTINGS)
-    const profileKind = account.profileId ? (this.store.profile(account.profileId)?.profile.kind ?? null) : null
-    initialSettings.mix = withDefaultPersonalMix(initialSettings.mix, account, profileKind)
-    const name = parseChannelName(args.name, target)
-    const connected = this.store.insertChannel({
-      productId,
+    const moved = this.store.relocateChannel(channel.id, {
       accountId: account.id,
-      platform: account.platform,
-      connectorId: connector.id,
-      target,
-      name,
-      url: normalized.url,
-      settings: initialSettings,
+      connectorId: place.connector.id,
+      target: place.target,
+      url: place.url,
       capabilities: blankCapabilities(),
-      statusDetail: 'Not assessed yet. Assess the channel to see what this account can do here.'
+      status: channel.status === 'paused' ? 'paused' : 'setup',
+      statusDetail: `Moved to ${account.label}. Review what it can do here, then activate the channel.`,
+      // Activating takes a first look through the new account (its inbox is its own; another connector names posts its own way), so what is
+      // there now is not taken for new, and a channel that had been read does not come back running without the owner's press.
+      baselineDoneAt: null,
+      inboxBaselineDoneAt: null,
+      forgetSchedule: true
     })
-    const channel = refreshReads(this.core, this.store, connected)
-    this.core.log.info('channels', `Channel connected: ${channelDisplayName(channel)} with ${account.label}. Nothing was posted.`, channel.id)
-    this.core.events.changed('channels', 'attention')
-    return channel
+    return this.afterMove(moved, `${channelDisplayName(channel)} now works through ${account.label}${before ? ` (it was ${before.label})` : ''}.`)
+  }
+
+  /**
+   * The address of the place the channel's account holds, offered only where the platform cannot tell whether the channel is that place
+   * (a newer Facebook Page has two numbers and its API knows only one); null everywhere else, so a channel is never pointed at another place.
+   */
+  accountAddress(channelId: unknown): { name: string; url: string } | null {
+    const channel = this.channel(channelId)
+    const account = this.accounts.account(channel.accountId)
+    const place = account.access === 'api' ? this.store.identityPlace(account.id) : null
+    const connector = this.core.connectors.get(channel.connectorId)
+    if (!place?.url || !connector?.mayBeKeyPlace?.(channel.url, { id: place.id, url: place.url })) return null
+    return { name: account.identity ?? account.label, url: place.url }
+  }
+
+  /** Gives a channel the address `accountAddress` offers, keeping its history; it is assessed again with the same account. */
+  async useAccountAddress(args: { channelId: string }): Promise<Channel> {
+    const channel = this.channel(args.channelId)
+    const offered = this.accountAddress(channel.id)
+    if (!offered) {
+      throw new ApiError('invalid_input', `The account of ${channelDisplayName(channel)} names no other address that could be this channel. Check its key again on the account's page if it was changed.`)
+    }
+    const account = this.accounts.account(channel.accountId)
+    const place = this.placeFor(account, offered.url)
+    if (place.url === channel.url && place.target === channel.target) return channel
+    this.requireMovable(channel, account, place)
+    const moved = this.store.relocateChannel(channel.id, {
+      accountId: account.id,
+      connectorId: place.connector.id,
+      target: place.target,
+      url: place.url,
+      capabilities: blankCapabilities(),
+      status: channel.status,
+      statusDetail: channel.statusDetail
+    })
+    return this.afterMove(moved, `${channelDisplayName(channel)} now has the address of ${offered.name}, ${place.url} (it was ${channel.url}).`)
+  }
+
+  /** A channel moves only when nothing is in flight and the new place is not another channel of the product already. */
+  private requireMovable(channel: Channel, account: Account, place: { target: string; alias: string }): void {
+    if (this.assessing.has(channel.id)) throw new ApiError('busy', `${channel.target} is being assessed. Try again in a moment.`)
+    if (this.store.hasRunningRun(channel.id)) throw new ApiError('busy', `${channel.target} is being worked on (a read, a check or a send). Try again in a moment.`)
+    const open = this.store.unresolvedSends(channel.id)
+    if (open > 0) {
+      throw new ApiError(
+        'unresolved_sends',
+        `${channel.target} has ${open} send${open === 1 ? '' : 's'} whose result is not known yet. Check them with the platform first: the result is looked for through the channel's account and address.`
+      )
+    }
+    const taken = this.store.findDuplicate(channel.productId, account.id, place.target) ?? this.store.findDuplicate(channel.productId, account.id, place.alias)
+    if (taken && taken.id !== channel.id) throw new ApiError('duplicate', `${place.target} is already connected for this product with ${account.label}.`)
+  }
+
+  /** Logs and announces a move, then assesses the channel at once; when that fails the channel keeps the status the move gave it and says why. */
+  private async afterMove(moved: Channel, note: string): Promise<Channel> {
+    refreshReads(this.core, this.store, moved)
+    this.core.log.info('channels', `${note} Its discussions, drafts and history stay. Nothing was posted.`, moved.id)
+    this.core.events.changed('channels', 'attention', 'opportunities')
+    try {
+      return await this.assess(moved.id)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      this.core.log.warn('channels', reason, moved.id)
+      // As any failed assessment: the status stays (a moved channel waits in setup for the owner's press), the detail says what happened.
+      const now = this.core.repos.channel(moved.id)
+      return now.status === 'paused' ? now : this.save(now, { statusDetail: `${reason} Assess the channel again.` })
+    }
   }
 
   /** Sets or clears (null / empty) the owner's display name for a channel. The underlying address (`target` / `url`) stays untouched. */
@@ -125,9 +249,9 @@ export class ChannelService {
   }
 
   /** Two logins of one product on one platform may not play the same role (DEC-010, checked here since DEC-015). */
-  private requireFreeRole(account: Account, product: Product): void {
+  private requireFreeRole(account: Account, product: Product, movingChannelId?: string): void {
     if (!account.role) return
-    const clash = this.accounts.roleClash(product.id, account.platform, account.id, account.role.name)
+    const clash = this.accounts.roleClash(product.id, account.platform, account.id, account.role.name, movingChannelId)
     if (clash) {
       throw new ApiError(
         'role_exists',

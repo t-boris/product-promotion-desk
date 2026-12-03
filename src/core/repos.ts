@@ -101,7 +101,9 @@ export const mapAccount = (r: Row): Account => ({
   kind: (r.kind as string | null | undefined) ?? null,
   // accounts.last_checked_at / last_check_signal come with migration 213 (DEC-095).
   lastCheckedAt: (r.last_checked_at as string | null | undefined) ?? null,
-  lastCheckSignal: (r.last_check_signal as string | null | undefined) ?? null
+  lastCheckSignal: (r.last_check_signal as string | null | undefined) ?? null,
+  // accounts.identity_url comes with migration 216.
+  identityUrl: (r.identity_url as string | null | undefined) ?? null
 })
 
 export const mapMailbox = (r: Row, hasPassword = false, hasWebPassword = false): Mailbox => ({
@@ -336,9 +338,14 @@ export class Repos {
     return this.one('products', id, mapProduct, 'Product')
   }
   account(id: string): Account {
+    const account = this.findAccount(id)
+    if (!account) throw new Error(`Account not found: ${id}`)
+    return account
+  }
+  /** The account, or null when it was removed: a send keeps the id of the login it went out with as evidence. */
+  findAccount(id: string): Account | null {
     const row = this.db.prepare(`${ACCOUNT_SELECT} WHERE a.id = ?`).get(id) as Row | undefined
-    if (!row) throw new Error(`Account not found: ${id}`)
-    return mapAccount(row)
+    return row ? mapAccount(row) : null
   }
   channel(id: string): Channel {
     return this.one('channels', id, this.toChannel, 'Channel')

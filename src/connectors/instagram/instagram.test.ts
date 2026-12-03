@@ -97,7 +97,7 @@ describe('an Instagram account that works through the Instagram API (DEC-082)', 
     expect(account).toMatchObject({ access: 'api', status: 'login_required' })
     await expect(w.call('vault.saveApiKey', { accountId: account.id, key: 'not a token' })).rejects.toMatchObject({ code: 'invalid_input' })
     const ready = await w.call('vault.saveApiKey', { accountId: account.id, key: ` ${FAKE_IG_TOKEN} ` })
-    expect(ready).toMatchObject({ status: 'ready', identity: '@natalmystic' })
+    expect(ready).toMatchObject({ status: 'ready', identity: '@natalmystic', identityUrl: 'https://www.instagram.com/natalmystic/' })
     expect(w.secrets.values.get(apiKeyKey(account.id))).toBe(FAKE_IG_TOKEN)
     expect(w.logged()).not.toContain(FAKE_IG_TOKEN)
     w.instagram.profileInList = true
@@ -154,6 +154,29 @@ describe('an Instagram account that works through the Instagram API (DEC-082)', 
     w.instagram.profile = { ...w.instagram.profile, username: 'somebodyelse' }
     const other = await w.call('channels.assess', { channelId: w.channel.id })
     expect(other.capabilities.find((c) => c.key === 'publish_post')).toMatchObject({ status: 'needs_user', detail: expect.stringMatching(/belongs to the profile @somebodyelse/) })
+  })
+})
+
+describe('a channel connected with a browser login, moved to the API account (the owner, 2026-12-03)', () => {
+  it('works through the API from then on, keeps its drafts, takes a first look again and posts nothing', async () => {
+    const w = world()
+    const browser = await w.call('accounts.create', { productId: w.productId, platform: 'instagram', label: 'Founder · Instagram' })
+    const channel = await w.call('channels.connect', { productId: w.productId, accountId: browser.id, target: PROFILE_URL })
+    expect(channel.connectorId).toBe('universal')
+    const now = w.core.clock.now().toISOString()
+    const opp = newId()
+    w.core.db.prepare("INSERT INTO opportunities (id, channel_id, product_id, kind, state, destination, created_at, updated_at) VALUES (?, ?, ?, 'standalone', 'draft', ?, ?, ?)").run(opp, channel.id, w.productId, channel.url, now, now)
+    w.core.db.prepare("INSERT INTO drafts (id, opportunity_id, text, author, created_at) VALUES (?, ?, 'Hello.', 'ai', ?)").run(newId(), opp, now)
+    w.core.db.prepare('UPDATE channels SET baseline_done_at = ? WHERE id = ?').run(now, channel.id)
+    const api = await w.call('accounts.create', { productId: w.productId, platform: 'instagram', label: 'Natal Mystic on Instagram', access: 'api' })
+    await w.call('vault.saveApiKey', { accountId: api.id, key: FAKE_IG_TOKEN })
+
+    const moved = await w.call('channels.setAccount', { channelId: channel.id, accountId: api.id })
+
+    expect(moved).toMatchObject({ id: channel.id, accountId: api.id, connectorId: 'instagram-api', baselineDoneAt: null, status: 'setup' })
+    expect(moved.capabilities.find((c) => c.key === 'read_posts')).toMatchObject({ status: 'verified' })
+    expect(w.core.db.prepare('SELECT COUNT(*) AS n FROM drafts d JOIN opportunities o ON o.id = d.opportunity_id WHERE o.channel_id = ?').get(channel.id)).toEqual({ n: 1 })
+    expect(made(w)).toEqual([])
   })
 })
 

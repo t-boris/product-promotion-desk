@@ -29,7 +29,7 @@ const account = (id: string, partition = `persist:ppd-${id}`): Account => ({
   productId: null,
   role: null,
   loginName: null, email: null, mailboxId: null, profileId: null,
-  lastCheckedAt: null, lastCheckSignal: null
+  lastCheckedAt: null, lastCheckSignal: null, identityUrl: null
 })
 
 function setup() {

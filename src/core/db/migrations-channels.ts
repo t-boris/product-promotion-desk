@@ -273,5 +273,13 @@ CREATE INDEX IF NOT EXISTS idx_mail_messages_mailbox_received ON mail_messages(m
 ALTER TABLE profiles ADD COLUMN cover_idea TEXT NOT NULL DEFAULT '';
 ALTER TABLE profiles ADD COLUMN cover_file TEXT;
 `
+  },
+  {
+    id: 216,
+    name: 'accounts: the platform number and address of the place an API key names (one Page, one account; a channel takes that address)',
+    sql: `
+ALTER TABLE accounts ADD COLUMN identity_id TEXT;
+ALTER TABLE accounts ADD COLUMN identity_url TEXT;
+`
   }
 ]

@@ -50,7 +50,8 @@ interface FakeReel {
 
 export class FakeFacebook implements HttpPort {
   token = FAKE_PAGE_TOKEN
-  page: { id: string; name: string; username?: string } = { id: PAGE_ID, name: 'Natal Mystic', username: 'natalmystic' }
+  /** `link`: the address Facebook gives the Page, when a test wants another one than facebook.com/<username or number>. */
+  page: { id: string; name: string; username?: string; link?: string } = { id: PAGE_ID, name: 'Natal Mystic', username: 'natalmystic' }
   /** Whether the token may read what visitors wrote: without it Facebook leaves the author of a comment out. */
   namesAuthors = true
   /** The next request that makes something fails this way, once: an error answer, or no answer at all after Facebook acted. */
@@ -223,7 +224,7 @@ export class FakeFacebook implements HttpPort {
 
   private read(path: string, params: Record<string, string>, ok: (r: unknown) => HttpResponse, no: (c: number, m: string) => HttpResponse): HttpResponse {
     const limit = Number(params.limit ?? 25)
-    if (path === 'me') return ok({ id: this.page.id, name: this.page.name, ...(this.page.username ? { username: this.page.username } : {}), link: `https://www.facebook.com/${this.page.username ?? this.page.id}`, category: 'Astrologist' })
+    if (path === 'me') return ok({ id: this.page.id, name: this.page.name, ...(this.page.username ? { username: this.page.username } : {}), link: this.page.link ?? `https://www.facebook.com/${this.page.username ?? this.page.id}`, category: 'Astrologist' })
     if (path === this.page.id) return ok({ id: this.page.id, followers_count: 321 })
     if (path === `${this.page.id}/feed`) {
       // A video's post shows only after Facebook has processed the video: some readings later.

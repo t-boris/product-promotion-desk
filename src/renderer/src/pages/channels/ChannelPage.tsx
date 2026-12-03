@@ -180,7 +180,7 @@ export function ChannelPage({
       <div className="stack" role="tabpanel" id={`channel-panel-${channel.id}`} aria-labelledby={`channel-tab-${tab}-${channel.id}`} data-testid={`channel-panel-${tab}`}>
         {tab === 'status' && (
           <>
-            <ChannelStatusCard channel={channel} product={products.find((p) => p.id === channel.productId)} account={account} platform={platform} accountLabel={account?.label ?? 'Unknown account'} filled={stage === 'activate'} onRemoved={onRemoved} />
+            <ChannelStatusCard channel={channel} product={products.find((p) => p.id === channel.productId)} account={account} accounts={accounts} platforms={platforms} platform={platform} filled={stage === 'activate'} onRemoved={onRemoved} />
             {/* Right under the status, above the long table of abilities: it is what the owner reaches for when they come to read the place. */}
             <LookAroundCard channel={channel} />
             <CapabilityCard channel={channel} filled={stage === 'assess'} platform={platform} />

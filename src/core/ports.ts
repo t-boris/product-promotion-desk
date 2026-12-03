@@ -671,6 +671,13 @@ export interface LoginState {
   captcha: boolean
   /** What the check saw ("a password field is shown", "a visible check on the page (…)"), for the log: a wrong reading cannot be told from a right one without it. */
   signal?: string
+  /**
+   * Only from a connector whose key names one place (a Facebook Page token, an Instagram or Threads profile): the platform's own number of that
+   * place, which stays the same when its name changes. Two accounts may not hold the same place.
+   */
+  identityId?: string
+  /** With `identityId`: the address of that place as the platform gives it, the address a channel of the account takes. */
+  identityUrl?: string
 }
 
 export interface NormalizedTarget {
@@ -772,6 +779,12 @@ export interface Connector {
    * whose access is 'api', is never chosen by an address alone, uses no browser session, and carries every send of its channels itself.
    */
   api?: ApiAccess
+  /**
+   * Only on a connector whose key names one place (`LoginState.identityId`): whether a channel's address may be that place although the platform
+   * cannot confirm it (a newer Facebook Page has two numbers, and the API knows the Page only by the one its address does not show). Only then is
+   * the owner offered to give the channel the place's address; a different name or handle is another place and is never offered.
+   */
+  mayBeKeyPlace?(channelUrl: string, place: { id: string; url: string }): boolean
   /**
    * Only on a connector whose keys end. What the vault keeps for a pasted key: the key itself, or the longer-lasting one the platform gives
    * for it with the once-secret. It throws, in words for the owner, when the pasted key cannot be kept (it ended, or it is a short one and no

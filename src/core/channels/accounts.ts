@@ -6,7 +6,7 @@ import { isPersonalHumanAccount, withDefaultPersonalMix } from '../../shared/per
 import type { Account, AccountAccess, AccountRole, BrowserChoice, BrowserLoginCheck, BrowserState, Channel, PageReport } from '../../shared/types'
 import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
 import type { Core } from '../core'
-import { TakeoverError, type BrowserService, type Connector, type ConnectorContext, type PageObserver } from '../ports'
+import { TakeoverError, type BrowserService, type Connector, type ConnectorContext, type LoginState, type PageObserver } from '../ports'
 import { BROWSER_BUSY, browserError, found, requireText } from './errors'
 import { MAILBOX_BROWSER_ID_PREFIX, parseEmail } from './mailboxes'
 import { loginCheckNote, loginOutcome } from './login'
@@ -425,8 +425,9 @@ export class AccountsService {
    * Another login that already plays `name` for this product on this platform, if there is one (compared without regard to
    * case). A product's logins are the accounts its channels use; the same role name may exist for different products.
    */
-  roleClash(productId: string, platform: string, exceptAccountId: string, name: string): Account | undefined {
-    const used = new Set(this.core.repos.listChannels().filter((c) => c.productId === productId && c.platform === platform).map((c) => c.accountId))
+  /** `exceptChannelId`: a channel that is moving to `exceptAccountId` no longer counts for the login it leaves. */
+  roleClash(productId: string, platform: string, exceptAccountId: string, name: string, exceptChannelId?: string): Account | undefined {
+    const used = new Set(this.core.repos.listChannels().filter((c) => c.productId === productId && c.platform === platform && c.id !== exceptChannelId).map((c) => c.accountId))
     return this.core.repos.listAccounts().find((a) => a.id !== exceptAccountId && used.has(a.id) && a.role !== null && sameRoleName(a.role.name, name))
   }
 
@@ -821,7 +822,7 @@ export class AccountsService {
       const state = await connector.checkLogin(ctx)
       const checked = this.applyLogin(account, state, options)
       // What the check saw, in its own words, whenever it did not end "signed in": a status that stays "sign-in needed" gives no other trace of why.
-      if (checked.status !== 'ready') this.core.log.info('accounts', `Sign-in check of ${account.label}: ${loginOutcome(state).detail}`)
+      if (checked.status !== 'ready') this.core.log.info('accounts', `Sign-in check of ${account.label}: ${checked.lastCheckSignal ?? loginOutcome(state).detail}`)
       return checked
     } catch (error) {
       const failure = browserError(error, { code: 'login_check_failed', message: (reason) => `Could not check the sign-in: ${reason}` })
@@ -841,13 +842,14 @@ export class AccountsService {
   }
 
   /** Records a login state seen by any check; emits the changes that put the account on the attention list. */
-  applyLogin(account: Account, state: Parameters<typeof loginOutcome>[0], options: { signInAgain?: boolean } = {}): Account {
+  applyLogin(account: Account, seen: LoginState, options: { signInAgain?: boolean } = {}): Account {
+    const { state, held } = this.oneAccountPerPlace(account, seen)
     const outcome = loginOutcome(state)
     // The account that is expected to be signed in: the last one seen, which survives a logout in between.
     const expected = this.store.lastIdentity(account.id) ?? account.identity
     const updated = this.store.setLogin(account.id, outcome.status, outcome.identity, {
       checkedAt: this.core.clock.now().toISOString(),
-      signal: loginCheckNote(state, account.access)
+      signal: held ?? loginCheckNote(state, account.access)
     })
     const switched = Boolean(expected && outcome.identity && expected !== outcome.identity)
     if (switched) {
@@ -855,11 +857,36 @@ export class AccountsService {
       this.holdChannelsForReview(account)
     }
     if (account.status !== updated.status || account.identity !== updated.identity) {
-      this.core.log.info('accounts', `${account.label}: ${outcome.detail}`)
+      this.core.log.info('accounts', `${account.label}: ${held ?? outcome.detail}`)
     }
     if (switched) this.core.events.changed('channels')
     this.core.events.changed('accounts', 'attention')
     if (updated.status === 'login_required' && options.signInAgain !== false) this.onSignedOut?.(updated)
     return updated
+  }
+
+  /**
+   * One place, one account: a key that names a Page or profile another account of the platform already holds does not make this account ready
+   * (two accounts with one Page would post as it from two places, and the owner could not tell which channel is whose). The place a key names
+   * is remembered for the next check and for the channels of the account.
+   */
+  private oneAccountPerPlace(account: Account, state: LoginState): { state: LoginState; held: string | null } {
+    if (!state.loggedIn || !state.identityId) return { state, held: null }
+    const holder = this.store.accountHolding(account.platform, state.identityId, account.id)
+    if (holder) {
+      // The platform took the key; it is this application that does not, so it says so in its own words. The key is no longer of the place the
+      // account held before, so it holds none now.
+      this.store.setIdentityPlace(account.id, null, null)
+      const place = state.identity ? `“${state.identity}”` : 'a place'
+      return {
+        state: { loggedIn: false, identity: null, captcha: false, signal: `the key is of ${place}, which ${holder.label} already holds` },
+        held: `Held by ${holder.label}: this key is of ${place}, which that account already holds. Save the key of another one here, or use ${holder.label}.`
+      }
+    }
+    // The address comes from the platform; it is kept only when it is a page of the platform's own site.
+    const preset = presetFor(account.platform)
+    const url = state.identityUrl && /^https:\/\//i.test(state.identityUrl) && preset && addressOnPlatform(preset, state.identityUrl) ? state.identityUrl : null
+    this.store.setIdentityPlace(account.id, state.identityId, url)
+    return { state, held: null }
   }
 }

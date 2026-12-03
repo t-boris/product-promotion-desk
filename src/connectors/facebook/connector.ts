@@ -84,6 +84,9 @@ export function parseExternalId(id: string | null): string | null {
 /** Facebook ignores the case and the dots of a Page's name. */
 const sameName = (a: string, b: string): boolean => a.toLowerCase().replaceAll('.', '') === b.toLowerCase().replaceAll('.', '')
 
+/** The Page's own address as Facebook gives it; made from its short name or its number when Facebook leaves the link out. */
+const pageAddress = (page: GraphPage): string => page.link ?? (page.username ? `https://www.facebook.com/${page.username}` : `https://www.facebook.com/${page.id}`)
+
 /** The Graph writes a time as "2026-12-01T10:00:00+0000". */
 function iso(time: string | undefined): string | null {
   if (!time) return null
@@ -136,7 +139,7 @@ const API: ApiAccess = {
       link: 'Open your apps'
     },
     {
-      text: 'In the Graph API Explorer choose your app, add the same six permissions (including pages_show_list) and get a token for yourself (“User Token”). Facebook asks which Page to allow: choose yours. Copy the token it shows.',
+      text: 'In the Graph API Explorer choose your app, add the same six permissions (including pages_show_list) and also business_management, then get a token for yourself (“User Token”). Without business_management a Page that is inside a business portfolio is missing from me/accounts, and Facebook does not ask about Pages again later. Facebook asks which Pages to allow: choose yours. Copy the token it shows.',
       url: `${DEVELOPERS}/tools/explorer/`,
       link: 'Open the Graph API Explorer'
     },
@@ -146,7 +149,7 @@ const API: ApiAccess = {
       link: 'Open the Access Token Debugger'
     },
     {
-      text: 'Back in the Graph API Explorer paste the long token into “Access Token”, type me/accounts as the request and press “Submit”. The answer lists your Pages: copy the access_token of your Page (that one does not end). If me/accounts returns an empty list, make sure you created a Facebook Page (personal profiles never appear there) — and if the Page is inside a Meta Business Portfolio, add business_management and generate a new User Token.',
+      text: 'Back in the Graph API Explorer paste the long token into “Access Token”, type me/accounts as the request and press “Submit”. The answer lists your Pages: copy the access_token of the Page this account is for, the one whose “name” is that Page (that token does not end). If your Page is not in the list, make sure it is a Facebook Page (personal profiles never appear there) and that the User Token has business_management.',
       url: `${DEVELOPERS}/tools/explorer/`,
       link: 'Open the Graph API Explorer'
     },
@@ -198,7 +201,11 @@ export class FacebookPageConnector implements Connector {
   normalizeTarget(input: string): NormalizedTarget {
     const page = pageOf(input)
     if (!page) throw new Error('Give the address of the Page itself, like https://www.facebook.com/yourpage: open the Page and copy its address. A share link, a group or a post is not one.')
-    return { target: `facebook.com/${page}`, url: /^\d+$/.test(page) ? `https://www.facebook.com/profile.php?id=${page}` : `https://www.facebook.com/${page}` }
+    // A number typed as the whole path (the address Facebook's API gives a Page, facebook.com/<number>) stays in that form; a number taken from
+    // profile.php, people/… or p/… is put back as profile.php, the form Facebook shows for it.
+    const path = input.trim().replace(HOST, '').replace(/[?#].*$/, '').replace(/\/+$/, '')
+    const byNumber = /^\d+$/.test(page) && path !== page
+    return { target: `facebook.com/${page}`, url: byNumber ? `https://www.facebook.com/profile.php?id=${page}` : `https://www.facebook.com/${page}` }
   }
 
   loginUrl(): string {
@@ -234,6 +241,12 @@ export class FacebookPageConnector implements Connector {
     return me.result
   }
 
+  /** A Page addressed by a number other than the token Page's own may still be it: a newer Page has two numbers (see assess). */
+  mayBeKeyPlace(channelUrl: string, place: { id: string; url: string }): boolean {
+    const wanted = pageOf(channelUrl)
+    return wanted !== null && /^\d+$/.test(wanted) && wanted !== place.id
+  }
+
   async checkLogin(ctx: ConnectorContext): Promise<LoginState> {
     this.pages.delete(ctx.account.id)
     const api = await this.client(ctx)
@@ -250,7 +263,7 @@ export class FacebookPageConnector implements Connector {
       return { loggedIn: false, identity: null, captcha: false, signal }
     }
     this.pages.set(ctx.account.id, me.result)
-    return { loggedIn: true, identity: me.result.name ?? me.result.id, captcha: false }
+    return { loggedIn: true, identity: me.result.name ?? me.result.id, captcha: false, identityId: me.result.id, identityUrl: pageAddress(me.result) }
   }
 
   async assess(ctx: ConnectorContext): Promise<Capability[]> {
@@ -270,9 +283,18 @@ export class FacebookPageConnector implements Connector {
     const name = page.name ?? page.id
     // The channel's address says which Page was meant (its short name is the platform's own form of it, "@name").
     const wanted = pageOf(ctx.channel.url) ?? ''
-    const same = /^\d+$/.test(wanted) ? wanted === page.id : page.username !== undefined && sameName(wanted, page.username)
+    const byNumber = /^\d+$/.test(wanted)
+    const same = byNumber ? wanted === page.id : page.username !== undefined && sameName(wanted, page.username)
     if (!same) {
-      const own = page.link ?? (page.username ? `https://www.facebook.com/${page.username}` : `https://www.facebook.com/profile.php?id=${page.id}`)
+      const own = pageAddress(page)
+      // A newer Page has two numbers: the one in its address (profile.php?id=…) and the one Facebook's API knows it by, and the API cannot look up
+      // the first. A different number is therefore no proof of another Page; only the owner can say, by taking the Page's own address.
+      if (byNumber) {
+        return all(
+          'needs_user',
+          `Facebook names the Page of this token “${name}” (${own}) and cannot say whether ${ctx.channel.url} is the same Page: a newer Page has two numbers, and Facebook gives only one of them. If it is the same Page, press “Use the account's address” beside the channel's address.`
+        )
+      }
       return all('needs_user', `The token of this account belongs to the Page “${name}” (${own}), and this channel is ${ctx.channel.url}. Connect the address of that Page, or save the token of this one.`)
     }
     const feed = await api.get<GraphList<GraphPost>>(`${page.id}/feed`, { fields: POST_FIELDS, limit: '1' })

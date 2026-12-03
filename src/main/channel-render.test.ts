@@ -7,7 +7,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_CHANNEL_SETTINGS, type Channel } from '../shared/types'
+import { DEFAULT_CHANNEL_SETTINGS, type Account, type Channel } from '../shared/types'
 import type { ChannelPage as ChannelPageComponent } from '../renderer/src/pages/channels/ChannelPage'
 import type { ChannelStatusCard as ChannelStatusCardComponent } from '../renderer/src/pages/channels/ChannelStatusCard'
 import type { ModeSelector as ModeSelectorComponent } from '../renderer/src/pages/channels/ModeSelector'
@@ -114,8 +114,20 @@ describe('the settings form', () => {
 })
 
 describe('the status card', () => {
-  const status = (way: Way, over: Partial<Channel> = {}): string =>
-    html(createElement(ChannelStatusCard, { channel: channel(way, over), product: undefined, account: undefined, accountLabel: 'brand account', filled: false, onRemoved: () => undefined }))
+  const status = (way: Way, over: Partial<Channel> = {}, accounts: Account[] = []): string =>
+    html(createElement(ChannelStatusCard, { channel: channel(way, over), product: undefined, account: accounts.find((a) => a.id === 'a1'), accounts, platforms: [], filled: false, onRemoved: () => undefined }))
+  const login = (id: string, over: Partial<Account> = {}): Account =>
+    ({ id, platform: 'instagram', label: id, identity: null, identityUrl: null, access: 'browser', productId: 'p1', role: null, ...over }) as Account
+
+  it('offers to move the channel to another account of its platform, and nothing to change when there is none', () => {
+    expect(status('unread', {}, [login('a1'), login('a2')])).toContain('data-testid="channel-change-account"')
+    expect(status('unread', {}, [login('a1'), login('r1', { platform: 'reddit' })])).not.toContain('data-testid="channel-change-account"')
+  })
+
+  it('offers no address from a static look: the server alone says when the platform cannot tell (channels.accountAddress)', () => {
+    const page = [login('a1', { access: 'api', identity: 'VIVAA', identityUrl: 'https://www.facebook.com/1463573286846963' })]
+    expect(status('unread', { url: 'https://www.facebook.com/profile.php?id=61596741765979' }, page)).not.toContain('data-testid="channel-use-account-address"')
+  })
 
   it('has the schedule rows for a channel a connector reads, and no reading row', () => {
     const out = status('connector')

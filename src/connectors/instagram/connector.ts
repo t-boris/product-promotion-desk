@@ -318,7 +318,13 @@ export class InstagramApiConnector implements Connector {
     const me = await this.ask(api, ctx.account.identity?.replace(/^@/, '') ?? null)
     if (!me.ok) return { loggedIn: false, identity: null, captcha: false, signal: tokenRefused(me) ? 'Instagram does not accept the token (it ended or was withdrawn)' : refusal(me) }
     this.profiles.set(ctx.account.id, me.result)
-    return { loggedIn: true, identity: me.result.username ? `@${me.result.username}` : (me.result.name ?? accountIdOf(me.result) ?? 'Instagram account'), captcha: false }
+    const number = accountIdOf(me.result)
+    return {
+      loggedIn: true,
+      identity: me.result.username ? `@${me.result.username}` : (me.result.name ?? number ?? 'Instagram account'),
+      captcha: false,
+      ...(number ? { identityId: number, ...(me.result.username ? { identityUrl: `https://www.instagram.com/${me.result.username}/` } : {}) } : {})
+    }
   }
 
   async assess(ctx: ConnectorContext): Promise<Capability[]> {

@@ -2,7 +2,7 @@
 // Kept apart from the component so they are tested without a screen.
 
 import type { Account, Channel, ChannelSuggestion, PlatformInfo } from '../../../../shared/types'
-import { platformOfSuggestion } from './address'
+import { handleInAddress, platformOfSuggestion, samePage } from './address'
 
 /** The key of "Other website" in the platform catalog (the universal connector). */
 export const OTHER_SITE = 'web'
@@ -35,10 +35,40 @@ export function accountsFor(platform: string | null, accounts: readonly Account[
   return { mine, others: onPlatform.filter((a) => !mine.includes(a)) }
 }
 
-/** The account the flow uses: the one asked for while it serves the platform, else the first (the product's own before the others). */
-export function chosenAccount(choices: AccountChoices, wantedId: string | null): Account | undefined {
+/**
+ * The account the flow uses: the one asked for while it serves the platform; else the one the typed address belongs to (a channel connected
+ * with another login of the platform publishes as that login, not as the address); else the first (the product's own before the others).
+ */
+export function chosenAccount(choices: AccountChoices, wantedId: string | null, address = ''): Account | undefined {
   const all = [...choices.mine, ...choices.others]
-  return all.find((a) => a.id === wantedId) ?? all[0]
+  return all.find((a) => a.id === wantedId) ?? accountOfAddress(address, all) ?? all[0]
+}
+
+/**
+ * The account an address belongs to, when exactly one of the accounts is known there: its key names that address (`identityUrl`), or it is
+ * signed in as the handle the address is the page of. Null when none is, or more than one (the owner chooses).
+ */
+export function accountOfAddress(address: string, accounts: readonly Account[]): Account | null {
+  if (address.trim() === '') return null
+  const handle = handleInAddress(address)
+  const owners = accounts.filter(
+    (a) => (accountAddress(a) !== null && samePage(accountAddress(a) ?? '', address)) || (handle !== null && a.identity !== null && a.identity.replace(/^@/, '').toLowerCase() === handle)
+  )
+  return owners.length === 1 ? (owners[0] ?? null) : null
+}
+
+/** The address a new channel of the account starts with: the place its key names, for an account that works through the platform's API. */
+export function accountAddress(account: Pick<Account, 'access' | 'identityUrl'> | undefined): string | null {
+  return account?.access === 'api' ? account.identityUrl : null
+}
+
+/**
+ * What the address field holds when the account's address changes (another account was chosen): the new account's address while the field is
+ * empty or still holds the address the flow put there; what the owner typed, or the place the flow was opened with, stays.
+ */
+export function followAccountAddress(args: { current: string; previous: string | null; own: string | null; typed: boolean }): string {
+  if (args.typed) return args.current
+  return args.current.trim() === '' || args.current === args.previous ? (args.own ?? '') : args.current
 }
 
 /** Why "Connect channel" is off, said beside it; null when it can be pressed. */

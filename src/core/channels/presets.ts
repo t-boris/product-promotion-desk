@@ -21,6 +21,8 @@ export interface PlatformPreset {
   hosts: string[]
   /** Address of a page from a handle, `{handle}` replaced: "@brand" becomes https://www.instagram.com/brand/. */
   handleUrl: string
+  /** The platform also addresses a page by its own long number (facebook.com/<Page id>), which is not a name: such a page is not called "@<number>". */
+  numberedPages?: true
   /** The platform's own search for a word or a phrase, `{q}` replaced by the encoded query; on the platform's own domains. Only for the platforms the app watches through the browser (DEC-042). */
   searchUrl?: string
   /** A typical address, shown as the placeholder of the address field. */
@@ -99,6 +101,7 @@ export const PLATFORM_PRESETS: PlatformPreset[] = [
     signupUrl: 'https://www.facebook.com/r.php',
     hosts: ['facebook.com', 'fb.com'],
     handleUrl: 'https://www.facebook.com/{handle}',
+    numberedPages: true,
     searchUrl: 'https://www.facebook.com/search/posts/?q={q}',
     example: 'https://www.facebook.com/groups/yourgroup',
     accepts: ['text', 'image', 'video', 'link'],
@@ -296,6 +299,7 @@ export function handleOf(preset: PlatformPreset, url: string): string | null {
     const name = page.pathname.slice(prefix.length).replace(/\/+$/, '')
     // A page such as profile.php?id=1 is a script, not a name, and "explore" is a page of the platform: they stay named by their address.
     if (NOT_HANDLES.has(name.toLowerCase().replace(/^@/, ''))) return null
+    if (preset.numberedPages && /^\d{8,}$/.test(name)) return null
     return /^@?[A-Za-z0-9_.]{1,60}$/.test(name) && !/\.php$/i.test(name) ? `@${name.replace(/^@/, '')}` : null
   } catch {
     return null

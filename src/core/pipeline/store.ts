@@ -217,13 +217,17 @@ export class FlowStore {
 
   /**
    * Every login the product writes with: the accounts it owns (DEC-009), the accounts its channels use (a login
-   * reused on purpose is still one of its voices) and `alsoAccountId`. Used to recognise the product's own
-   * comments whichever login wrote them (DEC-010).
+   * reused on purpose is still one of its voices), the accounts it sent with (a channel moved to another login
+   * keeps the old login's words as its own) and `alsoAccountId`. Used to recognise the product's own comments
+   * whichever login wrote them (DEC-010).
    */
   productAccounts(productId: Id, alsoAccountId: Id): Account[] {
     const rows = this.db
-      .prepare('SELECT * FROM accounts WHERE product_id = ? OR id = ? OR id IN (SELECT account_id FROM channels WHERE product_id = ?)')
-      .all(productId, alsoAccountId, productId) as Row[]
+      .prepare(
+        `SELECT * FROM accounts WHERE product_id = ? OR id = ? OR id IN (SELECT account_id FROM channels WHERE product_id = ?)
+            OR id IN (SELECT a.account_id FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id WHERE o.product_id = ? AND a.state = 'confirmed')`
+      )
+      .all(productId, alsoAccountId, productId, productId) as Row[]
     return rows.map(mapAccount)
   }
 
@@ -246,6 +250,9 @@ export class FlowStore {
    * An opportunity of the same product, on the same platform and in the same discussion (compared by the
    * platform's own discussion id, across channels), written with a DIFFERENT login and in a speaking state.
    * Returns null when nobody else speaks there. Standalone posts are their own discussion and never conflict.
+   * The login of a reply that went out (or may have) is the one its send went out with: a channel moved to another
+   * account since (`channels.setAccount`) does not make the old login's words the new one's. A failed attempt said
+   * nothing, so its reply is the channel's current login's. At most one such send exists (idx_actions_one_open).
    */
   otherLoginSpeaking(q: { productId: Id; platform: string; discussionExternalId: string; accountId: Id; exceptOpportunityId?: Id }): Opportunity | null {
     const row = this.db
@@ -253,7 +260,8 @@ export class FlowStore {
         `SELECT o.* FROM opportunities o
            JOIN channels c ON c.id = o.channel_id
            JOIN discussions d ON d.id = o.discussion_id
-          WHERE o.kind = 'reply' AND o.product_id = ? AND c.platform = ? AND d.external_id = ? AND c.account_id != ?
+          WHERE o.kind = 'reply' AND o.product_id = ? AND c.platform = ? AND d.external_id = ?
+            AND COALESCE((SELECT a.account_id FROM send_actions a WHERE a.opportunity_id = o.id AND a.state IN ('sending', 'unknown', 'confirmed')), c.account_id) != ?
             AND o.id != ? AND o.state IN (${SPEAKING_STATES.map(() => '?').join(', ')})
           ORDER BY o.updated_at, o.rowid LIMIT 1`
       )

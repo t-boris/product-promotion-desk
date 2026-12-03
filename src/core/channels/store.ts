@@ -71,7 +71,8 @@ export class ChannelsStore {
   }
 
   setAccountAccess(id: string, access: AccountAccess, viaAccountId: string | null, kind: string | null): Account {
-    this.db.prepare('UPDATE accounts SET access = ?, via_account_id = ?, kind = ? WHERE id = ?').run(access, viaAccountId, kind, id)
+    // The place a key named belongs to the key's way of working: after a change the account holds no place until its next check says one.
+    this.db.prepare('UPDATE accounts SET access = ?, via_account_id = ?, kind = ?, identity_id = NULL, identity_url = NULL WHERE id = ?').run(access, viaAccountId, kind, id)
     return this.repos.account(id)
   }
 
@@ -357,6 +358,26 @@ export class ChannelsStore {
     return this.repos.account(id)
   }
 
+  /**
+   * Records the place the account's key names (`LoginState.identityId` / `identityUrl`). Kept across a refused key, like `last_identity`: it is the
+   * place the account is expected to hold.
+   */
+  setIdentityPlace(id: string, identityId: string | null, identityUrl: string | null): void {
+    this.db.prepare('UPDATE accounts SET identity_id = ?, identity_url = ? WHERE id = ?').run(identityId, identityUrl, id)
+  }
+
+  /** The number and address of the place the account's key names, when a check has said them. */
+  identityPlace(id: string): { id: string; url: string | null } | null {
+    const row = this.db.prepare('SELECT identity_id AS id, identity_url AS url FROM accounts WHERE id = ?').get(id) as { id: string | null; url: string | null } | undefined
+    return row?.id ? { id: row.id, url: row.url } : null
+  }
+
+  /** Another account of the platform that holds the place with this number, or null. */
+  accountHolding(platform: string, identityId: string, exceptAccountId: string): Account | null {
+    const row = this.db.prepare('SELECT id FROM accounts WHERE platform = ? AND identity_id = ? AND id <> ? ORDER BY created_at LIMIT 1').get(platform, identityId, exceptAccountId) as { id: string } | undefined
+    return row ? this.repos.account(row.id) : null
+  }
+
   /** The identity most recently seen signed in (kept across logouts), or null if none was ever confirmed. */
   lastIdentity(id: string): string | null {
     const row = this.db.prepare('SELECT last_identity AS v FROM accounts WHERE id = ?').get(id) as { v: string | null } | undefined
@@ -405,6 +426,46 @@ export class ChannelsStore {
     if (patch.nextCheckAt !== undefined) add('next_check_at', patch.nextCheckAt)
     if (sets.length > 0) this.db.prepare(`UPDATE channels SET ${sets.join(', ')} WHERE id = ?`).run(...values, id)
     return this.repos.channel(id)
+  }
+
+  /**
+   * Puts a channel on another account or address (`ChannelService.setAccount`, `useAccountAddress`). Only the channel's row changes: its discussions,
+   * drafts, sends and plan are tied to its id and stay. `baselineDoneAt: null` makes the next read a first look again.
+   */
+  relocateChannel(
+    id: string,
+    place: {
+      accountId: string
+      connectorId: string
+      target: string
+      url: string
+      capabilities: Capability[]
+      status: ChannelStatus
+      statusDetail: string
+      baselineDoneAt?: null
+      inboxBaselineDoneAt?: null
+      /** Forgets what the scheduler noted about the channel's old account (a problem it would resume the channel after). */
+      forgetSchedule?: true
+    }
+  ): Channel {
+    const resets = `${place.baselineDoneAt === null ? ', baseline_done_at = NULL' : ''}${place.inboxBaselineDoneAt === null ? ', inbox_baseline_done_at = NULL' : ''}`
+    this.db.transaction(() => {
+      this.db
+        .prepare(`UPDATE channels SET account_id = ?, connector_id = ?, target = ?, url = ?, capabilities_json = ?, status = ?, status_detail = ?${resets} WHERE id = ?`)
+        .run(place.accountId, place.connectorId, place.target, place.url, toJson(place.capabilities), place.status, place.statusDetail.slice(0, 500), id)
+      if (place.forgetSchedule) this.db.prepare('DELETE FROM scheduler_state WHERE channel_id = ?').run(id)
+    })()
+    return this.repos.channel(id)
+  }
+
+  /** Whether a run of the channel (a read, an assessment) is working now: it works with the channel's account and address as they were. */
+  hasRunningRun(channelId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM runs WHERE channel_id = ? AND status = 'running' LIMIT 1").get(channelId) !== undefined
+  }
+
+  /** How many posts of the channel the platform holds to publish at their time (DEC-077): the account that handed them over is the only one that reaches them. */
+  postsHeldByPlatform(channelId: string): number {
+    return (this.db.prepare('SELECT COUNT(*) AS n FROM platform_schedules WHERE channel_id = ?').get(channelId) as { n: number }).n
   }
 
   deleteChannel(id: string): void {

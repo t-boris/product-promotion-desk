@@ -101,6 +101,23 @@ describe('the add-a-channel flow', () => {
     expect(markup).not.toContain('data-testid="connect-account"')
   })
 
+  describe('an Instagram of the product next to the founder\'s login (the owner, 2026-12-03)', () => {
+    const founder = account('founder', 'instagram', { productId: 'p1', access: 'browser', identity: 'borisbuildsparties', identityUrl: null })
+    const brand = account('brand', 'instagram', { productId: 'p1', access: 'api', identity: '@vivaallc', identityUrl: 'https://www.instagram.com/vivaallc/' })
+
+    it('chooses the account the address belongs to, not the first in the list', () => {
+      const markup = flow({ startPlatform: 'instagram', startTarget: 'https://www.instagram.com/vivaallc/', accounts: [founder, brand] })
+      expect(markup).toMatch(/<option value="brand" selected="">/)
+      expect(flow({ startPlatform: 'instagram', accounts: [founder, brand] })).toMatch(/<option value="founder" selected="">/)
+    })
+
+    it('says so when the API account already has a channel in this product, which is most often the same place under another address', () => {
+      const markup = flow({ startPlatform: 'instagram', accounts: [brand], channels: [channel('c1', 'instagram', '@vivaallc', { accountId: 'brand' })] })
+      expect(markup).toContain('data-testid="add-place-channel"')
+      expect(flow({ startPlatform: 'instagram', accounts: [brand] })).not.toContain('data-testid="add-place-channel"')
+    })
+  })
+
   it('leads to the Accounts screen for the platform when no account fits, and offers nothing to connect with', () => {
     const markup = flow({ startPlatform: 'instagram' })
     expect(markup).toContain('data-testid="add-no-account"')

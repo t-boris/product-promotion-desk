@@ -40,7 +40,8 @@ export function mailboxBrowserAccount(mailbox: Pick<Mailbox, 'id' | 'address' | 
     status: 'ready',
     createdAt: mailbox.createdAt,
     lastCheckedAt: null,
-    lastCheckSignal: null
+    lastCheckSignal: null,
+    identityUrl: null
   }
 }
 

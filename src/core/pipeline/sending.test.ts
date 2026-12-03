@@ -1411,3 +1411,75 @@ describe('the owner API surfaces the gate\'s reasons', () => {
     expect(card.opportunity.state).toBe('confirmed')
   })
 })
+
+describe('a channel moved to another login (channels.setAccount)', () => {
+  it('sends nothing before it is activated again nor anything the old login was approved for; approved again, it sends through the new login', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    const other = world.addAccount({ label: 'Other', identity: 'other_acc' })
+
+    const moved = await world.core.router.call('channels.setAccount', { channelId: world.channel.id, accountId: other.id })
+    expect(moved).toMatchObject({ accountId: other.id, status: 'setup' })
+    const stale = await sendBlocked(world.opportunity(opp.id))
+    expect(stale.code).toBe('approval_stale')
+
+    // Approved again for the new login, it still waits for the owner to activate the moved channel.
+    await world.core.router.call('opportunities.approve', { id: opp.id })
+    await expect(sending().send(opp.id)).rejects.toThrow(/not been activated/)
+    expect(publishCalls()).toBe(0)
+
+    world.core.db.prepare("UPDATE channels SET status = 'active' WHERE id = ?").run(world.channel.id)
+    const action = await sending().send(opp.id)
+    expect(action).toMatchObject({ state: 'confirmed', accountId: other.id })
+    expect(publishCalls()).toBe(1)
+  })
+
+  it('still counts the replies the old login sent as the old login\'s: the new login does not speak in a discussion the old one spoke in', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    expect((await sending().send(opp.id)).state).toBe('confirmed')
+    const old = world.channel.accountId
+    const other = world.addAccount({ label: 'Other', identity: 'other_acc' })
+    await world.core.router.call('channels.setAccount', { channelId: world.channel.id, accountId: other.id })
+
+    const discussion = world.core.repos.discussion(world.opportunity(opp.id).discussionId as string)
+    const ask = (accountId: string) => world.store.otherLoginSpeaking({ productId: world.product.id, platform: 'fake', discussionExternalId: discussion.externalId, accountId })
+    expect(ask(other.id)?.id).toBe(opp.id)
+    expect(ask(old)).toBeNull()
+    // The sent reply is still shown as the old login's words.
+    expect(world.card(opp.id).accountLabel).toMatch(/^Main\b/)
+    // A comment the old login (a login of the library, not the product's own) writes there later by hand is still the product's, not a stranger's to answer.
+    world.core.db.prepare('UPDATE accounts SET product_id = NULL WHERE id = ?').run(old)
+    expect(world.store.productAccounts(world.product.id, other.id).map((a) => a.id)).toContain(old)
+  })
+
+  it('still shows the review queue when the old login is removed after the move: its sent reply is from a removed account', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    expect((await sending().send(opp.id)).state).toBe('confirmed')
+    const old = world.channel.accountId
+    const other = world.addAccount({ label: 'Other', identity: 'other_acc' })
+    await world.core.router.call('channels.setAccount', { channelId: world.channel.id, accountId: other.id })
+    await world.core.router.call('accounts.remove', { id: old })
+
+    expect(world.card(opp.id).accountLabel).toBe('(removed account)')
+    const listed = await world.core.router.call('opportunities.list', { productId: world.product.id })
+    expect(listed.map((c) => c.opportunity.id)).toContain(opp.id)
+  })
+
+  it('counts a reply whose send failed as the current login\'s: nothing was said by the old one', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    world.connector.publishScript.push({ kind: 'fail', error: 'rejected by the site' })
+    expect((await sending().send(opp.id)).state).toBe('failed')
+    const old = world.channel.accountId
+    const other = world.addAccount({ label: 'Other', identity: 'other_acc' })
+    await world.core.router.call('channels.setAccount', { channelId: world.channel.id, accountId: other.id })
+
+    const discussion = world.core.repos.discussion(world.opportunity(opp.id).discussionId as string)
+    const ask = (accountId: string) => world.store.otherLoginSpeaking({ productId: world.product.id, platform: 'fake', discussionExternalId: discussion.externalId, accountId })
+    expect(ask(other.id)).toBeNull()
+    expect(ask(old)?.id).toBe(opp.id)
+    expect(world.card(opp.id).accountLabel).toMatch(/^Other\b/)
+  })
+})
