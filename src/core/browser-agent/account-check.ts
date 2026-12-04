@@ -362,7 +362,11 @@ export function placeNameScript(): string {
 /** The names a page gives its site, never a profile's. */
 const SITE_NAMES = new Set(['facebook', 'instagram', 'threads', 'x', 'twitter', 'tiktok', 'pinterest', 'linkedin', 'reddit', 'youtube', 'log in', 'sign in'])
 
-/** The name of the profile a channel's page shows: its heading, else the first part of its title ("Boris Marenko | Facebook"); null when neither reads as one. */
+/**
+ * The name of the profile a channel's page shows: the first part of its title ("Boris Marenko | Facebook"), else its heading; null when neither reads
+ * as one. The title comes first because a site names the profile there, while the first heading can be a banner of the page: on the owner's
+ * Facebook Page it was "Manage Page", shown to an admin.
+ */
 export function nameOfPlace(raw: unknown): string | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
@@ -370,13 +374,11 @@ export function nameOfPlace(raw: unknown): string | null {
     const clean = name.replace(/\s+/g, ' ').trim()
     return clean.length >= 2 && clean.length <= 80 && !SITE_NAMES.has(clean.toLowerCase()) ? clean : null
   }
-  const heading = fit(text(r.heading, 120))
-  if (heading) return heading
   const title = text(r.title, 200)
     .replace(/^\(\d+\+?\)\s*/, '')
     .split(/\s+[|•·–—-]\s+/)[0]
     ?.replace(/\s*\(@[^)]*\)\s*$/, '')
-  return title ? fit(title) : null
+  return (title ? fit(title) : null) ?? fit(text(r.heading, 120))
 }
 
 // ───────────────────────── what may be pressed ─────────────────────────

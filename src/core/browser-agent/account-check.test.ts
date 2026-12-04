@@ -20,6 +20,7 @@ import {
   sameIdentity,
   samePlace,
   switchControlProblem,
+  nameOfPlace,
   type AccountCheckSetup,
   type ControlFacts
 } from './account-check'
@@ -330,5 +331,14 @@ describe('the brief of a post mission', () => {
     // Everything else of the brief is the same: the rules of publishing are not touched.
     const strip = (text: string) => text.split('\n').filter((line) => !/opening this address|has opened|^\s+(Then call|Start with) browser_snapshot/.test(line))
     expect(strip(post)).toEqual(strip(postMissionPrompt(request('post'), '2026-12-04')))
+  })
+})
+
+describe('the name a channel page shows', () => {
+  it('is read from the title before the heading, which can be a banner of the page', () => {
+    expect(nameOfPlace({ heading: 'Manage Page', title: 'Boris Marenko | Facebook' })).toBe('Boris Marenko')
+    expect(nameOfPlace({ heading: 'Boris Marenko', title: '(3) Facebook' })).toBe('Boris Marenko')
+    expect(nameOfPlace({ heading: '', title: 'Boris (@borisbuildsparties) • Instagram photos and videos' })).toBe('Boris')
+    expect(nameOfPlace({ heading: '', title: 'Facebook' })).toBeNull()
   })
 })
