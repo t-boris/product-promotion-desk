@@ -9,6 +9,7 @@ import type { TrialMetric } from './channel-trial'
 import type { CalendarKind } from './seasonal'
 import type { AudienceChannelState, AudienceReadStarted, PeoplePage, PeoplePageQuery, Person, PersonDetail, PersonFields, PersonInteraction } from './people'
 import type { ThemeView } from './post-themes'
+import type { AngleStatus, IdeaSourcesView, IdeaStatus, IdeasMade, IdeasPage, IdeasPageQuery, OwnerIdeaSource, PostOriginIds, SessionAsk, StudioIdea, StudioSessionDetail, StudioSessionListItem } from './studio'
 import type { SiteVisitsView, VisitSource } from './site-visits'
 import type { ProductChoices, VenueState, VenueStep } from './product-choices'
 import type { GoalMeasure, GoalProgress } from './goal-target'
@@ -698,7 +699,11 @@ export interface ApiMethods {
   'publications.suggest': [{ channelId: Id }, OpportunityCard]
   /** AI-suggested non-promotional personal post for a human profile account (no product mention, no links; draft only). */
   'publications.suggestPersonal': [{ channelId: Id }, OpportunityCard]
-  'publications.create': [{ channelId: Id; draft: DraftInput }, OpportunityCard]
+  /**
+   * `ideaId`: the idea of the Studio the post was made from (an idea of the same product); the post remembers it. `sessionId`, `angleId`: the session of
+   * the workbench it was made in and the angle chosen there. A post made in a session on a topic keeps the topic as an idea.
+   */
+  'publications.create': [{ channelId: Id; draft: DraftInput } & PostOriginIds, OpportunityCard]
 
   // content mix and the owner's own updates (DEC-033). The mix itself is saved with channels.updateSettings({ mix }).
   /** The mix of a channel as the owner sees it: each kind, when it last gave a draft and when the next is due, what waits, what is unused. */
@@ -716,7 +721,8 @@ export interface ApiMethods {
 
   // one post for several channels (DEC-032): a group is a wrapper, each version is an ordinary post of one channel
   /** Writes the post once for two or more channels of one product. Nothing is approved or sent. */
-  'postGroups.create': [{ productId: Id; channelIds: Id[]; draft: DraftInput }, PostGroupCard]
+  /** `ideaId`: as for `publications.create`; every version is linked, and they count as one post of the idea. */
+  'postGroups.create': [{ productId: Id; channelIds: Id[]; draft: DraftInput } & PostOriginIds, PostGroupCard]
   /** "Also post to…": an existing post of the owner joins a group (made if it has none) and gets a version for each channel. */
   'postGroups.extend': [{ opportunityId: Id; channelIds: Id[] }, PostGroupCard]
   'postGroups.get': [{ id: Id }, PostGroupCard]
@@ -824,6 +830,40 @@ export interface ApiMethods {
   'themes.list': [{ productId: Id }, ThemeView[]]
   'themes.save': [{ productId: Id; id?: Id | null; name: string; message?: string; from: string; to: string }, ThemeView[]]
   'themes.remove': [{ id: Id }, { removed: true }]
+  // the Studio (DEC-103): the ideas a product keeps for its posts. The AI only proposes; nothing here writes, approves or posts a post.
+  /** One page of the product's ideas, with how many each chip would show under the same search. `status` 'all' is every idea that is not rejected. */
+  'studio.ideas.page': [IdeasPageQuery, IdeasPage]
+  'studio.ideas.get': [{ id: Id }, StudioIdea]
+  /** What the application already knows that can become an idea with one press (Feed themes, the audience's words, dates ahead, the owner's notes). No AI. */
+  'studio.ideas.sources': [{ productId: Id }, IdeaSourcesView]
+  /** The owner's own idea, or one of the items of `studio.ideas.sources`, kept as an idea. */
+  'studio.ideas.add': [{ productId: Id; title: string; detail?: string; source?: OwnerIdeaSource; sourceNote?: string }, StudioIdea]
+  'studio.ideas.update': [{ id: Id; title?: string; detail?: string; status?: IdeaStatus }, StudioIdea]
+  'studio.ideas.remove': [{ id: Id }, { removed: true }]
+  /** The AI proposes `count` ideas (4 to 12, 8 by default) from what the application knows and the owner's wish. They are kept as `new`. */
+  'studio.ideas.suggest': [{ productId: Id; wish?: string; count?: number }, IdeasMade]
+  /** The AI proposes `count` new ideas (3 by default) that combine 2 to 5 of the kept ones. The chosen ideas stay as they are. */
+  'studio.ideas.mix': [{ productId: Id; ideaIds: Id[]; wish?: string; count?: number }, IdeasMade]
+  /**
+   * The workbench: a kept conversation about one idea (or about a topic the owner typed). `open` returns the session of the idea, making it when
+   * there is none yet; with a `topic` and no idea it always starts a new one. Nothing here writes, approves or posts a post.
+   */
+  'studio.sessions.open': [{ productId: Id; ideaId?: Id; topic?: string }, StudioSessionDetail]
+  'studio.sessions.get': [{ id: Id }, StudioSessionDetail]
+  /** The product's sessions, the one worked on last first. */
+  'studio.sessions.list': [{ productId: Id }, StudioSessionListItem[]]
+  /**
+   * The owner's turn and the AI's answer to it: one call of the engine (and one repair of a wrong answer). `ask` is a quick ask or `free` (then
+   * `text` is required). Both turns, the new angle cards and the new running summary are kept together, or nothing is when the AI fails
+   * (engine_unavailable, no_knowledge, proposal_failed).
+   */
+  'studio.sessions.say': [{ id: Id; text?: string; ask?: SessionAsk }, StudioSessionDetail]
+  /** The angle the post is made from, one at a time; `null` clears it. A chosen angle is kept. */
+  'studio.sessions.choose': [{ id: Id; angleId: Id | null }, StudioSessionDetail]
+  /** Keep or drop an angle, or take either back (`new`). Dropping the chosen angle clears the choice. */
+  'studio.angles.update': [{ id: Id; status: AngleStatus }, StudioSessionDetail]
+  /** The AI joins two or three angles of a session into one new angle. The crossed angles stay as they are. */
+  'studio.angles.cross': [{ sessionId: Id; angleIds: Id[]; wish?: string }, StudioSessionDetail]
   /** The first 500 of the product's people, the latest met first. Kept for the screen that still lists them whole; `people.page` is the list. */
   'people.list': [{ productId: Id }, Person[]]
   'people.page': [PeoplePageQuery, PeoplePage]
@@ -891,6 +931,7 @@ export type ChangeScope =
   | 'ai'
   | 'media'
   | 'people'
+  | 'studio'
 
 /**
  * Pushed from the core to every connected UI. `navigate` is the exception: the main process sends it straight to its own windows

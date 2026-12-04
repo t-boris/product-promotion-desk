@@ -1,0 +1,638 @@
+/* The Studio's Ideas board: the ask row, the quiet line of sources, the controls, a grid of idea cards, and the bar of a mix at the bottom. */
+
+.studio {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* The ask row: the wish takes the free width; the count and the two buttons keep their size and wrap under it in a narrow window. */
+.studio-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.studio-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.studio-ask-row .field {
+  margin: 0;
+}
+.studio-ask-wish {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.studio-ask-count {
+  flex: 0 0 auto;
+}
+.studio-ask-count select.input {
+  width: auto;
+  min-width: var(--control-min-w);
+}
+.studio-own .field:first-child {
+  margin-top: 0;
+}
+
+/* What the application already knows: one line that opens. The parts are split by a middle dot drawn here, so each part is one text. */
+.studio-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.studio-sources-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: var(--control-h);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--control-radius);
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+}
+.studio-sources-line:hover {
+  background: var(--hover-fill);
+}
+.studio-source-part + .studio-source-part::before {
+  content: '·';
+  margin-right: var(--space-2);
+  color: var(--text-3);
+}
+.studio-sources-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.studio-sources-items h3 {
+  margin: 0 0 var(--space-1);
+}
+.studio-source-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.studio-source-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+.studio-source-item:first-child {
+  border-top: 0;
+}
+.studio-source-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The controls: the chips wrap as one track; the search takes the free width; the order is as wide as its words. */
+.studio-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.studio-chips {
+  flex-wrap: wrap;
+}
+.studio-chips .segmented-option {
+  gap: var(--space-1);
+  cursor: default;
+}
+.studio-chip-count {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.studio-chips .segmented-option.quiet,
+.studio-chips .segmented-option.quiet .studio-chip-count {
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+.studio-controls .studio-search {
+  flex: 1 1 200px;
+  width: auto;
+  min-width: 0;
+}
+.studio-controls .studio-select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+}
+
+/* The cards: as many columns as fit, never narrower than a card can be read, one column in a narrow window. */
+.studio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+.studio-idea {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-idea.selected {
+  border-color: var(--accent);
+}
+.studio-idea.rejected .studio-idea-title,
+.studio-idea.rejected .studio-idea-detail {
+  color: var(--text-2);
+}
+.studio-idea-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.studio-idea-head input[type='checkbox'] {
+  flex: none;
+  margin-top: var(--space-1);
+}
+.studio-idea-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+}
+.studio-idea-head .badge,
+.studio-idea-head .icon-btn {
+  flex: none;
+}
+.studio-star.on {
+  color: var(--attention);
+}
+.studio-idea-detail,
+.studio-idea-origin,
+.studio-idea-posts {
+  margin: 0;
+  line-height: var(--lh-prose);
+}
+.studio-idea-note {
+  color: var(--text-1);
+}
+.studio-idea-posts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.studio-idea-platforms,
+.studio-idea-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.studio-idea-actions {
+  margin-top: var(--space-1);
+}
+.studio-idea-edit .field:first-child {
+  margin-top: 0;
+}
+
+/* The four scores: a label, a bar and the number on one line each. The reason is shown under the line while it is pointed at or focused. */
+.studio-meters {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: var(--space-1) var(--space-3);
+}
+.studio-meter {
+  --meter: var(--text-2);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(24px, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-h);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-caption);
+}
+.studio-meter.tone-good {
+  --meter: var(--success);
+}
+.studio-meter.tone-warn {
+  --meter: var(--attention);
+}
+.studio-meter.tone-bad {
+  --meter: var(--error);
+}
+.studio-meter-label {
+  color: var(--text-2);
+}
+.studio-meter-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--segment-track);
+  overflow: hidden;
+}
+.studio-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--meter);
+}
+.studio-meter-value {
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-medium);
+  color: var(--meter);
+}
+.studio-meter-warning {
+  grid-column: 1 / -1;
+  color: var(--error);
+}
+.studio-meter-why {
+  display: none;
+  grid-column: 1 / -1;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-1);
+  line-height: var(--lh-prose);
+}
+.studio-meter:hover .studio-meter-why,
+.studio-meter:focus .studio-meter-why,
+.studio-meter:focus-visible .studio-meter-why {
+  display: block;
+}
+.studio-none {
+  margin: 0;
+}
+
+/* The mix bar stays at the bottom of the window while ideas are ticked; its parts wrap in a narrow window. */
+.studio-mix {
+  position: sticky;
+  bottom: calc(-1 * var(--content-bottom, 0px));
+  z-index: var(--layer-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.studio-mix-wish {
+  flex: 1 1 220px;
+  width: auto;
+  min-width: 0;
+}
+
+/* ───────────── The workbench ───────────── */
+
+/* With a workbench open the board is a narrow list beside it. In a narrow window only the workbench is shown: "Back to ideas" leads to the board. */
+.studio-split {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+.studio-board {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.studio-work-back {
+  display: none;
+}
+@container (max-width: 900px) {
+  .studio-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-split > .studio-board {
+    display: none;
+  }
+  .studio-work-back {
+    display: inline-flex;
+  }
+}
+.studio-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* An idea in the narrow list: the title takes the line, the star and "show whole" stay at its end, the scores are small numbers under it. */
+.studio-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: var(--space-1) var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  overflow-wrap: anywhere;
+}
+.studio-compact.open {
+  border-color: var(--accent);
+}
+.studio-compact-title {
+  color: inherit;
+  font-weight: 600;
+  line-height: var(--lh-title);
+  text-decoration: none;
+}
+.studio-compact-title:hover {
+  text-decoration: underline;
+}
+.studio-compact.rejected .studio-compact-title {
+  color: var(--text-2);
+}
+.studio-compact-scores {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+}
+.studio-compact-score-value {
+  color: var(--text-1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.studio-compact-scores .tone-bad .studio-compact-score-value {
+  color: var(--error);
+}
+
+/* The way into the workbench without an idea, and the recent sessions. */
+.studio-sessions-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.studio-session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.studio-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.studio-work {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.studio-work-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+.studio-work-head .btn {
+  flex: none;
+}
+.studio-work-what {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-work-what h2 {
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+}
+.studio-work-detail {
+  margin: var(--space-1) 0 0;
+  color: var(--text-1);
+  line-height: var(--lh-prose);
+}
+.studio-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+/* The conversation: the owner's turns stand to the right, the AI's take the width, with its angle cards under the words. */
+.studio-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.studio-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.studio-turn.mine {
+  align-items: flex-end;
+}
+.studio-turn-said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  line-height: var(--lh-prose);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.studio-turn.mine .studio-turn-said {
+  background: var(--surface-2);
+}
+.studio-turn-angles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-3);
+  align-items: start;
+  align-self: stretch;
+  margin-top: var(--space-1);
+}
+
+/* An angle card. */
+.studio-angle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-angle.selected {
+  border-color: var(--accent);
+}
+.studio-angle.chosen {
+  border-color: var(--good);
+}
+.studio-angle.dropped > :not(.studio-idea-actions) {
+  opacity: 0.6;
+}
+.studio-angle-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.studio-angle-head input[type='checkbox'],
+.studio-angle-head .badge {
+  flex: none;
+}
+.studio-angle-head input[type='checkbox'] {
+  margin-top: var(--space-1);
+}
+.studio-angle-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+}
+.studio-angle-hook,
+.post-idea-hook {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line-strong);
+  font-style: italic;
+  line-height: var(--lh-prose);
+}
+.studio-angle-sketch,
+.studio-angle-line {
+  margin: 0;
+  line-height: var(--lh-prose);
+}
+.studio-angle-about,
+.studio-angle-scores {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.studio-angle-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.studio-angle-fit {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.studio-fit {
+  border-radius: var(--radius-sm);
+}
+.studio-fit-value {
+  font-variant-numeric: tabular-nums;
+}
+.studio-fit:hover .studio-meter-why,
+.studio-fit:focus .studio-meter-why,
+.studio-fit:focus-visible .studio-meter-why {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+/* The kept angles side by side: one column each, scrolled sideways when they do not fit. Each card's sections are rows of one shared grid, so the
+   same section of neighbouring cards starts on one line whatever the length of the text above it. */
+.studio-kept-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(280px, 1fr);
+  grid-template-rows: repeat(8, auto);
+  gap: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+}
+.studio-angle.aligned {
+  display: grid;
+  grid-row: span 8;
+  grid-template-rows: subgrid;
+  align-items: start;
+}
+
+/* What the owner says: the cross bar, the quick asks, the field and Send. It stays at the bottom of the window. */
+.studio-say {
+  position: sticky;
+  bottom: calc(-1 * var(--content-bottom, 0px));
+  z-index: var(--layer-sticky);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.studio-cross,
+.studio-asks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.studio-say-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.studio-say-text {
+  flex: 1 1 260px;
+  width: auto;
+  min-width: 0;
+  resize: vertical;
+}
+
+/* The idea a new post is made from, at the top of the post form. */
+.post-idea {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.post-idea-angle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--line);
+}

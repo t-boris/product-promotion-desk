@@ -13,7 +13,7 @@ const KEEP_FINISHED_MS = 60_000
 const NOTIFY_EVERY_MS = 250
 
 /** What the panel calls a run, by the label the services give their tasks; a label not listed shows as it is. */
-const TITLES: Record<string, string> = {
+export const AI_TITLES: Record<string, string> = {
   'accounts.profile': 'Proposing a profile',
   'accounts.picture': 'Making the picture',
   'agent.signup': 'Creating the account on the site',
@@ -41,14 +41,18 @@ const TITLES: Record<string, string> = {
   'quick.caption': 'Writing the caption',
   'quick.picture': 'Planning the picture',
   'quick.angle': 'Choosing an angle from the trends',
-  'quick.assess': 'Assessing the post'
+  'quick.assess': 'Assessing the post',
+  'studio.ideas': 'Proposing post ideas',
+  'studio.mix': 'Mixing ideas',
+  'studio.talk': 'Developing the idea',
+  'studio.cross': 'Crossing angles'
 }
 
 /** A run that corrects the answer of an earlier one ("<label>.repair") is named after it. */
 export const titleOf = (label: string, given?: string): string => {
   if (given?.trim()) return given.trim()
   if (label.endsWith('.repair')) return `Correcting: ${titleOf(label.slice(0, -'.repair'.length)).toLowerCase()}`
-  return TITLES[label] ?? label
+  return AI_TITLES[label] ?? label
 }
 
 interface Live {

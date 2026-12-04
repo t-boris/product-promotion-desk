@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { quickTrendsSubject, type QuickAssessment, type QuickSuggestion, type QuickTrendsResult } from '../shared/quick-ai'
 import type { QuickCard } from '../shared/quick-post'
 import { answerFate } from '../renderer/src/assist/field-logic'
-import { angleLine, captionAction, captionArgs, captionAround, captionBlockedReason, whereReason } from '../renderer/src/pages/review/quick/ai/caption-logic'
+import { angleLine, captionAction, captionArgs, captionAround, captionBlockedReason, ideaArg, whereReason } from '../renderer/src/pages/review/quick/ai/caption-logic'
 import { assessArgs, goalLine, marketerBlockedReason, pictureFacts, readingCurrent, readingOf, suggestionLabel, suggestionState, suggestionText, VERDICT_VIEW } from '../renderer/src/pages/review/quick/ai/marketer-logic'
 import { appliedCard, cardUndoable, cardValue, pictureAction, pictureArgs, pictureAround, pictureSkippedNote, undoCard } from '../renderer/src/pages/review/quick/ai/picture-logic'
 import { angleInUse, angleToUse, angleUsable, progressSubject, STILL_YOURS, trendsArgs, trendsBlockedReason, trendsFate, trendsSkippedNote, trendsView } from '../renderer/src/pages/review/quick/ai/trends-logic'
@@ -279,5 +279,25 @@ describe('what the interface asks, the core takes', () => {
     for (const platform of ['instagram', 'threads', 'facebook']) {
       expect(await world.core.router.call('quick.caption', captionArgs({ productId: world.product.id, channelId: null, platform, caption: '', angle: '', headline: '', video: false }, ''))).toEqual({ caption: 'Your chart in a minute.' })
     }
+  })
+})
+
+describe('a post made from an idea of the Studio', () => {
+  const post = { productId: 'p1', channelId: 'c1', platform: 'instagram', caption: '', angle: '' }
+  const IDEA = 'A proposal on a yacht. Show the route and the sunset.'
+
+  it('every help is told the idea: writing, improving, the picture and the marketer', () => {
+    expect(captionArgs({ ...post, headline: '', video: false, idea: IDEA }, '')).toMatchObject({ idea: IDEA })
+    expect(captionArgs({ ...post, caption: 'Read your chart.', headline: '', video: false, idea: IDEA }, 'shorter')).toMatchObject({ idea: IDEA, wish: 'shorter' })
+    expect(pictureArgs({ ...post, idea: IDEA }, { kind: 'card' }, { headline: '', description: '' })).toMatchObject({ idea: IDEA })
+    expect(assessArgs({ ...post, idea: IDEA }, { kind: 'none' })).toMatchObject({ idea: IDEA })
+  })
+
+  it('nothing is sent without an idea; an idea is one line, and one longer than the core reads is not sent cut', () => {
+    expect(captionArgs({ ...post, headline: '', video: false }, '')).not.toHaveProperty('idea')
+    expect(pictureArgs({ ...post, idea: '  ' }, { kind: 'card' }, { headline: '', description: '' })).not.toHaveProperty('idea')
+    expect(assessArgs(post, { kind: 'none' })).not.toHaveProperty('idea')
+    expect(ideaArg(' A proposal\n on a yacht ')).toBe('A proposal on a yacht')
+    expect(ideaArg('x'.repeat(2001))).toBeUndefined()
   })
 })

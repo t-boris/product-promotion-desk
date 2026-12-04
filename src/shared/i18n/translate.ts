@@ -2,9 +2,10 @@ import type { UiLanguage } from '../language'
 import { RU_EXACT } from './ru'
 import { RU_PATTERNS, type PatternRule } from './patterns'
 import { RU_AUDIENCE_PATTERNS } from './ru/audience'
+import { RU_STUDIO_PATTERNS } from './ru/studio'
 
-/** The rules of the audience readings begin with their own words, so they are tried first. */
-const PATTERNS: readonly PatternRule[] = [...RU_AUDIENCE_PATTERNS, ...RU_PATTERNS]
+/** The rules of the audience readings and of the Studio begin (or end) with their own words, so they are tried first. */
+const PATTERNS: readonly PatternRule[] = [...RU_AUDIENCE_PATTERNS, ...RU_STUDIO_PATTERNS, ...RU_PATTERNS]
 
 const MAX_CACHE_SIZE = 4096
 const ruCache = new Map<string, string>()
@@ -12,6 +13,30 @@ const ruCache = new Map<string, string>()
 /** Clears the memoized translation cache (used in tests). */
 export function clearTranslationCache(): void {
   ruCache.clear()
+}
+
+/**
+ * The lines about a run of the AI hold its title inside them: the pill of the top bar ("AI working: <title> · 0:23", "AI: <title> finished") and a
+ * run that corrects an earlier answer ("Correcting: <title in small letters>"). The title is found the way a title alone is (the dictionary, then
+ * the rules), so a run's name reads the same in the pill and in the panel; a title with no Russian stays as it is inside the Russian line.
+ */
+const RUN_ENDED: Record<string, string> = { finished: 'готово', failed: 'ошибка', stopped: 'остановлено' }
+const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1)
+const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+const runTitle = (title: string): string => lookupCore(title) ?? title
+
+function lookupRunLine(line: string): string | null {
+  if (!line.startsWith('AI') && !line.startsWith('Correcting: ')) return null
+  const working = /^AI working: (.+) · (\d+:\d\d(?: \(\+\d+\))?)$/.exec(line)
+  if (working) return `ИИ работает: ${runTitle(working[1])} · ${working[2]}`
+  const ended = /^AI: (.+) (finished|failed|stopped)$/.exec(line)
+  if (ended) return `ИИ: ${runTitle(ended[1])} — ${RUN_ENDED[ended[2]]}`
+  const correcting = /^Correcting: (.+)$/.exec(line)
+  if (correcting) {
+    const title = lookupCore(upperFirst(correcting[1]))
+    return `Исправление ответа: ${title === null ? correcting[1] : lowerFirst(title)}`
+  }
+  return null
 }
 
 function lookupCore(core: string): string | null {
@@ -23,6 +48,9 @@ function lookupCore(core: string): string | null {
     const byNorm = RU_EXACT[normalized]
     if (byNorm !== undefined) return byNorm
   }
+
+  const run = lookupRunLine(normalized)
+  if (run !== null) return run
 
   for (const [regex, replace] of PATTERNS) {
     if (regex.test(normalized)) {

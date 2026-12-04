@@ -15,11 +15,11 @@ const post = (form: DraftForm): PostText => ({ title: form.title, text: form.tex
  * "Draft with AI" for a new publication: the owner says in a few words what it is about (or nothing), and the AI writes the title and
  * the text from the approved product knowledge and the channel's rules. Both go into the form, never into storage: the owner reads
  * them, changes them and saves the draft. "Undo" empties them again while the owner has not typed over them. The AI control is never
- * the filled button (V-10).
+ * the filled button (V-10). `startAbout` is what the line starts with when the form was opened for an idea of the Studio.
  */
-export function PostDrafter({ productId, channelId, form, onChange }: { productId: Id; channelId: Id; form: DraftForm; onChange: Dispatch<SetStateAction<DraftForm>> }) {
+export function PostDrafter({ productId, channelId, form, onChange, startAbout = '' }: { productId: Id; channelId: Id; form: DraftForm; onChange: Dispatch<SetStateAction<DraftForm>>; startAbout?: string }) {
   const id = useId()
-  const [about, setAbout] = useState('')
+  const [about, setAbout] = useState(startAbout)
   const [applied, setApplied] = useState<PostText | null>(null)
   const [skipped, setSkipped] = useState<'typed' | 'channel' | null>(null)
   // What the AI found on the web for its post (only when it searched).
@@ -108,7 +108,7 @@ export function PostDrafter({ productId, channelId, form, onChange }: { productI
           }
         }}
         disabled={state.busy}
-        maxLength={300}
+        maxLength={1000}
         placeholder="Optional: for example, how the chart is built"
         data-testid="post-drafter-about"
       />

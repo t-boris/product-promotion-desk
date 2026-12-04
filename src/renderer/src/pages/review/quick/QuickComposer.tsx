@@ -35,6 +35,8 @@ export interface QuickSlotContext {
   disabled: boolean
   /** The angle the owner chose from the trends, and the description an illustration is made from: what the helps share, kept with the form. */
   angle: string
+  /** What the post is about, from the idea of the Studio the form was opened for; '' otherwise. */
+  idea: string
   illustrationWish: string
   setAngle: (angle: string) => void
   setIllustrationWish: (description: string) => void
@@ -66,6 +68,7 @@ export function QuickComposer({
   disabled,
   draft = null,
   autoFocus = false,
+  idea = '',
   captionExtras,
   pictureExtras,
   thinkItThrough
@@ -86,6 +89,8 @@ export function QuickComposer({
   /** The saved draft this form came from, when it is one: who wrote it is said above the fields. */
   draft?: Draft | null
   autoFocus?: boolean
+  /** What the post is about when the form was opened for an idea of the Studio: the AI's helps are told it. */
+  idea?: string
   captionExtras?: (context: QuickSlotContext) => ReactNode
   pictureExtras?: (context: QuickSlotContext) => ReactNode
   thinkItThrough?: (context: QuickSlotContext) => ReactNode
@@ -109,6 +114,7 @@ export function QuickComposer({
     cardPicture: isCardPicture(form),
     disabled,
     angle: form.angle,
+    idea,
     illustrationWish: form.illustrationWish,
     setAngle: (angle) => onChange((current) => withAngle(current, angle)),
     setIllustrationWish: (description) => onChange((current) => withIllustrationWish(current, description)),

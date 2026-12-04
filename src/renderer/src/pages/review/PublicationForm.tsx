@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { postTypeOfPlatform } from '../../../../shared/quick-post'
 import { hasTopicField } from '../../../../shared/topic-tag'
+import { originIds, postAbout, type PostOrigin } from '../../../../shared/studio'
 import type { GroupChannelOption, Id, IsoTime } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
-import { Button, Card, ErrorNote, useOpenForm } from '../../ui'
+import { Badge, Button, Card, ErrorNote, useOpenForm } from '../../ui'
 import { DraftEditor, emptyForm, toInput, type DraftForm } from './DraftEditor'
 import { PostDrafter } from './PostDrafter'
 import { PostFromMaterial } from './PostFromMaterial'
@@ -11,6 +12,7 @@ import type { PostAuthor } from './PostPreview'
 import { saveIntent, saveLabel, toggled, whereRows } from './post-group'
 import { WhereToPost, useChannelOptions } from './WhereToPost'
 import { plannedTimeNote } from '../posts/planned-note'
+import { ANGLE_FORMAT_LABEL } from '../studio/workbench-view'
 import { blockedChannels, chosenPlatforms, kindOfChannels } from './quick/kinds'
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
@@ -28,8 +30,11 @@ import { storeCard } from './quick/store-card'
  * app draws as the default), every other channel an article (a title, the text, pictures in it). The two are never ticked together, so the other
  * kind's channels are off, with the reason, while one kind is ticked; with nothing ticked the article form shows and every channel is offered.
  * Each kind keeps what was typed in it while the form is open, so ticking the other kind and coming back loses nothing.
+ *
+ * Opened from the Studio (`origin`: an idea, and the angle chosen for it in the workbench), the form says what it is made from, tells the AI helps of
+ * both kinds of post what the post is about, and the saved post remembers it. Nothing is written for the owner: the fields start empty, as always.
  */
-export function PublicationForm({ productId, channelId, platform, author, plannedAt = null, onCreated, onCancel }: { productId: Id; channelId: Id; platform: string; author: PostAuthor; /** The time the post is planned for when it was started from a day of the calendar; the draft is saved with it. */ plannedAt?: IsoTime | null; /** `note` says what could not be done beside saving (a time a channel cannot take). */ onCreated: (channelId: Id, note?: string) => void; onCancel: () => void }) {
+export function PublicationForm({ productId, channelId, platform, author, plannedAt = null, origin = null, onCreated, onCancel }: { productId: Id; channelId: Id; platform: string; author: PostAuthor; /** What the post is made from in the Studio, or null. */ origin?: PostOrigin | null; /** The time the post is planned for when it was started from a day of the calendar; the draft is saved with it. */ plannedAt?: IsoTime | null; /** `note` says what could not be done beside saving (a time a channel cannot take). */ onCreated: (channelId: Id, note?: string) => void; onCancel: () => void }) {
   // The form is open on demand, so "Save as draft" is the screen's filled button while it is the form opened last.
   const saveVariant = useOpenForm()
   // One form for each kind of post; the channels ticked decide which one is shown.
@@ -63,11 +68,13 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const voices = previewVoices(options.data ?? known, chosen, own)
   const blocked = blockedChannels(rows, chosen, own)
   const intent = saveIntent(chosen, rows)
+  // What the AI helps of the form are told the post is about: the idea, and the angle chosen for it.
+  const about = origin ? postAbout(origin) : ''
   const [create, creating] = useAction(async () => {
     // A card is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
     const sent = formAsSent(quick, reelShown)
     const draft = kind === 'quick' ? quickInput(sent, isCardPicture(sent) ? await storeCard(productId, sent) : undefined) : input
-    const plan = savePlan(intent, productId, draft)
+    const plan = savePlan(intent, productId, draft, originIds(origin))
     if (!plan) return
     const made = plan.method === 'publications.create' ? [(await call('publications.create', plan.args)).opportunity.id] : (await call('postGroups.create', plan.args)).versions.map((v) => v.card.opportunity.id)
     // A time chosen on the calendar goes on every version the channel can take; a refusal is reported, the draft stays.
@@ -93,12 +100,32 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   return (
     <Card title="New publication">
       <div className="review-body">
+        {origin && (
+          <div className="note post-idea" data-testid="post-from-idea">
+            <div>
+              <span className="muted small">From your idea</span> <strong data-no-i18n>{origin.title}</strong>
+            </div>
+            {origin.detail && <div data-no-i18n>{origin.detail}</div>}
+            {origin.angle && (
+              <div className="post-idea-angle" data-testid="post-from-angle">
+                <div>
+                  <span className="muted small">Chosen angle</span> <strong data-no-i18n>{origin.angle.title}</strong> <Badge>{ANGLE_FORMAT_LABEL[origin.angle.format]}</Badge>
+                </div>
+                <blockquote className="post-idea-hook" data-no-i18n>
+                  {origin.angle.hook}
+                </blockquote>
+                <div data-no-i18n>{origin.angle.sketch}</div>
+              </div>
+            )}
+            <div className="muted small">The AI here is told about it, and the post you save is remembered on the idea in the Studio.</div>
+          </div>
+        )}
         {kind === 'quick' ? (
-          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} />
+          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} />
         ) : (
           <>
             <PostFromMaterial productId={productId} channelId={channelId} form={form} onChange={setForm} />
-            <PostDrafter productId={productId} channelId={channelId} form={form} onChange={setForm} />
+            <PostDrafter productId={productId} channelId={channelId} form={form} onChange={setForm} startAbout={about || undefined} />
             <DraftEditor form={form} onChange={setForm} withTitle disabled={creating.busy} draft={null} autoFocus={picked === null} ai={{ channelId }} post={{ productId, platform, author, voices, waysOf: channelId, platforms }} />
           </>
         )}

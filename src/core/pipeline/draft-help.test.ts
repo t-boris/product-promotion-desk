@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { DraftHelpResult, Opportunity } from '../../shared/types'
 import { AiError } from '../ports'
-import { DraftHelp, readDraftAnswer, type DraftHelpInput, type DraftHelper } from './draft-help'
+import { DraftHelp, MAX_ABOUT, readDraftAnswer, type DraftHelpInput, type DraftHelper } from './draft-help'
 import { PUBLICATION_SYSTEM, REPLY_SYSTEM } from './draft-prompt'
 import { closeWorld, makeClaim, makeWorld, type World } from './test-fixture'
 
@@ -667,7 +667,7 @@ describe('drafts.refine: the owner\'s own lines are never cut', () => {
     const form = { title: '', text: 'hi' }
     const long = `${'shorter '.repeat(40)}but never mention the price`
     expect(await refusal({ field: 'text', opportunityId: opp.id, form, instruction: long })).toBe('invalid_input')
-    expect(await refusal({ field: 'post', channelId: world.channel.id, form: { title: '', text: '' }, about: 'x'.repeat(301) })).toBe('invalid_input')
+    expect(await refusal({ field: 'post', channelId: world.channel.id, form: { title: '', text: '' }, about: 'x'.repeat(MAX_ABOUT + 1) })).toBe('invalid_input')
     expect(await refusal({ field: 'text', opportunityId: opp.id, form, instruction: 42 as unknown as string })).toBe('invalid_input')
     expect(world.engine.calls).toEqual([])
   })

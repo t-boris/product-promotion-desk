@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { channelDisplayName } from '../../../shared/channel-name'
 import { localDay } from '../../../shared/local-day'
 import { isPersonalHumanAccount } from '../../../shared/personal-account'
+import { originOfIdea, originOfSession, type PostOrigin } from '../../../shared/studio'
 import type { Channel, Id, IsoTime, Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
 import { useCurrentProduct } from '../product-context'
@@ -14,7 +15,7 @@ import { usePaging } from '../list-paging'
 import { ShowMore } from './ShowMore'
 import { NoProduct } from './ProductScreen'
 import { PostDetail } from './posts/PostDetail'
-import { postsCalendarAsked } from '../route'
+import { postsCalendarAsked, postsHref, postsIdeaOf, postsPostOf, postsSessionOf } from '../route'
 import { Campaigns } from './posts/Campaigns'
 import { DatesAhead } from './posts/DatesAhead'
 import { LaunchVenues } from './posts/LaunchVenues'
@@ -64,6 +65,8 @@ export function PostsPage() {
 interface Writing {
   channelId: Id
   plannedAt: IsoTime | null
+  /** What the post is made from in the Studio ("Make a post" on an idea, "Make the post" in the workbench), or absent. */
+  origin?: PostOrigin
 }
 
 /**
@@ -194,12 +197,46 @@ function PostsScreen({ product }: { product: Product }) {
     setQuery('')
   }
 
+  // "Make a post" in the Studio lands here with the idea (or the session of the workbench) named in the address: the new-post form opens for
+  // it, once. The address then loses it, so that coming back to Posts does not open the form again.
+  const [askedIdea, setAskedIdea] = useState(() => postsIdeaOf(window.location.hash))
+  const [askedSession, setAskedSession] = useState(() => postsSessionOf(window.location.hash))
+  const ideaQuery = useQuery('studio.ideas.get', { id: askedIdea ?? '' }, [], { skip: askedIdea === null || askedSession !== null })
+  const sessionQuery = useQuery('studio.sessions.get', { id: askedSession ?? '' }, [], { skip: askedSession === null })
+  const askedOrigin: PostOrigin | null =
+    askedSession !== null
+      ? sessionQuery.data?.id === askedSession && sessionQuery.data.productId === product.id
+        ? originOfSession(sessionQuery.data)
+        : null
+      : askedIdea !== null && ideaQuery.data?.id === askedIdea && ideaQuery.data.productId === product.id
+        ? originOfIdea(ideaQuery.data)
+        : null
+  const askedKey = askedOrigin ? `${askedOrigin.ideaId}:${askedOrigin.sessionId}` : null
+  useEffect(() => {
+    if (!askedOrigin || !target) return
+    setNote(null)
+    setWriting({ channelId: target.id, plannedAt: null, origin: askedOrigin })
+    setAskedIdea(null)
+    setAskedSession(null)
+    window.history.replaceState(null, '', postsHref())
+  }, [askedKey, target?.id])
+
+  // An idea's "post made" link names the post: it is shown, wherever the filters were.
+  const [askedPost, setAskedPost] = useState(() => postsPostOf(window.location.hash))
+  useEffect(() => {
+    if (askedPost === null || cardsQuery.data === undefined || groupsQuery.data === undefined) return
+    const row = rows.find((r) => r.id === askedPost || r.cards.some((card) => card.opportunity.id === askedPost))
+    if (row) openRow(row.id)
+    setAskedPost(null)
+    window.history.replaceState(null, '', postsHref())
+  }, [askedPost, rows, cardsQuery.data, groupsQuery.data])
+
   const loading = (channelsQuery.loading && !channelsQuery.data) || (cardsQuery.loading && !cardsQuery.data)
   const noChannels = channelsQuery.data !== undefined && channels.length === 0
   const nothingYet = !loading && rows.length === 0 && !noChannels
   // With nothing written yet the empty state's "Write one myself" is the screen's filled button; the header then does not offer a second one with the same name.
   const emptyOffersWrite = nothingYet && view === 'list' && writing === null
-  const error = channelsQuery.error ?? cardsQuery.error ?? repliesQuery.error ?? groupsQuery.error
+  const error = channelsQuery.error ?? cardsQuery.error ?? repliesQuery.error ?? groupsQuery.error ?? (askedSession !== null ? sessionQuery.error : askedIdea !== null ? ideaQuery.error : null)
 
   const suggestControl =
     channels.length > 1 && channelId === null ? (
@@ -380,6 +417,7 @@ function PostsScreen({ product }: { product: Product }) {
             platform={(channels.find((c) => c.id === writing.channelId) ?? target).platform}
             author={{ name: authorName, target: channelDisplayName(channels.find((c) => c.id === writing.channelId) ?? target) }}
             plannedAt={writing.plannedAt}
+            origin={writing.origin ?? null}
             onCreated={(_created, saveNote) => {
               // The post just made is shown among all of them, wherever the filters were.
               setNote(saveNote ?? null)

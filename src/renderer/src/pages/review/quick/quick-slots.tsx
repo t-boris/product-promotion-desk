@@ -8,7 +8,7 @@ export type QuickSlots = Pick<ComponentProps<typeof QuickComposer>, 'captionExtr
 
 /** What every help is told of the post: the one place that reads the composer's context into theirs. */
 function postOf(context: QuickSlotContext): QuickAiPost {
-  return { productId: context.productId, channelId: context.channelId, platform: context.platform, caption: context.caption, angle: context.angle, disabled: context.disabled }
+  return { productId: context.productId, channelId: context.channelId, platform: context.platform, caption: context.caption, angle: context.angle, idea: context.idea, disabled: context.disabled }
 }
 
 /**

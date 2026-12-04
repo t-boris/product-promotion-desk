@@ -741,4 +741,94 @@ ALTER TABLE people_interactions ADD COLUMN met_as TEXT;
 UPDATE people_interactions SET met_as = person_id;
 `
   }
+  ,
+  {
+    id: 336,
+    name: 'studio: the ideas a product keeps, and the posts made from them (DEC-103)',
+    sql: `
+-- An idea for a post, kept until the owner removes it. source: ai, owner, mix, feed, words, dates. source_note: what it grew from, in words.
+-- parents_json: the ids of the ideas a mix was made of. scores_json: the AI's four judgements (appeal, clickbait, honesty, effort), each a value
+-- from 1 to 10 with one line of why; NULL for an idea the AI did not make. platforms_json: the keys of the platforms it suits.
+-- status: new, starred, rejected. A rejected idea stays as a row: it tells the AI what the owner does not want.
+CREATE TABLE studio_ideas (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,
+  source_note TEXT NOT NULL DEFAULT '',
+  parents_json TEXT NOT NULL DEFAULT '[]',
+  scores_json TEXT,
+  platforms_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX studio_ideas_by_product ON studio_ideas (product_id, status, created_at);
+-- A post remembers its idea. One row per version: a post for several channels is several opportunities of one group, and counts as one post.
+CREATE TABLE studio_idea_posts (
+  idea_id TEXT NOT NULL REFERENCES studio_ideas(id) ON DELETE CASCADE,
+  opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (idea_id, opportunity_id)
+);
+CREATE INDEX studio_idea_posts_by_post ON studio_idea_posts (opportunity_id);
+`
+  },
+  {
+    id: 337,
+    name: 'studio: a session on an idea, its turns and its angle cards (DEC-103)',
+    sql: `
+-- A kept conversation about one idea, or about a topic the owner typed (idea_id NULL). summary: the running summary the application keeps and gives
+-- to every call of the AI (the calls are one-shot). One session per idea is what the application opens, but nothing here forbids more.
+CREATE TABLE studio_sessions (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  idea_id TEXT REFERENCES studio_ideas(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  chosen_angle_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX studio_sessions_by_product ON studio_sessions (product_id, updated_at);
+CREATE INDEX studio_sessions_by_idea ON studio_sessions (idea_id);
+-- What was said, in order. role: owner, ai. ask: what the owner asked with the turn (angles, sharper, safer, another_side, compare, free, cross).
+CREATE TABLE studio_turns (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES studio_sessions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  ask TEXT NOT NULL DEFAULT 'free',
+  text TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX studio_turns_in_order ON studio_turns (session_id, position);
+-- One way to make the post, proposed by the AI's turn turn_id. format: text, picture, carousel, video, story, question. scores_json: the four
+-- judgements of an idea, and "fit": a list of {platform, value, reason}. parents_json: the ids of the angles a cross was made of.
+-- status: new, kept, dropped. A dropped angle stays as a row: its title tells the AI what the owner does not want.
+CREATE TABLE studio_angles (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES studio_sessions(id) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL REFERENCES studio_turns(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  hook TEXT NOT NULL,
+  sketch TEXT NOT NULL,
+  audience TEXT NOT NULL DEFAULT '',
+  format TEXT NOT NULL,
+  platforms_json TEXT NOT NULL DEFAULT '[]',
+  scores_json TEXT NOT NULL,
+  risks TEXT NOT NULL DEFAULT '',
+  needs TEXT NOT NULL DEFAULT '',
+  parents_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'new',
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX studio_angles_by_session ON studio_angles (session_id, status);
+-- A post made in a session remembers the session and the angle that was chosen then.
+ALTER TABLE studio_idea_posts ADD COLUMN session_id TEXT REFERENCES studio_sessions(id) ON DELETE SET NULL;
+ALTER TABLE studio_idea_posts ADD COLUMN angle_id TEXT REFERENCES studio_angles(id) ON DELETE SET NULL;
+`
+  }
 ]

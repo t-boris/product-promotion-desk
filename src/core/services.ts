@@ -10,6 +10,7 @@ import type { MediaService } from './media/service'
 import type { DownloadDeps } from './pipeline/picture-download'
 import type { PeopleBook } from './pipeline/people-book'
 import type { PeopleSync } from './pipeline/people-sync'
+import type { IdeaLinks } from './studio/ideas'
 
 /** Implemented by the passports module (I-1); consumed by drafting and sending (I-5, I-6). */
 export interface KnowledgeProvider {
@@ -174,4 +175,6 @@ export interface CoreServices {
   audience?: { readDue(stop?: () => boolean): Promise<number> }
   /** Site visits (DEC-073): the scheduler's job reads again when the last reading is old. */
   visits?: { readDue(stop?: () => boolean): Promise<number>; visitorsBetween(productId: string, from: string, to: string): Promise<number> }
+  /** The Studio (DEC-103): a post saved from an idea is linked to it. */
+  studio?: IdeaLinks
 }

@@ -48,6 +48,7 @@ import { ReviewFlow } from './review'
 import { SendingFlow } from './sending'
 import { FlowStore } from './store'
 import { TriageFlow } from './triage'
+import { registerStudio } from '../studio'
 
 /**
  * Registers the discussion → draft → approval → sending flow (I-4, I-5, I-6): the monitor, drafting, review,
@@ -146,7 +147,13 @@ export function registerFlow(core: Core): void {
     })
     .catch((error) => core.log.warn('pipeline', `Giving post versions their own site link failed: ${error instanceof Error ? error.message : String(error)}`))
   core.router.register({
-    'postGroups.create': ({ productId, channelIds, draft }) => groups.create(productId, channelIds, draft),
+    'postGroups.create': async ({ productId, channelIds, draft, ideaId, sessionId, angleId }) => {
+      // As for one channel (flow-api.ts): what the post names is checked first, and every version is linked to it.
+      const link = ideaId === undefined && sessionId === undefined ? null : (core.services.studio?.forPost({ ideaId, sessionId, angleId }, productId) ?? null)
+      const group = await groups.create(productId, channelIds, draft)
+      link?.(group.versions.map((version) => version.card.opportunity.id))
+      return group
+    },
     'postGroups.extend': ({ opportunityId, channelIds }) => groups.extend(opportunityId, channelIds),
     'postGroups.get': ({ id }) => groups.get(id),
     'postGroups.list': ({ productId }) => groups.list(productId),
@@ -292,4 +299,6 @@ export function registerFlow(core: Core): void {
   })
   const draftCheck = new DraftCheck(core, store)
   core.router.register({ 'drafts.check': (args) => draftCheck.check(args) })
+  // The Studio (DEC-103): the ideas a product keeps for its posts; a post saved from one is linked to it by the two create handlers above.
+  registerStudio(core)
 }

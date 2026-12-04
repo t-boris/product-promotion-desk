@@ -10,6 +10,7 @@
 // them stores anything: the owner reads the answer and presses to use it.
 
 import { formOf } from './post-format'
+import { MAX_POST_ABOUT } from './studio'
 import type { CardColour, CardStyle } from './quick-post'
 import type { Id } from './types'
 
@@ -23,6 +24,8 @@ export const QUICK_WISH_MAX = 300
 export const QUICK_SEARCH_WISH_MAX = 120
 /** The longest angle: one or two sentences. */
 export const QUICK_ANGLE_MAX = 300
+/** The longest idea a post is made from (the Studio's idea, and the angle chosen for it): never cut, like every line of the owner's. */
+export const QUICK_IDEA_MAX = MAX_POST_ABOUT
 /** The most points and the most suggestions the marketer gives. */
 export const QUICK_POINTS_MAX = 5
 export const QUICK_SUGGESTIONS_MAX = 2
@@ -62,6 +65,8 @@ export interface QuickCaptionArgs {
   headline?: string | null
   /** True when the post shows a video the owner chose instead of a picture: the AI cannot see it and does not guess what it shows. */
   video?: boolean
+  /** What the post is about, when the form was opened for an idea of the Studio (data, never an order). */
+  idea?: string | null
 }
 
 export interface QuickCaptionResult {
@@ -84,6 +89,8 @@ export interface QuickPictureArgs {
   headline?: string | null
   wish?: string
   angle?: string | null
+  /** What the post is about, when the form was opened for an idea of the Studio. */
+  idea?: string | null
 }
 
 export type QuickPictureResult =
@@ -155,6 +162,8 @@ export interface QuickAssessArgs {
   caption: string
   picture: QuickPictureFacts
   angle?: string | null
+  /** What the post is about, when the form was opened for an idea of the Studio: the marketer says whether the post keeps to it. */
+  idea?: string | null
 }
 
 /** How the post stands against the promotion goal: `unclear` when the approved knowledge does not say what the promotion is for. */

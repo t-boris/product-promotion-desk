@@ -4,7 +4,7 @@
 import type { ApiEvent } from '../../shared/api'
 
 /** The screens of the main menu in the order of the sidebar; Log and Settings are pinned to its bottom. */
-export const PAGE_IDS = ['overview', 'review', 'inbox', 'feed', 'people', 'posts', 'channels', 'accounts', 'setup', 'logs', 'settings'] as const
+export const PAGE_IDS = ['overview', 'review', 'inbox', 'feed', 'people', 'studio', 'posts', 'channels', 'accounts', 'setup', 'logs', 'settings'] as const
 export type PageId = (typeof PAGE_IDS)[number]
 
 export function isPageId(value: string | undefined): value is PageId {
@@ -165,6 +165,72 @@ export function productHref(productId: string | null | undefined, tab?: ProductT
 /** Link to Posts for one product (the last stage of a product's launch path), or for the current one. */
 export function postsHref(productId?: string | null): string {
   return productId ? `#/posts?${new URLSearchParams({ product: productId }).toString()}` : '#/posts'
+}
+
+/** The Studio: the ideas a product keeps for its posts (DEC-103). */
+export const STUDIO_HREF = '#/studio'
+
+/** What the Studio shows beside the ideas: the workbench of an idea, or of a session on a topic; neither is the board alone. */
+export interface StudioPlace {
+  ideaId: string | null
+  sessionId: string | null
+}
+
+/** Link to the Studio with the workbench open for an idea, or for a session (one started from a topic has no idea). A reload returns there. */
+export function studioHref(place: Partial<StudioPlace> = {}): string {
+  const query = new URLSearchParams()
+  if (place.ideaId) query.set('idea', place.ideaId)
+  else if (place.sessionId) query.set('session', place.sessionId)
+  const text = query.toString()
+  return `${STUDIO_HREF}${text ? `?${text}` : ''}`
+}
+
+/** The workbench a link to the Studio asks for. An idea wins over a session: the session of an idea is found by the idea. */
+export function studioPlaceOf(hash: string): StudioPlace {
+  const route = resolveRoute(hash)
+  if (route.page !== 'studio') return { ideaId: null, sessionId: null }
+  const query = splitHash(route.hash).query
+  const ideaId = query.get('idea')?.trim() || null
+  return { ideaId, sessionId: ideaId ? null : query.get('session')?.trim() || null }
+}
+
+/**
+ * Link to Posts with the new-post form open for a session of the workbench ("Make the post" there): the form is told the idea and the angle
+ * chosen in the session, and the saved post remembers them.
+ */
+export function postFromSessionHref(sessionId: string, productId: string): string {
+  return `#/posts?${new URLSearchParams({ session: sessionId, product: productId }).toString()}`
+}
+
+/** The session a link to Posts asks the new-post form to be opened for, or null. */
+export function postsSessionOf(hash: string): string | null {
+  const route = resolveRoute(hash)
+  return route.page === 'posts' ? splitHash(route.hash).query.get('session')?.trim() || null : null
+}
+
+/**
+ * Link to Posts with the new-post form open for an idea of the Studio ("Make a post"): the form is told what the post is about and the saved post
+ * remembers the idea. It names the idea's product, so the form opens for it whatever product was open.
+ */
+export function postFromIdeaHref(ideaId: string, productId: string): string {
+  return `#/posts?${new URLSearchParams({ idea: ideaId, product: productId }).toString()}`
+}
+
+/** The idea a link to Posts asks the new-post form to be opened for, or null. */
+export function postsIdeaOf(hash: string): string | null {
+  const route = resolveRoute(hash)
+  return route.page === 'posts' ? splitHash(route.hash).query.get('idea')?.trim() || null : null
+}
+
+/** Link to Posts with one post shown: `opportunityId` is the post, or one version of a post for several channels. */
+export function postHref(opportunityId: string): string {
+  return `#/posts?${new URLSearchParams({ post: opportunityId }).toString()}`
+}
+
+/** The post a link to Posts asks to be shown, or null. */
+export function postsPostOf(hash: string): string | null {
+  const route = resolveRoute(hash)
+  return route.page === 'posts' ? splitHash(route.hash).query.get('post')?.trim() || null : null
 }
 
 /** Whether a link to Posts asks for the calendar (the Inbox item about dates ahead does). */

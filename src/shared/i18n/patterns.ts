@@ -207,7 +207,6 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^AI engine: (.+)$/, (_, v) => `ИИ-движок: ${v}`],
   [/^Accounts: (.+)$/, (_, v) => `Аккаунты: ${v}`],
   [/^Automation (.+)$/, (_, v) => `Автоматизация: ${ruWord(v)}`],
-  [/^AI working: (.+) · (.+)$/, (_, a, b) => `ИИ работает: ${a} · ${b}`],
   [/^Menu(.+)$/, (_, rest) => `Меню${rest}`],
   [/^Mail (.+)$/, (_, rest) => `Почта ${rest}`],
   [/^The AI is waiting for you — (.+)$/, (_, label) => `ИИ ждёт вас — ${label}`],

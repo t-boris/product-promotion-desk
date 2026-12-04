@@ -8,7 +8,7 @@ import { QUICK_ANGLE_MAX, type QuickAssessArgs, type QuickAssessment, type Quick
 import type { QuickCard } from '../../../../../../shared/quick-post'
 import type { Id } from '../../../../../../shared/types'
 import type { Tone } from '../../../../tone'
-import { whereReason } from './caption-logic'
+import { ideaArg, whereReason } from './caption-logic'
 import type { QuickPictureSource } from './types'
 
 /** The picture as the marketer is told of it. An illustration with no description yet, and a card with no words, are not pictures it can judge. */
@@ -35,9 +35,11 @@ export function marketerBlockedReason(platform: string | null, caption: string, 
   return null
 }
 
-export function assessArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string }, picture: QuickPictureFacts): QuickAssessArgs {
+export function assessArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; idea?: string }, picture: QuickPictureFacts): QuickAssessArgs {
   const args: QuickAssessArgs = { productId: post.productId, channelId: post.channelId, platform: post.platform, caption: post.caption, picture }
   if (post.angle.trim()) args.angle = post.angle.trim().slice(0, QUICK_ANGLE_MAX)
+  const idea = ideaArg(post.idea)
+  if (idea) args.idea = idea
   return args
 }
 

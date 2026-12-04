@@ -25,7 +25,7 @@ function ownDates(core: Core, productId: Id): OwnDate[] {
   return (core.db.prepare('SELECT id, name, month, day, year FROM product_dates WHERE product_id = ? ORDER BY month, day, name').all(productId) as OwnDate[]).map((r) => ({ ...r }))
 }
 
-function eventsAhead(core: Core, productId: Id, nowMs: number): SeasonalEvent[] {
+export function eventsAhead(core: Core, productId: Id, nowMs: number): SeasonalEvent[] {
   // From the start of today: a date that is today is still shown.
   const start = new Date(nowMs)
   start.setHours(0, 0, 0, 0)

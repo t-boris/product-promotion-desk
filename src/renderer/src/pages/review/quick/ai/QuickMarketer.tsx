@@ -21,7 +21,7 @@ type Applied = { kind: 'caption'; applied: AppliedText } | { kind: 'headline'; a
  * applied only when the owner presses it, only while the caption or the card is still what it was read from, and Undo puts back what was there. The
  * reading itself changes nothing, and when the post changes after it, the reading says it is of an earlier version.
  */
-export function QuickMarketer({ productId, channelId, platform, caption, angle, disabled, source, card, illustrationWish, onCaption, onHeadline }: QuickMarketerProps) {
+export function QuickMarketer({ productId, channelId, platform, caption, angle, idea, disabled, source, card, illustrationWish, onCaption, onHeadline }: QuickMarketerProps) {
   const id = useId()
   const [reading, setReading] = useState<{ assessment: QuickAssessment; asked: Reader } | null>(null)
   const [applied, setApplied] = useState<Record<number, Applied>>({})
@@ -45,7 +45,7 @@ export function QuickMarketer({ productId, channelId, platform, caption, angle, 
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setReading(null)
     setApplied({})
-    const assessment = await call('quick.assess', assessArgs({ productId, channelId, platform, caption, angle }, facts))
+    const assessment = await call('quick.assess', assessArgs({ productId, channelId, platform, caption, angle, idea }, facts))
     if (!mounted.current) return
     setReading({ assessment, asked })
   })

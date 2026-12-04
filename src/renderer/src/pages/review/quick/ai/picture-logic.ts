@@ -5,7 +5,7 @@ import { QUICK_ANGLE_MAX, type QuickPictureArgs, type QuickPictureResult } from 
 import type { QuickCard } from '../../../../../../shared/quick-post'
 import type { Id } from '../../../../../../shared/types'
 import type { AnswerFate } from '../../../../assist/field-logic'
-import { whereReason } from './caption-logic'
+import { ideaArg, whereReason } from './caption-logic'
 import type { QuickPictureSource } from './types'
 
 /** What the button does for the picture the post has now, or why it cannot. */
@@ -29,11 +29,13 @@ export function pictureAction(source: QuickPictureSource, platform: string | nul
 }
 
 /** The question to the core: the card's headline now (so it is improved, not replaced blind), or the description so far. */
-export function pictureArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string }, action: { kind: 'card' | 'illustration' }, current: { headline: string; description: string }): QuickPictureArgs {
+export function pictureArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; idea?: string }, action: { kind: 'card' | 'illustration' }, current: { headline: string; description: string }): QuickPictureArgs {
   const args: QuickPictureArgs = { productId: post.productId, channelId: post.channelId, platform: post.platform, kind: action.kind, caption: post.caption }
   const headline = current.headline.trim()
   if (action.kind === 'card' && headline) args.headline = headline
   if (post.angle.trim()) args.angle = post.angle.trim().slice(0, QUICK_ANGLE_MAX)
+  const idea = ideaArg(post.idea)
+  if (idea) args.idea = idea
   return args
 }
 

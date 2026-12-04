@@ -1,0 +1,314 @@
+import { useEffect, useId, useState, type ReactNode } from 'react'
+import { MAX_SESSION_TEXT, type AngleStatus, type SessionAsk, type StudioSessionDetail } from '../../../../shared/studio'
+import type { Blocked } from '../../assist/block'
+import { AiProgressPanel } from '../../AiProgress'
+import { useAssistBlock } from '../../assist/useAssistBlock'
+import { call, useAction, useEvents, useQuery } from '../../hooks'
+import { postFromIdeaHref, postFromSessionHref } from '../../route'
+import { Button, ErrorNote, Hint, Loading, SegmentedControl } from '../../ui'
+import { AngleCard } from './AngleCard'
+import { EMPTY_THREAD, NO_KEPT, QUICK_ASKS, askOffReason, canSend, canTickCross, chosenOf, crossBar, isSendKey, keptOf, liveSelection, threadOf, toggleCross, viewOptions, type WorkbenchView as View } from './workbench-view'
+
+/** The progress of the AI's runs about one session (the subject the core gives them, session-prompt.ts). */
+const sessionSubject = (sessionId: string): string => `studio-session:${sessionId}`
+
+/**
+ * The workbench as it is drawn: the header (what is developed, the way back, "Make the post"), the chosen angle pinned under it, the two views
+ * (the conversation with the AI's angle cards inline, or the kept angles side by side), and under them the quick asks, the field and Send. It
+ * holds nothing: the container below asks the core and keeps what is typed.
+ */
+export function WorkbenchView({
+  session,
+  view,
+  text,
+  selected,
+  busy,
+  acting = false,
+  blocked,
+  error,
+  progress,
+  knownPlatforms,
+  backHref,
+  makeHref,
+  onView,
+  onText,
+  onSay,
+  onCross,
+  onClearSelection,
+  onSelect,
+  onStatus,
+  onChoose
+}: {
+  session: StudioSessionDetail
+  view: View
+  text: string
+  /** The angles ticked for a cross. */
+  selected: readonly string[]
+  /** The AI is answering. */
+  busy: boolean
+  /** A keep, a drop or a choice is being saved: the cards wait. */
+  acting?: boolean
+  blocked: Blocked | null
+  error: string | null
+  progress?: ReactNode
+  knownPlatforms: readonly { platform: string; label: string }[]
+  /** The Studio without a workbench: at a narrow width this is the way back to the ideas. */
+  backHref: string
+  makeHref: string
+  onView: (view: View) => void
+  onText: (text: string) => void
+  onSay: (ask: SessionAsk) => void
+  onCross: () => void
+  onClearSelection: () => void
+  onSelect: (angleId: string) => void
+  onStatus: (angleId: string, status: AngleStatus) => void
+  onChoose: (angleId: string | null) => void
+}) {
+  const id = useId()
+  const chosen = chosenOf(session)
+  const kept = keptOf(session)
+  const cross = crossBar(selected.length)
+  const off = busy || blocked !== null
+  const card = (angle: StudioSessionDetail['angles'][number], aligned = false) => (
+    <AngleCard
+      key={angle.id}
+      angle={angle}
+      aligned={aligned}
+      chosen={session.chosenAngleId === angle.id}
+      selected={selected.includes(angle.id)}
+      selectable={canTickCross(selected, angle.id) && !busy}
+      busy={busy || acting}
+      knownPlatforms={knownPlatforms}
+      onStatus={(status) => onStatus(angle.id, status)}
+      onSelect={() => onSelect(angle.id)}
+      onChoose={(use) => onChoose(use ? angle.id : null)}
+    />
+  )
+  return (
+    <section className="studio-work" aria-labelledby={`${id}-title`} data-testid="studio-workbench">
+      <header className="studio-work-head">
+        <a className="btn studio-work-back" href={backHref} data-testid="workbench-back">
+          Back to ideas
+        </a>
+        <div className="studio-work-what">
+          <span className="muted small">{session.idea ? 'Developing the idea' : 'Developing the topic'}</span>
+          <h2 id={`${id}-title`} data-no-i18n>
+            {session.idea?.title ?? session.title}
+          </h2>
+          {session.idea?.detail && (
+            <p className="studio-work-detail" data-no-i18n>
+              {session.idea.detail}
+            </p>
+          )}
+        </div>
+        <a className="btn btn-primary" href={makeHref} data-testid="workbench-make">
+          Make the post
+        </a>
+      </header>
+
+      {chosen ? (
+        <div className="note good studio-chosen" role="status" data-testid="workbench-chosen">
+          <div>
+            <span>Chosen:</span> <strong data-no-i18n>{chosen.title}</strong>
+          </div>
+          <Button variant="quiet" onClick={() => onChoose(null)} disabled={busy || acting} data-testid="workbench-chosen-clear">
+            Clear
+          </Button>
+        </div>
+      ) : (
+        <p className="hint" data-testid="workbench-no-choice">
+          No angle is chosen: “Make the post” takes the idea alone. Press “Use this angle” on a card to give the post form the angle too.
+        </p>
+      )}
+
+      <SegmentedControl label="Show" name={`${id}-view`} options={viewOptions(session)} value={view} onChange={onView} testIdPrefix="workbench-view" />
+
+      {view === 'thread' ? (
+        <div className="studio-thread" data-testid="workbench-thread">
+          {session.turns.length === 0 && (
+            <p className="muted" data-testid="workbench-empty">
+              {EMPTY_THREAD}
+            </p>
+          )}
+          {threadOf(session.turns).map(({ turn, mine, askLabel }) => (
+            <div key={turn.id} className={`studio-turn ${mine ? 'mine' : 'theirs'}`} data-testid={`turn-${turn.id}`} data-role={turn.role}>
+              <div className="studio-turn-who muted small">{mine ? 'You' : 'AI'}</div>
+              <div className="studio-turn-said">
+                {askLabel && <span className="badge">{askLabel}</span>}
+                {turn.text && <span data-no-i18n>{turn.text}</span>}
+              </div>
+              {turn.angles.length > 0 && <div className="studio-turn-angles">{turn.angles.map((angle) => card(angle))}</div>}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="studio-kept" data-testid="workbench-kept">
+          {kept.length === 0 ? (
+            <p className="muted" data-testid="workbench-no-kept">
+              {NO_KEPT}
+            </p>
+          ) : (
+            <div className="studio-kept-row" role="group" aria-label="Kept angles" tabIndex={0}>
+              {kept.map((angle) => card(angle, true))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="studio-say" data-testid="workbench-say">
+        {cross && (
+          <div className="studio-cross" role="region" aria-label="Cross angles" data-testid="workbench-cross">
+            <Button variant="secondary" icon="sparkles" onClick={onCross} disabled={!cross.canCross || off} data-testid="workbench-cross-run">
+              {cross.label}
+            </Button>
+            <Button variant="quiet" onClick={onClearSelection} disabled={busy} data-testid="workbench-cross-clear">
+              Clear selection
+            </Button>
+            <span className="muted small" role="status" data-testid="workbench-cross-hint">
+              {cross.hint ?? 'What you type below goes with it as your wish.'}
+            </span>
+          </div>
+        )}
+        {blocked && (
+          <Hint tone="warn" id={`${id}-blocked`} data-testid="workbench-blocked">
+            {blocked.text} <a href={blocked.fix.href}>{blocked.fix.label}</a>
+          </Hint>
+        )}
+        {progress}
+        <ErrorNote error={error} />
+        <div className="studio-asks" role="group" aria-label="Quick asks" data-testid="workbench-asks">
+          {QUICK_ASKS.map(({ ask, label }) => {
+            const why = askOffReason(ask, session)
+            return (
+              <Button key={ask} variant="secondary" onClick={() => onSay(ask)} disabled={off || why !== null} title={why ?? undefined} data-testid={`workbench-ask-${ask}`}>
+                {label}
+              </Button>
+            )
+          })}
+        </div>
+        <div className="studio-say-row">
+          <textarea
+            className="input studio-say-text"
+            value={text}
+            maxLength={MAX_SESSION_TEXT}
+            rows={3}
+            onChange={(e) => onText(e.target.value)}
+            onKeyDown={(e) => {
+              if (!isSendKey(e)) return
+              e.preventDefault()
+              if (!off && canSend(text)) onSay('free')
+            }}
+            disabled={busy}
+            placeholder="Write to the AI: what you think, what to change, what to look at"
+            aria-label="Write to the AI"
+            aria-describedby={`${id}-keys`}
+            data-testid="workbench-text"
+          />
+          <Button variant="secondary" onClick={() => onSay('free')} disabled={off || !canSend(text)} data-testid="workbench-send">
+            {busy ? 'Thinking…' : 'Send'}
+          </Button>
+        </div>
+        <span id={`${id}-keys`} className="hint">
+          Cmd+Enter or Ctrl+Enter sends. A quick ask sends what is typed with it.
+        </span>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * The workbench of an idea (its session is found, or made at the first look), or of a session by its id (one started from a topic). The owner's
+ * words stay in the field until the AI has answered, so a failed answer loses nothing.
+ */
+export function Workbench({ productId, ideaId, sessionId, backHref }: { productId: string; ideaId: string | null; sessionId: string | null; backHref: string }) {
+  const [session, setSession] = useState<StudioSessionDetail | null>(null)
+  const [view, setView] = useState<View>('thread')
+  const [text, setText] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
+  const platforms = useQuery('platforms.list', undefined, [])
+  const { blocked } = useAssistBlock({ productId, needsPassport: true })
+
+  const [load, loading] = useAction(async () => {
+    setSession(ideaId ? await call('studio.sessions.open', { productId, ideaId }) : await call('studio.sessions.get', { id: sessionId ?? '' }))
+  })
+  useEffect(() => {
+    void load()
+  }, [productId, ideaId, sessionId])
+
+  const taken = (next: StudioSessionDetail): void => {
+    setSession(next)
+    setSelected((ids) => liveSelection(ids, next))
+  }
+  const [say, saying] = useAction(async (ask: SessionAsk) => {
+    if (!session) return
+    taken(
+      await call('studio.sessions.say', {
+        id: session.id,
+        ask,
+        text: text.trim() || undefined
+      })
+    )
+    setText('')
+    setView('thread')
+  })
+  const [cross, crossing] = useAction(async () => {
+    if (!session) return
+    taken(
+      await call('studio.angles.cross', {
+        sessionId: session.id,
+        angleIds: selected,
+        wish: text.trim() || undefined
+      })
+    )
+    setText('')
+    setSelected([])
+    setView('thread')
+  })
+  const [act, acting] = useAction(async (work: () => Promise<StudioSessionDetail>) => taken(await work()))
+  const busy = saying.busy || crossing.busy
+
+  // The idea's words may change on the board while its workbench is open; nothing is asked again while the AI answers (its answer is the newest).
+  const id = session?.id
+  useEvents((event) => {
+    if (event.type !== 'changed' || event.scope !== 'studio' || id === undefined || busy || acting.busy) return
+    call('studio.sessions.get', { id })
+      .then((fresh) => setSession((current) => (current?.id === fresh.id ? fresh : current)))
+      .catch(() => undefined)
+  })
+
+  if (!session || session.productId !== productId || (ideaId !== null && session.ideaId !== ideaId) || (ideaId === null && session.id !== sessionId)) {
+    return (
+      <section className="studio-work" data-testid="studio-workbench">
+        <a className="btn studio-work-back" href={backHref} data-testid="workbench-back">
+          Back to ideas
+        </a>
+        <ErrorNote error={loading.error} />
+        {!loading.error && <Loading what="Opening the workbench" />}
+      </section>
+    )
+  }
+  return (
+    <WorkbenchView
+      session={session}
+      view={view}
+      text={text}
+      selected={selected}
+      busy={busy}
+      acting={acting.busy}
+      blocked={blocked}
+      error={saying.error ?? crossing.error ?? acting.error}
+      progress={busy ? <AiProgressPanel subject={sessionSubject(session.id)} /> : null}
+      knownPlatforms={platforms.data ?? []}
+      backHref={backHref}
+      makeHref={session.idea && session.turns.length === 0 ? postFromIdeaHref(session.idea.id, productId) : postFromSessionHref(session.id, productId)}
+      onView={setView}
+      onText={setText}
+      onSay={(ask) => void say(ask)}
+      onCross={() => void cross()}
+      onClearSelection={() => setSelected([])}
+      onSelect={(angleId) => setSelected((ids) => toggleCross(ids, angleId))}
+      onStatus={(angleId, status) => void act(() => call('studio.angles.update', { id: angleId, status }))}
+      onChoose={(angleId) => void act(() => call('studio.sessions.choose', { id: session.id, angleId }))}
+    />
+  )
+}

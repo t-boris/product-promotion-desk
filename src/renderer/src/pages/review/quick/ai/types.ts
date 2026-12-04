@@ -24,6 +24,8 @@ export interface QuickAiPost {
   caption: string
   /** The angle the owner chose from the trends ('' when none): it steers the caption and the picture, and the owner sees it where it is used. */
   angle: string
+  /** What the post is about when the form was opened for an idea of the Studio ('' otherwise): every help is told it, and the form says it above the fields. */
+  idea: string
   /** The form is busy with something else (saving): a help waits, and an answer that arrives meanwhile is not put in. */
   disabled: boolean
 }

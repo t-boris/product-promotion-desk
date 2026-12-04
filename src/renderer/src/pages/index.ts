@@ -11,6 +11,7 @@ import { ReviewPage } from './Review'
 import { SettingsPage } from './Settings'
 import { PeoplePage } from './People'
 import { SetupPage } from './Setup'
+import { StudioPage } from './Studio'
 
 export interface PageDef {
   id: PageId
@@ -24,6 +25,7 @@ const SCREENS: Record<PageId, { label: string; component: ComponentType }> = {
   inbox: { label: 'Inbox', component: InboxPage },
   feed: { label: 'Feed', component: FeedPage },
   people: { label: 'People', component: PeoplePage },
+  studio: { label: 'Studio', component: StudioPage },
   posts: { label: 'Posts', component: PostsPage },
   channels: { label: 'Channels', component: ChannelsPage },
   accounts: { label: 'Accounts', component: AccountsPage },

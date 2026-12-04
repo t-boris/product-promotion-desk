@@ -940,7 +940,9 @@ a.btn {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--gutter) var(--gutter) var(--space-5);
+  /* The space under the page's content, named so a bar that sticks to the bottom can sit on the area's edge and let nothing show under it. */
+  --content-bottom: var(--space-5);
+  padding: var(--gutter) var(--gutter) var(--content-bottom);
 }
 /* The page fills the window: a fixed width left empty bands on both sides when the window was widened. */
 .page {
@@ -1468,6 +1470,7 @@ table.table {
     margin-left: auto;
   }
   .content {
+    --content-bottom: var(--space-4);
     padding: var(--space-4);
   }
 }

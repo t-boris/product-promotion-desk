@@ -575,6 +575,46 @@ function searching(over: Parameters<typeof setup>[0] = {}): { channel: Channel; 
 }
 const trends = (channel: Channel, over: Partial<QuickTrendsArgs> = {}): Promise<QuickTrendsResult> => call('quick.trends', { productId: world.product.id, channelId: channel.id, ...over })
 
+describe('a post made from an idea of the Studio', () => {
+  const IDEA = 'A proposal on a yacht. Show the route, the sunset and the moment.'
+  const verdict = JSON.stringify({ goal: null, goalClaimIds: [], verdict: 'unclear', summary: 'The knowledge does not say what the promotion is for.', points: [], suggestions: [] })
+
+  it('tells the caption, the picture and the marketer what the post is about, fenced as data, with the rule that it adds no facts', async () => {
+    const channel = setup()
+    world.engine.on('quick.caption', json({ caption: BORING }))
+    world.engine.on('quick.picture', json({ headline: 'Your chart in a minute', style: 'quote', colour: 'sunset', why: 'Short and warm.' }))
+    world.engine.on('quick.assess', verdict)
+
+    await call('quick.caption', captionArgs(channel, { idea: IDEA }))
+    await call('quick.picture', pictureArgs(channel, { idea: IDEA }))
+    await call('quick.assess', assessArgs(channel, { idea: IDEA }))
+
+    for (const label of ['quick.caption', 'quick.picture', 'quick.assess']) {
+      const task = last(label)
+      expect(block(task?.prompt ?? '', 'idea'), label).toBe(IDEA)
+      expect(task?.prompt, label).toContain('The idea of the Studio the owner is making this post from')
+      expect(task?.system, label).toContain('The idea, when given')
+      expect(task?.system, label).toContain('it adds no facts')
+    }
+  })
+
+  it('says nothing about an idea when the form was not opened for one', async () => {
+    const channel = setup()
+    world.engine.on('quick.caption', json({ caption: BORING }))
+    await call('quick.caption', captionArgs(channel))
+    expect(last('quick.caption')?.prompt).not.toContain('<idea>')
+  })
+
+  it('an idea is something to make a picture from when there is no caption and no approved fact; one too long is refused whole, never cut', async () => {
+    const channel = setup({ claims: [] })
+    world.engine.on('quick.picture', JSON.stringify({ headline: 'A yacht at sunset', style: 'bold', colour: 'sunset', why: 'It is the idea.', usedClaimIds: [], statesProductFacts: false }))
+    expect(await refusal('quick.picture', pictureArgs(channel, { caption: '' }))).toBe('no_knowledge')
+    expect(await refusal('quick.picture', pictureArgs(channel, { caption: '', idea: IDEA }))).toBe('accepted')
+    expect(await refusal('quick.caption', captionArgs(channel, { idea: 'x'.repeat(2001) }))).toBe('invalid_input')
+    expect(await refusal('quick.caption', captionArgs(channel, { idea: 7 as unknown as string }))).toBe('invalid_input')
+  })
+})
+
 describe('quick.trends: the search', () => {
   it('searches the platform\'s own pages for the owner\'s wish and the channel\'s topics, in the channel\'s account\'s browser, and proposes an angle from what it saw', async () => {
     const { channel, ai } = searching()

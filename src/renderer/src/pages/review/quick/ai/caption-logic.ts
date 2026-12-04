@@ -3,7 +3,7 @@
 // other AI fields (assist/field-logic): typing wins, and Undo is offered only while the field still holds what the AI wrote.
 
 import { QUICK_PLATFORMS } from '../../../../../../shared/quick-post'
-import { QUICK_ANGLE_MAX, QUICK_WISH_MAX, type QuickCaptionArgs } from '../../../../../../shared/quick-ai'
+import { QUICK_ANGLE_MAX, QUICK_IDEA_MAX, QUICK_WISH_MAX, type QuickCaptionArgs } from '../../../../../../shared/quick-ai'
 import type { Id } from '../../../../../../shared/types'
 
 /** Why a help cannot be asked now because of where the post goes; null when it can. Every help of the composer says it the same way. */
@@ -31,14 +31,25 @@ export function captionAround(channelId: Id | null, platform: string | null): st
 const clean = (text: string): string => text.trim()
 
 /**
- * The question to the core. The wish steers an improvement only (a caption written from nothing has nothing to change); the angle and the card's
+ * The idea of the Studio as every help is told it: one line, or nothing when the form was not opened for an idea. An idea longer than the core reads
+ * is not sent at all (a cut one could lose its point); the Studio never makes one that long.
+ */
+export function ideaArg(idea: string | undefined): string | undefined {
+  const text = (idea ?? '').replace(/\s+/g, ' ').trim()
+  return text !== '' && text.length <= QUICK_IDEA_MAX ? text : undefined
+}
+
+/**
+ * The question to the core. The idea the form was opened for is sent with every question. The wish steers an improvement only (a caption written from nothing has nothing to change); the angle and the card's
  * headline are sent only when there are some, so the AI is never told about an empty one; a video is said only for a post that shows one.
  */
-export function captionArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; headline: string; video: boolean }, wish: string): QuickCaptionArgs {
+export function captionArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; idea?: string; headline: string; video: boolean }, wish: string): QuickCaptionArgs {
   const improving = captionAction(post.caption).kind === 'improve'
   const args: QuickCaptionArgs = { productId: post.productId, channelId: post.channelId, platform: post.platform, caption: post.caption }
   if (improving && clean(wish)) args.wish = clean(wish).slice(0, QUICK_WISH_MAX)
   if (clean(post.angle)) args.angle = clean(post.angle).slice(0, QUICK_ANGLE_MAX)
+  const idea = ideaArg(post.idea)
+  if (idea) args.idea = idea
   if (clean(post.headline)) args.headline = clean(post.headline)
   if (post.video) args.video = true
   return args

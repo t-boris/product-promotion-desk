@@ -15,6 +15,7 @@
 // The text keeps its markdown and its links (a post on a forum is written in markdown): only control characters are removed.
 // An answer that is too long is not cut (a cut text can lose its last fact): it is sent back to be shortened.
 
+import { MAX_POST_ABOUT } from '../../shared/studio'
 import { ApiError } from '../../shared/api'
 import type { Channel, DraftHelpField, DraftHelpResult, Id, Opportunity } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
@@ -39,7 +40,8 @@ const SEARCH_TIMEOUT_MS = 300_000
 // text that is too long for the AI to read whole is refused, not shortened).
 export const MAX_CURRENT = 20_000
 export const MAX_INSTRUCTION = 300
-const MAX_ABOUT = 300
+// Long enough for an idea of the Studio handed to the post form whole, with the angle chosen for it (`postAbout`).
+export const MAX_ABOUT = MAX_POST_ABOUT
 
 /** What the editor holds now. */
 export interface DraftFormInput {

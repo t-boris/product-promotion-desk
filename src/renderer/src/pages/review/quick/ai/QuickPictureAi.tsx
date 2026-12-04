@@ -18,7 +18,7 @@ type Used = { kind: 'card'; applied: AppliedCard; why: string } | { kind: 'illus
  * goes into the card or the description at once, with its reason, and "Undo" puts back what was there for as long as the owner has not changed it; an
  * answer that arrives after the owner changed the picture is dropped. A picture the owner chose is never touched: the button says so.
  */
-export function QuickPictureAi({ productId, channelId, platform, caption, angle, disabled, source, card, illustrationWish, onHeadline, onIllustrationWish }: QuickPictureAiProps) {
+export function QuickPictureAi({ productId, channelId, platform, caption, angle, idea, disabled, source, card, illustrationWish, onHeadline, onIllustrationWish }: QuickPictureAiProps) {
   const id = useId()
   const [used, setUsed] = useState<Used | null>(null)
   const [skipped, setSkipped] = useState<AnswerFate | null>(null)
@@ -43,7 +43,7 @@ export function QuickPictureAi({ productId, channelId, platform, caption, angle,
     const asked = { value, around }
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setSkipped(null)
-    const result = await call('quick.picture', pictureArgs({ productId, channelId, platform, caption, angle }, action, { headline: card?.headline ?? '', description: illustrationWish }))
+    const result = await call('quick.picture', pictureArgs({ productId, channelId, platform, caption, angle, idea }, action, { headline: card?.headline ?? '', description: illustrationWish }))
     if (!mounted.current) return
     const fate = answerFate(asked, latest.current)
     if (fate !== 'apply') {
