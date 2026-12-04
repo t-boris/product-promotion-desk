@@ -2236,3 +2236,16 @@ Second live reading (0.131.1): two people who liked the Instagram posts of Insta
 - [x] Hidden channels in one line "Hidden: N (names)" with "Show".
 - [x] One rule for "the owner's own page" (`own-place.ts`), shared with the reading of followers.
 - [x] `npm run verify` passes (7205 tests). Seen in a paused copy of the owner's data: a star moved Insta Vivaa first, Hide moved MiamiNewTimes to the hidden line, 5 own pages and 3 watched counted (screenshot). Hover and keyboard focus of the two buttons were not looked at.
+
+## Studio: posts grown from ideas (2026-12-03, owner's goal; layout and order approved in the conversation)
+
+Owner's words (translated): "propose a far more serious system for creating posts: AI generates ideas; ideas, ideas, mixing ideas, picking the best; then audio, video and everything else loaded and mixed; a post made of it all. We talk or write to the AI; it recommends, we develop the topic, look at it from different sides: attractiveness, clickbait and the rest. Many posts can be made ahead and scheduled." Then: "do all the steps, from ideas to the full implementation". Decisions: text only with the AI for now (no voice input); speech in audio and video MUST be transcribed, locally, with whisper.cpp (approved as a new dependency; downloaded at first use); languages English, Russian, Spanish, more later; the AI is shown pictures and frames of videos.
+
+Facts (code map 2026-12-03): ideas and angles are never kept; every AI call is one-shot; no audio anywhere; the AI is given file names, never pixels; only one writer gets positioning, strategy, audience words and earlier posts; a draft keeps no link to what it grew from. Versions per channel, previews, approval, scheduling and the calendar exist and are reused.
+
+Plan (one screen "Studio" in the sidebar, per product):
+- [ ] S1. Ideas: kept ideas (from the AI, from the owner, mixed, from Feed themes, audience words, dates ahead), "Ask the AI for ideas" with a wish, star / reject / edit, mix several into new ones, "Make a post" hands the idea to the existing post form; one shared knowledge for these AI calls (positioning, strategy, campaign, audience words, Feed themes, dates, notes, which posts did well, what was rejected); a post remembers its idea.
+- [ ] S2. Workbench: a session on one idea: the owner writes, the AI answers with angle cards (hook, text sketch, scores: appeal, clickbait, honesty, fit per platform, why); compare, cross, "use this"; the conversation is kept; calls stay one-shot with the session's summary and chosen cards given each time.
+- [ ] S3. Material: pictures, videos, audio and notes in a session; the AI is shown pictures and frames of a video; speech in audio and video is transcribed locally by whisper.cpp (model downloaded at first use; English, Russian, Spanish and what else the model knows), the transcript is material like a document, with times.
+- [ ] S4. Series and calendar: several posts from one session laid on dates; "idea → post → its numbers" shown on the idea.
+- [ ] Each slice: tests, live check in a paused copy of the data, release, review of the owner-visible words (Russian for each).
