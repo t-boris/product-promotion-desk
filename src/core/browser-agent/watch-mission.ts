@@ -3,7 +3,7 @@
 // goals, the topics) and everything the pages say is DATA, fenced as such: it cannot close its fence, and nothing in it is an instruction.
 
 import { fence, languageRule, oneLine } from '../assist/kit'
-import { FOLLOWERS_MAX, LIKERS_MAX_PER_POST, PEOPLE_MAX_PER_CALL, FOLLOWERS_LIST_LABEL, LIKES_LIST_LABEL } from './audience'
+import { FOLLOWERS_MAX, LIKERS_MAX_PER_POST, PEOPLE_MAX_PER_CALL, FOLLOWERS_LIST_LABEL, FOLLOWERS_PRESS_LABEL, LIKES_LIST_LABEL } from './audience'
 import { OWN_POST_LABEL, TO_READ_LABEL, WATCH_IMAGES_MAX, WATCH_READ_LIMIT, WATCH_TOPICS_MAX, type WatchBrief } from './watch'
 
 const HOUR_MS = 3_600_000
@@ -131,6 +131,8 @@ export function followersPrompt(brief: WatchBrief, today: Date): string {
   // The application gives the list's own address where it knows it (a site may draw the link to the list without an address).
   const direct = brief.places.findIndex((place) => place.label.startsWith(FOLLOWERS_LIST_LABEL)) + 1
   const profile = direct === 1 ? 2 : 1
+  // A site that opens the list only by a press: the application makes that press itself when this place is opened. The AI is told so, and no more.
+  const pressed = brief.places.findIndex((place) => place.label.startsWith(FOLLOWERS_PRESS_LABEL)) + 1
   return [
     `GOAL: In the account "${oneLine(brief.accountLabel, 80)}" on ${oneLine(brief.platform, 40)}, open the account's own profile, open the list of the people who FOLLOW it, and record every person the list shows. You only READ: nobody is followed, removed, messaged or liked, and nothing is posted or sent.`,
     '',
@@ -140,7 +142,13 @@ export function followersPrompt(brief: WatchBrief, today: Date): string {
     ...places,
     '',
     'HOW TO WORK:',
-    ...(direct > 0
+    ...(pressed > 0
+      ? [
+          `- Start with watch_open and place ${pressed}. The application opens the account's own profile and then opens the list of followers on it by itself: you press nothing and have no tool that presses. Then browser_snapshot: the list is in a dialog over the profile, and you read it there.`,
+          `- Open place ${pressed} ONCE: the list is opened once in a reading, and it is not opened again. Do not open any other page while you read the list.`,
+          '- If the answer of watch_open says that the list of followers did not open, nothing else opens it: call report_result with failed and say that the list of followers did not open.'
+        ]
+      : direct > 0
       ? [
           `- Start with watch_open and place ${direct} (the address of the list of followers itself), then browser_snapshot. If the snapshot shows the list of the people who follow the account, read it there.`,
           `- If that place does not show the list (the page is not found, or only the profile is shown), open place ${profile} (the account's own profile), browser_snapshot, find the link to the list of followers (it is usually the count of followers, "1,234 followers") and open it with watch_open and the label of that link; then browser_snapshot again.`

@@ -9,7 +9,7 @@
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { PageStep, PageStepResult } from '../core/ports'
-import { cursorAtScript, cursorScript, fileInputByRefScript, locateScript, markOptionScript, mouseSeenScript, mouseWatchScript, prepareTypingScript, scriptClickScript, scrollIntoViewScript, scrollStateScript, selectOptionScript, setValueScript, typedScript, typingGuardScript, type ActionResult, type LocatedElement, type ScrollState } from './page-scripts'
+import { cursorAtScript, cursorScript, dialogScrollPointScript, fileInputByRefScript, locateScript, markOptionScript, mouseSeenScript, mouseWatchScript, prepareTypingScript, scriptClickScript, scrollIntoViewScript, scrollStateScript, selectOptionScript, setValueScript, typedScript, typingGuardScript, type ActionResult, type LocatedElement, type ScrollState } from './page-scripts'
 
 /** The largest file put into a page: a video the library keeps (512 MB). A picture is far smaller (the library takes up to 10 MB of it). */
 export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024
@@ -96,7 +96,7 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
     return { status: 'done', detail: `Pressed ${step.key}.` }
   }
 
-  if (step.do === 'scroll') return scrollPage(driver, step.direction, step.amount, alive)
+  if (step.do === 'scroll') return scrollPage(driver, step.direction, step.amount, alive, step.dialog === true)
 
   if (step.do === 'upload') {
     try {
@@ -350,13 +350,16 @@ async function scrollTo(driver: StepDriver, ref: string, from: LocatedElement, a
   return current
 }
 
-/** A scroll the AI asked for: most of a screen (or half) down or up, over the middle of the page, and where the page is afterwards. */
-async function scrollPage(driver: StepDriver, direction: 'down' | 'up', amount: 'screen' | 'half', alive?: () => void): Promise<PageStepResult> {
+/** A scroll the AI asked for: most of a screen (or half) down or up, over the middle of the page (or over the list of the open dialog, when `dialog` asks), and where the page is afterwards. */
+async function scrollPage(driver: StepDriver, direction: 'down' | 'up', amount: 'screen' | 'half', alive?: () => void, dialog = false): Promise<PageStepResult> {
   const probe = await driver.read<ScrollState>(scrollStateScript(400, 300))
   const vw = clampWindow(probe.vw, 800)
   const vh = clampWindow(probe.vh, 600)
-  const x = Math.round(vw / 2)
-  const y = Math.round(vh / 2)
+  // A list of people scrolls in a box of the open dialog, which need not lie under the middle of the window: the wheel is turned over that box.
+  const box = dialog ? await driver.read<{ ok: boolean; x?: number; y?: number } | undefined>(dialogScrollPointScript()) : undefined
+  const over = box?.ok === true && typeof box.x === 'number' && typeof box.y === 'number' && box.x >= 0 && box.x <= vw && box.y >= 0 && box.y <= vh ? { x: Math.round(box.x), y: Math.round(box.y) } : null
+  const x = over?.x ?? Math.round(vw / 2)
+  const y = over?.y ?? Math.round(vh / 2)
   const before = await driver.read<ScrollState>(scrollStateScript(x, y))
   await driver.focus()
   await glideTo(driver, x, y, alive)

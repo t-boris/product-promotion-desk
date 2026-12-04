@@ -8,6 +8,7 @@
 import { handleFromProfileUrl, handleKey } from '../../shared/people'
 import { cleanText } from '../pipeline/triage-prompt'
 import { isRecord, oneLine } from '../assist/kit'
+import type { FollowersPressOutcome } from './followers-press'
 import { openProblem } from './watch'
 
 /**
@@ -31,6 +32,8 @@ export const LIKERS_MAX_CALLS = 150
 export const PROFILES_SHOWN_MAX = 6000
 /** How the places of a reading are named in its brief: the prompt tells the AI what to do by these words. */
 export const FOLLOWERS_LIST_LABEL = 'The list of followers itself'
+/** The place of a followers reading on a site that opens the list only by a press: the application makes that press when the place is opened. */
+export const FOLLOWERS_PRESS_LABEL = 'The account\'s own profile, where the application opens the list of followers'
 export const LIKES_LIST_LABEL = 'The list of likes of post'
 const MAX_NAME = 60
 
@@ -69,6 +72,12 @@ export interface PeopleSetup {
   /** Likes: how many posts the brief lists. 0 in a followers reading. */
   posts: number
   record: (batch: PeopleBatch) => { stored: number; refused?: string[] }
+  /**
+   * Followers on a site that opens their list only by a press (Instagram, by the owner's word): when the AI opens `place` (the account's own
+   * profile, numbered from 1), the application itself presses the count of followers there, once in the reading (`openFollowersList`), and tells
+   * the flow how it went. `handle` is the account's own name, which the address of the page must be. The AI gets no tool for it.
+   */
+  listPress?: { place: number; handle: string; done: (outcome: FollowersPressOutcome) => void }
 }
 
 /** The profile links among the elements of a snapshot: links of the channel's own site that stand for one person. */

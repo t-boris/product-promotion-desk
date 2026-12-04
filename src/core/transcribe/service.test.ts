@@ -27,6 +27,11 @@ const FILES: { speech: ModelFile; vad: ModelFile } = {
   vad: { name: 'vad.bin', url: dataUrl(VAD_BYTES), bytes: VAD_BYTES.length, sha256: sha(VAD_BYTES) }
 }
 
+/** Waits until the recording's run has started, instead of a fixed pause that a loaded machine can outlast. */
+async function running(service: TranscriptionService, mediaId: string): Promise<void> {
+  for (let i = 0; i < 300 && service.get(mediaId)?.state !== 'running'; i++) await new Promise((r) => setTimeout(r, 10))
+}
+
 /** A stand-in for the two programs. A test sets what the converter and the transcriber do; every start is recorded. */
 class FakePrograms {
   readonly started: { command: string; args: string[] }[] = []
@@ -182,7 +187,8 @@ describe('a recording is transcribed', () => {
     const second = await recording('two.mp4')
     service.request({ mediaId: first.id })
     service.request({ mediaId: second.id })
-    await new Promise((r) => setTimeout(r, 30))
+    // Waits for the first run to reach the gate instead of a fixed pause: under a full run of the tests thirty milliseconds were not always enough.
+    for (let i = 0; i < 200 && service.get(first.id)?.progress !== 100; i++) await new Promise((r) => setTimeout(r, 10))
     expect(stateOf(service, first.id)).toBe('running')
     expect(service.get(first.id)?.progress).toBe(100)
     expect(stateOf(service, second.id)).toBe('waiting')
@@ -201,7 +207,7 @@ describe('a recording is transcribed', () => {
     const second = await recording('two.mp4')
     const third = await recording('three.mp4')
     for (const item of [first, second, third]) service.request({ mediaId: item.id })
-    await new Promise((r) => setTimeout(r, 30))
+    await running(service, first.id)
     expect(service.cancel({ mediaId: second.id }).state).toBe('cancelled')
     expect(service.cancel({ mediaId: first.id })).toMatchObject({ state: 'cancelled', text: '' })
     programs.gate = null
@@ -254,7 +260,7 @@ describe('the owner corrects a transcript', () => {
     const item = await recording()
     programs.gate = new Promise(() => undefined)
     service.request({ mediaId: item.id })
-    await new Promise((r) => setTimeout(r, 20))
+    await running(service, item.id)
     expect(() => service.edit({ mediaId: item.id, text: 'x' })).toThrow(/Only a finished transcript/)
     service.cancel({ mediaId: item.id })
     programs.gate = null
@@ -289,8 +295,9 @@ describe('the speech model', () => {
   it('is not removed while a recording is being transcribed', async () => {
     const service = start()
     programs.gate = new Promise(() => undefined)
-    service.request({ mediaId: (await recording()).id })
-    await new Promise((r) => setTimeout(r, 20))
+    const item = await recording()
+    service.request({ mediaId: item.id })
+    await running(service, item.id)
     await expect(service.removeModel()).rejects.toThrow(/being transcribed now/)
   })
 })

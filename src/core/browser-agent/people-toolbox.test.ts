@@ -6,6 +6,7 @@ import type { PageStep, PageStepResult } from '../ports'
 import { FakeClock, FakePage } from '../testing/fakes'
 import { TicketAuthority } from '../tickets'
 import type { PeopleBatch } from './audience'
+import type { FollowersPressOutcome } from './followers-press'
 import { BrowserToolbox } from './toolbox'
 
 interface Item {
@@ -28,19 +29,27 @@ class PeoplePage extends FakePage {
   scripts: string[] = []
   /** What a scroll does to the page, when a test says. */
   onScroll: (() => void) | null = null
+  /** What the look for the count of followers answers, whether a press on it opens the list, and whether the list is open. */
+  control: { ok: boolean; ref?: string; by?: string; reason?: string } = { ok: false, reason: 'no_control' }
+  pressOpens = true
+  listOpen = false
   override async read<T>(script: string): Promise<T> {
     this.scripts.push(script)
+    // The application's own press for the list of followers: what it finds on the profile, and whether a list is seen afterwards.
+    if (script.includes('followers-control')) return this.control as T
+    if (script.includes('followers-opened')) return { ok: this.listOpen } as T
     if (script.includes('agent-snapshot')) return { url: this.currentUrl, title: 'Page', text: 'People', alerts: [], humanCheck: '', elements: this.items.map((i) => ({ ...i })), box: this.box, scroll: this.scroll, ...(this.post ? { post: this.post } : {}) } as T
     return undefined as T
   }
   override async pageStep(step: PageStep, hosts: string[]): Promise<PageStepResult> {
     this.steps.push({ step, hosts })
     if (step.do === 'scroll') this.onScroll?.()
+    if (step.do === 'click' && this.pressOpens) this.listOpen = true
     return { status: 'done', detail: 'ok' }
   }
 }
 
-function setup(kind: 'followers' | 'likers', posts = 0) {
+function setup(kind: 'followers' | 'likers', posts = 0, listPress?: { place: number; handle: string; done: (outcome: FollowersPressOutcome) => void }) {
   const page = new PeoplePage()
   page.currentUrl = PROFILE
   const session = new ControlledSession('acc', async () => page, new TicketAuthority(new FakeClock()))
@@ -68,7 +77,8 @@ function setup(kind: 'followers' | 'likers', posts = 0) {
         record: (batch) => {
           batches.push(batch)
           return { stored: batch.people.length }
-        }
+        },
+        ...(listPress ? { listPress } : {})
       }
     }
   })
@@ -286,7 +296,127 @@ describe('people_record', () => {
   })
 })
 
+describe('the list of followers that opens only by a press (Instagram)', () => {
+  const TOOLS = ['browser_snapshot', 'browser_scroll', 'watch_open', 'watch_back', 'people_record', 'report_result']
+  const clicks = (t: { page: PeoplePage }) => t.page.steps.filter((s) => s.step.do === 'click').map((s) => s.step)
+  function pressing() {
+    const outcomes: FollowersPressOutcome[] = []
+    const t = setup('followers', 0, { place: 1, handle: 'brand', done: (outcome) => void outcomes.push(outcome) })
+    t.page.control = { ok: true, ref: 'e77', by: 'place' }
+    return { ...t, outcomes }
+  }
+
+  it('gives the AI no new tool: the tools are the very same six, and none of them clicks', async () => {
+    const t = pressing()
+    expect(t.toolbox.tools.map((tool) => tool.name)).toEqual(TOOLS)
+    expect(t.toolbox.tools).toEqual(setup('followers').toolbox.tools)
+    for (const name of ['browser_click', 'browser_type', 'browser_press_key', 'browser_evaluate', 'browser_navigate']) expect((await t.call(name, { ref: 'e77', value: 'x', key: 'Enter', script: '1', url: PROFILE })).isError).toBe(true)
+    expect(t.page.steps).toEqual([])
+    expect(t.outcomes).toEqual([])
+  })
+
+  it('is opened by the application when the AI opens the profile: one press, on the element the application found, and the flow is told', async () => {
+    const t = pressing()
+    const opened = await t.call('watch_open', { place: 1 })
+    expect(opened.isError).toBeFalsy()
+    expect(opened.text).toContain('the application opened the list of followers on it')
+    expect(t.page.log).toContain(`goto ${PROFILE}`)
+    expect(clicks(t)).toEqual([{ do: 'click', ref: 'e77' }])
+    expect(t.outcomes).toEqual([{ opened: true, by: 'place' }])
+    // The script was asked with the account's own handle, which the address of the page must be.
+    expect(t.page.scripts.find((script) => script.includes('followers-control'))).toContain('const handle = "brand";')
+    // The open list is read as any list: looked at, scrolled in its dialog, recorded.
+    t.page.items = [person(1), person(2)]
+    t.page.box = { top: 0, max: 900 }
+    expect((await t.call('browser_snapshot')).text).toContain('A dialog is open and its list is at the top.')
+    await t.call('browser_scroll', { direction: 'down' })
+    expect(t.page.steps.at(-1)?.step).toEqual({ do: 'scroll', direction: 'down', amount: 'screen', dialog: true })
+    expect((await t.call('people_record', { people: [{ name: 'user1', profileUrl: person(1).href }] })).isError).toBeFalsy()
+    expect(t.batches.map((b) => b.people.map((p) => p.handle))).toEqual([['user1']])
+    expect(clicks(t)).toHaveLength(1)
+  })
+
+  it('is not opened a second time: the place is refused while the list is open, and nothing more is pressed', async () => {
+    const t = pressing()
+    await t.call('watch_open', { place: 1 })
+    const gotos = t.page.log.filter((line) => line.startsWith('goto')).length
+    const again = await t.call('watch_open', { place: 1 })
+    expect(again.isError).toBe(true)
+    expect(again.text).toContain('it is not opened again')
+    expect(t.page.log.filter((line) => line.startsWith('goto'))).toHaveLength(gotos)
+    expect(clicks(t)).toHaveLength(1)
+    expect(t.outcomes).toHaveLength(1)
+  })
+
+  it('says so when the count of followers is not found, presses nothing, and does not try again', async () => {
+    const t = pressing()
+    t.page.control = { ok: false, reason: 'no_control' }
+    const opened = await t.call('watch_open', { place: 1 })
+    expect(opened.isError).toBe(true)
+    expect(opened.text).toContain('The followers list did not open on Instagram.')
+    expect(opened.text).toContain('call report_result with failed')
+    expect(t.outcomes).toEqual([{ opened: false, reason: 'no_control' }])
+    // The control is there now, and the AI asks again: the application made its one try.
+    t.page.control = { ok: true, ref: 'e77', by: 'place' }
+    const again = await t.call('watch_open', { place: 1 })
+    expect(again.isError).toBe(true)
+    expect(again.text).toContain('It was tried once in this reading and is not tried again.')
+    expect(clicks(t)).toEqual([])
+    expect(t.outcomes).toHaveLength(1)
+  })
+
+  it('says so when the press opened nothing: one press, no second one', async () => {
+    const t = pressing()
+    t.page.pressOpens = false
+    const opened = await t.call('watch_open', { place: 1 })
+    expect(opened.isError).toBe(true)
+    expect(opened.text).toContain('The followers list did not open on Instagram.')
+    expect(t.outcomes).toEqual([{ opened: false, reason: 'not_opened' }])
+    await t.call('watch_open', { place: 1 })
+    expect(clicks(t)).toEqual([{ do: 'click', ref: 'e77' }])
+  })
+
+  it('refuses a page that is not the account\'s own profile without a press', async () => {
+    const t = pressing()
+    t.page.control = { ok: false, reason: 'not_own_profile' }
+    expect((await t.call('watch_open', { place: 1 })).isError).toBe(true)
+    expect(t.outcomes).toEqual([{ opened: false, reason: 'not_own_profile' }])
+    expect(clicks(t)).toEqual([])
+  })
+
+  it('presses nothing for any other page: another place, a link of the snapshot, the way back', async () => {
+    const t = pressing()
+    expect((await t.call('watch_open', { place: 2 })).isError).toBeFalsy()
+    t.page.items = [{ ref: 'e1', role: 'link', name: '1,234 followers', href: FOLLOWERS }]
+    await t.call('browser_snapshot')
+    expect((await t.call('watch_open', { ref: 'e1' })).isError).toBeFalsy()
+    await t.call('watch_back')
+    expect(t.page.steps).toEqual([])
+    expect(t.outcomes).toEqual([])
+    expect(t.page.scripts.some((script) => script.includes('followers-control'))).toBe(false)
+  })
+
+  it('is never pressed in a reading that was not given the press: followers elsewhere, and every reading of likes', async () => {
+    for (const t of [setup('followers'), setup('likers', 1)]) {
+      t.page.control = { ok: true, ref: 'e77', by: 'place' }
+      expect((await t.call('watch_open', { place: 1 })).isError).toBeFalsy()
+      expect(t.page.steps).toEqual([])
+      expect(t.page.scripts.some((script) => script.includes('followers-control'))).toBe(false)
+    }
+  })
+})
+
 describe('the other looks are as they were', () => {
+  it('a watch mission scrolls the page as ever: the wheel is sent to a dialog\'s box only in a reading of people', async () => {
+    const page = new PeoplePage()
+    page.currentUrl = PROFILE
+    page.items = [person(1)]
+    const session = new ControlledSession('acc', async () => page, new TicketAuthority(new FakeClock()))
+    const toolbox = new BrowserToolbox({ withPage: (work) => session.withAgentControl('watch', work), hosts: ['instagram.com'], values: {}, sleep: async () => undefined, say: () => undefined, ask: async () => '', note: () => undefined, report: () => undefined, watch: { places: [PROFILE], record: () => ({ stored: 0, known: 0 }), maxFindings: 60, minGapMs: 0 } })
+    await toolbox.call('browser_scroll', { direction: 'down' })
+    expect(page.steps.map((s) => s.step)).toEqual([{ do: 'scroll', direction: 'down', amount: 'screen' }])
+  })
+
   it('a watch mission asks for the plain look and is told nothing about a dialog\'s box', async () => {
     const page = new PeoplePage()
     page.currentUrl = PROFILE

@@ -17,7 +17,8 @@ import { choosesFromList, findConfirm, findExpander, findFlairOption, flairShown
 import { isJoinControl, joinNamesCommunity, JOIN_AMBIGUOUS, JOIN_CHANGED, JOIN_CLICK_ONLY, JOIN_INSTRUCTIONS, JOIN_PRESSED, JOIN_WRONG_PAGE, type JoinSetup } from './join'
 import { describeBox, describeScroll, parseSnapshot, renderElements, renderPictures, snapshotScript, snapshotSignature, type PageSnapshot, type SnapshotElement } from './snapshot'
 import { RESEARCH_MAX_ITEMS_PER_CALL, readResearchTopics, type ResearchSetup } from './research'
-import { PEOPLE_MAX_PER_CALL, PROFILES_SHOWN_MAX, profilesOn, readPeopleItems, type ShownProfile } from './audience'
+import { PEOPLE_MAX_PER_CALL, PROFILES_SHOWN_MAX, profilesOn, readPeopleItems, type PeopleSetup, type ShownProfile } from './audience'
+import { FOLLOWERS_NOT_OPENED, openFollowersList, type FollowersPressOutcome } from './followers-press'
 import { NUMBERS_MAX_ITEMS_PER_CALL, readNumberItems } from './post-numbers'
 import { HUMAN_CHECK_LEAD, SITE_WARNING_LEAD, StepTrace, describeCall, type StepSubject } from './trace'
 import { WATCH_ANALYSIS_MAX, WATCH_IDEA_MAX, WATCH_IMAGES_MAX, WATCH_MAX_ITEMS_PER_CALL, WATCH_TOPICS_MAX, canonicalWatchUrl, openProblem, postBodyText, readWatchItems, type WatchSetup, type WatchStat } from './watch'
@@ -585,6 +586,8 @@ export class BrowserToolbox implements McpToolHost {
   private screenSkipped = false
   /** A reading of people: the page the current one was opened from by a link (a list of likes is opened from its post); null after a place or a way back. */
   private openedFrom: string | null = null
+  /** A followers reading whose list opens by the application's one press: how that press went; null while it was not made. It is made once. */
+  private listPressed: FollowersPressOutcome | null = null
   /** Join missions: the Join button was pressed. Nothing more is clicked or opened after it. */
   private joined = false
   /**
@@ -1407,7 +1410,8 @@ export class BrowserToolbox implements McpToolHost {
     if (direction !== 'down' && direction !== 'up') return fail('direction must be down or up.')
     const size = amount === 'half' ? 'half' : 'screen'
     return this.deps.withPage(async (page) => {
-      const outcome = await page.pageStep({ do: 'scroll', direction, amount: size }, this.deps.hosts)
+      // A list of people scrolls in a box of the open dialog: the wheel is turned over that box, wherever the dialog stands in the window.
+      const outcome = await page.pageStep({ do: 'scroll', direction, amount: size, ...(this.deps.watch?.people ? { dialog: true } : {}) }, this.deps.hosts)
       if (outcome.status === 'wrong_host') return fail('The page is not on the platform, so nothing was done. Use browser_navigate to go back to it.')
       this.deps.say(`Scrolled ${direction}`)
       // Only a look that follows a scroll down can see the end of a list; any scroll makes the end seen before it stale.
@@ -1838,10 +1842,14 @@ export class BrowserToolbox implements McpToolHost {
     }
     const problem = openProblem(address, this.deps.hosts)
     if (problem) return fail(problem)
+    // The place where the application opens the list of followers by its one press. Opening it again would close the open list for good.
+    const press = place !== null && this.deps.watch?.people?.listPress?.place === place ? this.deps.watch.people.listPress : undefined
+    if (press && this.listPressed?.opened) return fail('The application opened the list of followers once in this reading, and it is not opened again. Read it where it is: browser_snapshot, then browser_scroll.')
     return this.acting(async (page) => {
       await page.goto(address)
       this.openedFrom = place === null ? canonicalWatchUrl(from, this.deps.hosts) : null
       this.leftTheList()
+      if (press) return this.pressForFollowers(page, press, address)
       // A page opened from a list is a post: `watch_back` returns to that list. A place is a list itself.
       if (place !== null) {
         this.listUrl = null
@@ -1856,6 +1864,30 @@ export class BrowserToolbox implements McpToolHost {
       this.touched()
       return result
     })
+  }
+
+  /**
+   * The account's own profile was opened in a followers reading on a site that shows the list only after a press: the application presses the
+   * count of followers itself, once in the reading, and says what came of it. The AI named nothing and has no tool that presses; when the list does
+   * not open, nothing else is pressed and it is not tried again.
+   */
+  private async pressForFollowers(page: BrowserPage, press: NonNullable<PeopleSetup['listPress']>, address: string): Promise<McpToolResult> {
+    this.listUrl = null
+    this.onPost = false
+    this.shown = null
+    const again = this.listPressed !== null
+    if (!again) {
+      await this.deps.sleep(SETTLE_MS)
+      this.listPressed = await openFollowersList(page, { handle: press.handle, hosts: this.deps.hosts, sleep: this.deps.sleep })
+      press.done(this.listPressed)
+    }
+    this.touched()
+    if (!this.listPressed?.opened) {
+      this.deps.say('The list of followers did not open')
+      return fail(`Opened ${displayAddress(address)}. ${FOLLOWERS_NOT_OPENED} ${again ? 'It was tried once in this reading and is not tried again.' : 'The application tries it once and presses nothing else.'} You have no tool that opens it. If the page asks to sign in or shows a human check (browser_snapshot shows it), call report_result with needs_owner and say what it shows; otherwise call report_result with failed and say that the list of followers did not open.`)
+    }
+    this.deps.say('Opened the list of followers')
+    return this.afterStep(page, `Opened ${displayAddress(address)}, and the application opened the list of followers on it. It is in a dialog: look at it with browser_snapshot and read it there.`)
   }
 
   /** The link the AI named, as its last browser_snapshot showed it. */

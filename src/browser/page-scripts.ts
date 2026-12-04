@@ -317,6 +317,40 @@ export function scrollStateScript(x: number, y: number): string {
 })()`
 }
 
+/**
+ * Where to turn the wheel so that the list of an open dialog scrolls: the middle of the visible part of the box that scrolls in the first open
+ * dialog (the tallest one, the box the page snapshot reads the list's place from). No point when no dialog is open or nothing scrolls in it: the
+ * wheel is then turned over the middle of the page, as ever. Reads only.
+ */
+export function dialogScrollPointScript(): string {
+  return `(() => {
+  /* dialog-scroll-point */
+  const all = (selector, root) => {
+    const found = [...root.querySelectorAll(selector)];
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) found.push(...all(selector, el.shadowRoot));
+    return found;
+  };
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  const dialog = all('[role=dialog],[aria-modal=true],dialog[open]', document).filter(shown)[0];
+  if (!dialog) return { ok: false };
+  let best = null;
+  const nodes = [dialog].concat(all('*', dialog));
+  for (let i = 0; i < nodes.length && i < 1500; i++) {
+    const n = nodes[i];
+    if (n.clientHeight < 40 || n.scrollHeight - n.clientHeight <= 4) continue;
+    const flow = getComputedStyle(n).overflowY;
+    if (flow !== 'auto' && flow !== 'scroll') continue;
+    if (best === null || n.clientHeight > best.clientHeight) best = n;
+  }
+  if (best === null) return { ok: false };
+  const r = best.getBoundingClientRect();
+  const left = Math.max(r.left, 0), right = Math.min(r.right, vw), top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh);
+  if (right - left < 16 || bottom - top < 16) return { ok: false };
+  return { ok: true, x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
+})()`
+}
+
 export interface ScrollState {
   ok: boolean
   top?: number

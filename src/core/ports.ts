@@ -245,8 +245,11 @@ export type PageStep =
   /** `still`: press only where the pointer already rests on the element (a `hover` was made); never scroll, glide or aim again. Nothing is waited for. */
   | { do: 'click'; ref: string; still?: boolean }
   | { do: 'key'; key: 'Enter' | 'Tab' | 'Escape' }
-  /** The mouse wheel, as a person scrolls: down or up by most of a screen (`screen`) or half of one (`half`), in small smooth turns, over the middle of the page. */
-  | { do: 'scroll'; direction: 'down' | 'up'; amount: 'screen' | 'half' }
+  /**
+   * The mouse wheel, as a person scrolls: down or up by most of a screen (`screen`) or half of one (`half`), in small smooth turns, over the middle of the page.
+   * `dialog`: when a dialog is open and a box scrolls in it (a list of people), the wheel is turned over that box, so the list moves and not the page behind it.
+   */
+  | { do: 'scroll'; direction: 'down' | 'up'; amount: 'screen' | 'half'; dialog?: boolean }
   /** The pointer glides to an element and rests on it, with no press: a person points before pressing, and what must be seen before a press is seen first. */
   | { do: 'hover'; ref: string }
 

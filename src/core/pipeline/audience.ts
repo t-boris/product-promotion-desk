@@ -16,7 +16,8 @@ import { platformLabel } from '../../shared/post-format'
 import { handleFromProfileUrl, handleKey, profileUrlOf, type AudienceChannelState, type AudienceReadStarted } from '../../shared/people'
 import type { Account, Channel, Id, SendAction } from '../../shared/types'
 import { ApiError } from '../../shared/api'
-import { FOLLOWERS_LIST_LABEL, FOLLOWERS_MAX, FOLLOWERS_MAX_CALLS, LIKES_LIST_LABEL, LIKERS_MAX_CALLS, LIKERS_MAX_PER_POST, LIKERS_MAX_POSTS, type PeopleBatch, type PersonRead } from '../browser-agent/audience'
+import { FOLLOWERS_LIST_LABEL, FOLLOWERS_PRESS_LABEL, FOLLOWERS_MAX, FOLLOWERS_MAX_CALLS, LIKES_LIST_LABEL, LIKERS_MAX_CALLS, LIKERS_MAX_PER_POST, LIKERS_MAX_POSTS, type PeopleBatch, type PeopleSetup, type PersonRead } from '../browser-agent/audience'
+import { FOLLOWERS_NOT_OPENED, FOLLOWERS_OPENED_BY_PRESS, FOLLOWERS_PRESS_REASON, type FollowersPressOutcome } from '../browser-agent/followers-press'
 import type { OwnPostBrief } from '../browser-agent/post-numbers'
 import { canonicalWatchUrl, openProblem, type WatchBrief, type WatchOutcome } from '../browser-agent/watch'
 import { webPlaces } from '../channels/web-places'
@@ -32,11 +33,14 @@ export const AUDIENCE_GAP_MS = 24 * 3_600_000
 export const LIKERS_WINDOW_MS = 14 * 24 * 3_600_000
 
 /**
- * What the AI can read on each platform with the reading tools alone (a look, a scroll, opening a LINK; nothing is pressed). A list is readable where
- * the site gives a link to it: Instagram links the followers of a profile (/<name>/followers/) and the likes of a post (/p/<code>/liked_by/); Facebook
- * links the followers of a Page and opens who reacted only by a press; X links the followers (/<name>/followers) and shows who liked only after a
- * press; Threads and Pinterest open both lists only by a press. This is from the sites' link structure as known when it was written and is NOT
- * proven live: a line here is changed when a real reading shows otherwise. A platform that is not here has no profile pages the application knows.
+ * What the AI can read on each platform with the reading tools alone (a look, a scroll, opening a LINK; the AI presses nothing). A list is readable
+ * where the site gives a link to it: Instagram links the likes of a post (/p/<code>/liked_by/); Facebook links the followers of a Page and opens who
+ * reacted only by a press; X links the followers (/<name>/followers) and shows who liked only after a press; Threads and Pinterest open both lists
+ * only by a press. Instagram's followers are the one exception the owner allowed (2026-12-03): their list opens only by a press on the count of
+ * followers of the profile (seen on the real site), and the APPLICATION makes that one press on the owner's own profile (`FOLLOWERS_OPENED_BY_PRESS`,
+ * followers-press.ts); the AI then reads the open list with the same reading tools. The rest is from the sites' link structure as known when it was
+ * written and is NOT proven live: a line here is changed when a real reading shows otherwise. A platform that is not here has no profile pages the
+ * application knows.
  */
 export const READ_IN_BROWSER: Readonly<Record<string, { followers: boolean; likers: boolean }>> = {
   instagram: { followers: true, likers: true },
@@ -50,8 +54,9 @@ export const AUDIENCE_OFF = 'Reading who follows and who liked by the AI is turn
 export const NOT_OWN_PAGE = 'This channel is not the own page of its account (it is a community, or somebody else\'s page), so there are no followers of yours to read here.'
 /**
  * The address of the list of followers itself, where the application can build it from the profile's address; null where it cannot. A site may draw
- * the link to the list without an address (Instagram does), so the reading is given this address as a place to open and falls back to a link on the
- * profile. Like the table above this is from the sites' address structure and NOT proven live for every site.
+ * the link to the list without an address, so the reading is given this address as a place to open and falls back to a link on the profile. Like
+ * the table above this is from the sites' address structure and NOT proven live for every site. Instagram's address of this kind shows the profile
+ * alone (seen on the real site), so its reading is not given it: the application opens that list by its one press (`FOLLOWERS_OPENED_BY_PRESS`).
  */
 export function followersAddress(platform: string, profileUrl: string): string | null {
   const handle = handleFromProfileUrl(platform, profileUrl)
@@ -395,7 +400,7 @@ export class AudienceReads {
   }
 
   /** Starts one mission; null when it could not start for a reason that is nobody's failure (the account is busy), which leaves the reading for later. */
-  private async mission(channel: Channel, account: Account, how: AudienceWay, brief: WatchBrief, people: { kind: 'followers' | 'likers'; posts: number; record: (batch: PeopleBatch) => { stored: number; refused?: string[] } }): Promise<WatchOutcome | Verdict> {
+  private async mission(channel: Channel, account: Account, how: AudienceWay, brief: WatchBrief, people: Omit<PeopleSetup, 'platform'>): Promise<WatchOutcome | Verdict> {
     const missions = this.core.services.watchMissions
     if (!missions) return { tried: false, problem: '' }
     try {
@@ -458,18 +463,40 @@ export class AudienceReads {
         return { stored: fresh.length, ...(over ? { refused: [`This reading keeps at most ${FOLLOWERS_MAX} people and has them. Call report_result now.`] } : {}) }
       }
       const profileUrl = how.profileUrl as string
-      // The list's own address first, where the application knows it; the profile after it, for the link that leads to the list.
-      const direct = followersAddress(channel.platform, profileUrl)
-      const places = [...(direct && openProblem(direct, how.hosts ?? []) === null ? [{ label: FOLLOWERS_LIST_LABEL, url: direct }] : []), { label: `The account's own profile, ${nameOf(channel)}`, url: profileUrl }]
+      // Where the list opens only by a press (Instagram), the one place is the account's own profile, and the application presses the count of
+      // followers there itself, once: the profile is the page the own-page rule took for the owner's, and its handle is what the address must be.
+      const handle = FOLLOWERS_OPENED_BY_PRESS.has(channel.platform) ? handleFromProfileUrl(channel.platform, profileUrl) : null
+      let pressed: FollowersPressOutcome | null = null
+      const listPress =
+        handle === null
+          ? undefined
+          : {
+              place: 1,
+              handle,
+              done: (result: FollowersPressOutcome): void => {
+                pressed = result
+                if (result.opened) this.core.log.info('people', `Opened the followers list on ${platformLabel(channel.platform)} for ${nameOf(channel)}.`, channel.id)
+                else this.core.log.warn('people', `The followers list did not open on ${platformLabel(channel.platform)} for ${nameOf(channel)}: ${FOLLOWERS_PRESS_REASON[result.reason]}.`, channel.id)
+              }
+            }
+      // Elsewhere: the list's own address first, where the application knows it; the profile after it, for the link that leads to the list.
+      const direct = listPress ? null : followersAddress(channel.platform, profileUrl)
+      const places = listPress
+        ? [{ label: `${FOLLOWERS_PRESS_LABEL}, ${nameOf(channel)}`, url: profileUrl }]
+        : [...(direct && openProblem(direct, how.hosts ?? []) === null ? [{ label: FOLLOWERS_LIST_LABEL, url: direct }] : []), { label: `The account's own profile, ${nameOf(channel)}`, url: profileUrl }]
       const brief = this.brief(channel, account, 'followers', places, [], FOLLOWERS_MAX_CALLS)
-      const outcome = await this.mission(channel, account, how, brief, { kind: 'followers', posts: 0, record })
+      const outcome = await this.mission(channel, account, how, brief, { kind: 'followers', posts: 0, record, ...(listPress ? { listPress } : {}) })
       if ('tried' in outcome) {
         // A mission that broke at its start was a try: the next one waits its day. One that could not start (a busy account) leaves the time alone.
         if (outcome.problem) this.save(channel.id, { problem: outcome.problem, ...(outcome.tried ? { followers_tried_at: at } : {}) })
         return outcome
       }
-      const verdict = this.verdict(channel, outcome, seen.size, 'followers')
-      if (!verdict.tried) return verdict
+      const said = this.verdict(channel, outcome, seen.size, 'followers')
+      if (!said.tried) return said
+      // The application's press did not open the list and nobody was read: that is said in the application's own words, whatever the AI reported.
+      // What the site itself stopped the reading with (a sign-in, a human check, "try later") is said first, as ever.
+      const notOpened = (pressed as FollowersPressOutcome | null)?.opened === false && seen.size === 0 && said.blocks !== true
+      const verdict: Verdict = notOpened ? { tried: true, problem: FOLLOWERS_NOT_OPENED } : said
       // The whole list, and only then: somebody was read, the application saw the list's end, and the reading stayed under its limit. A reading in
       // which nobody was recorded is never the whole list: an empty one would take everybody for gone.
       const complete = seen.size > 0 && end && !over

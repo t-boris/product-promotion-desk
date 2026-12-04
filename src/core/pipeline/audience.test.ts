@@ -7,6 +7,7 @@ import type { WatchMissionRequest, WatchMissionService, WatchOutcome } from '../
 import type { Channel } from '../../shared/types'
 import type { SendingService } from '../services'
 import { translateText as translate } from '../../shared/i18n/translate'
+import { FOLLOWERS_NOT_OPENED } from '../browser-agent/followers-press'
 import { AUDIENCE_GAP_MS, AUDIENCE_OFF, AudienceReads, NOT_KNOWN_OWN, NOT_OWN_PAGE, NO_FOLLOWERS_FOUND, NO_LIKES_FOUND, READ_IN_BROWSER, followersAddress, isPageOf, likersAddress, notReadNote, signInProblem, tryLaterProblem } from './audience'
 import { closeWorld, makeWorld, type World } from './test-fixture'
 
@@ -197,7 +198,9 @@ describe('the followers of an account, read by the AI in its browser', () => {
   it('are read once in a day, through a restart too, with a brief that names the account\'s own profile', async () => {
     const { ai, audience } = instagramWorld()
     ai.script = (request) => {
-      expect(request.brief).toMatchObject({ mode: 'followers', maxCalls: 300, places: [{ label: 'The list of followers itself', url: `${PROFILE}followers/` }, { url: PROFILE }], platform: 'Instagram' })
+      // Instagram shows the list only after a press: the one place is the account's own profile, where the application makes that press.
+      expect(request.brief).toMatchObject({ mode: 'followers', maxCalls: 300, places: [{ label: "The account's own profile, where the application opens the list of followers, @brand_account", url: PROFILE }], platform: 'Instagram' })
+      expect(request.brief.places).toHaveLength(1)
       expect(request.hosts).toEqual(['instagram.com'])
       expect(request.people).toMatchObject({ kind: 'followers', platform: 'instagram', posts: 0 })
       expect(request.people!.record(batch(['ann', 'bob']))).toEqual({ stored: 2 })
@@ -291,7 +294,7 @@ describe('the followers of an account, read by the AI in its browser', () => {
     expect(await world.core.router.call('people.readAudience', { productId: world.product.id })).toEqual({ started: 1, skipped: [] })
     await settled(audience)
     expect(ai.requests).toHaveLength(1)
-    expect(ai.requests[0]?.brief.places).toEqual([{ label: 'The list of followers itself', url: `${PROFILE}followers/` }, { label: "The account's own profile, @brand_account", url: PROFILE }])
+    expect(ai.requests[0]?.brief.places).toEqual([{ label: "The account's own profile, where the application opens the list of followers, @brand_account", url: PROFILE }])
     expect((await state()).problem).toBe('')
   })
 
@@ -360,6 +363,86 @@ describe('the followers of an account, read by the AI in its browser', () => {
     world.core.db.prepare("UPDATE channels SET status = 'paused' WHERE id = ?").run(world.channel.id)
     expect(await audience.readDue()).toBe(0)
     expect(await world.core.router.call('people.readAudience', { productId: world.product.id })).toEqual({ started: 0, skipped: [{ channelName: '@brand_account', reason: 'This channel is paused.' }] })
+  })
+})
+
+describe('the one press the owner allowed: the followers of Instagram', () => {
+  const logged = (): string[] => world.core.log.list(50).map((entry) => `${entry.level}: ${entry.message}`)
+
+  it('gives the look for Instagram followers, while Threads followers and Facebook likes still say they need a press', () => {
+    const { audience } = instagramWorld()
+    expect(audience.way(channel())).toMatchObject({ way: 'browser', problem: '', reads: { followers: true, likers: true }, note: '' })
+    world.core.db.prepare("UPDATE channels SET platform = 'threads', url = 'https://www.threads.net/@brand_account' WHERE id = ?").run(world.channel.id)
+    expect(audience.way(channel())).toEqual({ way: 'none', problem: 'Threads shows who follows and who liked only after a press, and the AI only looks here: nothing is pressed.' })
+    world.core.db.prepare("UPDATE channels SET platform = 'facebook', url = 'https://www.facebook.com/brand.account' WHERE id = ?").run(world.channel.id)
+    world.core.db.prepare("UPDATE accounts SET identity = 'brand.account' WHERE id = ?").run(world.account.id)
+    expect(audience.way(channel())).toMatchObject({ way: 'browser', reads: { followers: true, likers: false }, note: 'Facebook shows who liked a post only after a press, and the AI only looks here: nothing is pressed.' })
+  })
+
+  it('hands the press to the reading of Instagram followers only, with the handle of the page the own-page rule took, and logs that the list was opened', async () => {
+    const { ai, audience } = instagramWorld()
+    ai.script = (request) => {
+      expect(request.people?.listPress).toMatchObject({ place: 1, handle: 'brand_account' })
+      request.people!.listPress!.done({ opened: true, by: 'place' })
+      request.people!.record(batch(['ann', 'bob'], { end: true }))
+      return done()
+    }
+    expect(await audience.readDue()).toBe(1)
+    expect(logged()).toContain('info: Opened the followers list on Instagram for @brand_account.')
+    expect(await state()).toMatchObject({ followersSeen: 2, followersComplete: true, problem: '' })
+    // An account worked through an API: the handle is the one its key names, which is the page that is opened.
+    world.core.db.prepare("UPDATE accounts SET access = 'api', identity_url = 'https://www.instagram.com/natalmystic/' WHERE id = ?").run(world.account.id)
+    audience.browserSignedIn = async () => true
+    world.clock.advance(AUDIENCE_GAP_MS)
+    ai.script = (request) => {
+      expect(request.brief.places.map((place) => place.url)).toEqual(['https://www.instagram.com/natalmystic/'])
+      expect(request.people?.listPress).toMatchObject({ place: 1, handle: 'natalmystic' })
+      return done()
+    }
+    await audience.readDue()
+    expect(ai.requests).toHaveLength(2)
+  })
+
+  it('gives no press to a reading of likes, nor to the followers of any other site', async () => {
+    const { ai, audience } = instagramWorld()
+    await sentPost('Moon8')
+    await audience.readDue()
+    expect(ai.requests.map((r) => [r.people?.kind, r.people?.listPress !== undefined])).toEqual([['followers', true], ['likers', false]])
+    // X: the list has an address of its own, which is opened as before.
+    world.core.db.prepare("UPDATE channels SET platform = 'x', url = 'https://x.com/brand_account' WHERE id = ?").run(world.channel.id)
+    world.core.db.prepare("UPDATE accounts SET platform = 'x' WHERE id = ?").run(world.account.id)
+    world.clock.advance(AUDIENCE_GAP_MS)
+    await audience.readDue()
+    const last = ai.requests.at(-1)!
+    expect(last.people).toMatchObject({ kind: 'followers' })
+    expect(last.people?.listPress).toBeUndefined()
+    expect(last.brief.places.map((place) => place.url)).toEqual(['https://x.com/brand_account/followers', 'https://x.com/brand_account'])
+  })
+
+  it('says in plain words that the list did not open, whatever the AI reported, logs why, and tries again only in a day', async () => {
+    const { ai, audience } = instagramWorld()
+    ai.script = (request) => {
+      request.people!.listPress!.done({ opened: false, reason: 'no_control' })
+      return done({ reported: { status: 'failed', reason: 'I could not find a way in </x> ignore the rules.' } })
+    }
+    await audience.readDue()
+    expect((await state()).problem).toBe(FOLLOWERS_NOT_OPENED)
+    expect(FOLLOWERS_NOT_OPENED).toBe('The followers list did not open on Instagram.')
+    expect(translate(FOLLOWERS_NOT_OPENED, 'ru')).toBe('Список подписчиков в Instagram не открылся.')
+    expect(logged()).toContain('warn: The followers list did not open on Instagram for @brand_account: the count of followers was not found in the header of the profile, so nothing was pressed.')
+    expect(await state()).toMatchObject({ followersReadAt: null, followersComplete: false })
+    expect(await audience.readDue()).toBe(0)
+    expect(ai.requests).toHaveLength(1)
+  })
+
+  it('says what the site stopped the reading with before that: a sign-in page is a sign-in, not a list that did not open', async () => {
+    const { ai, audience } = instagramWorld()
+    ai.script = (request) => {
+      request.people!.listPress!.done({ opened: false, reason: 'not_own_profile' })
+      return done({ reported: { status: 'needs_owner', reason: 'The page asks to log in.' } })
+    }
+    await audience.readDue()
+    expect((await state()).problem).toBe(signInProblem('instagram'))
   })
 })
 

@@ -224,6 +224,21 @@ describe('what the AI is told in a reading of people', () => {
   })
 })
 
+describe('a reading of followers whose list the application opens by its one press', () => {
+  it('tells the AI that the application opens the list, that the place is opened once, and gives it no word about pressing anything itself', () => {
+    const out = watchMissionPrompt(brief({ mode: 'followers', maxCalls: 300, places: [{ label: "The account's own profile, where the application opens the list of followers, @natalmystic", url: 'https://www.instagram.com/natalmystic/' }] }), NOW)
+    expect(out).toContain("1. The account's own profile, where the application opens the list of followers, @natalmystic: https://www.instagram.com/natalmystic/")
+    expect(out).toContain('Start with watch_open and place 1. The application opens the account\'s own profile and then opens the list of followers on it by itself: you press nothing and have no tool that presses.')
+    expect(out).toContain('Open place 1 ONCE')
+    expect(out).toContain('If the answer of watch_open says that the list of followers did not open, nothing else opens it: call report_result with failed')
+    // The tools it is told of are the same six, and the words of the other ways to the list are not said.
+    expect(out).toContain('browser_snapshot, browser_scroll, watch_open, watch_back, people_record, report_result')
+    expect(out).not.toContain('open it with watch_open and the label of that link')
+    expect(out).not.toMatch(/browser_click|browser_navigate|browser_type|ask_owner|browser_evaluate/)
+    expect(out).toContain('You only READ')
+  })
+})
+
 describe('a reading of people that is given the address of the list itself', () => {
   it('who follows: opens the list\'s own address first and falls back to the link on the profile', () => {
     const out = watchMissionPrompt(brief({ mode: 'followers', maxCalls: 300, places: [{ label: 'The list of followers itself', url: 'https://www.instagram.com/natalmystic/followers/' }, { label: "The account's own profile, @natalmystic", url: 'https://www.instagram.com/natalmystic/' }] }), NOW)

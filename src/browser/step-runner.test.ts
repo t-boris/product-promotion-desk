@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { PageStep } from '../core/ports'
-import { cursorAtScript, cursorScript, fileInputByRefScript, locateScript, scrollIntoViewScript, scrollStateScript, markOptionScript, mouseSeenScript, mouseWatchScript, prepareTypingScript, scriptClickScript, selectOptionScript, setValueScript, typedScript, typingGuardScript } from './page-scripts'
+import { cursorAtScript, cursorScript, dialogScrollPointScript, fileInputByRefScript, locateScript, scrollIntoViewScript, scrollStateScript, markOptionScript, mouseSeenScript, mouseWatchScript, prepareTypingScript, scriptClickScript, selectOptionScript, setValueScript, typedScript, typingGuardScript } from './page-scripts'
 import { checkUploadable, holdMs, pacing, runPageStep, type StepDriver } from './step-runner'
 
 const HOSTS = ['facebook.com']
@@ -836,6 +836,41 @@ describe('a scroll', () => {
     const wheels = f.calls.filter((c) => c.startsWith('wheel:'))
     expect(wheels.every((c) => c.startsWith('wheel:500,350,'))).toBe(true)
     expect(wheels.map((c) => Number(c.split(',')[2])).reduce((a, b) => a + b, 0)).toBe(560)
+  })
+
+  it('turns the wheel over the list of the open dialog when the step asks for it, so the list moves and not the page behind it', async () => {
+    const f = fake()
+    on(f, scrollStateScript(400, 300), at(0))
+    // The dialog stands to the right of the middle of the window: its box is where the wheel goes.
+    on(f, dialogScrollPointScript(), { ok: true, x: 780, y: 420 })
+    then(f, scrollStateScript(780, 420), at(0, 900, true), at(560, 900, true))
+    const result = await run(f, { do: 'scroll', direction: 'down', amount: 'screen', dialog: true })
+    expect(result).toEqual({ status: 'done', detail: 'It is now 62% of the way down (the box under the pointer, not the whole page). There is more below.' })
+    const wheels = f.calls.filter((c) => c.startsWith('wheel:'))
+    expect(wheels.length).toBeGreaterThan(0)
+    expect(wheels.every((c) => c.startsWith('wheel:780,420,'))).toBe(true)
+  })
+
+  it('turns it over the middle of the page when no dialog is open, when the point is outside the window, and whenever the step does not ask', async () => {
+    for (const answer of [{ ok: false }, { ok: true, x: 5000, y: 420 }, { ok: true }, undefined]) {
+      const f = fake()
+      on(f, scrollStateScript(400, 300), at(0))
+      if (answer) on(f, dialogScrollPointScript(), answer)
+      then(f, scrollStateScript(500, 350), at(0), at(560))
+      await run(f, { do: 'scroll', direction: 'down', amount: 'screen', dialog: true })
+      expect(f.calls.filter((c) => c.startsWith('wheel:')).every((c) => c.startsWith('wheel:500,350,'))).toBe(true)
+    }
+    const plain = fake()
+    on(plain, scrollStateScript(400, 300), at(0))
+    on(plain, dialogScrollPointScript(), { ok: true, x: 780, y: 420 })
+    then(plain, scrollStateScript(500, 350), at(0), at(560))
+    const asked: string[] = []
+    const driver: StepDriver = { ...plain.driver, read: async <T>(script: string): Promise<T> => (asked.push(script), plain.driver.read<T>(script)) }
+    await runPageStep(driver, { do: 'scroll', direction: 'down', amount: 'screen' }, HOSTS)
+    expect(plain.calls.filter((c) => c.startsWith('wheel:')).every((c) => c.startsWith('wheel:500,350,'))).toBe(true)
+    // The dialog is not even asked about.
+    expect(asked).toContain(scrollStateScript(500, 350))
+    expect(asked).not.toContain(dialogScrollPointScript())
   })
 
   it('half a screen is half of that, and up turns the other way', async () => {
