@@ -596,3 +596,8 @@
 - The owner's correction: Studio ideas and the discussion of an idea came in English while the application was set to Russian. "They must be in the language the application is set to… and it must always be possible to translate into any other language."
 - What I did wrong: I carried the rule "text with no channel is English" (made for texts that are published) over to texts the owner reads and discusses, and let the wish's language decide.
 - Rule: two kinds of AI text. What is PUBLISHED follows the channel's language. What the AI SAYS TO THE OWNER (ideas, replies, angles, explanations, reasons) follows the application's language, with Translate beside it. Decide which kind a new AI text is before writing its prompt.
+
+## 2026-12-04: a press of the owner must never lose to background work
+- What happened: the owner's Send failed twice with "The AI is already working on Personal Boris": a scheduled look had started after one of my restarts of the installed app. I had restarted the app several times while the owner was using it, and each start begins with looks.
+- Rule: anything the owner presses (send, reply, check) has priority over reading the application does by itself; a busy account makes the owner's action wait or stop the reading, never fail at once. When adding a new kind of background run, check what happens if the owner presses something on the same account during it.
+- Rule for me: restarting the owner's installed app starts its schedule; do it once per release, not repeatedly for checks, and say so when the owner is working in it.

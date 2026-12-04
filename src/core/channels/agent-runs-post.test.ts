@@ -48,6 +48,11 @@ async function ready(): Promise<{ w: World; authority: TestAuthority; request: P
 const run = (w: World, request: PostMissionRequest): Promise<PostMissionOutcome> => (w.core.services.postMissions as NonNullable<typeof w.core.services.postMissions>).run(request)
 const state = (w: World) => w.call('agent.state', { accountId: w.account.id })
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
+/** Waits, by short real steps, until the condition holds; a mission waiting its turn looks again every half second. */
+const untilTrue = async (done: () => boolean): Promise<void> => {
+  for (let i = 0; i < 300 && !done(); i++) await tick(10)
+  expect(done()).toBe(true)
+}
 
 /** What the AI does: a script that uses the tools through the host the application offered, as the engine would. */
 const asTheAI = (w: World, work: (call: (name: string, args?: Record<string, unknown>) => Promise<{ text: string; isError?: boolean }>) => Promise<string | void>): void => {
@@ -105,15 +110,26 @@ describe('what a post mission needs, and gives the AI', () => {
     expect(agent?.confined).toBe(confines ? true : undefined)
   })
 
-  it('refuses to start while another mission works the same account, and leaves it alone', async () => {
+  it('waits its turn while another mission works the same account, says that it waits, and leaves the other alone', async () => {
     const { w, request } = await ready()
-    let release = (): void => undefined
-    asTheAI(w, async () => void (await new Promise<void>((resolve) => (release = resolve))))
+    const releases: (() => void)[] = []
+    asTheAI(w, async () => void (await new Promise<void>((resolve) => releases.push(resolve))))
+    const told: boolean[] = []
     const first = run(w, request)
     await tick(5)
-    await expect(run(w, request)).rejects.toMatchObject({ code: 'agent_running' })
-    release()
-    await first
+    const second = run(w, { ...request, authority: new TestAuthority(w.core.tickets, REPLY, w.account.id), waiting: (on) => void told.push(on) })
+    await tick(20)
+    expect(told).toEqual([true])
+    expect(w.t.engine.calls.filter((c) => c.label === 'agent.post')).toHaveLength(1)
+    expect(await state(w)).toMatchObject({ kind: 'post', status: 'running' })
+
+    releases[0]?.()
+    expect(await first).toMatchObject({ ended: 'finished' })
+    await untilTrue(() => releases.length === 2)
+    expect(told).toEqual([true, false])
+    releases[1]?.()
+    expect(await second).toMatchObject({ ended: 'finished' })
+    expect(w.t.engine.calls.filter((c) => c.label === 'agent.post')).toHaveLength(2)
   })
 
   it('gives the AI the post tools only, and a brief that says the application types and presses', async () => {
@@ -164,9 +180,9 @@ describe('what a post mission needs, and gives the AI', () => {
 })
 
 describe('a post mission cannot leave the account stuck, or share it', () => {
-  it('two missions that both waited for the engine do not both go on: the second is refused, and the first is left alone', async () => {
+  it('two missions that both waited for the engine do not both go on: the second waits until the first is over', async () => {
     const { w, request } = await ready()
-    // Both pass the "no mission going" check at the top, then wait for the engine's answer; the account is claimed only afterwards.
+    // Both wait for the engine's answer first; the account is claimed only afterwards.
     let open = (): void => undefined
     const gate = new Promise<void>((resolve) => (open = resolve))
     const check = w.t.engine.check.bind(w.t.engine)
@@ -174,19 +190,20 @@ describe('a post mission cannot leave the account stuck, or share it', () => {
       await gate
       return check()
     }
-    let release = (): void => undefined
-    asTheAI(w, async () => void (await new Promise<void>((resolve) => (release = resolve))))
+    const releases: (() => void)[] = []
+    asTheAI(w, async () => void (await new Promise<void>((resolve) => releases.push(resolve))))
 
     const first = run(w, request)
-    const second = run(w, request)
-    const refusal = expect(second).rejects.toMatchObject({ code: 'agent_running' })
+    const second = run(w, { ...request, authority: new TestAuthority(w.core.tickets, REPLY, w.account.id) })
     open()
-    await refusal
-    await tick(5)
+    await tick(20)
     expect(w.t.engine.calls.filter((c) => c.label === 'agent.post')).toHaveLength(1)
     expect(await state(w)).toMatchObject({ kind: 'post', status: 'running' })
-    release()
+    releases[0]?.()
     expect(await first).toMatchObject({ ended: 'finished', committed: false })
+    await untilTrue(() => releases.length === 2)
+    releases[1]?.()
+    expect(await second).toMatchObject({ ended: 'finished', committed: false })
   })
 
   it('ends the run as failed when something after the claim throws, instead of leaving it running and every later send refused', async () => {

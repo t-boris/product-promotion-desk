@@ -261,6 +261,11 @@ export interface WatchMissionRequest {
    * somebody else's community, or at one post the owner asked to have read, reads public pages and is not checked.
    */
   checkAccount?: boolean
+  /**
+   * The schedule started the look, not the owner's press. Such a look runs alone on its account, never while a mission that acts runs or waits there,
+   * and not in the few minutes after one ended; it is refused instead, and the flow tries again later.
+   */
+  scheduled?: boolean
 }
 
 export interface WatchOutcome {
@@ -283,8 +288,8 @@ export interface WatchOutcome {
 
 /** The service the monitor's watch flow starts a check through. Implemented by the AI agent service. */
 export interface WatchMissionService {
-  /** Whether a check can start on the account now, with the reason in words when it cannot. */
-  watchReady(accountId: string): Promise<{ ready: boolean; reason: string | null }>
+  /** Whether a check can start on the account now, with the reason in words when it cannot; a look the schedule starts asks with `scheduled`. */
+  watchReady(accountId: string, options?: { scheduled?: boolean }): Promise<{ ready: boolean; reason: string | null }>
   watch(request: WatchMissionRequest): Promise<WatchOutcome>
 }
 

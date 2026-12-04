@@ -51,8 +51,11 @@ export interface MonitorOutcome {
 
 /** Discussion collection (I-4). A failure of one channel is returned as an outcome and never thrown. */
 export interface MonitorService {
-  /** One observation cycle. The first cycle stores existing comments as the baseline and creates no opportunities. */
-  runChannel(channelId: Id): Promise<MonitorOutcome>
+  /**
+   * One observation cycle. The first cycle stores existing comments as the baseline and creates no opportunities. `scheduled`: the scheduler started it,
+   * not the owner's press, so a look in the browser gives way to the owner's own tasks on the account (see the AI agent service).
+   */
+  runChannel(channelId: Id, options?: { scheduled?: boolean }): Promise<MonitorOutcome>
 }
 
 /** Draft preparation, mode handling and restricted automatic replies (I-5). */

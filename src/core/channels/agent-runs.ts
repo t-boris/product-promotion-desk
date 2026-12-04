@@ -9,6 +9,12 @@
 // acts (a sign-in, a profile, a join, a publication); how many looks run at once is the scheduler's limit, not this service's; the browser is shown
 // to the owner while the AI works in it; the owner may take the browser between two tool calls (a CAPTCHA) and the AI waits; after the
 // engine ends, the site's own answer decides (the connector's login check), not the AI's opinion.
+//
+// Who goes first on an account (2026-12-04: the owner's Send failed twice at once because a scheduled look had just started): the owner's action
+// comes first, reading waits. A mission that acts stops the looks of its account through the owner's own Stop path, waits up to a minute for them to
+// let go of the browser, and starts; a stopped look ends as "busy", nobody's failure, and the schedule tries it again. A send that finds another
+// mission that acts (or the owner's own check of the account) waits its turn, up to a quarter of an hour, instead of failing at once. A scheduled
+// look never starts beside another run of its account, nor while a mission that acts runs or waits for it, nor in the few minutes after one ended.
 
 import { statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
@@ -61,6 +67,15 @@ const PRIVATE_COMMUNITY = (target: string): string => `${target} is private: joi
 /** The least time between two actions on the page in a post mission: a person does not act in milliseconds, and a site notices. */
 const POST_MIN_GAP_MS = 2000
 
+/** How long a mission that acts waits for the looks it stopped to let go of the browser (their engine ended, their window closed) before it starts. */
+const GIVE_WAY_WAIT_MS = 60_000
+/** How long a send waits for another mission that acts on its account to end; past it the send is not made, and the post says what kept the account. */
+const QUEUE_WAIT_MS = 15 * 60_000
+/** How long scheduled looks keep off an account after a mission that acts ended there, so a stopped look is not started again at once. */
+const LOOK_REST_MS = 5 * 60_000
+/** How often a mission that waits for its account looks again, besides being woken when a run there ends: the bound is noticed by this. */
+const RECHECK_MS = 500
+
 /**
  * What a kind of mission is: who starts it, how long and how many calls it has, what it says while it opens. A new kind (creating an
  * account, connecting a channel, scanning one) is one more row here and, if its tools differ, a toolset in the toolbox: the engine run,
@@ -80,19 +95,50 @@ interface MissionSpec {
   opening: string
   /** The log's verb: "The AI started to <doing> <account>". */
   doing: string
+  /** What the AI is busy with, for a send that waited too long behind it: "The AI was still busy with <busyWith> on <account>…". */
+  busyWith: string
 }
 
 const MISSIONS: Record<MissionKind, MissionSpec> = {
-  signup: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the registration page.', doing: 'register' },
-  profile: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the profile page.', doing: 'fill in the profile of' },
-  signin: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the sign-in page.', doing: 'sign in to' },
-  join: { startedBy: 'owner', timeoutMs: JOIN_TIMEOUT_MS, maxCalls: JOIN_MAX_CALLS, opening: 'The AI is opening the community page.', doing: 'join a community with' },
-  create_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening Facebook’s Create a Page form.', doing: 'create a Facebook Page with' },
-  fill_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening your Facebook Page to fill in its details.', doing: 'fill in a Facebook Page with' },
-  post: { startedBy: 'send_flow', timeoutMs: POST_TIMEOUT_MS, maxCalls: POST_MAX_CALLS, opening: 'The AI is opening the page to publish.', doing: 'publish for' },
-  watch: { startedBy: 'watch_flow', timeoutMs: WATCH_TIMEOUT_MS, maxCalls: WATCH_MAX_CALLS, opening: 'The AI is opening the page to look at.', doing: 'watch a channel of' },
-  research: { startedBy: 'quick_help', timeoutMs: RESEARCH_TIMEOUT_MS, maxCalls: RESEARCH_MAX_CALLS, opening: 'The AI is opening the search to look at.', doing: 'search for trends with' },
-  check: { startedBy: 'channel_page', timeoutMs: ACCOUNT_CHECK_TIMEOUT_MS, maxCalls: ACCOUNT_CHECK_MAX_CALLS, opening: 'Opening the channel to check the account', doing: 'check the account of a channel with' }
+  signup: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the registration page.', doing: 'register', busyWith: 'creating the account' },
+  profile: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the profile page.', doing: 'fill in the profile of', busyWith: 'filling in the profile' },
+  signin: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening the sign-in page.', doing: 'sign in to', busyWith: 'signing in' },
+  join: { startedBy: 'owner', timeoutMs: JOIN_TIMEOUT_MS, maxCalls: JOIN_MAX_CALLS, opening: 'The AI is opening the community page.', doing: 'join a community with', busyWith: 'joining a community' },
+  create_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening Facebook’s Create a Page form.', doing: 'create a Facebook Page with', busyWith: 'creating a Facebook Page' },
+  fill_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening your Facebook Page to fill in its details.', doing: 'fill in a Facebook Page with', busyWith: 'filling in a Facebook Page' },
+  post: { startedBy: 'send_flow', timeoutMs: POST_TIMEOUT_MS, maxCalls: POST_MAX_CALLS, opening: 'The AI is opening the page to publish.', doing: 'publish for', busyWith: 'publishing another post' },
+  watch: { startedBy: 'watch_flow', timeoutMs: WATCH_TIMEOUT_MS, maxCalls: WATCH_MAX_CALLS, opening: 'The AI is opening the page to look at.', doing: 'watch a channel of', busyWith: 'looking at a channel' },
+  research: { startedBy: 'quick_help', timeoutMs: RESEARCH_TIMEOUT_MS, maxCalls: RESEARCH_MAX_CALLS, opening: 'The AI is opening the search to look at.', doing: 'search for trends with', busyWith: 'searching for trends' },
+  check: { startedBy: 'channel_page', timeoutMs: ACCOUNT_CHECK_TIMEOUT_MS, maxCalls: ACCOUNT_CHECK_MAX_CALLS, opening: 'Opening the channel to check the account', doing: 'check the account of a channel with', busyWith: 'the account check you asked for' }
+}
+
+/** What a look that gave way says in its run and in the log, for the kind of mission it gave way to. */
+function gaveWayWords(target: string | null, kind: MissionKind): string {
+  const what = target === null ? 'Stopped the search for trends' : `Stopped looking at ${target}`
+  return `${what} so that ${kind === 'post' ? "the owner's post could be sent" : "the owner's task could start"}.`
+}
+
+/**
+ * What a run asks of its account before the engine is checked. `act`: a mission the owner pressed, refused at once beside another mission that acts
+ * (looks are stopped for it later). `send`: a publication, which waits its turn instead. `look`: a look on the owner's press, beside other looks.
+ * `scheduled look`: a look the schedule started, alone on its account.
+ */
+type Room = 'act' | 'send' | 'look' | 'scheduled look'
+
+/** Whether a run could start now: the refusal of `check`, if any, in its own words. */
+async function readiness(check: () => Promise<unknown>): Promise<AgentReadiness> {
+  try {
+    await check()
+    return { ready: true, reason: null }
+  } catch (error) {
+    if (error instanceof ApiError) return { ready: false, reason: error.message }
+    throw error
+  }
+}
+
+/** A mission that acts waiting in its account's line: compared by identity, and named by its kind when the wait runs out behind it. */
+interface Place {
+  kind: MissionKind
 }
 
 /** What differs between the two missions that only look: what is said when the owner takes the browser, when the time is up, and what the log says it did. */
@@ -120,6 +166,12 @@ interface Live {
   exchange: { question: string; answer: string } | null
   /** The mission's own page and window in the account's browser: made when it starts, closed when it ends, and never the page of anything else. */
   task: AgentTask | null
+  /** The look was stopped so that a mission that acts could start: it ends as `busy`, nobody's failure, and the schedule tries it again. */
+  gaveWay: boolean
+  /** True once the mission's work has let go of its page and window; `over` resolves at that moment. */
+  done: boolean
+  over: Promise<void>
+  end: () => void
 }
 
 export class AgentRunService implements PostMissionService, WatchMissionService, ResearchMissionService {
@@ -129,6 +181,12 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
   private readonly looks = new Map<string, Live[]>()
   /** When a page was last opened on an account by any look of it: the least time between two openings holds for all the looks together. */
   private readonly rhythms = new Map<string, Rhythm>()
+  /** The missions that act and wait for their account, first come first served; while one waits, no look starts there. */
+  private readonly lines = new Map<string, Place[]>()
+  /** Who waits for a change on an account: a run there ending, or a place in its line freed. */
+  private readonly sleepers = new Map<string, Set<() => void>>()
+  /** Until when (clock milliseconds) scheduled looks keep off an account, after a mission that acts ended there. */
+  private readonly restUntil = new Map<string, number>()
 
   constructor(
     private readonly core: Core,
@@ -156,12 +214,50 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (lives.length === 0) return null
     for (const live of lives) {
       if (live.run.status !== 'running') continue
-      live.abort.abort()
-      this.dropQuestion(live, 'The owner stopped this task.')
-      this.finish(live, 'stopped', 'You stopped the AI. Its window was closed; open the browser to continue yourself.')
+      this.halt(live, 'You stopped the AI. Its window was closed; open the browser to continue yourself.')
     }
     const shown = this.liveOf(account.id)
     return shown ? snapshot(shown.run) : null
+  }
+
+  /** A run that begins now: running, with the opening words of its kind, and not yet over. */
+  private newLive(accountId: string, kind: MissionKind, channelId?: string): Live {
+    let end = (): void => undefined
+    const live: Live = {
+      abort: new AbortController(),
+      answer: null,
+      reported: null,
+      exchange: null,
+      task: null,
+      gaveWay: false,
+      done: false,
+      over: new Promise<void>((resolve) => (end = resolve)),
+      end: () => {
+        live.done = true
+        end()
+      },
+      run: {
+        accountId,
+        kind,
+        ...(channelId ? { channelId } : {}),
+        status: 'running',
+        summary: MISSIONS[kind].opening,
+        lines: [],
+        typed: [],
+        question: null,
+        learned: [],
+        startedAt: this.core.clock.now().toISOString(),
+        finishedAt: null
+      }
+    }
+    return live
+  }
+
+  /** The Stop of one run: its engine is ended, a question it waits on is dropped, and it is finished as stopped with the words given. */
+  private halt(live: Live, summary: string): void {
+    live.abort.abort()
+    this.dropQuestion(live, 'The owner stopped this task.')
+    this.finish(live, 'stopped', summary)
   }
 
   /** Every run of the account that is kept: the one that acts, then the looks. */
@@ -218,15 +314,11 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
 
   /** Whether a run can start now; the same checks as `start`, with the reason in words instead of an error, and nothing done. */
   async canStart(args: { accountId: string; kind: AgentTaskKind | 'watch'; channelId?: string; sourceAccountId?: string }): Promise<AgentReadiness> {
-    try {
+    return readiness(async () => {
       const account = this.accounts.account(args.accountId)
-      if (args.kind === 'watch') await this.watchPrerequisites(account)
+      if (args.kind === 'watch') await this.watchPrerequisites(account, false)
       else await this.prerequisites(account, args.kind, args.channelId, args.sourceAccountId)
-      return { ready: true, reason: null }
-    } catch (error) {
-      if (error instanceof ApiError) return { ready: false, reason: error.message }
-      throw error
-    }
+    })
   }
 
   /**
@@ -243,7 +335,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (kind === 'create_page') return this.createPagePrerequisites(account, sourceAccountId)
     if (kind === 'fill_page') return this.fillPagePrerequisites(account, sourceAccountId)
     if (sourceAccountId !== undefined) throw new ApiError('invalid_input', 'sourceAccountId is only used when creating or filling a Facebook Page.')
-    const engine = await this.readyEngine(account)
+    const engine = await this.readyEngine(account, 'act')
 
     if (kind === 'signup') return { engine, mission: this.signUpMission(account) }
     if (kind === 'signin') return { engine, mission: this.signInMission(account) }
@@ -277,7 +369,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
   /** Creates a Facebook Page (Business product Page OR Personal Founder/Public Figure Page) using a Facebook account's browser session. */
   private async createPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
     const { source, profile, product, pageName } = this.resolveFacebookPageContext(account, sourceAccountId)
-    const engine = await this.readyEngine(account)
+    const engine = await this.readyEngine(account, 'act')
     const mission = this.createPageMission(account, source, profile, product, pageName)
     return { engine, mission: async () => mission }
   }
@@ -285,7 +377,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
   /** Fills or updates an existing Facebook Page's bio, website, location, avatar and cover banner using a Facebook account's browser session. */
   private async fillPagePrerequisites(account: Account, sourceAccountId?: string): Promise<{ engine: AiEngine; mission: () => Promise<Mission> }> {
     const { source, profile, product, pageName } = this.resolveFacebookPageContext(account, sourceAccountId)
-    const engine = await this.readyEngine(account)
+    const engine = await this.readyEngine(account, 'act')
     const mission = this.fillPageMission(account, source, profile, product, pageName)
     return { engine, mission: async () => mission }
   }
@@ -409,7 +501,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (known?.status === 'restricted') throw new ApiError('cannot_join', known.detail)
     // Membership "needs you" in the last assessment (a private community, or a sign-in or a check first): the button would only be refused later
     if (known?.status === 'needs_user' && known.checkedAt !== null) throw new ApiError('cannot_join', NEEDS_YOU_FIRST(channel.target))
-    const engine = await this.readyEngine(account)
+    const engine = await this.readyEngine(account, 'act')
     return { engine, mission: () => this.joinMission(account, channel, connector) }
   }
 
@@ -431,22 +523,139 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     return { goal: `Join ${channel.target} on ${platform} with ${account.label}.`, facts: [], startUrl: channel.url, hosts: this.accounts.signInTarget(account).hosts, values: {}, join }
   }
 
-  /**
-   * A mission that acts takes the whole account: nothing else runs on it, a look included. Synchronous on purpose: the caller claims the account
-   * (`runs.set`) in the same turn, with nothing awaited in between, so two starts that were both waiting for the engine cannot both go on.
-   */
-  private assertIdle(account: Account): void {
-    if (this.working(account.id)) throw new ApiError('agent_running', `The AI is already working on ${account.label}.`)
+  /** The mission that acts running on the account now, if any. */
+  private acting(accountId: string): Live | null {
+    const live = this.runs.get(accountId)
+    return live?.run.status === 'running' ? live : null
+  }
+
+  /** Whether a mission that acts waits in the account's line. */
+  private queued(accountId: string): boolean {
+    return (this.lines.get(accountId)?.length ?? 0) > 0
   }
 
   /**
-   * A look needs the account free of a mission that acts; any number of looks may run beside each other (the owner has several channels on one account,
-   * and looking at them one after another took the best part of an hour). How many run at once is the scheduler's limit for channel checks; the owner's
-   * own "Look around" adds to it by one press at a time. The least time between two openings of a page is shared by all the looks of the account
-   * (`rhythmOf`), so they do not open pages faster than one sign-in ever did. Synchronous like `assertIdle`: the caller claims its place in the same turn.
+   * A mission the owner pressed needs the account free of another mission that acts, and of one waiting its turn; the looks running there give way
+   * when it claims the account (`claim`). Synchronous on purpose: the caller claims the account in the same turn, with nothing awaited in between.
    */
-  private assertRoomToLook(account: Account): void {
-    if (this.runs.get(account.id)?.run.status === 'running') throw new ApiError('agent_running', `The AI is already working on ${account.label}.`)
+  private assertNoActing(account: Account): void {
+    if (this.acting(account.id) || this.queued(account.id)) throw new ApiError('agent_running', `The AI is already working on ${account.label}.`)
+  }
+
+  /**
+   * A look needs the account free of a mission that acts, and of one waiting for it: the owner's action comes first. The owner's own looks may run beside
+   * each other (the owner has several channels on one account, and looking at them one after another took the best part of an hour). A look the schedule
+   * started runs alone, and not in the few minutes after a mission that acts ended there: two looks of one account at once ran two account checks at once,
+   * and a look stopped for a send would otherwise start again the moment the send ended. Such a look is refused, not made to wait: it would hold one of the
+   * scheduler's places for the whole look of another, and the refusal costs nothing, since the schedule tries the channel again in a few minutes.
+   * The least time between two openings of a page is shared by all the looks of the account (`rhythmOf`). Synchronous: the caller claims its place in the same turn.
+   */
+  private assertRoomToLook(account: Account, scheduled: boolean): void {
+    if (this.acting(account.id) || this.queued(account.id)) throw new ApiError('agent_running', `The AI is already working on ${account.label}.`)
+    if (!scheduled) return
+    if (this.lives(account.id).some((live) => live.run.status === 'running')) throw new ApiError('agent_running', `The AI is already working on ${account.label}.`)
+    if (this.core.clock.now().getTime() < (this.restUntil.get(account.id) ?? 0))
+      throw new ApiError('agent_running', `The AI has just worked on ${account.label}: its channels are looked at again in a few minutes.`)
+  }
+
+  /**
+   * Claims the account for a mission that acts. The looks running there are stopped through the owner's Stop path and waited for, up to a minute, so
+   * that their engines and windows are gone before this one starts. A send that finds another mission that acts (or one already waiting) waits its turn,
+   * first come first served, up to a quarter of an hour; past that it is refused in words that name what kept the account. `waiting` is told when the
+   * wait begins and when it ends, so the post can say it is waiting. The owner's own presses (`queue` false) are refused at once instead, as before.
+   */
+  private async claim(account: Account, live: Live, how: { queue: boolean; waiting?: (on: boolean) => void }): Promise<void> {
+    if (!how.queue) this.assertNoActing(account)
+    const place: Place = { kind: live.run.kind }
+    this.lines.set(account.id, [...(this.lines.get(account.id) ?? []), place])
+    const deadline = this.core.clock.now().getTime() + QUEUE_WAIT_MS
+    let told = false
+    try {
+      for (;;) {
+        const ahead = this.lines.get(account.id)?.[0]
+        const blocker = this.acting(account.id)
+        if (ahead === place && !blocker) {
+          await this.giveWay(account, live.run.kind)
+          // The looks are gone and nothing that acts started meanwhile (a waiting mission keeps others off): the account is this mission's.
+          if (!this.acting(account.id)) {
+            this.runs.set(account.id, live)
+            return
+          }
+          continue
+        }
+        if (!told) {
+          told = true
+          how.waiting?.(true)
+        }
+        if (this.core.clock.now().getTime() >= deadline) {
+          const kind = blocker?.run.kind ?? (ahead && ahead !== place ? ahead.kind : null)
+          const what = kind ? MISSIONS[kind].busyWith : 'another task'
+          throw new ApiError('agent_running', `The AI was still busy with ${what} on ${account.label} after 15 minutes of waiting.`)
+        }
+        await this.pause(account.id, RECHECK_MS)
+      }
+    } finally {
+      const rest = (this.lines.get(account.id) ?? []).filter((other) => other !== place)
+      if (rest.length > 0) this.lines.set(account.id, rest)
+      else this.lines.delete(account.id)
+      this.wake(account.id)
+      if (told) how.waiting?.(false)
+    }
+  }
+
+  /**
+   * Stops the looks running on the account so that a mission that acts can start: through the same path as the owner's Stop, with words that say why,
+   * in the run and in the log. Each look then ends as `busy`, nobody's failure. Waits up to a minute for them to let go of the browser; a look that has
+   * not by then is left to end on its own, and the mission goes on (its engine was told to stop, and its window is the look's own).
+   */
+  private async giveWay(account: Account, forKind: MissionKind): Promise<void> {
+    const running = this.lives(account.id).filter((live) => live.run.status === 'running' && (live.run.kind === 'watch' || live.run.kind === 'research'))
+    for (const look of running) {
+      const words = gaveWayWords(look.run.kind === 'watch' ? this.channelName(look.run.channelId) : null, forKind)
+      look.gaveWay = true
+      this.halt(look, words)
+      this.core.log.info('accounts', words, look.run.channelId)
+    }
+    const lingering = this.lives(account.id).filter((live) => !live.done && (live.run.kind === 'watch' || live.run.kind === 'research'))
+    if (lingering.length === 0) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), GIVE_WAY_WAIT_MS)
+      timer.unref?.()
+    })
+    const ended = await Promise.race([Promise.all(lingering.map((live) => live.over)).then(() => 'ended' as const), late])
+    clearTimeout(timer)
+    if (ended === 'late') this.core.log.warn('accounts', `A look stopped on ${account.label} had not ended after a minute; the owner's task goes on.`)
+  }
+
+  /** The channel's name as the owner knows it, for words about a look of it; a channel removed meanwhile is "a channel". */
+  private channelName(channelId: string | undefined): string {
+    if (!channelId) return 'a channel'
+    try {
+      return this.core.repos.channel(channelId).target
+    } catch {
+      return 'a channel'
+    }
+  }
+
+  /** Waits until something changes on the account (a run ends, a place in its line is freed) or `ms` pass, whichever comes first. */
+  private pause(accountId: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const sleepers = this.sleepers.get(accountId) ?? new Set<() => void>()
+      this.sleepers.set(accountId, sleepers)
+      const wake = (): void => {
+        clearTimeout(timer)
+        sleepers.delete(wake)
+        resolve()
+      }
+      const timer = setTimeout(wake, ms)
+      timer.unref?.()
+      sleepers.add(wake)
+    })
+  }
+
+  private wake(accountId: string): void {
+    for (const wake of [...(this.sleepers.get(accountId) ?? [])]) wake()
   }
 
   private claimLook(account: Account, live: Live): void {
@@ -467,9 +676,10 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
    * that cannot be held to the application's tools): `runEngine` holds the engine to the tools when it can be, and what the send needs stays
    * the same for every engine (the send ticket, the content checked against the approval, the owner's own press).
    */
-  private async readyEngine(account: Account, looking = false): Promise<AiEngine> {
-    if (looking) this.assertRoomToLook(account)
-    else this.assertIdle(account)
+  private async readyEngine(account: Account, room: Room): Promise<AiEngine> {
+    // A send asks nothing of the account here: it waits its turn when it claims it.
+    if (room === 'act') this.assertNoActing(account)
+    else if (room !== 'send') this.assertRoomToLook(account, room === 'scheduled look')
 
     const engine = this.core.engines.selected()
     if (!engine) throw new ApiError('no_engine', 'No AI engine is selected. Choose Claude Code or Codex in Settings.')
@@ -487,29 +697,9 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     // The one place a password is read from the keychain; a refusal stops the start before anything is recorded.
     const mission = await buildMission()
     const kind = args.kind
-    const live: Live = {
-      abort: new AbortController(),
-      answer: null,
-      reported: null,
-      exchange: null,
-      task: null,
-      run: {
-        accountId: account.id,
-        kind,
-        ...(mission.join ? { channelId: mission.join.channelId } : {}),
-        status: 'running',
-        summary: MISSIONS[kind].opening,
-        lines: [],
-        typed: [],
-        question: null,
-        learned: [],
-        startedAt: this.core.clock.now().toISOString(),
-        finishedAt: null
-      }
-    }
-    // The checks above and the password lookup awaited: another start may have taken the account meanwhile.
-    this.assertIdle(account)
-    this.runs.set(account.id, live)
+    const live = this.newLive(account.id, kind, mission.join?.channelId)
+    // The checks above and the password lookup awaited: another start may have taken the account meanwhile. The looks running there give way.
+    await this.claim(account, live, { queue: false })
     this.lessons.markUsed(this.lessons.forPlatform(account.platform))
     this.core.log.info('accounts', `The AI started to ${MISSIONS[kind].doing} ${account.label} on ${mission.hosts[0] ?? 'the platform'} (${engine.label}).`)
     this.core.events.changed('accounts')
@@ -518,6 +708,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       await this.openTask(account, live, `agent-${kind}`)
     } catch (error) {
       this.finish(live, 'failed', `The AI could not open its window: ${error instanceof Error ? error.message : String(error)}`)
+      live.end()
       throw error
     }
     void this.drive(account, live, mission, engine, kind)
@@ -532,19 +723,11 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
    */
   async run(request: PostMissionRequest): Promise<PostMissionOutcome> {
     const account = this.accounts.account(request.accountId)
-    const engine = await this.readyEngine(account)
+    const engine = await this.readyEngine(account, 'send')
     const spec = MISSIONS.post
-    const live: Live = {
-      abort: new AbortController(),
-      answer: null,
-      reported: null,
-      exchange: null,
-      task: null,
-      run: { accountId: account.id, kind: 'post', status: 'running', summary: spec.opening, lines: [], typed: [], question: null, learned: [], startedAt: this.core.clock.now().toISOString(), finishedAt: null }
-    }
-    // The engine check above awaited: another start may have taken the account meanwhile.
-    this.assertIdle(account)
-    this.runs.set(account.id, live)
+    const live = this.newLive(account.id, 'post')
+    // The owner's post comes first: a look on the account gives way to it, and another mission that acts is waited for (the post says so meanwhile).
+    await this.claim(account, live, { queue: true, ...(request.waiting ? { waiting: request.waiting } : {}) })
 
     // The moment the owner presses Stop the mission loses the right to press, and so it does when the engine ends, however it ends: a
     // call of the AI that is still running (a submit in the middle of its typing) cannot press after this run has read `committed`.
@@ -590,6 +773,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       request.authority.seal()
       this.dropQuestion(live, 'The mission is over.')
       await live.task?.close()
+      live.end()
     }
     if (live.run.status !== 'running') ended = 'stopped' // the owner stopped it (its run was finished by `stop`)
 
@@ -625,19 +809,11 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     const account = this.accounts.account(channel.accountId)
     const refusal = checks.cannotCheckNow(channel, account)
     if (refusal) throw new ApiError('not_supported', refusal)
-    const engine = await this.readyEngine(account)
+    const engine = await this.readyEngine(account, 'act')
     const spec = MISSIONS.check
-    const live: Live = {
-      abort: new AbortController(),
-      answer: null,
-      reported: null,
-      exchange: null,
-      task: null,
-      run: { accountId: account.id, kind: 'check', channelId: channel.id, status: 'running', summary: spec.opening, lines: [], typed: [], question: null, learned: [], startedAt: this.core.clock.now().toISOString(), finishedAt: null }
-    }
-    // The engine check above awaited: another start may have taken the account meanwhile.
-    this.assertIdle(account)
-    this.runs.set(account.id, live)
+    const live = this.newLive(account.id, 'check', channel.id)
+    // The engine check above awaited: another start may have taken the account meanwhile. The looks running there give way to the owner's check.
+    await this.claim(account, live, { queue: false })
     const hosts = checks.hostsOf(channel)
     this.core.log.info('accounts', `The AI started to ${spec.doing} ${account.label} on ${hosts[0] ?? 'the platform'} (${engine.label}).`)
     this.core.events.changed('accounts')
@@ -653,6 +829,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
         else if (caught instanceof TakeoverError || (caught instanceof ApiError && caught.code === 'browser_busy')) this.finish(live, 'needs_owner', BROWSER_BUSY)
         else this.finish(live, 'failed', `The account check stopped because of an error: ${caught instanceof Error ? caught.message : String(caught)}`)
       }
+    } finally {
+      live.end()
     }
     if (kept) return
     // A check that ended without a verdict (stopped, the browser taken, an error) leaves the channel's last check as it was: the log keeps why, and the
@@ -699,14 +877,17 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     })
   }
 
-  /** What a look at a channel needs (DEC-042): an account that is signed in, no run going on it, and an engine that can work the browser. */
-  private async watchPrerequisites(account: Account): Promise<AiEngine> {
+  /**
+   * What a look at a channel needs (DEC-042): an account that is signed in, room on it (`assertRoomToLook`: a look the schedule started runs alone), and
+   * an engine that can work the browser.
+   */
+  private async watchPrerequisites(account: Account, scheduled: boolean): Promise<AiEngine> {
     if (account.status !== 'ready') throw new ApiError('not_ready', `${account.label} is not signed in, so its channels are not watched. Sign in first.`)
-    return this.readyEngine(account, true)
+    return this.readyEngine(account, scheduled ? 'scheduled look' : 'look')
   }
 
-  async watchReady(accountId: string): Promise<AgentReadiness> {
-    return this.canStart({ accountId, kind: 'watch' })
+  async watchReady(accountId: string, options: { scheduled?: boolean } = {}): Promise<AgentReadiness> {
+    return readiness(() => this.watchPrerequisites(this.accounts.account(accountId), options.scheduled === true))
   }
 
   /**
@@ -717,29 +898,25 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
    */
   async watch(request: WatchMissionRequest): Promise<WatchOutcome> {
     const account = this.accounts.account(request.accountId)
-    const engine = await this.watchPrerequisites(account)
+    const scheduled = request.scheduled === true
+    const engine = await this.watchPrerequisites(account, scheduled)
     const setup = { watch: { places: request.brief.places.map((place) => place.url), record: request.record, recordStats: request.recordStats, recordBody: request.recordBody, numbers: request.numbers, people: request.people, maxFindings: WATCH_MAX_FINDINGS, minGapMs: WATCH_MIN_GAP_MS, now: () => this.core.clock.now().getTime() } }
     // A reading of people is named in the AI panel by what it reads; the other looks keep the name they had.
     const reading = request.people ? (request.people.kind === 'followers' ? `Reading who follows ${request.brief.channelTarget}` : `Reading who liked the posts of ${request.brief.channelTarget}`) : undefined
     const title = request.people ? `the AI is ${(reading as string).replace(/^R/, 'r')}` : request.numbers ? `the AI is reading the numbers under your posts in ${request.brief.channelTarget}` : `the AI is looking at ${request.brief.channelTarget}`
     // The account check (DEC-105) comes before every look that reads the owner's own place; the flow that asks for the look says whether it does.
-    return this.look('watch', account, engine, { channelId: request.channelId, checkAccount: request.checkAccount === true, maxCalls: request.brief.maxCalls, title, ...(reading ? { aiTitle: reading } : {}), subject: account.profileId ?? account.id, hosts: request.hosts, prompt: watchMissionPrompt(request.brief, this.core.clock.now()), setup })
+    return this.look('watch', account, engine, { channelId: request.channelId, scheduled, checkAccount: request.checkAccount === true, maxCalls: request.brief.maxCalls, title, ...(reading ? { aiTitle: reading } : {}), subject: account.profileId ?? account.id, hosts: request.hosts, prompt: watchMissionPrompt(request.brief, this.core.clock.now()), setup })
   }
 
   /** What a search for trends needs (REQ-004): an account that is signed in, no run going on it, and an engine that can work the browser. */
   private async researchPrerequisites(account: Account): Promise<AiEngine> {
     if (account.status !== 'ready') throw new ApiError('not_ready', `${account.label} is not signed in, so its browser cannot search for trends. Sign in first.`)
-    return this.readyEngine(account, true)
+    // A search for trends is always the owner's press (the quick-post helper), so it may run beside the owner's other looks.
+    return this.readyEngine(account, 'look')
   }
 
   async researchReady(accountId: string): Promise<AgentReadiness> {
-    try {
-      await this.researchPrerequisites(this.accounts.account(accountId))
-      return { ready: true, reason: null }
-    } catch (error) {
-      if (error instanceof ApiError) return { ready: false, reason: error.message }
-      throw error
-    }
+    return readiness(() => this.researchPrerequisites(this.accounts.account(accountId)))
   }
 
   /**
@@ -762,20 +939,14 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     kind: 'watch' | 'research',
     account: Account,
     engine: AiEngine,
-    options: { channelId?: string; checkAccount?: boolean; title: string; aiTitle?: string; subject: string; hosts: string[]; prompt: string; maxCalls?: number; setup: { watch: WatchSetup } | { research: ResearchSetup } }
+    options: { channelId?: string; scheduled?: boolean; checkAccount?: boolean; title: string; aiTitle?: string; subject: string; hosts: string[]; prompt: string; maxCalls?: number; setup: { watch: WatchSetup } | { research: ResearchSetup } }
   ): Promise<WatchOutcome> {
     const spec = MISSIONS[kind]
     const words = LOOKS[kind]
-    const live: Live = {
-      abort: new AbortController(),
-      answer: null,
-      reported: null,
-      exchange: null,
-      task: null,
-      run: { accountId: account.id, kind, ...(options.channelId ? { channelId: options.channelId } : {}), status: 'running', summary: spec.opening, lines: [], typed: [], question: null, learned: [], startedAt: this.core.clock.now().toISOString(), finishedAt: null }
-    }
+    const scheduled = options.scheduled === true
+    const live = this.newLive(account.id, kind, options.channelId)
     // The engine check before awaited: another start may have taken the account, or the last place beside its looks, meanwhile.
-    this.assertRoomToLook(account)
+    this.assertRoomToLook(account, scheduled)
     this.claimLook(account, live)
     let ended: WatchOutcome['ended'] = 'finished'
     let error: string | null = null
@@ -817,9 +988,12 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     } finally {
       this.dropQuestion(live, 'The check is over.')
       await live.task?.close()
+      live.end()
     }
     if (toolbox?.watchPaused) ended = 'busy'
     if (live.run.status !== 'running') ended = 'stopped' // the owner stopped it (its run was finished by `stop`)
+    // Stopped so that the owner's post or task could start: not tried, nobody's fault, and the schedule tries it again.
+    if (live.gaveWay) ended = 'busy'
 
     // A check that stopped the look stands for the AI's report: the callers that know nothing of the check say "needs you" with its words.
     if (checkStop && live.run.status === 'running') live.reported = { status: 'needs_owner', reason: checkStop.message }
@@ -998,7 +1172,10 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
 
   private async drive(account: Account, live: Live, mission: Mission, engine: AiEngine, kind: AgentTaskKind): Promise<void> {
     const bridge = this.core.agentBridge
-    if (!bridge) return this.finish(live, 'failed', 'The AI browser agent is not available in this build.')
+    if (!bridge) {
+      this.finish(live, 'failed', 'The AI browser agent is not available in this build.')
+      return live.end()
+    }
     const session = this.core.browser.session(account)
     const join = mission.join
     // The owner may use a sign-in or sign-out page of the same session in a window of their own (DEC-038): a join is made by the account that was
@@ -1060,6 +1237,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     } finally {
       this.dropQuestion(live, 'The mission is over.')
       await live.task?.close()
+      live.end()
       await rm(shrunkDir, { recursive: true, force: true })
     }
   }
@@ -1246,6 +1424,9 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     live.run.finishedAt = this.core.clock.now().toISOString()
     // The window the AI worked in is closed with the mission: whatever the owner needs to continue they open themselves.
     void live.task?.close()
+    // After a mission that acts, the schedule keeps its looks off the account for a few minutes: a look stopped for it does not start again at once.
+    if (live.run.kind !== 'watch' && live.run.kind !== 'research') this.restUntil.set(live.run.accountId, this.core.clock.now().getTime() + LOOK_REST_MS)
+    this.wake(live.run.accountId)
     this.core.events.changed('accounts', 'attention')
   }
 

@@ -82,12 +82,15 @@ export function flush(): Promise<void> {
 
 export class FakeMonitor implements MonitorService {
   readonly calls: Id[] = []
+  /** Whether each call was the scheduler's own (`scheduled`), in the order of `calls`. */
+  readonly scheduled: boolean[] = []
   readonly behaviors = new Map<Id, () => Promise<MonitorOutcome>>()
   outcome: MonitorOutcome = { status: 'ok', summary: '0 new comments', newOpportunities: 0 }
   constructor(private readonly log: string[] = []) {}
 
-  async runChannel(channelId: Id): Promise<MonitorOutcome> {
+  async runChannel(channelId: Id, options: { scheduled?: boolean } = {}): Promise<MonitorOutcome> {
     this.calls.push(channelId)
+    this.scheduled.push(options.scheduled === true)
     this.log.push(`monitor:${channelId}`)
     const behavior = this.behaviors.get(channelId)
     return behavior ? behavior() : this.outcome

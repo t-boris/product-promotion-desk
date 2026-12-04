@@ -203,6 +203,8 @@ describe('the followers of an account, read by the AI in its browser', () => {
       expect(request.brief.places).toHaveLength(1)
       expect(request.hosts).toEqual(['instagram.com'])
       expect(request.people).toMatchObject({ kind: 'followers', platform: 'instagram', posts: 0 })
+      // A reading nobody pressed for is the schedule's: it gives way to the owner's own tasks on the account.
+      expect(request.scheduled).toBe(true)
       expect(request.people!.record(batch(['ann', 'bob']))).toEqual({ stored: 2 })
       // Somebody recorded twice is counted once, and the account itself is nobody.
       expect(request.people!.record(batch(['Bob', 'cleo', 'brand_account']))).toEqual({ stored: 2 })

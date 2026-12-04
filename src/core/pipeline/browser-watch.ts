@@ -83,8 +83,12 @@ export class BrowserWatchFlow {
     private readonly afterNew: (productId: Id) => void = () => undefined
   ) {}
 
-  /** One look at the channel. Never throws for what it can name: the monitor turns the result into the channel's state. */
-  async run(channel: Channel, account: Account): Promise<WatchResult> {
+  /**
+   * One look at the channel. Never throws for what it can name: the monitor turns the result into the channel's state. A look the schedule started
+   * (`scheduled`) runs alone on its account and gives way to the owner's own tasks there; it is deferred, not failed, when it cannot run.
+   */
+  async run(channel: Channel, account: Account, options: { scheduled?: boolean } = {}): Promise<WatchResult> {
+    const scheduled = options.scheduled === true
     const missions = this.core.services.watchMissions
     if (!missions) return deferred('The AI browser is not available in this build, so this channel is not watched.')
     const startedAt = this.core.clock.now()
@@ -101,7 +105,7 @@ export class BrowserWatchFlow {
     // Never further back than the look-back can go, so a post whose finding was forgotten (60 days) is not found and judged again.
     const since = firstLook ? now - days * DAY_MS : Math.max((Number.isFinite(last) ? last : now - DAY_MS) - OVERLAP_MS, now - MAX_LOOK_BACK_DAYS * DAY_MS)
 
-    const ready = await missions.watchReady(account.id)
+    const ready = await missions.watchReady(account.id, { scheduled })
     if (!ready.ready) return deferred(`The channel was not looked at: ${ready.reason ?? 'the AI cannot work in this account now'}`)
 
     // B4 (DEC-099): register any confirmed standalone posts published on this channel so the AI checks comments under them first.
@@ -135,7 +139,7 @@ export class BrowserWatchFlow {
     let outcome: WatchOutcome
     try {
       // A channel whose address is the account's own profile is the owner's own place: the account check comes first (DEC-105).
-      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: webPlaces(channel).hosts, brief: this.brief(channel, account, firstLook, days, since), record, recordStats, recordBody, checkAccount: addressIsProfile(channel.platform) })
+      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: webPlaces(channel).hosts, brief: this.brief(channel, account, firstLook, days, since), record, recordStats, recordBody, checkAccount: addressIsProfile(channel.platform), scheduled })
     } catch (error) {
       if (error instanceof ApiError && NOT_STARTED.has(error.code)) return deferred(`The channel was not looked at: ${error.message}`)
       this.core.log.error('monitor', `The look at the channel stopped unexpectedly: ${errorMessage(error)}`, channel.id)

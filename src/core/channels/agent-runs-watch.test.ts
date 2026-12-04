@@ -83,6 +83,28 @@ const asTheAI = (w: World, work: (call: Call) => Promise<string | void>): void =
   })
 }
 
+/** The account has an e-mail, a saved password and an approved profile, so a sign-up can run. */
+async function signUpPossible(x: Looking): Promise<void> {
+  await x.w.call('accounts.setEmail', { accountId: x.w.account.id, email: 'natal.mystic@example.com' })
+  await x.w.call('vault.savePassword', { accountId: x.w.account.id, loginName: 'natal.mystic@example.com', password: 'S3cret-Pa$$w0rd!' })
+  const made = await x.w.call('profiles.create', { label: 'Selena', productId: x.w.productId, accountIds: [x.w.account.id] })
+  await x.w.call('profiles.save', {
+    id: made.id,
+    profile: { firstName: 'Selena', lastName: 'Marlowe', displayName: 'Selena Marlowe', username: 'selena.builds', birthDate: '1989-04-02', gender: 'female', place: '', about: '', website: '', pictureIdea: '' },
+    purpose: 'Be approachable'
+  })
+  await x.w.call('profiles.approve', { id: made.id })
+}
+
+/** A look that goes on until the application stops it: it keeps looking, and ends when a call is refused because its run was stopped. */
+const looksUntilStopped = (w: World): void =>
+  asTheAI(w, async (call) => {
+    for (let i = 0; i < 100; i++) {
+      if ((await call('browser_snapshot')).isError) return 'Stopped.'
+      await tick(5)
+    }
+  })
+
 describe('who may start a watch mission', () => {
   it('is not a kind the owner can start, but is a readiness question the flow asks', async () => {
     const x = await ready()
@@ -134,16 +156,7 @@ describe('what a watch mission needs', () => {
 
   it('does not start beside a mission that acts on the account (a sign-in, a profile, a join, a publication), and does not disturb it', async () => {
     const x = await ready()
-    // the account has an e-mail, a saved password and a profile, so a sign-up can run
-    await x.w.call('accounts.setEmail', { accountId: x.w.account.id, email: 'natal.mystic@example.com' })
-    await x.w.call('vault.savePassword', { accountId: x.w.account.id, loginName: 'natal.mystic@example.com', password: 'S3cret-Pa$$w0rd!' })
-    const made = await x.w.call('profiles.create', { label: 'Selena', productId: x.w.productId, accountIds: [x.w.account.id] })
-    await x.w.call('profiles.save', {
-      id: made.id,
-      profile: { firstName: 'Selena', lastName: 'Marlowe', displayName: 'Selena Marlowe', username: 'selena.builds', birthDate: '1989-04-02', gender: 'female', place: '', about: '', website: '', pictureIdea: '' },
-      purpose: 'Be approachable'
-    })
-    await x.w.call('profiles.approve', { id: made.id })
+    await signUpPossible(x)
     let release = (): void => undefined
     x.w.t.engine.on('agent.signup', async () => {
       await new Promise<void>((resolve) => (release = resolve))
@@ -158,17 +171,28 @@ describe('what a watch mission needs', () => {
     release()
   })
 
-  it('does not let a mission that acts start while a look works the account', async () => {
+  it('gives way to a mission that acts, pressed by the owner: the look is stopped with words that say why, ends as busy, and the mission starts', async () => {
     const x = await ready()
+    await signUpPossible(x)
+    looksUntilStopped(x.w)
     let release = (): void => undefined
-    asTheAI(x.w, async () => {
+    x.w.t.engine.on('agent.signup', async () => {
       await new Promise<void>((resolve) => (release = resolve))
+      return 'Done.'
     })
     const look = watch(x)
     await tick(5)
-    expect(await x.w.refusal('agent.start', { accountId: x.w.account.id, kind: 'profile' })).toBe('agent_running')
+    // The owner's buttons are not held back by a look: pressing one stops it.
+    expect(await x.w.call('agent.canStart', { accountId: x.w.account.id, kind: 'signup' })).toEqual({ ready: true, reason: null })
+
+    expect(await x.w.call('agent.start', { accountId: x.w.account.id, kind: 'signup' })).toMatchObject({ kind: 'signup', status: 'running' })
+
+    expect(await look).toMatchObject({ ended: 'busy' })
+    expect(x.w.core.log.list(50).map((e) => e.message)).toContain("Stopped looking at a channel so that the owner's task could start.")
+    expect(await state(x.w)).toMatchObject({ kind: 'signup', status: 'running' })
+    // The look let go of its window before the sign-up opened its own.
+    expect(x.w.t.engine.calls.map((c) => c.label)).toEqual(['agent.watch', 'agent.signup'])
     release()
-    expect((await look).ended).toBe('finished')
   })
 })
 

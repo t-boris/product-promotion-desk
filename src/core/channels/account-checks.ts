@@ -5,7 +5,7 @@
 import type { ChannelAccountView, ChannelIdentity, ChannelPlace, IdentityHow, PlaceHow, SeenIdentity } from '../../shared/channel-account'
 import type { Account, Channel } from '../../shared/types'
 import type { Core } from '../core'
-import type { AgentTask } from '../ports'
+import { AiError, type AgentTask } from '../ports'
 import {
   ACCOUNT_CHECK_TRUSTED_MS,
   addressIsProfile,
@@ -217,6 +217,9 @@ export class AccountCheckService {
       say: input.say,
       log
     })
+    // A run stopped while its check worked (the owner's Stop, or a look that gave way to the owner's post) keeps nothing: only a check that was let
+    // finish is trusted for the next half hour, and a look stopped part of the way may not have seen what it says it saw.
+    if (input.signal?.aborted) throw new AiError('cancelled', 'The account check was stopped.')
     this.record(channel, verdict, epoch, account.id, hosts, log)
     return verdict
   }
@@ -231,7 +234,8 @@ export class AccountCheckService {
       this.core.events.changed('channels')
       return
     }
-    this.passes.set(channel.id, { accountId, at: now.getTime(), epoch })
+    // A pass taken on trust is not a check: the half hour still counts from the check that was made, so trust never slides on from look to look.
+    if (!verdict.skipped) this.passes.set(channel.id, { accountId, at: now.getTime(), epoch })
     if (verdict.skipped || !verdict.seen) {
       log('passed less than half an hour ago; the channel was opened and nothing asked to sign in.')
       return

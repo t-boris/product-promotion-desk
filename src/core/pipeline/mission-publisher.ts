@@ -336,7 +336,12 @@ export class MissionPublisher {
       hosts: missionHosts(authority.content.destination, channel.url),
       platform: channel.platform,
       facts,
-      quoted: comment ? quote(comment) : post ? quotePost(post) : undefined
+      quoted: comment ? quote(comment) : post ? quotePost(post) : undefined,
+      // While another task of the AI holds the account, the post says it waits for it, instead of looking stuck in "sending".
+      waiting: (on) => {
+        this.store.updateOpportunity(opportunity.id, { reason: on ? `Waiting for the AI to finish with ${account.label}.` : '' })
+        this.store.notify()
+      }
     }
   }
 

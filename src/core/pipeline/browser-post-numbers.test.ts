@@ -60,6 +60,8 @@ describe('numbers under posts on a channel worked in the browser', () => {
     ai.script = (request) => {
       expect(request.brief).toMatchObject({ mode: 'numbers', maxCalls: 60, places: [{ url: world.channel.url }], ownPosts: [{ n: 1, url: null }] })
       expect(request.brief.ownPosts?.[0]?.text).toContain('The moon in the eighth house')
+      // A reading nobody pressed for is the schedule's: it gives way to the owner's own tasks on the account.
+      expect(request.scheduled).toBe(true)
       const kept = request.numbers!.record([{ post: 1, likes: 48, comments: 5, views: null, url: 'https://fake.test/p/Moon8', body: `${TEXT} #astrology` }])
       expect(kept).toEqual({ stored: 1, refused: [] })
       return done()

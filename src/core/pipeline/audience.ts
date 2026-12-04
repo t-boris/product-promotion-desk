@@ -337,7 +337,7 @@ export class AudienceReads {
     let problem: string | null = null
     let blocked = false
     if (followers) {
-      const verdict = await this.followersInBrowser(channel, account, how)
+      const verdict = await this.followersInBrowser(channel, account, how, !byOwner)
       if (!verdict.tried) return
       problem = verdict.problem
       blocked = verdict.blocks === true
@@ -346,7 +346,7 @@ export class AudienceReads {
       // A site that stopped the first reading (a sign-in, "try later") is not asked for the second one.
       if (blocked) this.save(channel.id, { likes_tried_at: at })
       else {
-        const verdict = await this.likersInBrowser(channel, account, how, posts)
+        const verdict = await this.likersInBrowser(channel, account, how, posts, !byOwner)
         if (verdict.tried) problem = problem || verdict.problem
       }
     }
@@ -400,12 +400,12 @@ export class AudienceReads {
   }
 
   /** Starts one mission; null when it could not start for a reason that is nobody's failure (the account is busy), which leaves the reading for later. */
-  private async mission(channel: Channel, account: Account, how: AudienceWay, brief: WatchBrief, people: Omit<PeopleSetup, 'platform'>): Promise<WatchOutcome | Verdict> {
+  private async mission(channel: Channel, account: Account, how: AudienceWay, brief: WatchBrief, people: Omit<PeopleSetup, 'platform'>, scheduled: boolean): Promise<WatchOutcome | Verdict> {
     const missions = this.core.services.watchMissions
     if (!missions) return { tried: false, problem: '' }
     try {
       // Followers and likers are read on the owner's own place: the account check comes first (DEC-105).
-      return await missions.watch({ accountId: account.id, channelId: channel.id, hosts: how.hosts ?? [], brief, record: () => ({ stored: 0, known: 0 }), people: { ...people, platform: channel.platform }, checkAccount: true })
+      return await missions.watch({ accountId: account.id, channelId: channel.id, hosts: how.hosts ?? [], brief, record: () => ({ stored: 0, known: 0 }), people: { ...people, platform: channel.platform }, checkAccount: true, scheduled })
     } catch (error) {
       if (error instanceof ApiError && error.code === 'not_ready') return { tried: false, problem: signInProblem(channel.platform) }
       if (error instanceof ApiError && NOT_STARTED.has(error.code)) return { tried: false, problem: '' }
@@ -437,7 +437,7 @@ export class AudienceReads {
     return { tried: true, problem: reason ? `Nobody was read: ${reason}` : kind === 'followers' ? NO_FOLLOWERS_FOUND : NO_LIKES_FOUND }
   }
 
-  private async followersInBrowser(channel: Channel, account: Account, how: AudienceWay): Promise<Verdict> {
+  private async followersInBrowser(channel: Channel, account: Account, how: AudienceWay, scheduled: boolean): Promise<Verdict> {
     const book = this.core.services.people?.book
     if (!book) return { tried: false, problem: '' }
     const at = this.core.clock.now().toISOString()
@@ -486,7 +486,7 @@ export class AudienceReads {
         ? [{ label: `${FOLLOWERS_PRESS_LABEL}, ${nameOf(channel)}`, url: profileUrl }]
         : [...(direct && openProblem(direct, how.hosts ?? []) === null ? [{ label: FOLLOWERS_LIST_LABEL, url: direct }] : []), { label: `The account's own profile, ${nameOf(channel)}`, url: profileUrl }]
       const brief = this.brief(channel, account, 'followers', places, [], FOLLOWERS_MAX_CALLS)
-      const outcome = await this.mission(channel, account, how, brief, { kind: 'followers', posts: 0, record, ...(listPress ? { listPress } : {}) })
+      const outcome = await this.mission(channel, account, how, brief, { kind: 'followers', posts: 0, record, ...(listPress ? { listPress } : {}) }, scheduled)
       if ('tried' in outcome) {
         // A mission that broke at its start was a try: the next one waits its day. One that could not start (a busy account) leaves the time alone.
         if (outcome.problem) this.save(channel.id, { problem: outcome.problem, ...(outcome.tried ? { followers_tried_at: at } : {}) })
@@ -520,7 +520,7 @@ export class AudienceReads {
       .slice(0, LIKERS_MAX_POSTS)
   }
 
-  private async likersInBrowser(channel: Channel, account: Account, how: AudienceWay, actions: SendAction[]): Promise<Verdict> {
+  private async likersInBrowser(channel: Channel, account: Account, how: AudienceWay, actions: SendAction[], scheduled: boolean): Promise<Verdict> {
     const book = this.core.services.people?.book
     if (!book) return { tried: false, problem: '' }
     const at = this.core.clock.now().toISOString()
@@ -566,7 +566,7 @@ export class AudienceReads {
         })
       ]
       const brief = this.brief(channel, account, 'likers', places, posts.map((post) => ({ n: post.n, sentAt: post.action.completedAt as string, text: post.text, url: post.url })), LIKERS_MAX_CALLS)
-      const outcome = await this.mission(channel, account, how, brief, { kind: 'likers', posts: posts.length, record })
+      const outcome = await this.mission(channel, account, how, brief, { kind: 'likers', posts: posts.length, record }, scheduled)
       if ('tried' in outcome) {
         if (outcome.problem) this.save(channel.id, { problem: outcome.problem, ...(outcome.tried ? { likes_tried_at: at } : {}) })
         return outcome

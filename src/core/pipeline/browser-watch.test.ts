@@ -20,10 +20,13 @@ const DAY = 24 * 60 * MINUTE
 /** The AI agent service as the flow sees it: what it is asked, and what it answers. */
 class ScriptedWatch implements WatchMissionService {
   readonly requests: WatchMissionRequest[] = []
+  /** Whether each readiness question was asked for a look the schedule started. */
+  readonly asked: boolean[] = []
   readiness: { ready: boolean; reason: string | null } = { ready: true, reason: null }
   /** What the AI does during the look; it records through the flow's own recorder, as the toolbox does. */
   script: (request: WatchMissionRequest) => Promise<WatchOutcome> | WatchOutcome = () => done()
-  async watchReady(): Promise<{ ready: boolean; reason: string | null }> {
+  async watchReady(_accountId: string, options: { scheduled?: boolean } = {}): Promise<{ ready: boolean; reason: string | null }> {
+    this.asked.push(options.scheduled === true)
     return this.readiness
   }
   async watch(request: WatchMissionRequest): Promise<WatchOutcome> {
@@ -483,6 +486,15 @@ describe('a look that was not whole', () => {
     expect(outcome.status).toBe('skipped')
     expect(channelOf(x).status).toBe('active')
     unmoved(x)
+  })
+
+  it('tells the AI service whether the schedule started the look or the owner pressed for it, so a scheduled look gives way to the owner\'s tasks', async () => {
+    const x = watched()
+    await x.w.monitor.runChannel(x.channelId, { scheduled: true })
+    x.w.clock.advance(DAY)
+    await check(x)
+    expect(x.ai.asked).toEqual([true, false])
+    expect(x.ai.requests.map((request) => request.scheduled)).toEqual([true, false])
   })
 
   it('is deferred when this build has no AI browser at all', async () => {

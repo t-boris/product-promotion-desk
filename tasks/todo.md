@@ -2305,3 +2305,9 @@ Plan:
 - Found live: the channel's "Posts as" read "Manage Page", the admin banner heading of the Page; 1.2.1 reads a page's name from its title first ("Boris Marenko | Facebook").
 - 1.2.1 on the owner's page still read "Manage Page" (Facebook gives it in the title too). 1.2.2: a check that passed against the channel's own numbers names the channel after the profile it saw; the page's words only fill an empty name.
 - Two tests are timing-sensitive under heavy load (post-material "shows the AI only as much text…" 15 s; post-format "is fast on long runs…" 1.5 s): passed alone 3 of 3.
+
+## 1.2.3: the owner's send never fails because the AI is reading the same account (2026-12-04)
+- Found live: the owner pressed Send on "Facebook Boris" twice (21:26 and 21:30 UTC); both failed at once with "The AI is already working on Personal Boris": a scheduled look of the same channel had started right after the application started (it was restarted several times for the checks of 1.2.x). Also two scheduled looks of one account started 15 s apart.
+- [x] A send (and the owner's presses) stops the looks running on the account through the existing Stop path and starts; a send behind another task that acts waits up to 15 minutes with a waiting state; looks start only when nothing else runs or waits on the account, and not for 5 minutes after a task that acts; a second scheduled look of the same account is skipped for the cycle.
+- [x] A check stopped part way records nothing; a reused pass no longer extends the 30 minutes.
+- Unproven live: how fast a real engine run stops; a second send on the same account waits in the send flow's per-account lock without waiting words; due scheduled sends go one at a time.

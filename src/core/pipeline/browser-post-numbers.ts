@@ -64,7 +64,7 @@ export class BrowserPostNumbers {
     if (!missions) return this.cannot(byOwner, 'The AI browser is not available in this version.')
     if (channel.status === 'paused') return this.cannot(byOwner, 'This channel is paused. Resume it to let the AI read the numbers under its posts.')
     const account = this.core.repos.account(channel.accountId)
-    const ready = await missions.watchReady(account.id)
+    const ready = await missions.watchReady(account.id, { scheduled: !byOwner })
     if (!ready.ready) return this.cannot(byOwner, ready.reason ?? 'The AI cannot work in this account now.')
     const site = webPlaces(channel)
     const chosen = [...actions].sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '')).slice(0, NUMBERS_MAX_POSTS)
@@ -121,7 +121,7 @@ export class BrowserPostNumbers {
     let outcome: WatchOutcome
     try {
       // The numbers under the owner's own posts are read as the owner: the account check comes first (DEC-105).
-      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: site.hosts, brief, record: () => ({ stored: 0, known: 0 }), numbers: { posts: posts.length, record }, checkAccount: true })
+      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: site.hosts, brief, record: () => ({ stored: 0, known: 0 }), numbers: { posts: posts.length, record }, checkAccount: true, scheduled: !byOwner })
     } catch (error) {
       if (error instanceof ApiError && NOT_STARTED.has(error.code)) return this.cannot(byOwner, error.message)
       throw error

@@ -38,11 +38,11 @@ export class MonitorFlow implements MonitorService {
     private readonly browserWatch: BrowserWatchFlow
   ) {}
 
-  async runChannel(channelId: string): Promise<MonitorOutcome> {
+  async runChannel(channelId: string, options: { scheduled?: boolean } = {}): Promise<MonitorOutcome> {
     if (this.running.has(channelId)) return { status: 'skipped', summary: 'A check of this channel is already running', newOpportunities: 0 }
     this.running.add(channelId)
     try {
-      const outcome = await this.cycle(channelId)
+      const outcome = await this.cycle(channelId, options.scheduled === true)
       // Whoever wrote the comments this check stored, or the AI read in the browser, is among the people now. Whatever the check came to: a look that
       // ran out of time keeps what it recorded. It never fails the check (`syncProduct` logs and returns).
       this.syncPeople(channelId)
@@ -65,7 +65,7 @@ export class MonitorFlow implements MonitorService {
     }
   }
 
-  private async cycle(channelId: string): Promise<MonitorOutcome> {
+  private async cycle(channelId: string, scheduled: boolean): Promise<MonitorOutcome> {
     let channel: Channel
     let account: Account
     try {
@@ -81,7 +81,7 @@ export class MonitorFlow implements MonitorService {
       // The account state is already recorded by whoever set it; only the channel is suspended here.
       return this.suspend(channel, account.status === 'captcha' ? `Account "${account.label}" is waiting for a CAPTCHA to be solved` : `Account "${account.label}" is not available (${account.status}); sign in again to resume`)
     }
-    if (channel.watchedInBrowser) return this.watched(channel, account)
+    if (channel.watchedInBrowser) return this.watched(channel, account, scheduled)
 
     let connector: Connector
     let ctx: ConnectorContext
@@ -124,8 +124,8 @@ export class MonitorFlow implements MonitorService {
   // ───────────── a channel looked at in the browser (DEC-042) ─────────────
 
   /** One look at a channel the app has no connector for. The result becomes the channel's state through the same paths as a read channel's: success, failure, suspension. */
-  private async watched(channel: Channel, account: Account): Promise<MonitorOutcome> {
-    const result = await this.browserWatch.run(channel, account)
+  private async watched(channel: Channel, account: Account, scheduled: boolean): Promise<MonitorOutcome> {
+    const result = await this.browserWatch.run(channel, account, { scheduled })
     switch (result.status) {
       case 'done':
         return this.succeedWatched(channel, result.summary)

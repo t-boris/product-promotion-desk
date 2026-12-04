@@ -305,7 +305,7 @@ export class Scheduler {
 
     let outcome: MonitorOutcome
     try {
-      outcome = await monitor.runChannel(channel.id)
+      outcome = await monitor.runChannel(channel.id, { scheduled: true })
     } catch (error) {
       return { run: { status: 'failed', summary: message(error) }, verdict: 'failed', error: message(error) }
     }

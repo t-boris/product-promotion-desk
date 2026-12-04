@@ -851,6 +851,27 @@ describe('what a mission that did not press leaves behind', () => {
     expect(missions.requests).toHaveLength(1)
   })
 
+  it('shows the post as waiting while the AI finishes another task on the account, and after a quarter of an hour holds it with what kept the account', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    const reasons: string[] = []
+    const why = `The AI was still busy with signing in on ${world.account.label} after 15 minutes of waiting.`
+    useMissions(async (request) => {
+      request.waiting?.(true)
+      reasons.push(world.opportunity(opp.id).reason)
+      request.waiting?.(false)
+      throw new ApiError('agent_running', why)
+    })
+
+    const action = await sending().send(opp.id)
+
+    expect(reasons).toEqual([`Waiting for the AI to finish with ${world.account.label}.`])
+    expect(action.state).toBe('failed')
+    expect(world.opportunity(opp.id)).toMatchObject({ state: 'ready', reason: `Not sent: The AI browser could not start: ${why} The approval is kept; press Send to try again.` })
+    expect(world.core.repos.activeApproval(world.core.repos.latestDraft(opp.id)!.id)).not.toBeNull()
+    expect(publishCalls()).toBe(0)
+  })
+
   it('treats an unexpected error of the mission service before any press as nothing submitted', async () => {
     world = makeWorld()
     const opp = await world.readyReply()

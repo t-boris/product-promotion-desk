@@ -21,6 +21,8 @@ describe('Scheduler: a channel watched in the browser', () => {
     await h.start()
 
     expect(h.monitor.calls).toEqual([channel.id])
+    // The scheduler says the check is its own, so a look in the browser gives way to the owner's tasks on the account.
+    expect(h.monitor.scheduled).toEqual([true])
     expect(h.drafting.calls).toEqual([])
     expect(monitorRuns(h)[0]).toMatchObject({ channelId: channel.id, status: 'ok', summary: 'Watched in the browser: 2 noted, 1 judged not relevant, 0 already known' })
     expect(h.core.repos.channel(channel.id).nextCheckAt).toBe(new Date(h.clock.now().getTime() + 30 * MINUTE_MS).toISOString())

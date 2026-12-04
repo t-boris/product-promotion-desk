@@ -113,6 +113,11 @@ export interface PostMissionRequest {
    * identity the channel posts as. The send flow always gives it; a request without one is not about a channel and has nothing to be checked against.
    */
   channelId?: string
+  /**
+   * Told true when the mission has to wait its turn on the account (another mission that acts is working it, or the owner's own check), and false when
+   * the wait is over, however it ended: the send flow shows the post as waiting meanwhile.
+   */
+  waiting?: (waiting: boolean) => void
 }
 
 /** Why the account check stopped a mission before it began (DEC-105): the words for the owner, and whether a sign-in or a human check is what is missing. */
