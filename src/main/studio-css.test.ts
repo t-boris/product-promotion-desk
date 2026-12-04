@@ -37,3 +37,29 @@ describe('the kept angles side by side', () => {
     expect(rule('.studio-angle.aligned')).toContain('grid-row: span 8')
   })
 })
+
+describe('the material beside the workbench', () => {
+  it('in a narrow window is a section above the workbench that opens with a button, with nothing wider than the column', () => {
+    expect(rule('.studio-work-area')).toContain('grid-template-columns: minmax(0, 1fr)')
+    expect(rule('.studio-material-title')).toContain('display: none')
+    expect(rule('.studio-material.collapsed > .studio-material-body')).toContain('display: none')
+    expect(rule('.studio-material')).toContain('min-width: 0')
+    expect(rule('.studio-material')).toContain('overflow-wrap: anywhere')
+    expect(rule('.studio-material-item')).toContain('flex-wrap: wrap')
+  })
+
+  it('in a wide window is a third column, always open, with its heading in place of the button', () => {
+    const at = css.indexOf('@container (min-width: 1400px)')
+    expect(at).toBeGreaterThan(0)
+    const wide = css.slice(at, css.indexOf('\n}\n', at))
+    expect(rule('.studio-work-area', wide)).toContain('grid-template-columns: minmax(0, 1fr) minmax(280px, 360px)')
+    expect(rule('.studio-work-area > .studio-material', wide)).toContain('grid-column: 2')
+    expect(rule('.studio-material-toggle', wide)).toContain('display: none')
+    expect(rule('.studio-material-title', wide)).toContain('display: block')
+    expect(rule('.studio-material.collapsed > .studio-material-body', wide)).toContain('display: flex')
+  })
+
+  it('stacks nothing by number: the stylesheet has no z-index of its own', () => {
+    expect(css).not.toMatch(/z-index:\s*-?\d/)
+  })
+})

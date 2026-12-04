@@ -9,7 +9,8 @@ import type { TrialMetric } from './channel-trial'
 import type { CalendarKind } from './seasonal'
 import type { AudienceChannelState, AudienceReadStarted, PeoplePage, PeoplePageQuery, Person, PersonDetail, PersonFields, PersonInteraction } from './people'
 import type { ThemeView } from './post-themes'
-import type { AngleStatus, IdeaSourcesView, IdeaStatus, IdeasMade, IdeasPage, IdeasPageQuery, OwnerIdeaSource, PostOriginIds, SessionAsk, StudioIdea, StudioSessionDetail, StudioSessionListItem } from './studio'
+import type { MediaTranscript, SpeechLanguage, TranscriptionState } from './transcripts'
+import type { AngleStatus, MaterialForPost, MaterialRefusal, StudioMaterial, IdeaSourcesView, IdeaStatus, IdeasMade, IdeasPage, IdeasPageQuery, OwnerIdeaSource, PostOriginIds, SessionAsk, StudioIdea, StudioSessionDetail, StudioSessionListItem } from './studio'
 import type { SiteVisitsView, VisitSource } from './site-visits'
 import type { ProductChoices, VenueState, VenueStep } from './product-choices'
 import type { GoalMeasure, GoalProgress } from './goal-target'
@@ -646,7 +647,7 @@ export interface ApiMethods {
   'drafts.outline': [{ form: { title: string; text: string }; kind: 'carousel' | 'video' }, { kind: 'carousel' | 'video'; parts: { show: string; say: string }[] }]
   'drafts.words': [{ form: { title: string; text: string } }, { topic: string; keywords: string[] }]
   'drafts.translate': [{ form: { title: string; text: string }; language: string }, { title: string; text: string }]
-  'drafts.refine': [{ field: DraftHelpField; opportunityId?: Id; channelId?: Id; form: { title: string; text: string }; instruction?: string; about?: string }, DraftHelpResult]
+  'drafts.refine': [{ field: DraftHelpField; opportunityId?: Id; channelId?: Id; form: { title: string; text: string }; instruction?: string; about?: string; sessionId?: Id }, DraftHelpResult]
   /**
    * What is in the material the owner gave for a post (files and folders, full paths): the files in the order they will be read, a count in words, what is left out and
    * why. Reads files, writes nothing, asks no AI. `exclude` lists files the owner took out of the list.
@@ -778,6 +779,36 @@ export interface ApiMethods {
   'media.reveal': [{ id: Id }, void]
   /** Saves the stored file of a picture of the library through the system's Save dialog; null when the dialog was closed. */
   'media.save': [{ id: Id }, { path: string } | null]
+  /** Whether this computer can turn speech into text, and where the speech model stands (missing, downloading, ready). */
+  /** The material of a session of the Studio, in the order it was added. */
+  'studio.materials.list': [{ sessionId: Id }, StudioMaterial[]]
+  /** Files the owner chose or dropped (full paths): pictures, videos and recordings go to the library, text files are read. What is not taken is named in `refused`. */
+  'studio.materials.addFiles': [{ sessionId: Id; paths: string[] }, { added: StudioMaterial[]; refused: MaterialRefusal[] }]
+  /** A picture pasted or dropped as bytes. */
+  'studio.materials.addPicture': [{ sessionId: Id; name: string; base64: string; origin?: 'pasted' | 'dropped' }, StudioMaterial]
+  'studio.materials.addNote': [{ sessionId: Id; text: string }, StudioMaterial]
+  'studio.materials.editNote': [{ id: Id; text: string }, StudioMaterial]
+  /** Takes an item out of the session; a file stays in the library. */
+  'studio.materials.remove': [{ id: Id }, void]
+  /** The frames the window took of a video (JPEG, base64), each with its moment: kept in the library and shown to the AI. */
+  'studio.materials.setFrames': [{ id: Id; frames: { atMs: number; base64: string }[] }, StudioMaterial]
+  /** What "Make the post" offers the post form of a session's material: its pictures and videos, and the one to start with. */
+  'studio.materials.forPost': [{ sessionId: Id }, MaterialForPost]
+  'transcripts.state': [void, TranscriptionState]
+  /** Starts the download of the speech model (resumed where it stopped) and answers at once: the progress is in `transcripts.state`. */
+  'transcripts.fetchModel': [void, TranscriptionState]
+  'transcripts.cancelFetch': [void, TranscriptionState]
+  /** Removes the speech model from the disk; the transcripts already made stay. */
+  'transcripts.removeModel': [void, TranscriptionState]
+  /** The languages the speech model knows: English, Russian and Spanish first. */
+  'transcripts.languages': [void, SpeechLanguage[]]
+  /** The transcript of a recording of the library, or null when none was asked for. */
+  'transcripts.get': [{ mediaId: Id }, MediaTranscript | null]
+  /** Queues a recording (an audio file, or a video for its sound). `again` replaces a transcript that exists, in the language chosen (`auto` detects it). */
+  'transcripts.start': [{ mediaId: Id; language?: string; again?: boolean }, MediaTranscript]
+  'transcripts.cancel': [{ mediaId: Id }, MediaTranscript]
+  /** The owner's correction of a finished transcript's text: it is what the AI is given. */
+  'transcripts.edit': [{ mediaId: Id; text: string }, MediaTranscript]
   /** Saves a picture drawn on the screen (a page capture, the card of a quick post) from its bytes; refused when they are not a picture. Null when the dialog was closed. */
   'pictures.saveDataUrl': [{ dataUrl: string; name: string }, { path: string } | null]
   /** Shows a picture that was saved just now in the file manager (any other path is refused). */
@@ -932,6 +963,8 @@ export type ChangeScope =
   | 'media'
   | 'people'
   | 'studio'
+  /** A transcription or the download of the speech model moved on (several times a second while one runs). */
+  | 'transcripts'
 
 /**
  * Pushed from the core to every connected UI. `navigate` is the exception: the main process sends it straight to its own windows

@@ -26,6 +26,8 @@ export interface QuickAiPost {
   angle: string
   /** What the post is about when the form was opened for an idea of the Studio ('' otherwise): every help is told it, and the form says it above the fields. */
   idea: string
+  /** The session of the Studio the form was opened from (null otherwise): the caption's help reads the text of its material there. */
+  sessionId?: Id | null
   /** The form is busy with something else (saving): a help waits, and an answer that arrives meanwhile is not put in. */
   disabled: boolean
 }

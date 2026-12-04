@@ -14,6 +14,8 @@ export interface DialogShape {
 
 const PICTURES = { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }
 const VIDEOS = { name: 'Videos', extensions: ['mp4', 'm4v', 'mov', 'webm'] }
+const RECORDINGS = { name: 'Recordings', extensions: ['mp3', 'm4a', 'wav', 'aac', 'aiff', 'aif', 'ogg', 'opus', 'weba'] }
+const TEXTS = { name: 'Text files', extensions: ['txt', 'md', 'markdown', 'mdx', 'html', 'htm', 'json', 'csv'] }
 
 export function dialogShape(purpose: FilePurpose): DialogShape {
   switch (purpose) {
@@ -36,5 +38,12 @@ export function dialogShape(purpose: FilePurpose): DialogShape {
     case 'material':
       // The material of a post: any mix of documents, pictures, videos and folders (one dialog takes files and folders together on a Mac).
       return { title: 'Choose files or a folder for the post', properties: ['openFile', 'openDirectory', 'multiSelections'] }
+    case 'session_material':
+      // The material of a session of the Studio: pictures, videos, recordings and text files, many at once; one list shows them all.
+      return {
+        title: 'Choose material for the session',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Pictures, videos, recordings and text files', extensions: [...PICTURES.extensions, ...VIDEOS.extensions, ...RECORDINGS.extensions, ...TEXTS.extensions] }, PICTURES, VIDEOS, RECORDINGS, TEXTS]
+      }
   }
 }

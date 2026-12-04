@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SpeechCard } from './SpeechCard'
 import { DEFAULT_SCHEDULE_GRACE_HOURS, graceChoices } from '../../../shared/schedule'
 import type { EngineId } from '../../../shared/types'
 import { parseWebPort, usablePort } from '../../../shared/web-port'
@@ -211,6 +212,8 @@ A post or a reply you gave a time goes out the same way when its time comes, wit
           </select>
         </Field>
       </Card>
+
+      <SpeechCard />
 
       <MailboxesCard mailboxes={mailboxes.data ?? []} />
 

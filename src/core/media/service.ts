@@ -5,11 +5,12 @@
 import { access, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { ApiError } from '../../shared/api'
-import { FILE_PURPOSES, isVideoMime, type FilePurpose, type Id, type MediaItem, type MediaOrigin, type MediaShape } from '../../shared/types'
+import { FILE_PURPOSES, isAudioMime, isVideoMime, type FilePurpose, type Id, type MediaItem, type MediaOrigin, type MediaShape } from '../../shared/types'
 import type { Core } from '../core'
 import { found, requireText } from '../channels/errors'
 import { EXTENSION_BY_MIME, ATTACHMENT_MAX_BYTES, mimeOfPath, sniffMime, validateAttachments } from '../pipeline/attachments'
 import { sha256OfFile } from '../pipeline/util'
+import { audioKind } from './audio'
 import { imageEngine, isShape, mediaPrompt, withMadeImage } from './make'
 import { imageSize } from './image-size'
 import { pictureSaverOf } from './save-picture'
@@ -130,13 +131,21 @@ export class MediaService {
     return this.addFile(productId, args.path, cleanName(args.path, 'file'), args.origin, '')
   }
 
-  /** A picture or a video from a file on this computer: copied into the library, the original is not touched. */
-  async addFile(productId: Id, path: string, name: string, origin: MediaOrigin, description: string): Promise<MediaItem> {
+  /**
+   * A picture or a video from a file on this computer: copied into the library, the original is not touched. A recording (an audio file) is taken
+   * only where `recordings` says so (the material of a session of the Studio): everywhere else a file is added to be attached to a post, and a
+   * post never carries a recording.
+   */
+  async addFile(productId: Id, path: string, name: string, origin: MediaOrigin, description: string, recordings = false): Promise<MediaItem> {
     const folder = this.store.folder()
     await mkdir(folder, { recursive: true })
+    // A recording (an audio file) is kept for its speech and is never a part of a post: it is checked apart from what a post may carry.
+    const audio = await audioKind(path)
+    if (audio && !recordings) throw new ApiError('invalid_attachment', `"${name}" is a recording. A post carries pictures and videos only; a recording can be material of a session in the Studio.`)
+    if (audio) return this.keepLarge(productId, path, { mime: audio.mime, sha256: await sha256OfFile(path) }, audio.extension, name, origin, description)
     const [checked] = await validateAttachments([{ name, path, mime: '', sha256: '' }])
     // A video is not read into memory, copied twice or measured in pixels: it is hashed in pieces and copied once.
-    if (isVideoMime(checked.mime)) return this.keepVideo(productId, path, checked, name, origin, description)
+    if (isVideoMime(checked.mime)) return this.keepLarge(productId, path, checked, EXTENSION_BY_MIME[checked.mime], name, origin, description)
     const incoming = join(folder, `incoming-${this.store.newId()}${EXTENSION_BY_MIME[checked.mime]}`)
     await copyFile(path, incoming)
     try {
@@ -147,14 +156,14 @@ export class MediaService {
   }
 
   /**
-   * A video kept in the library: the file was validated and hashed where it is; it is copied once, and the copy is hashed again, so what is kept is exactly the bytes that
+   * A video or a recording kept in the library: the file was validated and hashed where it is; it is copied once, and the copy is hashed again, so what is kept is exactly the bytes that
    * were checked (a file that changes while it is being copied is refused, and nothing of it stays). The same video added again is the one the library has.
    */
-  private async keepVideo(productId: Id, path: string, checked: { mime: string; sha256: string }, name: string, origin: MediaOrigin, description: string): Promise<MediaItem> {
+  private async keepLarge(productId: Id, path: string, checked: { mime: string; sha256: string }, extension: string, name: string, origin: MediaOrigin, description: string): Promise<MediaItem> {
     const first = this.store.byHash(productId, checked.sha256)
     if (first) return this.measured(await this.withItsFile(first, path))
     const id = this.store.newId()
-    const file = `${id}${EXTENSION_BY_MIME[checked.mime]}`
+    const file = `${id}${extension}`
     const target = join(this.store.folder(), file)
     try {
       await copyFile(path, target)
@@ -165,9 +174,9 @@ export class MediaService {
         return raced
       }
       // Its size as it is shown (a phone video filmed upright is upright) is read from the copy's header; a header that does not say leaves it unknown.
-      const size = await videoSize(target, checked.mime)
+      const size = isVideoMime(checked.mime) ? await videoSize(target, checked.mime) : null
       const item = this.store.insert(id, { productId, name, file, mime: checked.mime, sha256: checked.sha256, bytes: (await stat(target)).size, width: size?.width ?? null, height: size?.height ?? null, origin, description })
-      this.core.log.info('pipeline', `A video was added to the library (${origin}): ${name}.`)
+      this.core.log.info('pipeline', `A ${isVideoMime(checked.mime) ? 'video' : 'recording'} was added to the library (${origin}): ${name}.`)
       this.core.events.changed('media')
       return item
     } catch (error) {
@@ -252,6 +261,8 @@ export class MediaService {
   async thumb(args: { id: Id; side?: number }): Promise<{ dataUrl: string } | null> {
     const item = this.store.get(typeof args.id === 'string' ? args.id : '')
     if (!item) return null
+    // A recording has nothing to show.
+    if (isAudioMime(item.mime)) return null
     const side = Math.min(THUMB_MAX, Math.max(THUMB_MIN, Math.round(typeof args.side === 'number' && Number.isFinite(args.side) ? args.side : THUMB_DEFAULT)))
     try {
       // A video is shown by a frame of it (the system makes one); where the system cannot, there is none and the screen draws a tile that says "Video".
@@ -348,6 +359,7 @@ export class MediaService {
   async remove(args: { id: Id }): Promise<void> {
     const item = this.item(args.id)
     if (this.store.usedByDraft(item)) throw new ApiError('in_use', 'A draft uses this picture, so it stays in the library. Take it out of the draft first, or leave it.')
+    if (this.store.usedByStudio(item)) throw new ApiError('in_use', 'A session of the Studio uses this file as material, so it stays in the library. Remove it from the material first, or leave it.')
     this.store.delete(item.id)
     await rm(item.path, { force: true })
     this.core.events.changed('media')

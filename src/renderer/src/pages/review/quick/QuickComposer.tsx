@@ -37,6 +37,8 @@ export interface QuickSlotContext {
   angle: string
   /** What the post is about, from the idea of the Studio the form was opened for; '' otherwise. */
   idea: string
+  /** The session of the Studio the form was opened from, or null. */
+  sessionId: Id | null
   illustrationWish: string
   setAngle: (angle: string) => void
   setIllustrationWish: (description: string) => void
@@ -69,6 +71,7 @@ export function QuickComposer({
   draft = null,
   autoFocus = false,
   idea = '',
+  sessionId = null,
   captionExtras,
   pictureExtras,
   thinkItThrough
@@ -91,6 +94,8 @@ export function QuickComposer({
   autoFocus?: boolean
   /** What the post is about when the form was opened for an idea of the Studio: the AI's helps are told it. */
   idea?: string
+  /** The session of the Studio the form was opened from: the caption's help reads the text of its material. */
+  sessionId?: Id | null
   captionExtras?: (context: QuickSlotContext) => ReactNode
   pictureExtras?: (context: QuickSlotContext) => ReactNode
   thinkItThrough?: (context: QuickSlotContext) => ReactNode
@@ -115,6 +120,7 @@ export function QuickComposer({
     disabled,
     angle: form.angle,
     idea,
+    sessionId,
     illustrationWish: form.illustrationWish,
     setAngle: (angle) => onChange((current) => withAngle(current, angle)),
     setIllustrationWish: (description) => onChange((current) => withIllustrationWish(current, description)),

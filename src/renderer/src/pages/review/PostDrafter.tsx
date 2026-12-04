@@ -17,7 +17,7 @@ const post = (form: DraftForm): PostText => ({ title: form.title, text: form.tex
  * them, changes them and saves the draft. "Undo" empties them again while the owner has not typed over them. The AI control is never
  * the filled button (V-10). `startAbout` is what the line starts with when the form was opened for an idea of the Studio.
  */
-export function PostDrafter({ productId, channelId, form, onChange, startAbout = '' }: { productId: Id; channelId: Id; form: DraftForm; onChange: Dispatch<SetStateAction<DraftForm>>; startAbout?: string }) {
+export function PostDrafter({ productId, channelId, form, onChange, startAbout = '', sessionId = null }: { productId: Id; channelId: Id; form: DraftForm; onChange: Dispatch<SetStateAction<DraftForm>>; /** The session of the Studio the form was opened from: the AI reads the text of its material. */ sessionId?: Id | null; startAbout?: string }) {
   const id = useId()
   const [about, setAbout] = useState(startAbout)
   const [applied, setApplied] = useState<PostText | null>(null)
@@ -44,7 +44,7 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setSkipped(null)
     setFound([])
-    const result = await call('drafts.refine', { field: 'post', channelId, form: asked, about: about.trim() || undefined })
+    const result = await call('drafts.refine', { field: 'post', channelId, form: asked, about: about.trim() || undefined, ...(sessionId ? { sessionId } : {}) })
     if (!mounted.current) return
     // Typing meanwhile wins, and a post written for one channel is not put into a form that now points at another (its checks were that product's).
     const fate = postAnswerFate({ ...asked, channelId }, { ...post(latest.current.form), channelId: latest.current.channelId })

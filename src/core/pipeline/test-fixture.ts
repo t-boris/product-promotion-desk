@@ -8,6 +8,7 @@ import type { Core } from '../core'
 import { newId, toJson } from '../db/database'
 import type { KnowledgeProvider, DraftingService, MonitorService, SendingService } from '../services'
 import { FakeConnector } from '../testing/fake-connector'
+import type { CoreDeps } from '../core'
 import { makeTestCore, type TestCore } from '../testing/fakes'
 import { buildCard } from './cards'
 import { FlowStore } from './store'
@@ -105,13 +106,15 @@ export interface WorldOptions {
   claims?: Claim[]
   /** Check times move around the interval, as in the application (DEC-040); off unless a test asks, so times stay exact. */
   scheduleJitter?: boolean
+  /** What else the core is built with (the transcription tools, the files of the speech model). */
+  deps?: Partial<CoreDeps>
 }
 
 let sequence = 0
 
 export function makeWorld(options: WorldOptions = {}): World {
   const connector = new FakeConnector({ id: 'fake', platform: 'fake', identity: options.identity === null ? 'ghost' : (options.identity ?? 'brand_account') })
-  const t = makeTestCore({ connectors: [connector], scheduleJitter: options.scheduleJitter })
+  const t = makeTestCore({ connectors: [connector], scheduleJitter: options.scheduleJitter, ...options.deps })
   const core = t.core
   const knowledge = new FakeKnowledge()
   knowledge.approved = options.claims ?? [makeClaim('c1', 'Natal Mystic builds a natal chart from your birth date, time and place.'), makeClaim('c2', 'The app works on iPhone and Android.', { lineageId: 'lin-c2' })]

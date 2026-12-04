@@ -1,7 +1,8 @@
 // Makes a smaller copy of a picture with Electron's own image support (no extra library). Used when a site refuses a profile picture for
 // its size: the AI asks for "shrink_to_kb" and the application uploads this copy. The original is never changed.
 
-import { mkdir, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { nativeImage } from 'electron'
 import type { ImageShrinker } from '../core/ports'
@@ -35,4 +36,27 @@ export class ElectronImageShrinker implements ImageShrinker {
     }
     throw new Error(`The picture cannot be made smaller than ${Math.round(maxBytes / 1024)} KB without becoming too small to be useful.`)
   }
+}
+
+/** A picture already this small in bytes and in pixels is shown to the AI as it is. */
+const FIT_AS_IT_IS_BYTES = 1_500_000
+const FIT_QUALITY = 85
+
+/**
+ * A copy of a picture for an AI engine to look at: its longer side at most `maxSide`, as a JPEG in `outDir`. A picture that is small enough
+ * already, and one Electron's image support cannot read, is returned as it is (the engines read the library's formats themselves). The original
+ * is never changed.
+ */
+export async function fitPictureForAi(source: string, maxSide: number, outDir: string): Promise<string> {
+  const original = nativeImage.createFromPath(source)
+  if (original.isEmpty()) return source
+  const { width, height } = original.getSize()
+  const longer = Math.max(width, height)
+  if (longer <= maxSide && (await stat(source)).size <= FIT_AS_IT_IS_BYTES) return source
+  const scale = Math.min(1, maxSide / longer)
+  const fitted = scale < 1 ? original.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'best' }) : original
+  await mkdir(outDir, { recursive: true })
+  const path = join(outDir, `${randomUUID()}.jpg`)
+  await writeFile(path, fitted.toJPEG(FIT_QUALITY))
+  return path
 }

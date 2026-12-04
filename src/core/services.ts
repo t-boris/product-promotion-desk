@@ -11,6 +11,8 @@ import type { DownloadDeps } from './pipeline/picture-download'
 import type { PeopleBook } from './pipeline/people-book'
 import type { PeopleSync } from './pipeline/people-sync'
 import type { IdeaLinks } from './studio/ideas'
+import type { StudioMaterials } from './studio/session-material'
+import type { TranscriptionService } from './transcribe/service'
 
 /** Implemented by the passports module (I-1); consumed by drafting and sending (I-5, I-6). */
 export interface KnowledgeProvider {
@@ -177,4 +179,8 @@ export interface CoreServices {
   visits?: { readDue(stop?: () => boolean): Promise<number>; visitorsBetween(productId: string, from: string, to: string): Promise<number> }
   /** The Studio (DEC-103): a post saved from an idea is linked to it. */
   studio?: IdeaLinks
+  /** The material of the Studio's sessions: the writers of the post form read its text for a post made from a session. */
+  studioMaterials?: StudioMaterials
+  /** Speech of the library's recordings turned into text on the computer (Studio, DEC-103). */
+  transcription?: TranscriptionService
 }

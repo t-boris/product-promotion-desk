@@ -14,7 +14,8 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
-        input: { index: resolve('src/preload/index.ts') },
+        // The second script is the unseen page that decodes sound for transcription (src/main/sound-decoder.ts).
+        input: { index: resolve('src/preload/index.ts'), sound: resolve('src/preload/sound.ts') },
         // The preload script runs in a sandboxed renderer, which only loads CommonJS.
         output: { format: 'cjs', entryFileNames: '[name].cjs' }
       }

@@ -5,6 +5,15 @@ directories:
 files:
   - out/**
   - package.json
+# The program that transcribes speech on the computer (Studio, DEC-103), with its licence: beside the application's own code, in
+# Contents/Resources/bin. Built by `npm run make:whisper`; only the Apple silicon build exists.
+extraResources:
+  - from: resources/bin/darwin-arm64
+    to: bin
+    filter:
+      - whisper-cli
+  - from: resources/bin/WHISPER-LICENSE.txt
+    to: bin/WHISPER-LICENSE.txt
 mac:
   target: dir
   icon: build/icon.icns

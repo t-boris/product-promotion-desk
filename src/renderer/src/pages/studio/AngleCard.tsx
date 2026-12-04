@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import type { AngleStatus, StudioAngle } from '../../../../shared/studio'
+import { clockOf } from '../../../../shared/transcripts'
 import { Badge, Button } from '../../ui'
 import { ScoreMeters } from './ScoreMeters'
 import { platformName } from './studio-view'
@@ -84,6 +85,27 @@ export function AngleCard({
             </Badge>
           ))}
         </div>
+        {angle.uses.length > 0 && (
+          <ul className="studio-angle-uses" aria-label="What of your material it uses" data-testid={`angle-uses-${angle.id}`}>
+            {angle.uses.map((use) => (
+              <li key={`${use.materialId}:${use.atMs}`} className="studio-angle-line muted small">
+                <span>Uses:</span> <span data-no-i18n={use.title === 'a note' ? undefined : true}>{use.title}</span>
+                {use.atMs !== null && (
+                  <>
+                    {' '}
+                    <span>at</span> <span data-no-i18n>{clockOf(use.atMs)}</span>
+                  </>
+                )}
+                {use.why && (
+                  <>
+                    {' — '}
+                    <span data-no-i18n>{use.why}</span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {from && (
           <p className="studio-angle-line muted small">
             <span>from:</span>{' '}

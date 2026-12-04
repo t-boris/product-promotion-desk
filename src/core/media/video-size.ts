@@ -170,6 +170,39 @@ export function webmVideoSize(b: Buffer): VideoSize | null {
   return walk(0, b.length, 0)
 }
 
+const TRACK_TYPE = 0x83
+const TRACK_TYPE_VIDEO = 1
+
+/**
+ * Whether a WebM file holds sound and no picture, told from its first bytes: its tracks are listed there, each with its type. False when the
+ * tracks cannot be read (the file is then taken for what its name says, a video).
+ */
+export function webmSoundOnly(b: Buffer): boolean {
+  const types: number[] = []
+  const walk = (from: number, to: number, depth: number): void => {
+    if (depth > MAX_EBML_DEPTH) return
+    let at = from
+    for (let seen = 0; seen < MAX_BOXES && at < to; seen += 1) {
+      const id = vint(b, at)
+      const size = id ? vint(b, at + id.length) : null
+      if (!id || !size) return
+      const body = at + id.length + size.length
+      const end = size.unknown ? to : Math.min(body + size.value, to)
+      if (id.marked === CLUSTER) return
+      if (CONTAINERS.has(id.marked)) walk(body, end, depth + 1)
+      else if (id.marked === TRACK_TYPE && size.value <= 8) types.push(uint(b, body, end))
+      else if (id.marked === VIDEO) types.push(TRACK_TYPE_VIDEO)
+      if (size.unknown) return
+      at = body + size.value
+    }
+  }
+  walk(0, b.length, 0)
+  return types.length > 0 && !types.includes(TRACK_TYPE_VIDEO)
+}
+
+/** The first bytes of a WebM file in which its tracks are listed. */
+export const WEBM_HEAD_BYTES = WEBM_HEAD
+
 /**
  * The shown size of a video file, read from its header only: the `moov` box of an MP4/MOV/M4V file is found among the top boxes wherever it is
  * (a file not prepared for streaming has it at the end), the first megabyte of a WebM file is read. Null when it cannot be told.

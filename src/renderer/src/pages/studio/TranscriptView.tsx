@@ -1,0 +1,126 @@
+import { useId, useState } from 'react'
+import { LANGUAGE_AUTO, MAX_TRANSCRIPT_TEXT, clockOf, type MediaTranscript, type SpeechLanguage } from '../../../../shared/transcripts'
+import { Button } from '../../ui'
+import { transcriptTitle } from './material-view'
+
+/**
+ * What is said in a video or a recording, once it is transcribed: closed until the owner opens it. As it was heard, each part has its time; the
+ * owner may correct the text (names are often misheard), and the corrected text is what the AI is given. "Transcribe again as…" runs it once
+ * more in a language the owner picks from the model's own list.
+ */
+export function TranscriptView({
+  transcript,
+  languages,
+  busy = false,
+  defaultOpen = false,
+  editing: editingAtStart = false,
+  onEdit,
+  onAgain,
+  onCopy
+}: {
+  transcript: MediaTranscript
+  languages: readonly SpeechLanguage[]
+  busy?: boolean
+  defaultOpen?: boolean
+  /** Starts with the text open for correction (a test shows that state). */
+  editing?: boolean
+  onEdit: (text: string) => void
+  onAgain: (language: string) => void
+  onCopy: (text: string) => void
+}) {
+  const id = useId()
+  const [editing, setEditing] = useState(editingAtStart)
+  const [draft, setDraft] = useState(transcript.text)
+  const [language, setLanguage] = useState(transcript.languageRequested)
+  const testId = `transcript-${transcript.mediaId}`
+  return (
+    <details className="disclosure studio-transcript" open={defaultOpen || editingAtStart} data-testid={testId}>
+      <summary>
+        <span>{transcriptTitle(transcript)}</span>
+      </summary>
+      <div className="disclosure-body studio-transcript-body">
+        {editing ? (
+          <>
+            <textarea className="input studio-transcript-edit" value={draft} maxLength={MAX_TRANSCRIPT_TEXT} rows={8} onChange={(e) => setDraft(e.target.value)} aria-label="The transcript" data-no-i18n data-testid={`${testId}-text`} />
+            <span className="hint">The AI is given the text as you leave it. The times stay as they were heard.</span>
+            <div className="studio-material-actions">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  onEdit(draft)
+                  setEditing(false)
+                }}
+                disabled={busy || draft.trim() === ''}
+                data-testid={`${testId}-save`}
+              >
+                Save the text
+              </Button>
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  setDraft(transcript.text)
+                  setEditing(false)
+                }}
+                data-testid={`${testId}-discard`}
+              >
+                Cancel
+              </Button>
+            </div>
+          </>
+        ) : transcript.edited ? (
+          <p className="studio-transcript-text" data-no-i18n data-testid={`${testId}-edited`}>
+            {transcript.text}
+          </p>
+        ) : (
+          <ol className="studio-transcript-parts" data-testid={`${testId}-parts`}>
+            {transcript.segments.map((segment) => (
+              <li key={segment.fromMs}>
+                <span className="studio-transcript-time" data-no-i18n>
+                  {clockOf(segment.fromMs)}
+                </span>
+                <span data-no-i18n>{segment.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {!editing && (
+          <>
+            <div className="studio-material-actions">
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  setDraft(transcript.text)
+                  setEditing(true)
+                }}
+                disabled={busy}
+                data-testid={`${testId}-edit`}
+              >
+                Correct the text
+              </Button>
+              <Button variant="quiet" onClick={() => onCopy(transcript.text)} data-testid={`${testId}-copy`}>
+                Copy
+              </Button>
+            </div>
+            <div className="studio-transcript-again">
+              <label htmlFor={`${id}-language`} className="muted small">
+                Transcribe again as…
+              </label>
+              <select id={`${id}-language`} className="input" value={language} disabled={busy} onChange={(e) => setLanguage(e.target.value)} data-testid={`${testId}-language`}>
+                <option value={LANGUAGE_AUTO}>Detect the language</option>
+                {languages.map((known) => (
+                  <option key={known.code} value={known.code} data-no-i18n>
+                    {known.name}
+                  </option>
+                ))}
+              </select>
+              <Button variant="secondary" onClick={() => onAgain(language)} disabled={busy} data-testid={`${testId}-again`}>
+                Transcribe again
+              </Button>
+            </div>
+            {transcript.edited && <span className="hint">Transcribing again replaces your corrections with what is heard.</span>}
+          </>
+        )}
+      </div>
+    </details>
+  )
+}

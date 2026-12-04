@@ -1,23 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { postTypeOfPlatform } from '../../../../shared/quick-post'
 import { hasTopicField } from '../../../../shared/topic-tag'
 import { originIds, postAbout, type PostOrigin } from '../../../../shared/studio'
 import type { GroupChannelOption, Id, IsoTime } from '../../../../shared/types'
-import { call, useAction } from '../../hooks'
+import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ErrorNote, useOpenForm } from '../../ui'
 import { DraftEditor, emptyForm, toInput, type DraftForm } from './DraftEditor'
 import { PostDrafter } from './PostDrafter'
+import { toAttachment } from './PostEditorParts'
 import { PostFromMaterial } from './PostFromMaterial'
 import type { PostAuthor } from './PostPreview'
 import { saveIntent, saveLabel, toggled, whereRows } from './post-group'
 import { WhereToPost, useChannelOptions } from './WhereToPost'
 import { plannedTimeNote } from '../posts/planned-note'
+import { materialNote } from '../studio/material-view'
 import { ANGLE_FORMAT_LABEL } from '../studio/workbench-view'
 import { blockedChannels, chosenPlatforms, kindOfChannels } from './quick/kinds'
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
 import { previewVoices } from './quick/preview-model'
-import { emptyQuickForm, formAsSent, isCardPicture, quickInput, quickQuestion, quickReason, reelChoice, type QuickForm } from './quick/quick-form'
+import { emptyQuickForm, formAsSent, isCardPicture, quickInput, quickQuestion, quickReason, reelChoice, withMaterial, type QuickForm } from './quick/quick-form'
 import { useSendWays } from './send-ways'
 import { savePlan, saveReason } from './quick/save-plan'
 import { storeCard } from './quick/store-card'
@@ -70,6 +72,20 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const intent = saveIntent(chosen, rows)
   // What the AI helps of the form are told the post is about: the idea, and the angle chosen for it.
   const about = origin ? postAbout(origin) : ''
+  // A post made from a session starts with the session's material: the picture or the video the chosen angle uses (else the first video, else
+  // the first picture) is put in the post once; the owner changes or removes it like any other. The rest stays one press away, in the library.
+  const sessionId = origin?.sessionId ?? null
+  const offered = useQuery('studio.materials.forPost', { sessionId: sessionId ?? '' }, [], { skip: sessionId === null })
+  const first = useQuery('media.item', { id: offered.data?.preselect ?? '' }, [], { skip: !offered.data?.preselect })
+  const placed = useRef(false)
+  useEffect(() => {
+    if (placed.current || !first.data) return
+    placed.current = true
+    const file = toAttachment(first.data)
+    setQuick((current) => withMaterial(current, file))
+    setForm((current) => (current.attachments.length > 0 ? current : { ...current, attachments: [file] }))
+  }, [first.data])
+  const fromMaterial = sessionId !== null && offered.data ? materialNote(offered.data, first.data?.name ?? null) : null
   const [create, creating] = useAction(async () => {
     // A card is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
     const sent = formAsSent(quick, reelShown)
@@ -117,15 +133,29 @@ export function PublicationForm({ productId, channelId, platform, author, planne
                 <div data-no-i18n>{origin.angle.sketch}</div>
               </div>
             )}
+            {fromMaterial && (
+              <div data-testid="post-from-material">
+                {fromMaterial.placed && (
+                  <>
+                    <span className="muted small">From the material</span> <strong data-no-i18n>{fromMaterial.placed}</strong>{' '}
+                  </>
+                )}
+                {fromMaterial.lines.map((line) => (
+                  <span key={line} className="muted small">
+                    {line}{' '}
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="muted small">The AI here is told about it, and the post you save is remembered on the idea in the Studio.</div>
           </div>
         )}
         {kind === 'quick' ? (
-          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} />
+          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} sessionId={sessionId} />
         ) : (
           <>
             <PostFromMaterial productId={productId} channelId={channelId} form={form} onChange={setForm} />
-            <PostDrafter productId={productId} channelId={channelId} form={form} onChange={setForm} startAbout={about || undefined} />
+            <PostDrafter productId={productId} channelId={channelId} form={form} onChange={setForm} startAbout={about || undefined} sessionId={sessionId} />
             <DraftEditor form={form} onChange={setForm} withTitle disabled={creating.busy} draft={null} autoFocus={picked === null} ai={{ channelId }} post={{ productId, platform, author, voices, waysOf: channelId, platforms }} />
           </>
         )}

@@ -7,6 +7,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { AiError, type AiEngine, type AiRunOptions, type AiTask } from '../core/ports'
 import { parseModelName } from '../shared/engine-model'
 import type { EngineId, EngineModel, EngineStatus } from '../shared/types'
+import { checkedImages, pictureList, shownImages, type ImageFitter, type ShownImage } from './images'
 import { defaultSearchDirs, findExecutable, isExecutableFile } from './locate'
 import { runProcess, type ProcessResult } from './process'
 
@@ -28,6 +29,10 @@ export interface CliEngineOptions {
   maxOutputBytes?: number
   /** Delay between SIGTERM and SIGKILL when a run is stopped. */
   killGraceMs?: number
+  /** The application's media folder: the only place a picture shown to the engine (`AiTask.images`) may be in. Without it no picture is shown. */
+  imageRoot?: string
+  /** Makes a large picture small enough before it is shown (Electron's image support, from the main process); without it pictures go as they are. */
+  fitImage?: ImageFitter
 }
 
 interface Located {
@@ -55,6 +60,22 @@ function lastLines(text: string, maxChars = 600): string {
   return trimmed.length > maxChars ? `…${trimmed.slice(-maxChars)}` : trimmed
 }
 
+/**
+ * The environment without what a running Claude Code session puts into it for its own children (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, its
+ * messaging socket and the like). Measured on 2026-12-03: `claude -p` started with them hung, and ran with a clean environment. They reach the
+ * application only when it was started from a terminal inside such a session (a development run); the engine is always a session of its own.
+ * How the owner signs in is not a session's variable and stays: the provider switches and the token.
+ */
+const SIGN_IN_VARIABLE = /^CLAUDE_CODE_(USE_BEDROCK|USE_VERTEX|USE_FOUNDRY|OAUTH_TOKEN)$/
+export function withoutSessionVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (key === 'CLAUDECODE' || (key.startsWith('CLAUDE_CODE_') && !SIGN_IN_VARIABLE.test(key))) continue
+    clean[key] = value
+  }
+  return clean
+}
+
 export abstract class CliEngine implements AiEngine {
   abstract readonly id: EngineId
   abstract readonly label: string
@@ -65,8 +86,8 @@ export abstract class CliEngine implements AiEngine {
 
   protected constructor(protected readonly options: CliEngineOptions = {}) {}
 
-  /** Arguments that make the CLI print its answer as text and hold no ability to act. */
-  protected abstract buildArgs(task: AiTask, cwd: string): string[]
+  /** Arguments that make the CLI print its answer as text and hold no ability to act. `images` are the pictures the run is shown, already checked. */
+  protected abstract buildArgs(task: AiTask, cwd: string, images: readonly ShownImage[]): string[]
   /**
    * `--model <name>` when the task names a model (both CLIs take this flag), nothing otherwise. A name that is not a plain model name is not passed at all:
    * it comes from a setting the application checked, and what is handed to a command line is checked again here.
@@ -79,9 +100,9 @@ export abstract class CliEngine implements AiEngine {
   protected abstract modelsCommand(): { args: string[]; stdin?: string }
   /** The models in what the listing command printed; throws when it is not what that CLI prints. */
   protected abstract parseModels(stdout: string): EngineModel[]
-  /** What is written to the CLI's stdin. */
-  protected buildInput(task: AiTask): string {
-    return task.prompt
+  /** What is written to the CLI's stdin. With pictures the prompt ends with their list, each named by its label in the order they are sent. */
+  protected buildInput(task: AiTask, images: readonly ShownImage[]): string {
+    return `${task.prompt}${pictureList(images)}`
   }
 
   /**
@@ -125,7 +146,7 @@ export abstract class CliEngine implements AiEngine {
    * PATH so it finds its interpreter even when the app was started from Finder with a minimal PATH.
    */
   private childEnv(located: Located): NodeJS.ProcessEnv {
-    const base = { ...(this.options.env ?? process.env) }
+    const base = withoutSessionVariables(this.options.env ?? process.env)
     const dirs = [dirname(located.command), ...this.searchDirs(), ...(base.PATH ?? '').split(delimiter)].filter(Boolean)
     return { ...base, PATH: [...new Set(dirs)].join(delimiter), NO_COLOR: '1' }
   }
@@ -205,12 +226,18 @@ export abstract class CliEngine implements AiEngine {
     const requested = this.taskCwd(task)
     const scratch = requested ? null : mkdtempSync(join(tmpdir(), 'ppd-ai-'))
     const cwd = requested ?? scratch ?? tmpdir()
+    // The smaller copies of the pictures live in a folder of their own for the length of the run (never in the folder the engine works in).
+    let pictures: string | null = null
     options.onProgress?.(`Starting ${this.label}: ${task.label}`)
     try {
+      const asked = await checkedImages(task.images, this.options.imageRoot)
+      if (asked.length > 0 && task.agent) throw new AiError('failed', 'An agent mission is not shown pictures.')
+      if (asked.length > 0) pictures = mkdtempSync(join(tmpdir(), 'ppd-ai-pictures-'))
+      const images = pictures ? await shownImages(asked, this.options.fitImage, pictures) : []
       const result = await runProcess({
         command: located.command,
-        args: [...located.prefixArgs, ...this.buildArgs(task, cwd)],
-        stdin: this.buildInput(task),
+        args: [...located.prefixArgs, ...this.buildArgs(task, cwd, images)],
+        stdin: this.buildInput(task, images),
         cwd,
         env: this.childEnv(located),
         timeoutMs: task.timeoutMs ?? this.options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -224,6 +251,7 @@ export abstract class CliEngine implements AiEngine {
       return text
     } finally {
       if (scratch) rmSync(scratch, { recursive: true, force: true })
+      if (pictures) rmSync(pictures, { recursive: true, force: true })
     }
   }
 

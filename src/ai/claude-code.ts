@@ -1,7 +1,10 @@
 import { AiError, type AiTask } from '../core/ports'
 import { parseModelName } from '../shared/engine-model'
 import type { EngineModel } from '../shared/types'
+import { readFileSync } from 'node:fs'
 import { CliEngine, type CliEngineOptions } from './cli-engine'
+import { pictureList, type ShownImage } from './images'
+import type { ProcessResult } from './process'
 
 /**
  * What a web search may use, and nothing else: the search and the reading of a page. Checked with a real run (Claude Code 2.1.330, `-p` with
@@ -10,6 +13,38 @@ import { CliEngine, type CliEngineOptions } from './cli-engine'
  * no tool at all (`--tools ""`), and `toolFree` is about that run: a search run is never one that answers comments on its own.
  */
 const SEARCH_TOOLS = 'WebSearch,WebFetch'
+
+/**
+ * How a run that is shown pictures talks: Claude Code with no tools sees nothing by a file's path (measured 2026-12-03), so the pictures go in
+ * the message itself, which only the stream protocol carries; `--verbose` is what `-p` needs to print a stream. It stays tool-free: the same
+ * `--tools ""` follows.
+ */
+const STREAM_FORMAT = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+
+/**
+ * The final event of a stream run (`{"type":"result","subtype":"success","is_error":false,"result":"..."}`): its text, and whether it reports a
+ * failure. Lines that are not JSON objects, and every other event (the start, the assistant's messages, rate limits), are passed over; the last
+ * `result` wins. Null when there is none.
+ */
+export function streamResult(stdout: string): { text: string; failed: boolean } | null {
+  let found: { text: string; failed: boolean } | null = null
+  for (const line of stdout.split('\n')) {
+    const text = line.trim()
+    if (!text.startsWith('{')) continue
+    let event: unknown
+    try {
+      event = JSON.parse(text)
+    } catch {
+      continue
+    }
+    const e = event as { type?: unknown; subtype?: unknown; is_error?: unknown; result?: unknown; errors?: unknown }
+    if (e === null || typeof e !== 'object' || e.type !== 'result') continue
+    const failed = e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success')
+    const said = typeof e.result === 'string' ? e.result : Array.isArray(e.errors) ? e.errors.filter((x): x is string => typeof x === 'string').join(' ') : ''
+    found = { text: said || (failed && typeof e.subtype === 'string' ? e.subtype : ''), failed }
+  }
+  return found
+}
 
 /** A server name that is one entry of an allow-list: a space or a comma would make it several, a wildcard would make it more. */
 const PLAIN_SERVER_NAME = /^[A-Za-z0-9_-]+$/
@@ -83,7 +118,7 @@ export class ClaudeCodeEngine extends CliEngine {
     throw new Error('there was no answer to "initialize" in its output')
   }
 
-  protected buildArgs(task: AiTask): string[] {
+  protected buildArgs(task: AiTask, _cwd?: string, images: readonly ShownImage[] = []): string[] {
     if (task.agent) {
       const config = { mcpServers: { [task.agent.server]: { command: task.agent.launch.command, args: task.agent.launch.args, env: task.agent.launch.env } } }
       const args = ['-p', '--output-format', 'text', ...this.modelArgs(task), ...this.accessFlags(task.agent), '--disable-slash-commands', '--no-session-persistence']
@@ -92,8 +127,9 @@ export class ClaudeCodeEngine extends CliEngine {
     }
     const args = [
       '-p',
-      '--output-format',
-      'text',
+      // With pictures the prompt is one message of the stream protocol (the pictures as image blocks, then the text), and the answer comes back as
+      // a stream of events. Without them the run is exactly what it always was: the prompt as text in, the answer as text out.
+      ...(images.length > 0 ? STREAM_FORMAT : ['--output-format', 'text']),
       ...this.modelArgs(task),
       // A web search gives the engine the search and the reading of a page, and nothing else (no shell, no files, no other tool); otherwise no tool at all.
       '--tools',
@@ -107,6 +143,26 @@ export class ClaudeCodeEngine extends CliEngine {
     ]
     if (task.system) args.push('--system-prompt', task.system)
     return args
+  }
+
+  /** With pictures: one user message of the stream protocol, the pictures first (base64, each with its type), then the prompt with their list. */
+  protected override buildInput(task: AiTask, images: readonly ShownImage[] = []): string {
+    if (images.length === 0) return super.buildInput(task, images)
+    const content = [
+      ...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mime, data: readFileSync(image.path).toString('base64') } })),
+      { type: 'text', text: `${task.prompt}${pictureList(images)}` }
+    ]
+    return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`
+  }
+
+  /** A run with pictures printed a stream of events: its answer is the text of the final `result` event. Any other run is read as before. */
+  protected override interpret(result: ProcessResult, task: AiTask): string {
+    if (!task.images || task.images.length === 0 || task.agent) return super.interpret(result, task)
+    const final = result.outcome === 'exited' ? streamResult(result.stdout) : null
+    // The process ended and said how: its own words are the answer or the failure, not the events around them.
+    if (final) return super.interpret({ ...result, exitCode: final.failed && result.exitCode === 0 ? 1 : result.exitCode, stdout: final.failed ? '' : final.text, stderr: final.failed ? final.text || result.stderr : result.stderr }, task)
+    // No final event (stopped, crashed, or an output this application does not read): the events are not shown as if they were an answer.
+    return super.interpret({ ...result, stdout: '' }, task)
   }
 
   /** What the engine may do besides calling the application's tools: everything (DEC-018), or, for a confined run, nothing at all. */

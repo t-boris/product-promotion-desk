@@ -1,6 +1,7 @@
 // The Studio (DEC-103): posts grown from kept ideas. What the core and the screen say to each other about an idea: where it came from, how the AI
 // scored it, what the owner did with it and which posts were made from it. An idea is never text to publish: "Make a post" hands it to the post form.
 
+import { clockOf, type MediaTranscript } from './transcripts'
 import type { Id, IsoTime } from './types'
 
 export const MAX_IDEA_TITLE = 120
@@ -207,6 +208,8 @@ export interface StudioAngle {
   needs: string
   /** For a cross: the angles it was made of that are still kept in the session. */
   parents: { id: Id; title: string }[]
+  /** What of the session's material the angle stands on, as the AI named it; only material that is still in the session. */
+  uses: AngleUse[]
   status: AngleStatus
   createdAt: IsoTime
 }
@@ -252,6 +255,96 @@ export interface StudioSessionListItem {
   /** The title of the chosen angle, or null. */
   chosen: string | null
   updatedAt: IsoTime
+}
+
+// ───────────────────────────── the material of a session ─────────────────────────────
+
+/**
+ * What the owner gave a session to work from: a picture, a video or a recording of the library, a note of their own, or the text of a document.
+ * The AI is shown the pictures and frames of the videos, and reads the notes, the documents and what is said in the videos and recordings.
+ */
+export const MATERIAL_KINDS = ['picture', 'video', 'audio', 'note', 'document'] as const
+export type MaterialKind = (typeof MATERIAL_KINDS)[number]
+
+export const MAX_NOTE_TEXT = 8_000
+export const MATERIALS_PER_SESSION = 40
+/** How many frames the window takes of a video, spread over its length. */
+export const FRAMES_PER_VIDEO = 6
+/** The longest side of a frame taken for the AI. */
+export const FRAME_SIDE = 1024
+/** The most text of the material one call of the AI is given: of one item, and of all of them together. */
+export const AI_MATERIAL_PER_ITEM = 8_000
+export const AI_MATERIAL_TOTAL = 24_000
+/** The most pictures (the owner's pictures first, then frames of the videos) one call of the AI is shown. */
+export const AI_MATERIAL_IMAGES = 8
+/** The most text of the material a writer of the post form is given. */
+export const POST_MATERIAL_CHARS = 6_000
+export const USES_PER_ANGLE = 4
+
+export interface MaterialFrame {
+  atMs: number
+  /** The frame as a picture of the library. */
+  mediaId: Id
+}
+
+/** How much of an item's text the AI is given when it does not fit whole. */
+export interface MaterialGiven {
+  chars: number
+  ofChars: number
+  /** For a transcript: the moment the given part ends at. */
+  untilMs: number | null
+}
+
+/** A file the material did not take: its name, and why in words. */
+export interface MaterialRefusal {
+  name: string
+  why: string
+}
+
+export interface StudioMaterial {
+  id: Id
+  sessionId: Id
+  kind: MaterialKind
+  /** The file's name; '' for a note. */
+  title: string
+  /** A note's text, or the text read from a document; '' for a file of the library. */
+  text: string
+  position: number
+  createdAt: IsoTime
+  /** The file of the library, for a picture, a video and a recording. */
+  media: { id: Id; name: string; mime: string; bytes: number; width: number | null; height: number | null } | null
+  /** For a video and a recording: what is said in it, once it was asked for. */
+  transcript: MediaTranscript | null
+  /** For a video: the frames taken of it for the AI. */
+  frames: MaterialFrame[]
+  /** Set when the AI is given only a part of this item's text; null when it gets all of it (or the item has none). */
+  given: MaterialGiven | null
+}
+
+/** What of the material an angle stands on. */
+export interface AngleUse {
+  materialId: Id
+  /** The material's name as the card shows it. */
+  title: string
+  /** The moment of a video or a recording, when the AI named one. */
+  atMs: number | null
+  why: string
+}
+
+/** A use as the angle card says it: "yacht.mp4 at 0:42 — the proposal moment". */
+export function useLine(use: Pick<AngleUse, 'title' | 'atMs' | 'why'>): string {
+  const what = use.atMs === null ? use.title : `${use.title} at ${clockOf(use.atMs)}`
+  return use.why ? `${what} — ${use.why}` : what
+}
+
+/** What the post form is offered of a session's material when "Make the post" is pressed. */
+export interface MaterialForPost {
+  /** The pictures and videos of the session, in its order (a recording is never a part of a post). */
+  media: { mediaId: Id; name: string; mime: string }[]
+  /** The one to start with: what the chosen angle uses, else the first video, else the first picture; null when there is none. */
+  preselect: Id | null
+  /** Whether the writers of the form are given notes, documents or transcripts of the session. */
+  hasText: boolean
 }
 
 /** The longest "what the post is about" the post form is given: an idea with its chosen angle fits whole. */

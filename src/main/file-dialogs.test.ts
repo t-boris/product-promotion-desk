@@ -29,10 +29,17 @@ describe('the system dialog for each purpose', () => {
     }
   })
 
-  it('lets the owner choose several files only for "pictures" and the material of a post, and gives every dialog a title', () => {
+  it('lets the owner choose several files only for "pictures", the material of a post and the material of a session, and gives every dialog a title', () => {
     for (const purpose of FILE_PURPOSES) {
-      expect(dialogShape(purpose).properties.includes('multiSelections')).toBe(purpose === 'pictures' || purpose === 'attachments' || purpose === 'material')
+      expect(dialogShape(purpose).properties.includes('multiSelections')).toBe(purpose === 'pictures' || purpose === 'attachments' || purpose === 'material' || purpose === 'session_material')
       expect(dialogShape(purpose).title).not.toBe('')
     }
+  })
+
+  it('lists pictures, videos, recordings and text files for the material of a session, and never a folder', () => {
+    const shape = dialogShape('session_material')
+    expect(shape.properties).toEqual(['openFile', 'multiSelections'])
+    const extensions = (shape.filters ?? []).flatMap((filter) => filter.extensions)
+    for (const extension of ['png', 'mp4', 'm4a', 'mp3', 'txt']) expect(extensions).toContain(extension)
   })
 })

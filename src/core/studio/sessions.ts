@@ -43,6 +43,7 @@ import { ownerLine } from '../pipeline/draft-help'
 import { KeyedMutex } from '../pipeline/util'
 import { AiError } from '../ports'
 import type { StudioIdeas } from './ideas'
+import type { StudioMaterials } from './session-material'
 import { studioKnowledge } from './knowledge'
 import { angleLanguageOf, readSessionAnswer, sessionPrompt, type AngleForPrompt, type SessionAnswer, type SessionRequest } from './session-prompt'
 
@@ -98,6 +99,19 @@ function parseAngleScores(json: unknown): {
   return { scores, fit }
 }
 
+/** The uses of an angle as they were stored; what cannot be read is left out. */
+function parseUses(json: unknown): { materialId: string; atMs: number | null; why: string }[] {
+  try {
+    const value: unknown = JSON.parse(typeof json === 'string' ? json : '[]')
+    if (!Array.isArray(value)) return []
+    return (value as unknown[]).flatMap((entry) =>
+      isRecord(entry) && typeof entry.materialId === 'string' ? [{ materialId: entry.materialId, atMs: typeof entry.atMs === 'number' ? entry.atMs : null, why: typeof entry.why === 'string' ? entry.why : '' }] : []
+    )
+  } catch {
+    return []
+  }
+}
+
 const forPrompt = (angle: StudioAngle): AngleForPrompt => ({
   title: angle.title,
   hook: angle.hook,
@@ -115,7 +129,8 @@ export class StudioSessions {
 
   constructor(
     private readonly core: Core,
-    private readonly ideas: StudioIdeas
+    private readonly ideas: StudioIdeas,
+    private readonly materials: StudioMaterials
   ) {}
 
   // ───────────── reading ─────────────
@@ -134,6 +149,7 @@ export class StudioSessions {
   private anglesOf(sessionId: Id): StudioAngle[] {
     const rows = this.core.db.prepare('SELECT a.* FROM studio_angles a JOIN studio_turns t ON t.id = a.turn_id WHERE a.session_id = ? ORDER BY t.position DESC, a.position, a.rowid').all(sessionId) as Row[]
     const title = new Map(rows.map((r) => [r.id as string, r.title as string]))
+    const material = new Map(rows.length > 0 ? this.materials.list({ sessionId }).map((item) => [item.id, item.kind === 'note' ? 'a note' : item.title] as const) : [])
     return rows.map((r) => {
       const { scores, fit } = parseAngleScores(r.scores_json)
       return {
@@ -151,6 +167,7 @@ export class StudioSessions {
         risks: r.risks as string,
         needs: r.needs as string,
         parents: parseList(r.parents_json).flatMap((id) => (title.has(id) ? [{ id, title: title.get(id) as string }] : [])),
+        uses: parseUses(r.uses_json).flatMap((use) => (material.has(use.materialId) ? [{ ...use, title: material.get(use.materialId) as string }] : [])),
         status: ANGLE_STATUSES.find((status) => status === r.status) ?? 'new',
         createdAt: r.created_at as string
       }
@@ -329,6 +346,8 @@ export class StudioSessions {
     if (knowledge.approved.length === 0) throw new ApiError('no_knowledge', 'There is no approved product knowledge yet. Approve claims in the product passport first.')
     const stored = this.core.db.prepare('SELECT summary FROM studio_sessions WHERE id = ?').get(session.id) as { summary: string }
     const platforms = [...new Set(knowledge.channels.map((channel) => channel.platform))]
+    // What the owner gave the session to work from: read by the AI as data, its pictures and the frames of its videos shown.
+    const material = this.materials.forPrompt(session.id)
     const request: SessionRequest = {
       productId: session.productId,
       sessionId: session.id,
@@ -350,7 +369,8 @@ export class StudioSessions {
       ask: turn.ask,
       text: turn.text,
       ...(turn.cross ? { cross: turn.cross.map(forPrompt) } : {}),
-      angleLanguage: angleLanguageOf(session.idea?.platforms ?? [], knowledge.channels)
+      angleLanguage: angleLanguageOf(session.idea?.platforms ?? [], knowledge.channels),
+      ...(material.lines.length > 0 ? { material } : {})
     }
     let answer: SessionAnswer
     try {
@@ -361,7 +381,8 @@ export class StudioSessions {
           readSessionAnswer(raw, {
             ask: turn.ask,
             platforms,
-            prohibited: knowledge.prohibited
+            prohibited: knowledge.prohibited,
+            materialKeys: material.keys
           }),
         {}
       )
@@ -380,7 +401,7 @@ export class StudioSessions {
       const aiTurn = newId()
       add.run(aiTurn, session.id, 'ai', 'free', answer.reply, last + 2, now)
       const keep = this.core.db.prepare(
-        "INSERT INTO studio_angles (id, session_id, turn_id, title, hook, sketch, audience, format, platforms_json, scores_json, risks, needs, parents_json, status, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)"
+        "INSERT INTO studio_angles (id, session_id, turn_id, title, hook, sketch, audience, format, platforms_json, scores_json, risks, needs, parents_json, uses_json, status, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)"
       )
       answer.angles.forEach((angle, index) =>
         keep.run(
@@ -397,6 +418,7 @@ export class StudioSessions {
           angle.risks,
           angle.needs,
           parents,
+          JSON.stringify(angle.uses),
           index,
           now
         )

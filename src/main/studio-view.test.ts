@@ -298,6 +298,7 @@ describe('the way from an idea to a post and back', () => {
 
 describe('the workbench: its address, its rules and what a post takes from it', () => {
   const angle = (id: string, over: Partial<StudioAngle> = {}): StudioAngle => ({
+    uses: [],
     id,
     sessionId: 's1',
     turnId: 't2',

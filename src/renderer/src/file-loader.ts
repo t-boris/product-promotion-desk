@@ -21,7 +21,7 @@ export function takesPicturesOnly(purpose: FilePurpose): boolean {
 
 /** Whether the purpose is one thing (a file, a folder, a picture) or may be several files at once. */
 export function takesMany(purpose: FilePurpose): boolean {
-  return purpose === 'pictures' || purpose === 'attachments' || purpose === 'material'
+  return purpose === 'pictures' || purpose === 'attachments' || purpose === 'material' || purpose === 'session_material'
 }
 
 /**
@@ -103,6 +103,8 @@ export function loaderWords(purpose: FilePurpose): LoaderWords {
       return { choose: 'Choose a video…', change: 'Change…', drop: 'Drop a video here, or', typed: 'Path of the video' }
     case 'material':
       return { choose: 'Choose files or a folder…', change: 'Add more…', drop: 'Drop files or a folder here, or', typed: 'Path of a file or a folder' }
+    case 'session_material':
+      return { choose: 'Choose files…', change: 'Add more…', drop: 'Drop pictures, videos, recordings or text files here, or', typed: 'Path of a file' }
   }
 }
 

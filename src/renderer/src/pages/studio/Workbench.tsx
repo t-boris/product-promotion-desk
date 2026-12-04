@@ -7,6 +7,7 @@ import { call, useAction, useEvents, useQuery } from '../../hooks'
 import { postFromIdeaHref, postFromSessionHref } from '../../route'
 import { Button, ErrorNote, Hint, Loading, SegmentedControl } from '../../ui'
 import { AngleCard } from './AngleCard'
+import { MaterialPanel } from './MaterialPanel'
 import { EMPTY_THREAD, NO_KEPT, QUICK_ASKS, askOffReason, canSend, canTickCross, chosenOf, crossBar, isSendKey, keptOf, liveSelection, threadOf, toggleCross, viewOptions, type WorkbenchView as View } from './workbench-view'
 
 /** The progress of the AI's runs about one session (the subject the core gives them, session-prompt.ts). */
@@ -266,6 +267,9 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
   })
   const [act, acting] = useAction(async (work: () => Promise<StudioSessionDetail>) => taken(await work()))
   const busy = saying.busy || crossing.busy
+  // What the owner gave the session to work from; it follows the transcription as it moves.
+  const material = useQuery('studio.materials.list', { sessionId: session?.id ?? '' }, ['studio', 'transcripts'], { skip: session === null })
+  const materials = session && material.data ? material.data : []
 
   // The idea's words may change on the board while its workbench is open; nothing is asked again while the AI answers (its answer is the newest).
   const id = session?.id
@@ -288,27 +292,31 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
     )
   }
   return (
-    <WorkbenchView
-      session={session}
-      view={view}
-      text={text}
-      selected={selected}
-      busy={busy}
-      acting={acting.busy}
-      blocked={blocked}
-      error={saying.error ?? crossing.error ?? acting.error}
-      progress={busy ? <AiProgressPanel subject={sessionSubject(session.id)} /> : null}
-      knownPlatforms={platforms.data ?? []}
-      backHref={backHref}
-      makeHref={session.idea && session.turns.length === 0 ? postFromIdeaHref(session.idea.id, productId) : postFromSessionHref(session.id, productId)}
-      onView={setView}
-      onText={setText}
-      onSay={(ask) => void say(ask)}
-      onCross={() => void cross()}
-      onClearSelection={() => setSelected([])}
-      onSelect={(angleId) => setSelected((ids) => toggleCross(ids, angleId))}
-      onStatus={(angleId, status) => void act(() => call('studio.angles.update', { id: angleId, status }))}
-      onChoose={(angleId) => void act(() => call('studio.sessions.choose', { id: session.id, angleId }))}
-    />
+    <div className="studio-work-area">
+      <MaterialPanel key={session.id} sessionId={session.id} items={materials} reload={material.reload} />
+      <WorkbenchView
+        session={session}
+        view={view}
+        text={text}
+        selected={selected}
+        busy={busy}
+        acting={acting.busy}
+        blocked={blocked}
+        error={saying.error ?? crossing.error ?? acting.error}
+        progress={busy ? <AiProgressPanel subject={sessionSubject(session.id)} /> : null}
+        knownPlatforms={platforms.data ?? []}
+        backHref={backHref}
+        // An idea nothing was done with yet goes to the form alone; once the session has turns or material, the form is opened from the session.
+        makeHref={session.idea && session.turns.length === 0 && materials.length === 0 ? postFromIdeaHref(session.idea.id, productId) : postFromSessionHref(session.id, productId)}
+        onView={setView}
+        onText={setText}
+        onSay={(ask) => void say(ask)}
+        onCross={() => void cross()}
+        onClearSelection={() => setSelected([])}
+        onSelect={(angleId) => setSelected((ids) => toggleCross(ids, angleId))}
+        onStatus={(angleId, status) => void act(() => call('studio.angles.update', { id: angleId, status }))}
+        onChoose={(angleId) => void act(() => call('studio.sessions.choose', { id: session.id, angleId }))}
+      />
+    </div>
   )
 }

@@ -1,0 +1,7 @@
+whisper_full_with_state: auto-detected language: en (p = 0.999874)
+whisper_print_progress_callback: progress =  17%
+whisper_print_progress_callback: progress =  37%
+whisper_print_progress_callback: progress =  54%
+whisper_print_progress_callback: progress =  71%
+whisper_print_progress_callback: progress =  87%
+whisper_print_progress_callback: progress = 100%

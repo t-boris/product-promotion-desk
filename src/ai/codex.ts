@@ -2,6 +2,7 @@ import { AiError, type AiTask } from '../core/ports'
 import { parseModelName } from '../shared/engine-model'
 import type { EngineModel } from '../shared/types'
 import { CliEngine, type CliEngineOptions } from './cli-engine'
+import { pictureList, type ShownImage } from './images'
 
 /**
  * Codex in non-interactive `exec` mode. The prompt goes to stdin (`-`) and the final message is printed to stdout.
@@ -30,6 +31,8 @@ import { CliEngine, type CliEngineOptions } from './cli-engine'
  *
  * A picture (`task.makeFiles`, DEC-019) runs in the folder named by the caller with `--sandbox workspace-write`: Codex's own image tool
  * (`codex features list`: image_generation, stable) makes the file and writes it there. Checked once with the real CLI (a 1254x1254 PNG in 13k tokens).
+ *
+ * Pictures to look at (`task.images`) are files of the media folder, each given with `-i`; the run is otherwise the same read-only one.
  */
 export class CodexEngine extends CliEngine {
   readonly id = 'codex' as const
@@ -70,7 +73,7 @@ export class CodexEngine extends CliEngine {
       }))
   }
 
-  protected buildArgs(task: AiTask, cwd: string): string[] {
+  protected buildArgs(task: AiTask, cwd: string, images: readonly ShownImage[] = []): string[] {
     if (task.agent?.confined) throw new AiError('unavailable', 'Codex cannot be held to the browser tools alone (it can also run commands and read files), so it does not publish for you.')
     if (task.agent) return this.agentArgs(task.agent, cwd, this.modelArgs(task))
     return [
@@ -79,6 +82,9 @@ export class CodexEngine extends CliEngine {
       // `web_search` tool, which the model runs on the server: nothing on this computer is read or run for it, and the sandbox below stays read-only.
       ...(task.search ? ['--search'] : []),
       'exec',
+      // The pictures the run is shown, one `-i` each, before every other flag: `-i` takes several values, so anything but a flag after it would be
+      // read as one more picture (measured with Codex 0.173: eight pictures were read this way).
+      ...images.flatMap((image) => ['-i', image.path]),
       ...this.modelArgs(task),
       '--sandbox',
       // Making a picture needs to write the file in its folder; everything else may only read.
@@ -133,8 +139,8 @@ export class CodexEngine extends CliEngine {
     return codexProgress(forward)
   }
 
-  protected override buildInput(task: AiTask): string {
-    return task.system ? `${task.system}\n\n${task.prompt}` : task.prompt
+  protected override buildInput(task: AiTask, images: readonly ShownImage[] = []): string {
+    return `${task.system ? `${task.system}\n\n${task.prompt}` : task.prompt}${pictureList(images)}`
   }
 }
 

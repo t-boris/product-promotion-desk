@@ -1,7 +1,7 @@
 {
   "name": "product-promotion-desk",
   "productName": "Product Promotion Desk",
-  "version": "0.134.0",
+  "version": "1.0.0",
   "description": "Personal macOS application that helps promote products using an installed Codex or Claude Code as the AI engine.",
   "private": true,
   "type": "module",
@@ -23,7 +23,8 @@
     "dist": "npm run build && npm run rebuild:electron && electron-builder --mac --arm64 --dir",
     "verify": "npm run typecheck && npm run lint && npm test && npm run build",
     "deploy:local": "npm run dist && node scripts/deploy-local.mjs",
-    "make:icon": "electron scripts/make-icon.mjs"
+    "make:icon": "electron scripts/make-icon.mjs",
+    "make:whisper": "bash scripts/make-whisper.sh"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

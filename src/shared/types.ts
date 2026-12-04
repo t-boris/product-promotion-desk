@@ -1026,6 +1026,8 @@ export interface Attachment {
 
 /** A video is kept in the library and carried with a post like a picture, but is judged by its own rules (size, how many, which platforms take it). One answer to "is it a video". */
 export const isVideoMime = (mime: string | null | undefined): boolean => typeof mime === 'string' && mime.startsWith('video/')
+/** A recording kept for the Studio (its speech is transcribed). It is never a part of a post: posts carry pictures and videos only. */
+export const isAudioMime = (mime: string | null | undefined): boolean => typeof mime === 'string' && mime.startsWith('audio/')
 
 /** `card`: the template card of a quick post, drawn by the application (DEC-045). `frame`: a frame of a post's video the owner chose as its cover. */
 export type MediaOrigin = 'picked' | 'pasted' | 'dropped' | 'generated' | 'card' | 'frame'
@@ -1038,9 +1040,9 @@ export type MediaShape = 'square' | 'wide' | 'tall'
  * one picture, several pictures, the pictures and videos of a post, one video (the video of a quick post), or the material of a post. The dialog's title,
  * its filters and whether it picks a folder or many files follow from this, never from the screen.
  */
-export type FilePurpose = 'source_document' | 'source_image' | 'source_folder' | 'picture' | 'pictures' | 'attachments' | 'video' | 'material'
+export type FilePurpose = 'source_document' | 'source_image' | 'source_folder' | 'picture' | 'pictures' | 'attachments' | 'video' | 'material' | 'session_material'
 
-export const FILE_PURPOSES: readonly FilePurpose[] = ['source_document', 'source_image', 'source_folder', 'picture', 'pictures', 'attachments', 'video', 'material']
+export const FILE_PURPOSES: readonly FilePurpose[] = ['source_document', 'source_image', 'source_folder', 'picture', 'pictures', 'attachments', 'video', 'material', 'session_material']
 
 /** A picture of a product's library. The file lives in the application's data folder and never changes; a draft that uses it is bound to its bytes. */
 export interface MediaItem {

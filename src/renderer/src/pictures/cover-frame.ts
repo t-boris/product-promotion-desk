@@ -48,10 +48,10 @@ export function drawFrame(video: HTMLVideoElement, maxSide: number): HTMLCanvasE
 /** The frame the video shows now as a small picture the page may show (a data address). */
 export const frameDataUrl = (video: HTMLVideoElement, side: number): string => drawFrame(video, side).toDataURL('image/jpeg', 0.7)
 
-/** The frame the video shows now as a JPEG at its full size, ready to be kept in the library. */
-export async function frameJpeg(video: HTMLVideoElement, name: string): Promise<{ base64: string; name: string }> {
-  const canvas = drawFrame(video, COVER_MAX_SIDE)
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
+/** The frame the video shows now as a JPEG, ready to be kept in the library: at its full size for a cover, smaller when it is taken for the AI to look at. */
+export async function frameJpeg(video: HTMLVideoElement, name: string, maxSide = COVER_MAX_SIDE, quality = 0.92): Promise<{ base64: string; name: string }> {
+  const canvas = drawFrame(video, maxSide)
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
   if (!blob) throw new Error(CANNOT_TAKE_FRAME)
   return { base64: await fileToBase64(new File([blob], name, { type: 'image/jpeg' })), name }
 }

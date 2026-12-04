@@ -67,6 +67,8 @@ export interface QuickCaptionArgs {
   video?: boolean
   /** What the post is about, when the form was opened for an idea of the Studio (data, never an order). */
   idea?: string | null
+  /** The session of the Studio the post is made from: the text of its material (notes, documents, transcripts) is read as data. */
+  sessionId?: Id | null
 }
 
 export interface QuickCaptionResult {

@@ -52,6 +52,7 @@ const angle = (id: string, over: Partial<StudioAngle> = {}): StudioAngle => ({
   risks: 'Reads as staged if the couple is not real.',
   needs: 'Fifteen seconds of footage from a real evening.',
   parents: [],
+  uses: [],
   status: 'new',
   createdAt: '2026-12-01T10:00:00Z',
   ...over

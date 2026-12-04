@@ -636,3 +636,215 @@
   padding-top: var(--space-1);
   border-top: 1px solid var(--line);
 }
+
+/* The material of a session. In a narrow window it is a section that opens above the workbench; in a wide one a third column beside it
+   (ideas | workbench | material). The width is the content column's, as for the panes above. */
+.studio-work-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.studio-material {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  overflow-wrap: anywhere;
+}
+.studio-material-title {
+  display: none;
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+}
+.studio-material-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  text-align: start;
+}
+.studio-material-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.studio-material.collapsed > .studio-material-body {
+  display: none;
+}
+@container (min-width: 1400px) {
+  .studio-work-area {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  }
+  .studio-work-area > .studio-work {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .studio-work-area > .studio-material {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .studio-material-title {
+    display: block;
+  }
+  .studio-material-toggle {
+    display: none;
+  }
+  /* Beside the workbench the material is always open. */
+  .studio-material.collapsed > .studio-material-body {
+    display: flex;
+  }
+}
+.studio-material-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-material-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.studio-material-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  text-align: center;
+}
+.studio-material-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.studio-material-main {
+  flex: 1 1 160px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.studio-material-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+.studio-material-name {
+  font-weight: 600;
+}
+.studio-material-note,
+.studio-transcript-text {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: var(--lh-prose);
+}
+.studio-material-about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+.studio-material-about > span + span::before {
+  content: '·';
+  margin-inline-end: var(--space-2);
+}
+.studio-material-state,
+.studio-material-actions,
+.studio-speech-row,
+.studio-transcript-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.studio-transcript-again .input {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 0;
+}
+.studio-progress {
+  flex: 1 1 120px;
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--accent);
+}
+.studio-speech {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.studio-speech-lead {
+  margin: 0;
+  font-weight: 600;
+}
+.studio-speech-row {
+  width: 100%;
+  justify-content: space-between;
+}
+.studio-transcript-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.studio-transcript-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-transcript-parts li {
+  display: flex;
+  gap: var(--space-2);
+  line-height: var(--lh-prose);
+}
+.studio-transcript-time {
+  flex: none;
+  min-width: 4ch;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.studio-transcript-edit {
+  resize: vertical;
+}
+.studio-angle-uses {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-material-refused {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

@@ -113,7 +113,22 @@ export interface AiTask {
    * from the owner's wish whether to use it. What it reads is untrusted, so what it answers is checked before anything is made of it.
    */
   search?: boolean
+  /**
+   * Pictures the engine is shown with the prompt (a picture of the library, a frame of a video), at most `AI_IMAGES_MAX`. Only files inside the
+   * application's media folder: the adapter checks each path again and refuses the whole run otherwise. The prompt names them in order by
+   * their labels ("Picture 1: frame at 0:12 of yacht.mp4"). An agent run takes none.
+   */
+  images?: AiImage[]
 }
+
+/** A picture shown to the engine: the absolute path of a file in the media folder, and what the prompt calls it. */
+export interface AiImage {
+  path: string
+  label: string
+}
+
+/** The most pictures one run of an engine is shown. */
+export const AI_IMAGES_MAX = 8
 
 export type AiErrorKind = 'unavailable' | 'failed' | 'cancelled' | 'timeout' | 'invalid_output'
 
@@ -891,6 +906,38 @@ export interface ConnectorRegistry {
 export interface ImageShrinker {
   /** Writes a copy of the image no larger than `maxBytes` into `outDir` and returns its path; rejects when it cannot be made that small. */
   shrink(source: string, maxBytes: number, outDir: string): Promise<string>
+}
+
+/**
+ * Reads the sound of a recording the system's own converter refuses (WebM, Opus) and writes it as a WAV file (16 kHz, one channel, 16 bits).
+ * The main process supplies it with Chromium's decoder in a hidden window; the whole file is held in memory while it works, so the caller
+ * gives it only files under a size limit. Rejects when the file has no sound it can decode.
+ */
+export interface SoundDecoder {
+  decode(source: string, wavPath: string, signal?: AbortSignal): Promise<void>
+}
+
+/** One program run to its end: never throws, never leaves a process behind (the engines' own runner, src/ai/process.ts, is one). */
+export type ProcessRunner = (options: {
+  command: string
+  args: string[]
+  cwd?: string
+  env: NodeJS.ProcessEnv
+  timeoutMs: number
+  signal?: AbortSignal
+  maxStdoutBytes?: number
+  onStderrLine?: (line: string) => void
+}) => Promise<{ outcome: 'exited' | 'timeout' | 'aborted' | 'spawn_error' | 'output_limit'; exitCode: number | null; stdout: string; stderr: string }>
+
+/**
+ * What transcription on the computer needs from outside the core (Studio, DEC-103): the program (null where there is none: only a Mac with
+ * Apple silicon has one), the runner of programs, and the decoder for the sound the system's converter refuses.
+ */
+export interface TranscriptionTools {
+  /** The absolute path of `whisper-cli`, or null on a computer it was not built for. */
+  binary: string | null
+  run: ProcessRunner
+  decoder?: SoundDecoder
 }
 
 /**

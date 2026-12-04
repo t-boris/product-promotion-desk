@@ -830,5 +830,54 @@ CREATE INDEX studio_angles_by_session ON studio_angles (session_id, status);
 ALTER TABLE studio_idea_posts ADD COLUMN session_id TEXT REFERENCES studio_sessions(id) ON DELETE SET NULL;
 ALTER TABLE studio_idea_posts ADD COLUMN angle_id TEXT REFERENCES studio_angles(id) ON DELETE SET NULL;
 `
+  },
+  {
+    id: 338,
+    name: 'studio: the material of a session, transcripts of recordings and the frames of videos (DEC-103)',
+    sql: `
+-- What the owner gave a session to work from. kind: picture, video, audio (media_id is the file in the library), note (the owner's own text in
+-- note_text) or document (the text read from a file, in note_text; title is the file's name). Removing an item never removes the file from the
+-- library; removing the file from the library removes the item.
+CREATE TABLE studio_materials (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES studio_sessions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  media_id TEXT REFERENCES media(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '',
+  note_text TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX studio_materials_by_session ON studio_materials (session_id, position);
+CREATE UNIQUE INDEX studio_materials_one_file ON studio_materials (session_id, media_id) WHERE media_id IS NOT NULL;
+-- What is said in a recording (an audio file, or the sound of a video), made on the computer. It belongs to the file, not to a session: the same
+-- recording is transcribed once. language_requested: auto, or a language code. state: waiting, running, done, no_speech, failed, cancelled.
+-- text: the whole text, which the owner may correct (edited = 1); segments_json: a list of {fromMs, toMs, text} as the model heard it.
+CREATE TABLE media_transcripts (
+  media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+  language_requested TEXT NOT NULL DEFAULT 'auto',
+  state TEXT NOT NULL,
+  progress INTEGER NOT NULL DEFAULT 0,
+  language TEXT,
+  text TEXT NOT NULL DEFAULT '',
+  edited INTEGER NOT NULL DEFAULT 0,
+  segments_json TEXT NOT NULL DEFAULT '[]',
+  error TEXT,
+  model TEXT,
+  duration_ms INTEGER,
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+-- The frames of a video the AI is shown: each is a picture of the library taken at a moment of the video.
+CREATE TABLE media_frames (
+  media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  at_ms INTEGER NOT NULL,
+  frame_media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  PRIMARY KEY (media_id, at_ms)
+);
+CREATE INDEX media_frames_by_frame ON media_frames (frame_media_id);
+-- What of the material an angle stands on: a list of {materialId, atMs, why}, as the AI named it.
+ALTER TABLE studio_angles ADD COLUMN uses_json TEXT NOT NULL DEFAULT '[]';
+`
   }
 ]

@@ -1,0 +1,65 @@
+{
+ "systeminfo": "WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | MTL : EMBED_LIBRARY = 1 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | DOTPROD = 1 | ACCELERATE = 1 | REPACK = 1 | ",
+ "model": {
+  "type": "large",
+  "multilingual": true,
+  "vocab": 51866,
+  "audio": {
+   "ctx": 1500,
+   "state": 1280,
+   "head": 20,
+   "layer": 32
+  },
+  "text": {
+   "ctx": 448,
+   "state": 1280,
+   "head": 20,
+   "layer": 4
+  },
+  "mels": 128,
+  "ftype": 8
+ },
+ "params": {
+  "model": "models/ggml-large-v3-turbo-q5_0.bin",
+  "language": "auto",
+  "translate": false
+ },
+ "result": {
+  "language": "ru"
+ },
+ "transcription": [
+  {
+   "timestamps": {
+    "from": "00:00:00,000",
+    "to": "00:00:06,310"
+   },
+   "offsets": {
+    "from": 0,
+    "to": 6310
+   },
+   "text": " Здравствуйте! Сегодня мы запускаем новую функцию, которая превращает идею в готовую публикацию."
+  },
+  {
+   "timestamps": {
+    "from": "00:00:06,630",
+    "to": "00:00:12,350"
+   },
+   "offsets": {
+    "from": 6630,
+    "to": 12350
+   },
+   "text": " Она пишет текст, подбирает картинку и ставит публикацию на четверг, на 9.30 утра."
+  },
+  {
+   "timestamps": {
+    "from": "00:00:12,650",
+    "to": "00:00:16,670"
+   },
+   "offsets": {
+    "from": 12650,
+    "to": 16670
+   },
+   "text": " На прошлой неделе в лист ожидания записались 64 человека."
+  }
+ ]
+}

@@ -4,21 +4,25 @@ import { BrowserWindow, Menu, app, clipboard, ipcMain, nativeTheme, powerMonitor
 import { ApiError, IPC_EVENT, IPC_INVOKE, type ApiEvent, type ApiMethod } from '../shared/api'
 import { APP_NAME } from '../shared/app-name'
 import { createEngines } from '../ai'
+import { runProcess } from '../ai/process'
 import { ChromeBrowserService } from '../browser/chrome-browser-service'
 import { findChrome } from '../browser/chrome-launcher'
 import { ElectronBrowserService } from '../browser/electron-browser-service'
 import { RoutingBrowserService } from '../browser/routing-browser-service'
 import { createConnectors } from '../connectors'
 import { createCore } from '../core/core'
+import { MEDIA_FOLDER } from '../core/media/store'
 import { getAutomation, startAutomation } from '../core/pipeline'
 import { appMenuTemplate } from './app-menu'
 import { installBackground, openedAtLogin } from './background'
 import { installLifecycle } from './lifecycle'
 import { McpGateway } from './mcp-gateway'
-import { ElectronImageShrinker } from './image-shrinker'
+import { ElectronImageShrinker, fitPictureForAi } from './image-shrinker'
 import { ImapMailClient } from './mail-client'
 import { ElectronMediaTools } from './media-tools'
 import { followTheme } from './native-theme'
+import { WindowSoundDecoder } from './sound-decoder'
+import { whisperBinary } from './whisper-binary'
 import { createNotificationSink } from './notifications'
 import { createTray } from './tray'
 import { FileVault, TimedClipboard } from './vault'
@@ -66,7 +70,8 @@ async function start(): Promise<void> {
     dbPath: join(dataDir, 'ppd.sqlite'),
     dataDir,
     appVersion: app.getVersion(),
-    engines: createEngines(),
+    // The engines are shown pictures of the media folder only, each made small enough first (Studio, DEC-103).
+    engines: createEngines({ claude: { imageRoot: join(dataDir, MEDIA_FOLDER), fitImage: fitPictureForAi }, codex: { imageRoot: join(dataDir, MEDIA_FOLDER), fitImage: fitPictureForAi } }),
     // Facebook accounts work in the owner's installed Chrome, every other platform in the built-in browser (DEC-025).
     browser: (tickets) => {
       electronBrowser = new ElectronBrowserService(tickets, {
@@ -84,6 +89,8 @@ async function start(): Promise<void> {
     imageShrinker: new ElectronImageShrinker(),
     mediaTools: new ElectronMediaTools(),
     mail: new ImapMailClient(),
+    // Speech to text on the computer (Studio, DEC-103): the program shipped with the application, where there is one for this computer.
+    transcription: { binary: whisperBinary({ platform: process.platform, arch: process.arch, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }), run: runProcess, decoder: new WindowSoundDecoder(join(import.meta.dirname, '../preload/sound.cjs')) },
     // Passwords: encrypted by the system keychain, in a file of their own next to the database (DEC-014).
     secrets: new FileVault(join(dataDir, 'vault.bin'), safeStorage),
     clipboard: new TimedClipboard({ writeText: (text) => clipboard.writeText(text), readText: () => clipboard.readText() }),

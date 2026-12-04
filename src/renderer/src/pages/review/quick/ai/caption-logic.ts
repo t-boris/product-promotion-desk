@@ -43,13 +43,14 @@ export function ideaArg(idea: string | undefined): string | undefined {
  * The question to the core. The idea the form was opened for is sent with every question. The wish steers an improvement only (a caption written from nothing has nothing to change); the angle and the card's
  * headline are sent only when there are some, so the AI is never told about an empty one; a video is said only for a post that shows one.
  */
-export function captionArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; idea?: string; headline: string; video: boolean }, wish: string): QuickCaptionArgs {
+export function captionArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; idea?: string; sessionId?: Id | null; headline: string; video: boolean }, wish: string): QuickCaptionArgs {
   const improving = captionAction(post.caption).kind === 'improve'
   const args: QuickCaptionArgs = { productId: post.productId, channelId: post.channelId, platform: post.platform, caption: post.caption }
   if (improving && clean(wish)) args.wish = clean(wish).slice(0, QUICK_WISH_MAX)
   if (clean(post.angle)) args.angle = clean(post.angle).slice(0, QUICK_ANGLE_MAX)
   const idea = ideaArg(post.idea)
   if (idea) args.idea = idea
+  if (post.sessionId) args.sessionId = post.sessionId
   if (clean(post.headline)) args.headline = clean(post.headline)
   if (post.video) args.video = true
   return args

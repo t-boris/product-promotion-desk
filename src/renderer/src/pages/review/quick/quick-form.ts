@@ -94,6 +94,15 @@ export const drawnCard = (form: QuickForm): QuickCard => ({ ...form.card, headli
 
 export const withCaption = (form: QuickForm, caption: string): QuickForm => ({ ...form, caption })
 
+/**
+ * A picture or a video of the session's material as the post's own, when the form was opened from a session of the Studio. Only into a form the
+ * owner has not given a picture or a video yet: what they chose is never replaced.
+ */
+export function withMaterial(form: QuickForm, file: Attachment): QuickForm {
+  if (form.picture !== null || form.video !== null) return form
+  return isVideoMime(file.mime) ? { ...form, source: 'video', video: file } : { ...form, source: 'picture', picture: file }
+}
+
 export const withAngle = (form: QuickForm, angle: string): QuickForm => ({ ...form, angle })
 export const withIllustrationWish = (form: QuickForm, illustrationWish: string): QuickForm => ({ ...form, illustrationWish })
 

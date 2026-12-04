@@ -1,16 +1,20 @@
 import type { Core } from '../core'
 import { StudioIdeas } from './ideas'
+import { StudioMaterials } from './session-material'
 import { StudioSessions } from './sessions'
 
 /**
  * Registers the Studio (DEC-103): the ideas a product keeps for its posts, and the sessions of the workbench in which one idea is developed into
  * angles. The AI proposes ideas, mixes, angles and crosses; the owner keeps, stars, rejects, edits, drops and chooses, and makes a post in the
- * existing post form. `core.services.studio` is what links a saved post to its idea, its session and its angle.
+ * existing post form. A session may be given material (pictures, videos, recordings, notes, documents) the AI grounds its angles in.
+ * `core.services.studio` is what links a saved post to its idea, its session and its angle.
  */
 export function registerStudio(core: Core): void {
   const ideas = new StudioIdeas(core)
-  const sessions = new StudioSessions(core, ideas)
+  const materials = new StudioMaterials(core)
+  const sessions = new StudioSessions(core, ideas, materials)
   core.services.studio = ideas
+  core.services.studioMaterials = materials
   core.router.register({
     'studio.ideas.page': (args) => ideas.page(args),
     'studio.ideas.get': (args) => ideas.get(args),
@@ -26,6 +30,14 @@ export function registerStudio(core: Core): void {
     'studio.sessions.say': (args) => sessions.say(args),
     'studio.sessions.choose': (args) => sessions.choose(args),
     'studio.angles.update': (args) => sessions.updateAngle(args),
-    'studio.angles.cross': (args) => sessions.cross(args)
+    'studio.angles.cross': (args) => sessions.cross(args),
+    'studio.materials.list': (args) => materials.list(args),
+    'studio.materials.addFiles': (args) => materials.addFiles(args),
+    'studio.materials.addPicture': (args) => materials.addPicture(args),
+    'studio.materials.addNote': (args) => materials.addNote(args),
+    'studio.materials.editNote': (args) => materials.editNote(args),
+    'studio.materials.remove': (args) => materials.remove(args),
+    'studio.materials.setFrames': (args) => materials.setFrames(args),
+    'studio.materials.forPost': (args) => materials.forPost(args)
   })
 }

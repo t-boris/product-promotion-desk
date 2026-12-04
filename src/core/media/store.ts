@@ -54,8 +54,15 @@ export class MediaStore {
     return row ? this.map(row) : null
   }
 
+  /**
+   * What a post may carry: the pictures and the videos of the product. A recording (an audio file) is never listed: no post carries one, so no
+   * screen that attaches files may offer it. The frames taken of a video for the AI to look at are not listed either: they are the AI's eyes,
+   * not pictures the owner made.
+   */
   list(productId: Id): MediaItem[] {
-    return (this.db.prepare('SELECT * FROM media WHERE product_id = ? ORDER BY created_at DESC, rowid DESC').all(productId) as Row[]).map((row) => this.map(row))
+    return (
+      this.db.prepare("SELECT * FROM media WHERE product_id = ? AND mime NOT LIKE 'audio/%' AND id NOT IN (SELECT frame_media_id FROM media_frames) ORDER BY created_at DESC, rowid DESC").all(productId) as Row[]
+    ).map((row) => this.map(row))
   }
 
   byHash(productId: Id, sha256: string): MediaItem | null {
@@ -111,8 +118,20 @@ export class MediaStore {
     return this.db.prepare(live).get(byFile, byFile) !== undefined
   }
 
-  /** Pictures older than `before` that no draft carries. */
+  /** Whether a session of the Studio holds the file as material, or it is a frame of a video that is (or the video of such frames). */
+  usedByStudio(item: MediaItem): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 WHERE EXISTS (SELECT 1 FROM studio_materials WHERE media_id = @id)
+             OR EXISTS (SELECT 1 FROM media_frames f JOIN studio_materials m ON m.media_id = f.media_id WHERE f.frame_media_id = @id)`
+        )
+        .get({ id: item.id }) !== undefined
+    )
+  }
+
+  /** Files older than `before` that no draft carries and no session of the Studio holds. */
   unusedOlderThan(before: string): MediaItem[] {
-    return (this.db.prepare('SELECT * FROM media WHERE created_at < ?').all(before) as Row[]).map((row) => this.map(row)).filter((item) => !this.usedByDraft(item))
+    return (this.db.prepare('SELECT * FROM media WHERE created_at < ?').all(before) as Row[]).map((row) => this.map(row)).filter((item) => !this.usedByDraft(item) && !this.usedByStudio(item))
   }
 }

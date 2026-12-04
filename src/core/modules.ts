@@ -6,6 +6,7 @@ import { register as registerAssist } from './assist'
 import { register as registerPipeline } from './pipeline'
 import { register as registerMedia } from './media'
 import { register as registerFiles } from './files'
+import { register as registerTranscription } from './transcribe'
 
 /** Every module attaches its API handlers and services to the core here. Order matters only for services lookups at call time. */
 export function registerModules(core: Core): void {
@@ -15,5 +16,6 @@ export function registerModules(core: Core): void {
   registerChannels(core) // I-3: accounts, channels, capability assessment
   registerAssist(core) // AI writes or improves one text field (assist.refine)
   registerMedia(core) // pictures of posts (DEC-030); before the pipeline: drafts read their pictures from it
+  registerTranscription(core, core.speechModelFiles ? { files: core.speechModelFiles } : {}) // speech to text on the computer (DEC-103); before the pipeline: the Studio queues recordings with it
   registerPipeline(core) // I-4..I-8: monitoring, drafting, sending, scheduler, lifecycle, results
 }

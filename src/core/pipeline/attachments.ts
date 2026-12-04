@@ -7,6 +7,7 @@ import { open, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute } from 'node:path'
 import { ApiError } from '../../shared/api'
 import { isVideoMime, type Attachment } from '../../shared/types'
+import { WEBM_HEAD_BYTES, webmSoundOnly } from '../media/video-size'
 import { errorMessage, sha256OfFile } from './util'
 
 export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
@@ -75,11 +76,11 @@ export const EXTENSION_BY_MIME: Record<string, string> = {
 
 const HEAD_BYTES = 64
 
-async function readHead(path: string): Promise<Buffer> {
+async function readHead(path: string, bytes = HEAD_BYTES): Promise<Buffer> {
   const handle = await open(path, 'r')
   try {
-    const buffer = Buffer.alloc(HEAD_BYTES)
-    const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0)
+    const buffer = Buffer.alloc(bytes)
+    const { bytesRead } = await handle.read(buffer, 0, bytes, 0)
     return buffer.subarray(0, bytesRead)
   } finally {
     await handle.close()
@@ -118,6 +119,8 @@ export async function validateAttachments(input: Attachment[] | undefined): Prom
     if (size > limit) throw invalid(name, `the ${isVideoMime(mime) ? 'video' : 'file'} is larger than ${Math.round(limit / 1024 / 1024)} MB.`)
     if (item.mime && item.mime !== mime) throw invalid(name, `declared type ${item.mime} does not match a ${mime} file.`)
     if (!looksLike(mime, await readHead(item.path))) throw invalid(name, `the content is not a valid ${mime} ${isVideoMime(mime) ? 'video' : 'image'}.`)
+    // A WebM file with sound and no picture is a recording, and a post never carries one.
+    if (mime === 'video/webm' && webmSoundOnly(await readHead(item.path, WEBM_HEAD_BYTES))) throw invalid(name, 'the file holds sound and no picture; a post carries pictures and videos only.')
     result.push({ name, path: item.path, mime, sha256: await sha256OfFile(item.path) })
   }
   return result

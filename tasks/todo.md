@@ -2246,7 +2246,7 @@ Facts (code map 2026-12-03): ideas and angles are never kept; every AI call is o
 Plan (one screen "Studio" in the sidebar, per product):
 - [x] S1. Ideas (0.134.0): kept ideas (from the AI, from the owner, mixed, from Feed themes, audience words, dates ahead), "Ask the AI for ideas" with a wish, star / reject / edit, mix several into new ones, "Make a post" hands the idea to the existing post form; one shared knowledge for these AI calls (positioning, strategy, campaign, audience words, Feed themes, dates, notes, which posts did well, what was rejected); a post remembers its idea.
 - [x] S2. Workbench (0.134.0): a session on one idea: the owner writes, the AI answers with angle cards (hook, text sketch, scores: appeal, clickbait, honesty, fit per platform, why); compare, cross, "use this"; the conversation is kept; calls stay one-shot with the session's summary and chosen cards given each time.
-- [ ] S3. Material: pictures, videos, audio and notes in a session; the AI is shown pictures and frames of a video; speech in audio and video is transcribed locally by whisper.cpp (model downloaded at first use; English, Russian, Spanish and what else the model knows), the transcript is material like a document, with times.
+- [x] S3. Material (1.0.0): pictures, videos, audio and notes in a session; the AI is shown pictures and frames of a video; speech in audio and video is transcribed locally by whisper.cpp (model downloaded at first use; English, Russian, Spanish and what else the model knows), the transcript is material like a document, with times.
 - [ ] S4. Series and calendar: several posts from one session laid on dates; "idea → post → its numbers" shown on the idea.
 - [ ] Each slice: tests, live check in a paused copy of the data, release, review of the owner-visible words (Russian for each).
 
@@ -2263,3 +2263,9 @@ Plan (one screen "Studio" in the sidebar, per product):
 - Found and fixed on the screen: the window's Russian layer rewrote the AI's words ("as" → "от имени") — data texts are marked; the idea did not reach the quick form's AI; the AI chip in the top bar had no Russian; the workbench's bar let cards show under it (the content area's bottom space is now a named value the bar sits on).
 - Not looked at: Sharper / Safer / Another side / Compare / Cross with a real engine; the narrow one-pane view; saving a post from an idea on real data ("1 post made" on the card is covered by tests only).
 - Ideas and angles are in English unless the wish is in another language or the idea names one platform whose channels have one language.
+
+### Studio S3 released as 1.0.0 (2026-12-03; the owner: "1.0 is just a milestone, release it when the material is ready")
+- Checked in a paused copy of the owner's data with the real engine and the real transcriber: the speech model downloaded from the real address (hash checked); a Russian .mov, a Spanish .mp3 and an English .webm (decoded in the hidden window) transcribed correctly with the language detected; six frames taken from each video; the AI's answer read the words on a picture, retold the Russian speech and described the frames; its angle card says "Uses: ru_h264.mov at 0:07".
+- The recordings were synthetic voices: real recordings of people (noise, music, several speakers) are unproven.
+- Not looked at on the screen: the file dialog, drop and paste (files were added through the API); editing a transcript; "Transcribe again as…"; the Settings block; the three-column layout (window was 1320 px); the post form pre-selecting the session's video.
+- PDF and Word are not read as material (paste the text as a note).

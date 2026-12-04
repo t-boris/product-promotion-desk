@@ -20,7 +20,8 @@ import {
   type MediaTools,
   type SecretClipboard,
   type SecretStore,
-  type TicketVerifier
+  type TicketVerifier,
+  type TranscriptionTools
 } from './ports'
 import { UnavailableSecretStore, apiKeyKey } from './vault'
 import { createHttpPort } from './net/http'
@@ -32,6 +33,7 @@ import type { CoreServices } from './services'
 import { SettingsStore } from './settings'
 import { TicketAuthority } from './tickets'
 import { registerModules } from './modules'
+import type { ModelFile } from './transcribe/models'
 
 export interface CoreDeps {
   /** SQLite file path, or ':memory:'. */
@@ -59,6 +61,10 @@ export interface CoreDeps {
   mediaTools?: MediaTools
   /** Read-only IMAP mail client (REQ-013, DEC-100); absent means IMAP sync/reading is unavailable in this environment. */
   mail?: MailPort
+  /** The program that turns speech into text on the computer and what it needs (Studio, DEC-103); without it transcription says it is unavailable. */
+  transcription?: TranscriptionTools
+  /** The files of the speech model, when they are not the published ones: a test points them at a server of its own. */
+  speechModelFiles?: { speech: ModelFile; vad: ModelFile }
   /** Waits for a page to react between steps; tests supply one that does not wait. */
   sleep?: (ms: number) => Promise<void>
   /** A channel is checked a few minutes earlier or later than its interval says, so channels never start together (DEC-040). The application turns it on; tests leave it off for exact times. */
@@ -88,6 +94,8 @@ export class Core {
   readonly signInListener: SignInListener
   readonly mediaTools: MediaTools | null
   readonly mail: MailPort | null
+  readonly transcriptionTools: TranscriptionTools | null
+  readonly speechModelFiles: { speech: ModelFile; vad: ModelFile } | null
   readonly sleep: (ms: number) => Promise<void>
   /** One switch for every writer of a channel's next check (the scheduler and the monitor), so they never disagree. */
   readonly scheduleJitter: boolean
@@ -124,6 +132,8 @@ export class Core {
     this.signInListener = deps.signInListener ?? createSignInListener()
     this.mediaTools = deps.mediaTools ?? null
     this.mail = deps.mail ?? null
+    this.transcriptionTools = deps.transcription ?? null
+    this.speechModelFiles = deps.speechModelFiles ?? null
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
     this.scheduleJitter = deps.scheduleJitter ?? false
     this.browser = typeof deps.browser === 'function' ? deps.browser(this.tickets) : deps.browser
