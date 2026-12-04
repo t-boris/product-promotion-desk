@@ -579,13 +579,17 @@ describe('a post remembers its idea', () => {
     })
 
     let kept = await call('studio.ideas.get', { id: one.id })
-    expect(kept.posts).toEqual([
-      { opportunityId: opportunity.id, title: 'An evening on the water' },
+    expect(kept.posts).toMatchObject([
+      { opportunityId: opportunity.id, title: 'An evening on the water', versions: [{ opportunityId: opportunity.id, channel: world.channel.target, state: 'draft', scheduledAt: null, sentAt: null, numbers: null, angle: null }] },
       {
         opportunityId: group.versions[0]!.card.opportunity.id,
-        title: 'For two channels'
+        title: 'For two channels',
+        // A post for several channels is one post of the idea, with a line for each channel.
+        versions: [{ channel: world.channel.target }, { channel: second.target }]
       }
     ])
+    expect(kept.posts).toHaveLength(2)
+    expect(kept.results).toBeNull()
     expect(world.core.db.prepare('SELECT COUNT(*) AS n FROM studio_idea_posts').get()).toEqual({ n: 3 })
     expect(await titles('used')).toEqual(['Proposal on a yacht'])
     expect((await call('studio.ideas.page', { productId: pid() })).counts.used).toBe(1)

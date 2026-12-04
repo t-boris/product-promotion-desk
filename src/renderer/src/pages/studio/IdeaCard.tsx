@@ -1,8 +1,9 @@
 import { useId, useState } from 'react'
 import { MAX_IDEA_DETAIL, MAX_IDEA_TITLE, type StudioIdea } from '../../../../shared/studio'
 import { Badge, Button, ConfirmAction, IconButton } from '../../ui'
+import { IdeaPosts } from './IdeaPosts'
 import { ScoreMeters } from './ScoreMeters'
-import { originOf, platformName, postsMadeLine } from './studio-view'
+import { originOf, platformName } from './studio-view'
 
 /**
  * One idea: what the post could be about, where the idea came from, how the AI scored it, and what the owner can do with it. The scores are small
@@ -153,16 +154,7 @@ export function IdeaCard({
         </div>
       )}
 
-      {idea.posts.length > 0 && (
-        <p className="studio-idea-posts small" data-testid={`idea-posts-${idea.id}`}>
-          <span>{postsMadeLine(idea.posts.length)}</span>
-          {idea.posts.map((post) => (
-            <a key={post.opportunityId} href={postHrefOf(post.opportunityId)} data-no-i18n={post.title ? true : undefined} data-testid={`idea-post-${post.opportunityId}`}>
-              {post.title || 'Untitled post'}
-            </a>
-          ))}
-        </p>
-      )}
+      <IdeaPosts idea={idea} postHrefOf={postHrefOf} />
 
       {!editing && (
         <div className="studio-idea-actions">

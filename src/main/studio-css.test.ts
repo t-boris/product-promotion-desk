@@ -63,3 +63,14 @@ describe('the material beside the workbench', () => {
     expect(css).not.toMatch(/z-index:\s*-?\d/)
   })
 })
+
+describe('the header of the workbench', () => {
+  it('keeps the title row on its own line, and the idea’s words under it at the full width of the pane, three lines until asked for whole', () => {
+    expect(rule('.studio-work-head')).toContain('flex-direction: column')
+    expect(rule('.studio-work-row')).toContain('flex-wrap: wrap')
+    expect(rule('.studio-work-detail')).toContain('width: 100%')
+    expect(rule('.studio-work-detail')).toContain('overflow-wrap: anywhere')
+    expect(rule('.studio-work-detail.clamped')).toContain('-webkit-line-clamp: 3')
+    expect(rule('.studio-work-detail.clamped')).toContain('overflow: hidden')
+  })
+})

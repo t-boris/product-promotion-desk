@@ -93,6 +93,7 @@ const idea = (id: string, over: Partial<StudioIdea> = {}): StudioIdea => ({
   platforms: [],
   status: 'new',
   posts: [],
+  results: null,
   createdAt: '2026-12-01T10:00:00Z',
   updatedAt: '2026-12-01T10:00:00Z',
   ...over

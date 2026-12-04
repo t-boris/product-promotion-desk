@@ -1,5 +1,7 @@
 import type { StudioIdea } from '../../../../shared/studio'
+import { postHref } from '../../route'
 import { IconButton } from '../../ui'
+import { IdeaPosts } from './IdeaPosts'
 import { metersOf } from './studio-view'
 
 /**
@@ -50,6 +52,7 @@ export function IdeaCompact({
           ))}
         </ul>
       )}
+      <IdeaPosts idea={idea} postHrefOf={postHref} />
     </article>
   )
 }

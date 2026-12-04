@@ -181,6 +181,8 @@ export interface CoreServices {
   studio?: IdeaLinks
   /** The material of the Studio's sessions: the writers of the post form read its text for a post made from a session. */
   studioMaterials?: StudioMaterials
+  /** The series of the Studio: `idle` resolves when no series is being written (the tests wait on it). */
+  studioSeries?: { idle(): Promise<void> }
   /** Speech of the library's recordings turned into text on the computer (Studio, DEC-103). */
   transcription?: TranscriptionService
 }

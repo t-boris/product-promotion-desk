@@ -77,8 +77,8 @@ export interface StudioKnowledgeInput {
   }[]
   /** The titles of the product's posts, the newest first. */
   recentPosts: string[]
-  /** The posts with numbers read from their sites, the best first. */
-  bestPosts: ({ title: string; channel: string } & PostNumbers)[]
+  /** The posts with numbers read from their sites, the best first; `idea` and `angle`: what of the Studio the post was made from, when it is known. */
+  bestPosts: ({ title: string; channel: string; idea?: string | null; angle?: string | null } & PostNumbers)[]
   starred: string[]
   rejected: string[]
 }
@@ -184,6 +184,9 @@ export function buildStudioKnowledge(raw: StudioKnowledgeInput): StudioKnowledge
       .map((post) => ({
         title: oneLine(post.title, c.title),
         channel: oneLine(post.channel, 80),
+        // Where it came from is told so that the next ideas learn from it: one line each, absent when the post was not made in the Studio.
+        ...(post.idea && oneLine(post.idea, c.title) !== '' ? { idea: oneLine(post.idea, c.title) } : {}),
+        ...(post.angle && oneLine(post.angle, c.title) !== '' ? { angle: oneLine(post.angle, c.title) } : {}),
         likes: count(post.likes),
         comments: count(post.comments),
         views: count(post.views)
@@ -256,9 +259,12 @@ export function knowledgeSection(k: StudioKnowledge): string {
     'POSTS ALREADY WRITTEN (titles, the newest first; do not repeat them)',
     ...listed(k.recentPosts),
     '',
-    'POSTS THAT DID BEST (by the numbers their sites show)',
+    'POSTS THAT DID BEST (by the numbers their sites show; with the idea and the angle of the Studio a post grew from, when known)',
     ...(k.bestPosts.length > 0
-      ? k.bestPosts.map((post) => `- ${post.title}${post.channel ? ` | ${post.channel}` : ''} | ${shown('likes or points', post.likes)}, ${shown('comments', post.comments)}, ${shown('views', post.views)}`)
+      ? k.bestPosts.map(
+          (post) =>
+            `- ${post.title}${post.channel ? ` | ${post.channel}` : ''} | ${shown('likes or points', post.likes)}, ${shown('comments', post.comments)}, ${shown('views', post.views)}${post.idea ? ` | from the idea: ${post.idea}` : ''}${post.angle ? ` | angle: ${post.angle}` : ''}`
+        )
       : ['(no numbers yet: no post has numbers read from its site)']),
     '',
     'IDEAS THE OWNER STARRED (their taste: more like these, but not the same again)',
@@ -300,7 +306,10 @@ export function studioKnowledge(core: Core, productId: Id): StudioKnowledge {
   // The sent posts whose site showed numbers: the most likes and comments first, then the most views.
   const best = core.db
     .prepare(
-      `SELECT a.likes, a.comments, a.views, o.channel_id, d.title, d.text FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id JOIN drafts d ON d.id = a.draft_id
+      `SELECT a.likes, a.comments, a.views, o.channel_id, d.title, d.text,
+         (SELECT i.title FROM studio_idea_posts l JOIN studio_ideas i ON i.id = l.idea_id WHERE l.opportunity_id = o.id ORDER BY l.created_at LIMIT 1) AS idea,
+         (SELECT g.title FROM studio_idea_posts l JOIN studio_angles g ON g.id = l.angle_id WHERE l.opportunity_id = o.id ORDER BY l.created_at LIMIT 1) AS angle
+       FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id JOIN drafts d ON d.id = a.draft_id
        WHERE o.product_id = ? AND o.kind = 'standalone' AND a.state = 'confirmed' AND a.numbers_read_at IS NOT NULL AND (a.likes IS NOT NULL OR a.comments IS NOT NULL OR a.views IS NOT NULL)
        ORDER BY COALESCE(a.likes, 0) + COALESCE(a.comments, 0) DESC, COALESCE(a.views, 0) DESC, a.completed_at DESC LIMIT ?`
     )
@@ -347,6 +356,8 @@ export function studioKnowledge(core: Core, productId: Id): StudioKnowledge {
     bestPosts: best.map((row) => ({
       title: postTitle(row),
       channel: channelName.get(row.channel_id as string) ?? '',
+      idea: (row.idea as string | null) ?? null,
+      angle: (row.angle as string | null) ?? null,
       likes: (row.likes as number | null) ?? null,
       comments: (row.comments as number | null) ?? null,
       views: (row.views as number | null) ?? null

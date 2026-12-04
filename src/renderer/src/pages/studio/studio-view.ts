@@ -56,7 +56,8 @@ const FILTER_LABEL: Record<IdeaFilter, string> = {
 export const SORTS: readonly { id: IdeaSort; label: string }[] = [
   { id: 'newest', label: 'Newest first' },
   { id: 'appeal', label: 'Most appealing first' },
-  { id: 'honesty', label: 'Most honest first' }
+  { id: 'honesty', label: 'Most honest first' },
+  { id: 'results', label: 'Best results first' }
 ]
 
 export interface FilterChip {

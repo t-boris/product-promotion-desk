@@ -2247,8 +2247,8 @@ Plan (one screen "Studio" in the sidebar, per product):
 - [x] S1. Ideas (0.134.0): kept ideas (from the AI, from the owner, mixed, from Feed themes, audience words, dates ahead), "Ask the AI for ideas" with a wish, star / reject / edit, mix several into new ones, "Make a post" hands the idea to the existing post form; one shared knowledge for these AI calls (positioning, strategy, campaign, audience words, Feed themes, dates, notes, which posts did well, what was rejected); a post remembers its idea.
 - [x] S2. Workbench (0.134.0): a session on one idea: the owner writes, the AI answers with angle cards (hook, text sketch, scores: appeal, clickbait, honesty, fit per platform, why); compare, cross, "use this"; the conversation is kept; calls stay one-shot with the session's summary and chosen cards given each time.
 - [x] S3. Material (1.0.0): pictures, videos, audio and notes in a session; the AI is shown pictures and frames of a video; speech in audio and video is transcribed locally by whisper.cpp (model downloaded at first use; English, Russian, Spanish and what else the model knows), the transcript is material like a document, with times.
-- [ ] S4. Series and calendar: several posts from one session laid on dates; "idea → post → its numbers" shown on the idea.
-- [ ] Each slice: tests, live check in a paused copy of the data, release, review of the owner-visible words (Russian for each).
+- [x] S4. Series and calendar (1.1.0): several posts from one session laid on dates; "idea → post → its numbers" shown on the idea.
+- [x] Each slice: tests, live check in a paused copy of the data, release, review of the owner-visible words (Russian for each).
 
 ### Studio S3 groundwork: measured on the owner's machine (2026-12-03, spike in the scratchpad, nothing in the repo)
 - whisper.cpp publishes no macOS CLI; Homebrew's needs macOS 26. Built ourselves, static, 7.9 MB, runs from macOS 12: v1.9.6 source (sha256 7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445), `cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF`, target `whisper-cli` (cmake from pip in a venv). Ship it inside the app bundle, signed with it, with the MIT notice.
@@ -2269,3 +2269,9 @@ Plan (one screen "Studio" in the sidebar, per product):
 - The recordings were synthetic voices: real recordings of people (noise, music, several speakers) are unproven.
 - Not looked at on the screen: the file dialog, drop and paste (files were added through the API); editing a transcript; "Transcribe again as…"; the Settings block; the three-column layout (window was 1320 px); the post form pre-selecting the session's video.
 - PDF and Word are not read as material (paste the text as a note).
+
+### Studio S4 released as 1.1.0 (2026-12-03)
+- "Plan a series" in the workbench: angles, channels, rhythm, first day, a preview of dates from each channel's posting times; the AI writes each draft; every draft is a draft with a planned time and goes out only if the owner approves it in Posts before that time. The idea shows its posts, their state and numbers; "Best results first" sort.
+- Checked in a paused copy with the real engine: a series of two angles for Threads Vivaa made two drafts (4 and 6 Dec, 10:00), state `draft`, no send action, shown in Posts as drafts with the planned time and on the idea as "2 posts made".
+- Found in the window and fixed: the panel offered strangers' pages the product only watches (now only the owner's own places and communities; the core refuses others); the talk bar covered the panel; the header squeezed the idea's text.
+- Not looked at: a series with a video attached, a failure in the middle, Stop, numbers on an idea after a real send. The existing post form still offers watched pages as channels (left as is; worth the owner's word). Posts' filter chips "Drafts / Scheduled / Deleted" show in English in the Russian interface (older, not from this work).

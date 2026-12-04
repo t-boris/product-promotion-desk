@@ -7,6 +7,9 @@ import type { Core } from '../core'
 /** Platforms whose channels are communities many people write in: never a page of the owner's own. */
 const COMMUNITIES = new Set(['reddit'])
 
+/** A community many people write in: the owner posts there among the others, though it is nobody's own page. */
+export const isCommunity = (channel: Pick<Channel, 'platform'>): boolean => COMMUNITIES.has(channel.platform)
+
 /** The product has a confirmed post of its own (not a reply) on this channel, whenever it was sent. */
 export function publishesOn(core: Core, channel: Pick<Channel, 'id'>): boolean {
   return (

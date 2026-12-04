@@ -58,7 +58,7 @@ const angle = (id: string, over: Partial<StudioAngle> = {}): StudioAngle => ({
   ...over
 })
 const turn = (id: string, role: StudioTurn['role'], text: string, over: Partial<StudioTurn> = {}): StudioTurn => ({ id, role, text, ask: 'free', angles: [], createdAt: '2026-12-01T10:00:00Z', ...over })
-const IDEA = { id: 'i1', productId: 'p1', title: 'A proposal on a yacht', detail: 'Show the route, the sunset and the moment.', status: 'new', scores: SCORES, platforms: [], parents: [], posts: [], source: 'owner', sourceNote: '' } as unknown as StudioIdea
+const IDEA = { id: 'i1', productId: 'p1', title: 'A proposal on a yacht', detail: 'Show the route, the sunset and the moment.', status: 'new', scores: SCORES, platforms: [], parents: [], posts: [], results: null, source: 'owner', sourceNote: '' } as unknown as StudioIdea
 const session = (over: Partial<StudioSessionDetail> = {}): StudioSessionDetail => ({ id: 's1', productId: 'p1', ideaId: 'i1', title: IDEA.title, chosenAngleId: null, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', idea: IDEA, turns: [], angles: [], ...over })
 /** A session after one exchange: the owner asked for angles and the AI gave two. */
 function talked(over: Partial<StudioSessionDetail> = {}, angles: StudioAngle[] = [angle('a1'), angle('a2')]): StudioSessionDetail {

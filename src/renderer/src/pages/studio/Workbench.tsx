@@ -4,17 +4,43 @@ import type { Blocked } from '../../assist/block'
 import { AiProgressPanel } from '../../AiProgress'
 import { useAssistBlock } from '../../assist/useAssistBlock'
 import { call, useAction, useEvents, useQuery } from '../../hooks'
-import { postFromIdeaHref, postFromSessionHref } from '../../route'
+import { postFromIdeaHref, postFromSessionHref, postHref } from '../../route'
 import { Button, ErrorNote, Hint, Loading, SegmentedControl } from '../../ui'
 import { AngleCard } from './AngleCard'
+import { IdeaPosts } from './IdeaPosts'
 import { MaterialPanel } from './MaterialPanel'
+import { SeriesList } from './SeriesList'
+import { SeriesPanel } from './SeriesPanel'
+import { planOffReason } from './series-view'
 import { EMPTY_THREAD, NO_KEPT, QUICK_ASKS, askOffReason, canSend, canTickCross, chosenOf, crossBar, isSendKey, keptOf, liveSelection, threadOf, toggleCross, viewOptions, type WorkbenchView as View } from './workbench-view'
 
 /** The progress of the AI's runs about one session (the subject the core gives them, session-prompt.ts). */
 const sessionSubject = (sessionId: string): string => `studio-session:${sessionId}`
 
+/** A detail longer than this is clamped to three lines in the header, with a button that shows it whole. */
+const LONG_DETAIL = 240
+
+/** What the idea says, under the title row at the pane's full width: three lines of it, and the whole on a press. */
+function IdeaDetail({ detail }: { detail: string }) {
+  const [whole, setWhole] = useState(false)
+  const long = detail.length > LONG_DETAIL || detail.split('\n').length > 3
+  return (
+    <div className="studio-work-detail-block">
+      <p className={`studio-work-detail${long && !whole ? ' clamped' : ''}`} data-no-i18n data-testid="workbench-detail">
+        {detail}
+      </p>
+      {long && (
+        <Button variant="quiet" onClick={() => setWhole((shown) => !shown)} aria-expanded={whole} data-testid="workbench-detail-toggle">
+          {whole ? 'Show less' : 'Show the whole idea'}
+        </Button>
+      )}
+    </div>
+  )
+}
+
 /**
- * The workbench as it is drawn: the header (what is developed, the way back, "Make the post"), the chosen angle pinned under it, the two views
+ * The workbench as it is drawn: the header (what is developed, the posts made from it, the way back, "Make the post" and "Plan a series"), the
+ * panel of a new series and the series already made, the chosen angle pinned under them, the two views
  * (the conversation with the AI's angle cards inline, or the kept angles side by side), and under them the quick asks, the field and Send. It
  * holds nothing: the container below asks the core and keeps what is typed.
  */
@@ -28,9 +54,12 @@ export function WorkbenchView({
   blocked,
   error,
   progress,
+  series,
+  planning = false,
   knownPlatforms,
   backHref,
   makeHref,
+  onPlan,
   onView,
   onText,
   onSay,
@@ -52,10 +81,16 @@ export function WorkbenchView({
   blocked: Blocked | null
   error: string | null
   progress?: ReactNode
+  /** The panel of a new series while it is open, and the series made from this session. */
+  series?: ReactNode
+  /** The panel of a new series is open: its own button is the filled one. */
+  planning?: boolean
   knownPlatforms: readonly { platform: string; label: string }[]
   /** The Studio without a workbench: at a narrow width this is the way back to the ideas. */
   backHref: string
   makeHref: string
+  /** Opens the panel of a new series; without it the workbench offers none. */
+  onPlan?: () => void
   onView: (view: View) => void
   onText: (text: string) => void
   onSay: (ask: SessionAsk) => void
@@ -70,6 +105,7 @@ export function WorkbenchView({
   const kept = keptOf(session)
   const cross = crossBar(selected.length)
   const off = busy || blocked !== null
+  const planOff = planOffReason(session)
   const card = (angle: StudioSessionDetail['angles'][number], aligned = false) => (
     <AngleCard
       key={angle.id}
@@ -88,24 +124,30 @@ export function WorkbenchView({
   return (
     <section className="studio-work" aria-labelledby={`${id}-title`} data-testid="studio-workbench">
       <header className="studio-work-head">
-        <a className="btn studio-work-back" href={backHref} data-testid="workbench-back">
-          Back to ideas
-        </a>
-        <div className="studio-work-what">
-          <span className="muted small">{session.idea ? 'Developing the idea' : 'Developing the topic'}</span>
-          <h2 id={`${id}-title`} data-no-i18n>
-            {session.idea?.title ?? session.title}
-          </h2>
-          {session.idea?.detail && (
-            <p className="studio-work-detail" data-no-i18n>
-              {session.idea.detail}
-            </p>
+        <div className="studio-work-row">
+          <a className="btn studio-work-back" href={backHref} data-testid="workbench-back">
+            Back to ideas
+          </a>
+          <div className="studio-work-what">
+            <span className="muted small">{session.idea ? 'Developing the idea' : 'Developing the topic'}</span>
+            <h2 id={`${id}-title`} data-no-i18n>
+              {session.idea?.title ?? session.title}
+            </h2>
+          </div>
+          <a className={planning ? 'btn' : 'btn btn-primary'} href={makeHref} data-testid="workbench-make">
+            Make the post
+          </a>
+          {onPlan && (
+            <Button onClick={onPlan} disabled={planning || planOff !== null} title={planOff ?? undefined} data-testid="workbench-series">
+              Plan a series
+            </Button>
           )}
         </div>
-        <a className="btn btn-primary" href={makeHref} data-testid="workbench-make">
-          Make the post
-        </a>
+        {session.idea?.detail && <IdeaDetail key={session.idea.id} detail={session.idea.detail} />}
+        {session.idea && <IdeaPosts idea={session.idea} postHrefOf={postHref} />}
       </header>
+
+      {series}
 
       {chosen ? (
         <div className="note good studio-chosen" role="status" data-testid="workbench-chosen">
@@ -156,63 +198,66 @@ export function WorkbenchView({
         </div>
       )}
 
-      <div className="studio-say" data-testid="workbench-say">
-        {cross && (
-          <div className="studio-cross" role="region" aria-label="Cross angles" data-testid="workbench-cross">
-            <Button variant="secondary" icon="sparkles" onClick={onCross} disabled={!cross.canCross || off} data-testid="workbench-cross-run">
-              {cross.label}
-            </Button>
-            <Button variant="quiet" onClick={onClearSelection} disabled={busy} data-testid="workbench-cross-clear">
-              Clear selection
-            </Button>
-            <span className="muted small" role="status" data-testid="workbench-cross-hint">
-              {cross.hint ?? 'What you type below goes with it as your wish.'}
-            </span>
-          </div>
-        )}
-        {blocked && (
-          <Hint tone="warn" id={`${id}-blocked`} data-testid="workbench-blocked">
-            {blocked.text} <a href={blocked.fix.href}>{blocked.fix.label}</a>
-          </Hint>
-        )}
-        {progress}
-        <ErrorNote error={error} />
-        <div className="studio-asks" role="group" aria-label="Quick asks" data-testid="workbench-asks">
-          {QUICK_ASKS.map(({ ask, label }) => {
-            const why = askOffReason(ask, session)
-            return (
-              <Button key={ask} variant="secondary" onClick={() => onSay(ask)} disabled={off || why !== null} title={why ?? undefined} data-testid={`workbench-ask-${ask}`}>
-                {label}
+      {/* The panel of a series has its own actions: the talk bar, which stays over the foot of the pane, would cover them. */}
+      {!planning && (
+        <div className="studio-say" data-testid="workbench-say">
+          {cross && (
+            <div className="studio-cross" role="region" aria-label="Cross angles" data-testid="workbench-cross">
+              <Button variant="secondary" icon="sparkles" onClick={onCross} disabled={!cross.canCross || off} data-testid="workbench-cross-run">
+                {cross.label}
               </Button>
-            )
-          })}
+              <Button variant="quiet" onClick={onClearSelection} disabled={busy} data-testid="workbench-cross-clear">
+                Clear selection
+              </Button>
+              <span className="muted small" role="status" data-testid="workbench-cross-hint">
+                {cross.hint ?? 'What you type below goes with it as your wish.'}
+              </span>
+            </div>
+          )}
+          {blocked && (
+            <Hint tone="warn" id={`${id}-blocked`} data-testid="workbench-blocked">
+              {blocked.text} <a href={blocked.fix.href}>{blocked.fix.label}</a>
+            </Hint>
+          )}
+          {progress}
+          <ErrorNote error={error} />
+          <div className="studio-asks" role="group" aria-label="Quick asks" data-testid="workbench-asks">
+            {QUICK_ASKS.map(({ ask, label }) => {
+              const why = askOffReason(ask, session)
+              return (
+                <Button key={ask} variant="secondary" onClick={() => onSay(ask)} disabled={off || why !== null} title={why ?? undefined} data-testid={`workbench-ask-${ask}`}>
+                  {label}
+                </Button>
+              )
+            })}
+          </div>
+          <div className="studio-say-row">
+            <textarea
+              className="input studio-say-text"
+              value={text}
+              maxLength={MAX_SESSION_TEXT}
+              rows={3}
+              onChange={(e) => onText(e.target.value)}
+              onKeyDown={(e) => {
+                if (!isSendKey(e)) return
+                e.preventDefault()
+                if (!off && canSend(text)) onSay('free')
+              }}
+              disabled={busy}
+              placeholder="Write to the AI: what you think, what to change, what to look at"
+              aria-label="Write to the AI"
+              aria-describedby={`${id}-keys`}
+              data-testid="workbench-text"
+            />
+            <Button variant="secondary" onClick={() => onSay('free')} disabled={off || !canSend(text)} data-testid="workbench-send">
+              {busy ? 'Thinking…' : 'Send'}
+            </Button>
+          </div>
+          <span id={`${id}-keys`} className="hint">
+            Cmd+Enter or Ctrl+Enter sends. A quick ask sends what is typed with it.
+          </span>
         </div>
-        <div className="studio-say-row">
-          <textarea
-            className="input studio-say-text"
-            value={text}
-            maxLength={MAX_SESSION_TEXT}
-            rows={3}
-            onChange={(e) => onText(e.target.value)}
-            onKeyDown={(e) => {
-              if (!isSendKey(e)) return
-              e.preventDefault()
-              if (!off && canSend(text)) onSay('free')
-            }}
-            disabled={busy}
-            placeholder="Write to the AI: what you think, what to change, what to look at"
-            aria-label="Write to the AI"
-            aria-describedby={`${id}-keys`}
-            data-testid="workbench-text"
-          />
-          <Button variant="secondary" onClick={() => onSay('free')} disabled={off || !canSend(text)} data-testid="workbench-send">
-            {busy ? 'Thinking…' : 'Send'}
-          </Button>
-        </div>
-        <span id={`${id}-keys`} className="hint">
-          Cmd+Enter or Ctrl+Enter sends. A quick ask sends what is typed with it.
-        </span>
-      </div>
+      )}
     </section>
   )
 }
@@ -226,6 +271,7 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
   const [view, setView] = useState<View>('thread')
   const [text, setText] = useState('')
   const [selected, setSelected] = useState<string[]>([])
+  const [planning, setPlanning] = useState(false)
   const platforms = useQuery('platforms.list', undefined, [])
   const { blocked } = useAssistBlock({ productId, needsPassport: true })
 
@@ -233,6 +279,8 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
     setSession(ideaId ? await call('studio.sessions.open', { productId, ideaId }) : await call('studio.sessions.get', { id: sessionId ?? '' }))
   })
   useEffect(() => {
+    // The panel of a series belongs to the session it was opened for.
+    setPlanning(false)
     void load()
   }, [productId, ideaId, sessionId])
 
@@ -270,6 +318,12 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
   // What the owner gave the session to work from; it follows the transcription as it moves.
   const material = useQuery('studio.materials.list', { sessionId: session?.id ?? '' }, ['studio', 'transcripts'], { skip: session === null })
   const materials = session && material.data ? material.data : []
+  // The series made from the session; while one is written its rows move, and each move is told as a change of the Studio.
+  const series = useQuery('studio.series.list', { sessionId: session?.id ?? '' }, ['studio'], { skip: session === null })
+  const [stop, stopping] = useAction(async (seriesId: string) => {
+    await call('studio.series.stop', { id: seriesId })
+    series.reload()
+  })
 
   // The idea's words may change on the board while its workbench is open; nothing is asked again while the AI answers (its answer is the newest).
   const id = session?.id
@@ -304,6 +358,27 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
         blocked={blocked}
         error={saying.error ?? crossing.error ?? acting.error}
         progress={busy ? <AiProgressPanel subject={sessionSubject(session.id)} /> : null}
+        planning={planning}
+        onPlan={() => setPlanning(true)}
+        series={
+          <>
+            {planning && (
+              <SeriesPanel
+                key={session.id}
+                session={session}
+                materials={materials}
+                knownPlatforms={platforms.data ?? []}
+                blocked={blocked}
+                onMade={() => {
+                  setPlanning(false)
+                  series.reload()
+                }}
+                onCancel={() => setPlanning(false)}
+              />
+            )}
+            <SeriesList series={session && series.data ? series.data : []} stopping={stopping.busy} error={series.error ?? stopping.error} postHrefOf={postHref} onStop={(seriesId) => void stop(seriesId)} />
+          </>
+        }
         knownPlatforms={platforms.data ?? []}
         backHref={backHref}
         // An idea nothing was done with yet goes to the form alone; once the session has turns or material, the form is opened from the session.

@@ -192,10 +192,128 @@
 .studio-idea-note {
   color: var(--text-1);
 }
-.studio-idea-posts {
+/* The posts made from an idea: the count and what the sent ones brought are the line that opens the list; each post is a line that wraps. */
+.studio-idea-posts > summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: var(--space-1) var(--space-2);
+  width: fit-content;
+  max-width: 100%;
+  cursor: default;
+  color: var(--accent);
+}
+.studio-idea-results {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.studio-idea-results > span + span::before {
+  content: '·';
+  margin-right: var(--space-2);
+}
+.studio-idea-post-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-idea-post-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-compact > .studio-idea-posts {
+  grid-column: 1 / -1;
+}
+
+/* A series: the panel that plans one and the list of those made. Every row is a line of cells that wraps, so nothing is cut at a narrow width. */
+.studio-series {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.studio-series h3 {
+  margin: 0;
+}
+.studio-series-group {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.studio-series-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-series-when,
+.studio-series-actions,
+.studio-series-one-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.studio-series-when {
+  align-items: flex-end;
+}
+.studio-series-preview {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.studio-series-rows {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-series-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+.studio-series-row.wrong {
+  border-color: var(--bad);
+}
+.studio-series-time {
+  flex: 0 1 220px;
+  min-width: 0;
+}
+.studio-series-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-series-angle {
+  flex: 1 1 160px;
+}
+.studio-series-problem {
+  flex: 1 1 100%;
+  color: var(--bad);
+  font-size: var(--fs-caption);
+  overflow-wrap: anywhere;
+}
+.studio-series-list {
+  min-width: 0;
+}
+.studio-series-one {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-3);
+  min-width: 0;
 }
 .studio-idea-platforms,
 .studio-idea-actions {
@@ -415,13 +533,20 @@
   gap: var(--space-3);
   min-width: 0;
 }
+/* The header: the title row (back, what is developed, the buttons; it wraps), and under it the idea's words at the pane's full width. */
 .studio-work-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.studio-work-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-2) var(--space-3);
 }
-.studio-work-head .btn {
+.studio-work-row .btn {
   flex: none;
 }
 .studio-work-what {
@@ -434,10 +559,26 @@
   font-size: var(--fs-title);
   line-height: var(--lh-title);
 }
+.studio-work-detail-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
 .studio-work-detail {
-  margin: var(--space-1) 0 0;
+  margin: 0;
+  width: 100%;
   color: var(--text-1);
   line-height: var(--lh-prose);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.studio-work-detail.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 .studio-chosen {
   display: flex;
@@ -730,7 +871,7 @@
   border-radius: var(--radius-md);
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: var(--fs-small);
+  font-size: var(--fs-caption);
   text-align: center;
 }
 .studio-material-tile img {

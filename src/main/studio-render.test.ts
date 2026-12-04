@@ -6,7 +6,8 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { inRussian } from '../shared/i18n/markup-fixture'
-import { originOfIdea, type IdeaSourcesView, type StudioIdea } from '../shared/studio'
+import { originOfIdea, type IdeaPost, type IdeaSourcesView, type StudioIdea } from '../shared/studio'
+import type { IdeaPostVersion } from '../shared/studio-series'
 import type { Product } from '../shared/types'
 import type * as Hooks from '../renderer/src/hooks'
 import type { PublicationForm as PublicationFormComponent } from '../renderer/src/pages/review/PublicationForm'
@@ -31,6 +32,12 @@ const html = (element: ReactElement): string => renderToStaticMarkup(element)
 const tagOf = (markup: string, testId: string): string => new RegExp(`<[^>]*data-testid="${testId}"[^>]*>`).exec(markup)?.[0] ?? ''
 
 const KNOWN = [{ platform: 'instagram', label: 'Instagram' }]
+/** A post made from an idea, on one channel: a draft unless said otherwise. */
+const madePost = (opportunityId: string, title: string, over: Partial<IdeaPostVersion> = {}): IdeaPost => ({
+  opportunityId,
+  title,
+  versions: [{ opportunityId, channel: 'r/sailing', angle: null, state: 'draft', scheduledAt: null, sentAt: null, numbers: null, ...over }]
+})
 const idea = (over: Partial<StudioIdea> = {}): StudioIdea => ({
   id: 'i1',
   productId: 'p1',
@@ -48,6 +55,7 @@ const idea = (over: Partial<StudioIdea> = {}): StudioIdea => ({
   platforms: ['instagram', 'mastodon'],
   status: 'new',
   posts: [],
+  results: null,
   createdAt: '2026-12-01T10:00:00Z',
   updatedAt: '2026-12-01T10:00:00Z',
   ...over
@@ -159,12 +167,12 @@ describe('an idea card', () => {
   })
 
   it('says how many posts were made and links each to Posts', () => {
-    const markup = card(idea({ posts: [{ opportunityId: 'o1', title: 'Sunset on board' }, { opportunityId: 'o2', title: '' }] }))
+    const markup = card(idea({ posts: [madePost('o1', 'Sunset on board'), madePost('o2', '')] }))
     expect(markup).toContain('2 posts made')
     expect(tagOf(markup, 'idea-post-o1')).toContain('href="#/posts?post=o1"')
     expect(markup).toContain('Sunset on board')
     expect(markup).toContain('Untitled post')
-    expect(card(idea({ posts: [{ opportunityId: 'o1', title: 'One' }] }))).toContain('1 post made')
+    expect(card(idea({ posts: [madePost('o1', 'One')] }))).toContain('1 post made')
   })
 
   it('a rejected one can only be brought back or deleted: no tick, no star, no post', () => {
@@ -184,7 +192,7 @@ describe('an idea card', () => {
   })
 
   it('nests no control inside another', () => {
-    const markup = card(idea({ posts: [{ opportunityId: 'o1', title: 'One' }] }), { fresh: true, selected: true })
+    const markup = card(idea({ posts: [madePost('o1', 'One')] }), { fresh: true, selected: true })
     expect(markup).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<(?:button|a|input)\b/s)
     expect(markup).not.toMatch(/<a\b[^>]*>(?:(?!<\/a>).)*<(?:button|a|input)\b/s)
   })
@@ -348,14 +356,15 @@ describe('the Russian window leaves the words of the owner and of the AI as they
         sourceNote: 'Search',
         scores: { appeal: { value: 8, reason: LIKE_UI }, clickbait: { value: 2, reason: 'Cancel' }, honesty: { value: 9, reason: 'Save' }, effort: { value: 6, reason: 'Delete' } },
         platforms: ['instagram', 'Settings'],
-        posts: [{ opportunityId: 'o1', title: 'All' }, { opportunityId: 'o2', title: '' }]
+        posts: [madePost('o1', 'All', { channel: 'Settings' }), madePost('o2', '')]
       }),
       { fresh: true }
     )
     const shown = inRussian(markup).split('\n')
     for (const kept of ['Settings', LIKE_UI, 'Search', 'Cancel', 'Save', 'Delete', 'All']) expect(shown, kept).toContain(kept)
     expect(shown.filter((line) => line === LIKE_UI)).toHaveLength(2)
-    expect(shown.filter((line) => line === 'Settings')).toHaveLength(2)
+    // The title, the platform with no name, and the channel of a post.
+    expect(shown.filter((line) => line === 'Settings')).toHaveLength(3)
     // The application's own words around them are Russian.
     for (const own of ['Сделать пост', 'Не подходит', 'От ИИ', 'Привлекательность', 'Сделано 2 поста', 'Пост без заголовка', 'Выбрать для смешивания']) expect(shown, own).toContain(own)
     expect(shown).not.toContain('Make a post')

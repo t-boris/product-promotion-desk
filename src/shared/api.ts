@@ -10,6 +10,7 @@ import type { CalendarKind } from './seasonal'
 import type { AudienceChannelState, AudienceReadStarted, PeoplePage, PeoplePageQuery, Person, PersonDetail, PersonFields, PersonInteraction } from './people'
 import type { ThemeView } from './post-themes'
 import type { MediaTranscript, SpeechLanguage, TranscriptionState } from './transcripts'
+import type { SeriesOptions, SeriesRhythm, SeriesRow, StudioSeries } from './studio-series'
 import type { AngleStatus, MaterialForPost, MaterialRefusal, StudioMaterial, IdeaSourcesView, IdeaStatus, IdeasMade, IdeasPage, IdeasPageQuery, OwnerIdeaSource, PostOriginIds, SessionAsk, StudioIdea, StudioSessionDetail, StudioSessionListItem } from './studio'
 import type { SiteVisitsView, VisitSource } from './site-visits'
 import type { ProductChoices, VenueState, VenueStep } from './product-choices'
@@ -895,6 +896,18 @@ export interface ApiMethods {
   'studio.angles.update': [{ id: Id; status: AngleStatus }, StudioSessionDetail]
   /** The AI joins two or three angles of a session into one new angle. The crossed angles stay as they are. */
   'studio.angles.cross': [{ sessionId: Id; angleIds: Id[]; wish?: string }, StudioSessionDetail]
+  /** What the panel of a new series needs besides the session: the product's channels that can take posts, with their posting times and the times held. */
+  'studio.series.options': [{ sessionId: Id }, SeriesOptions]
+  /** The series of a session, the newest first, each post with where its making stands and what became of the draft. */
+  'studio.series.list': [{ sessionId: Id }, StudioSeries[]]
+  /**
+   * Keeps a series (2 to 10 angles, at most 30 posts; the rows as the preview showed them) and starts writing its posts one after another: one call
+   * of the AI each, through the writers of the post form. It returns at once; the rows move from `waiting` to `done` or `failed`. Every post is a
+   * draft with a planned time and its origin: nothing is approved, and nothing is sent unless the owner approves it in Posts before its time.
+   */
+  'studio.series.make': [{ sessionId: Id; rhythm: SeriesRhythm; firstDay: string; rows: SeriesRow[] }, StudioSeries]
+  /** Stops a series being written: the post in the making is finished, the rest are left unmade. What was made stays. */
+  'studio.series.stop': [{ id: Id }, StudioSeries]
   /** The first 500 of the product's people, the latest met first. Kept for the screen that still lists them whole; `people.page` is the list. */
   'people.list': [{ productId: Id }, Person[]]
   'people.page': [PeoplePageQuery, PeoplePage]

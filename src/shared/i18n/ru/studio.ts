@@ -34,6 +34,63 @@ export const RU_STUDIO: Record<string, string> = {
   'Search ideas': 'Поиск по идеям',
   'Most appealing first': 'Сначала самые привлекательные',
   'Most honest first': 'Сначала самые честные',
+  'Best results first': 'Сначала с лучшими результатами',
+
+  // The posts of an idea and what they brought.
+  'No numbers yet': 'Цифр пока нет',
+  'Angle:': 'Угол подачи:',
+  'Draft': 'Черновик',
+  'Draft, planned for': 'Черновик, запланирован на',
+  'Scheduled for': 'Запланирован на',
+  'Sent on': 'Отправлен',
+
+  // A series: the panel that plans one.
+  'Plan a series': 'Запланировать серию',
+  'Several posts from this session, laid on dates. The AI writes each one for its channel; you read, change and approve them in Posts.':
+    'Несколько постов из этой сессии, разложенных по датам. ИИ пишет каждый для своего канала; вы читаете, правите и одобряете их в «Постах».',
+  'Angles (2 to 10)': 'Углы подачи (от 2 до 10)',
+  'Reading the channels': 'Читаем каналы',
+  'This product has no channel that can take posts yet.': 'У этого продукта пока нет канала, который принимает посты.',
+  'How often': 'Как часто',
+  'First day': 'Первый день',
+  'Every day': 'Каждый день',
+  'Every 2 days': 'Раз в 2 дня',
+  'Twice a week': 'Дважды в неделю',
+  'Once a week': 'Раз в неделю',
+  'What will be made': 'Что будет сделано',
+  'Tick angles and channels to see the posts and their dates.': 'Отметьте углы подачи и каналы, чтобы увидеть посты и их даты.',
+  'Date and time': 'Дата и время',
+  'These are drafts. Nothing is approved and nothing is sent from here: each draft waits for you in Posts.': 'Это черновики. Отсюда ничего не одобряется и не отправляется: каждый черновик ждёт вас в «Постах».',
+  'Make 1 draft': 'Сделать 1 черновик',
+  'Tick at least two angles.': 'Отметьте хотя бы два угла подачи.',
+  'Tick ten angles at most.': 'Отметьте не больше десяти углов подачи.',
+  'Tick at least one channel.': 'Отметьте хотя бы один канал.',
+  'The rows that are left are of one angle: a series is made of at least two.': 'Оставшиеся строки — об одном угле подачи: серия делается минимум из двух.',
+  'Fix the rows marked below first.': 'Сначала исправьте строки, отмеченные ниже.',
+  'A series needs at least two angles. Ask the AI for angles first.': 'Серии нужно хотя бы два угла подачи. Сначала попросите их у ИИ.',
+  'Set a date and a time.': 'Укажите дату и время.',
+  'This time has passed.': 'Это время уже прошло.',
+  'Another post of this channel is planned for this time.': 'На это время в этом канале уже запланирован другой пост.',
+  'Two posts of the series are on one day in this channel.': 'Два поста серии стоят на один день в этом канале.',
+  'A picture post needs one picture or one video, and the session has none. Add one to the material, or remove this row.':
+    'Посту с изображением нужно одно изображение или одно видео, а в сессии их нет. Добавьте его в материал или уберите эту строку.',
+
+  // A series: the list of those made, and their making.
+  'Planned on': 'Запланирована',
+  'The AI writes the drafts one after another.': 'ИИ пишет черновики один за другим.',
+  'The post being written is finished; the rest are not made.': 'Пост, который пишется сейчас, будет закончен; остальные не делаются.',
+  'Draft made': 'Черновик сделан',
+  'Not made': 'Не сделан',
+  'Open in Posts': 'Открыть в «Постах»',
+  'Deleted in Posts': 'Удалён в «Постах»',
+  'That series is not kept any more.': 'Этой серии больше нет.',
+  'Choose how often the posts of the series go out.': 'Выберите, как часто выходят посты серии.',
+  'Choose the first day of the series.': 'Выберите первый день серии.',
+  'The series has no posts: choose angles and channels.': 'В серии нет постов: выберите углы подачи и каналы.',
+  'A series of this session is being written right now. Wait until it is done, or stop it.': 'Серия этой сессии пишется прямо сейчас. Дождитесь окончания или остановите её.',
+  'A post of the series names an angle that is not an angle of this session any more.': 'Пост серии называет угол подачи, которого в этой сессии больше нет.',
+  'A post of the series names a channel that cannot take posts.': 'Пост серии называет канал, который не принимает посты.',
+  'The AI gave back no text.': 'ИИ не вернул текст.',
   'No idea matches the search.': 'Поиску не соответствует ни одна идея.',
   'No new ideas. Ask the AI for more, or add your own.': 'Новых идей нет. Попросите ещё у ИИ или добавьте свою.',
   'No starred ideas yet. Star the ones worth a post.': 'Идей со звездой пока нет. Отметьте звездой те, что достойны поста.',
@@ -254,6 +311,12 @@ const OWNER_LINE: Record<string, string> = {
 
 const ideas = (n: number): string => pluralRu(n, 'идея', 'идеи', 'идей')
 const count = (text: string): number => Number(text)
+/** What a site counts under a post, in the form its number asks for. */
+const COUNTED = {
+  like: (n: number): string => pluralRu(n, 'лайк', 'лайка', 'лайков'),
+  comment: (n: number): string => pluralRu(n, 'комментарий', 'комментария', 'комментариев'),
+  view: (n: number): string => pluralRu(n, 'просмотр', 'просмотра', 'просмотров')
+}
 
 /** The lines of the Studio with a number inside them. Each begins or ends with its own words. */
 export const RU_STUDIO_PATTERNS: readonly PatternRule[] = [
@@ -289,6 +352,16 @@ export const RU_STUDIO_PATTERNS: readonly PatternRule[] = [
   [/^(\d+) audience questions?$/, (_, n) => `${n} ${pluralRu(count(n), 'вопрос аудитории', 'вопроса аудитории', 'вопросов аудитории')}`],
   [/^(\d+) dates? ahead$/, (_, n) => `${n} ${pluralRu(count(n), 'ближайшая дата', 'ближайшие даты', 'ближайших дат')}`],
   [/^(\d+) notes?$/, (_, n) => `${n} ${pluralRu(count(n), 'заметка', 'заметки', 'заметок')}`],
+  [/^Make (\d+) drafts$/, (_, n) => `Сделать ${n} ${pluralRu(count(n), 'черновик', 'черновика', 'черновиков')}`],
+  [/^Series \((\d+)\)$/, (_, n) => `Серии (${n})`],
+  [/^(\d+) sent$/, (_, n) => `Отправлено: ${n}`],
+  [/^(\d+(?:\.\d+)?)([kM]?) (like|comment|view)s?$/, (_, n, unit, what) => `${n}${unit === 'k' ? ' тыс.' : unit === 'M' ? ' млн' : ''} ${COUNTED[what as keyof typeof COUNTED](unit === '' ? count(n) : 5)}`],
+  [/^A series makes at most (\d+) posts\. Remove some rows, or untick a channel\.$/, (_, n) => `Серия делает не больше ${n} постов. Уберите часть строк или снимите отметку с канала.`],
+  [/^A series is made of (\d+) to (\d+) angles\.$/, (_, a, b) => `Серия делается из углов подачи: от ${a} до ${b}.`],
+  [/^“(.*)” is planned for (.*) twice\.$/, (_, angle, channel) => `«${angle}» запланирован для ${channel} дважды.`],
+  [/^“(.*)” on (.*): ((?:Set a date|This time|Another post|Two posts|A picture post) .+)$/, (_, angle, channel, problem) => `«${angle}», ${channel}: ${RU_STUDIO[problem] ?? problem}`],
+  [/^The draft was made, but its time was not set: (.+)$/, (_, why) => `Черновик сделан, но время ему не задано: ${why}`],
+  [/^A series of (\d+) post\(s\) was planned from a session of the workbench$/, (_, n) => `Из сессии мастерской запланирована серия: постов — ${n}`],
   [/^(\d+) posts made$/, (_, n) => `${pluralRu(count(n), 'Сделан', 'Сделано', 'Сделано')} ${n} ${pluralRu(count(n), 'пост', 'поста', 'постов')}`],
   [/^Mix selected \((\d+)\)$/, (_, n) => `Смешать выбранные (${n})`],
   [/^(\d+) ideas the AI proposed were left out: you already keep them\.$/, (_, n) => `${n} ${ideas(count(n))}, предложенных ИИ, не добавлено: они у вас уже есть.`],

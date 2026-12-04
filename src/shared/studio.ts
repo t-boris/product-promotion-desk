@@ -1,6 +1,7 @@
 // The Studio (DEC-103): posts grown from kept ideas. What the core and the screen say to each other about an idea: where it came from, how the AI
 // scored it, what the owner did with it and which posts were made from it. An idea is never text to publish: "Make a post" hands it to the post form.
 
+import type { IdeaPostVersion, IdeaResults } from './studio-series'
 import { clockOf, type MediaTranscript } from './transcripts'
 import type { Id, IsoTime } from './types'
 
@@ -53,6 +54,8 @@ export interface IdeaPost {
   /** One of the post's versions: the Posts screen finds its row by it. */
   opportunityId: Id
   title: string
+  /** The post on each of its channels, in the order they were made: where each stands and the latest numbers of the sent ones. */
+  versions: IdeaPostVersion[]
 }
 
 export interface StudioIdea {
@@ -73,6 +76,8 @@ export interface StudioIdea {
   status: IdeaStatus
   /** The posts made from it that were not deleted. */
   posts: IdeaPost[]
+  /** What its sent posts brought together; null while none was sent. */
+  results: IdeaResults | null
   createdAt: IsoTime
   updatedAt: IsoTime
 }
@@ -80,7 +85,8 @@ export interface StudioIdea {
 /** What the list is narrowed to. `used`: a post was made from it. `all`: every idea that is not rejected (the rejected ones have their own chip). */
 export const IDEA_FILTERS = ['new', 'starred', 'used', 'rejected', 'all'] as const
 export type IdeaFilter = (typeof IDEA_FILTERS)[number]
-export const IDEA_SORTS = ['newest', 'appeal', 'honesty'] as const
+/** `results`: the ideas whose sent posts brought the most first; an idea with no sent post stands after them. */
+export const IDEA_SORTS = ['newest', 'appeal', 'honesty', 'results'] as const
 export type IdeaSort = (typeof IDEA_SORTS)[number]
 
 export type IdeaCounts = Record<IdeaFilter, number>

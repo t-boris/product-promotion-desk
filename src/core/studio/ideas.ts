@@ -11,6 +11,7 @@
 //  - The list can grow long, so it is searched, narrowed, ordered and cut into pages in SQL, like the People.
 
 import { ApiError } from '../../shared/api'
+import { channelDisplayName } from '../../shared/channel-name'
 import {
   IDEAS_COUNT_DEFAULT,
   IDEAS_COUNT_MAX,
@@ -45,7 +46,8 @@ import {
   type OwnerIdeaSource,
   type StudioIdea
 } from '../../shared/studio'
-import type { Id, Product } from '../../shared/types'
+import { resultsOf, type IdeaPostVersion } from '../../shared/studio-series'
+import type { Id, OpportunityState, Product } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { askWithRepair, isRecord, plainText } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
@@ -67,6 +69,11 @@ const FOLD = 'studio_fold'
 const SOURCE_ITEMS = 20
 
 const NOT_DELETED = "o.state <> 'cancelled'"
+/** The send of a post that was published: where its numbers are kept. */
+const SENT_ACTION = "(SELECT x.id FROM send_actions x WHERE x.opportunity_id = o.id AND x.state = 'confirmed' ORDER BY x.completed_at DESC, x.rowid DESC LIMIT 1)"
+/** What the sent posts of an idea brought, for the order of the board: `sum` is an SQL expression over the send `a`. */
+const brought = (sum: string): string =>
+  `(SELECT ${sum} FROM studio_idea_posts l JOIN opportunities o ON o.id = l.opportunity_id JOIN send_actions a ON a.id = ${SENT_ACTION} WHERE l.idea_id = i.id AND ${NOT_DELETED})`
 const HAS_POST = `EXISTS (SELECT 1 FROM studio_idea_posts l JOIN opportunities o ON o.id = l.opportunity_id WHERE l.idea_id = i.id AND ${NOT_DELETED})`
 
 const FILTER: Record<IdeaFilter, string> = {
@@ -81,7 +88,9 @@ const FILTER: Record<IdeaFilter, string> = {
 const ORDER: Record<IdeaSort, string> = {
   newest: 'i.created_at DESC, i.rowid DESC',
   appeal: "COALESCE(json_extract(i.scores_json, '$.appeal.value'), 0) DESC, i.created_at DESC, i.rowid DESC",
-  honesty: "COALESCE(json_extract(i.scores_json, '$.honesty.value'), 0) DESC, i.created_at DESC, i.rowid DESC"
+  honesty: "COALESCE(json_extract(i.scores_json, '$.honesty.value'), 0) DESC, i.created_at DESC, i.rowid DESC",
+  // The ideas with a sent post first: the most likes and comments, then the most views; an idea nothing was sent from stands after them.
+  results: `${brought('COUNT(*)')} > 0 DESC, ${brought('COALESCE(SUM(COALESCE(a.likes, 0) + COALESCE(a.comments, 0)), 0)')} DESC, ${brought('COALESCE(SUM(COALESCE(a.views, 0)), 0)')} DESC, i.created_at DESC, i.rowid DESC`
 }
 
 const wholeNumber = (value: unknown, fallback: number, min: number, max: number): number => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback)
@@ -161,22 +170,42 @@ export class StudioIdeas implements IdeaLinks {
 
     const posts = new Map<string, Map<string, IdeaPost>>()
     if (ids.length > 0) {
+      const channelName = new Map(this.core.repos.listChannels().map((channel) => [channel.id, channelDisplayName(channel)]))
       const linked = this.core.db
         .prepare(
-          `SELECT l.idea_id, o.id, COALESCE(o.group_id, o.id) AS post, d.title, d.text FROM studio_idea_posts l JOIN opportunities o ON o.id = l.opportunity_id
+          `SELECT l.idea_id, o.id, COALESCE(o.group_id, o.id) AS post, o.channel_id, o.state, o.scheduled_at, d.title, d.text, g.title AS angle,
+             a.completed_at AS sent_at, a.likes, a.comments, a.views, a.numbers_read_at
+           FROM studio_idea_posts l JOIN opportunities o ON o.id = l.opportunity_id
            LEFT JOIN drafts d ON d.id = (SELECT x.id FROM drafts x WHERE x.opportunity_id = o.id ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1)
+           LEFT JOIN studio_angles g ON g.id = l.angle_id
+           LEFT JOIN send_actions a ON a.id = ${SENT_ACTION}
            WHERE l.idea_id IN (${marks(ids)}) AND ${NOT_DELETED} ORDER BY o.created_at, o.rowid`
         )
         .all(...ids) as Row[]
       for (const r of linked) {
         const ofIdea = posts.get(r.idea_id as string) ?? new Map<string, IdeaPost>()
         posts.set(r.idea_id as string, ofIdea)
-        // The versions of a post for several channels are one post: the first one stands for it.
-        if (ofIdea.has(r.post as string)) continue
+        const read = typeof r.numbers_read_at === 'string' && (r.likes !== null || r.comments !== null || r.views !== null)
+        const version: IdeaPostVersion = {
+          opportunityId: r.id as string,
+          channel: channelName.get(r.channel_id as string) ?? '',
+          angle: (r.angle as string | null) ?? null,
+          state: r.state as OpportunityState,
+          scheduledAt: (r.scheduled_at as string | null) ?? null,
+          sentAt: (r.sent_at as string | null) ?? null,
+          numbers: read ? { likes: (r.likes as number | null) ?? null, comments: (r.comments as number | null) ?? null, views: (r.views as number | null) ?? null } : null
+        }
+        // The versions of a post for several channels are one post: the first one stands for it, and each is listed under it.
+        const known = ofIdea.get(r.post as string)
+        if (known) {
+          known.versions.push(version)
+          continue
+        }
         const title = typeof r.title === 'string' && r.title.trim() !== '' ? r.title : typeof r.text === 'string' ? r.text : ''
         ofIdea.set(r.post as string, {
           opportunityId: r.id as string,
-          title: plainText(title, MAX_IDEA_TITLE)
+          title: plainText(title, MAX_IDEA_TITLE),
+          versions: [version]
         })
       }
     }
@@ -199,6 +228,7 @@ export class StudioIdeas implements IdeaLinks {
       platforms: parseList(r.platforms_json),
       status: IDEA_STATUSES.find((status) => status === r.status) ?? 'new',
       posts: [...(posts.get(r.id as string)?.values() ?? [])],
+      results: resultsOf([...(posts.get(r.id as string)?.values() ?? [])]),
       createdAt: r.created_at as string,
       updatedAt: r.updated_at as string
     }))

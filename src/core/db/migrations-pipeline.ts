@@ -879,5 +879,36 @@ CREATE INDEX media_frames_by_frame ON media_frames (frame_media_id);
 -- What of the material an angle stands on: a list of {materialId, atMs, why}, as the AI named it.
 ALTER TABLE studio_angles ADD COLUMN uses_json TEXT NOT NULL DEFAULT '[]';
 `
+  },
+  {
+    id: 339,
+    name: 'studio: a series of posts planned from a session (DEC-103)',
+    sql: `
+-- Several posts from one session laid on dates. rhythm: daily, every_2_days, twice_a_week, weekly. first_day: the local day the owner chose,
+-- YYYY-MM-DD. The series is kept so that the workbench can show it again: which posts were made and what became of them.
+CREATE TABLE studio_series (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES studio_sessions(id) ON DELETE CASCADE,
+  rhythm TEXT NOT NULL,
+  first_day TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX studio_series_by_session ON studio_series (session_id, created_at);
+-- One post of a series: an angle on a channel at a planned time. state: waiting, writing, done, failed, stopped (the making of the draft, not what
+-- became of the post: that is read from the post). opportunity_id: the draft once it is made. error: why the making failed, in words.
+CREATE TABLE studio_series_posts (
+  id TEXT PRIMARY KEY,
+  series_id TEXT NOT NULL REFERENCES studio_series(id) ON DELETE CASCADE,
+  angle_id TEXT REFERENCES studio_angles(id) ON DELETE SET NULL,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  opportunity_id TEXT REFERENCES opportunities(id) ON DELETE SET NULL,
+  planned_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'waiting',
+  error TEXT,
+  position INTEGER NOT NULL
+);
+CREATE INDEX studio_series_posts_by_series ON studio_series_posts (series_id, position);
+CREATE INDEX studio_series_posts_by_post ON studio_series_posts (opportunity_id);
+`
   }
 ]
