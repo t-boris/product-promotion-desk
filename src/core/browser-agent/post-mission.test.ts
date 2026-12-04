@@ -134,4 +134,13 @@ describe('what the brief says about clicking (DEC-051)', () => {
     expect(text).toContain('Once the approved pictures are in the form, only the controls named Next or Continue are clicked')
     expect(newPost()).not.toContain('Once the approved pictures are in the form')
   })
+
+  it('says how a form with the text and the control that publishes on different steps is published, and to discard a composer left open', () => {
+    for (const text of [reply(), newPost(), brief('facebook')]) {
+      expect(text).toContain("If the form's text field and its publishing control are on different steps (a Next or Continue between them), call browser_submit with the text fields and next_ref, then browser_submit with submit_ref only.")
+      expect(text).toContain('close it first with its Close, Discard or × button')
+    }
+    // Facebook's composer with a picture is such a form: its Next is pressed by browser_submit, never by the AI.
+    expect(brief('facebook')).toContain('that "Next" as next_ref (do not click that Next yourself')
+  })
 })

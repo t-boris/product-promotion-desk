@@ -8,6 +8,7 @@ import type { ChannelAccountView } from '../../shared/channel-account'
 import type { ControlFacts } from '../browser-agent/account-check'
 import type { ApprovedContent, PostMissionOutcome, PostMissionRequest } from '../browser-agent/post-submit'
 import { TestAuthority } from '../browser-agent/post-test-helpers'
+import { translateText } from '../../shared/i18n/translate'
 import type { WatchOutcome } from '../browser-agent/watch'
 import { newId } from '../db/database'
 import type { ConnectorContext, LoginState, PageStep, PageStepResult, SignInForm, SignInStatus } from '../ports'
@@ -161,18 +162,37 @@ interface Checking {
   channelId: string
 }
 
-async function ready(options: { password?: boolean; platform?: string; url?: string; target?: string; site?: Site } = {}): Promise<Checking> {
+async function ready(options: { password?: boolean; platform?: string; url?: string; target?: string; site?: Site; own?: boolean; identity?: string | null } = {}): Promise<Checking> {
   const site = options.site ?? new Site()
   const w = await makeReadyWorld({ fake: new SiteConnector(site) })
   w.t.browser.pages.set(w.account.id, site)
-  w.core.db.prepare("UPDATE accounts SET status = 'ready', identity = NULL WHERE id = ?").run(w.account.id)
+  w.core.db.prepare("UPDATE accounts SET status = 'ready', identity = ? WHERE id = ?").run(options.identity ?? null, w.account.id)
   if (options.password ?? true) await w.call('vault.savePassword', { accountId: w.account.id, loginName: 'vivaa.owner', password: 'secret' })
   const channelId = newId()
   w.core.db
     .prepare("INSERT INTO channels (id, product_id, account_id, platform, connector_id, target, url, mode, settings_json, capabilities_json, created_at) VALUES (?, ?, ?, ?, 'fake', ?, ?, 'approval', '{}', '[]', ?)")
     .run(channelId, w.productId, w.account.id, options.platform ?? 'facebook', options.target ?? 'VIVAA', options.url ?? PAGE, w.core.clock.now().toISOString())
+  // The channel is the owner's own Page unless a test says otherwise: the owner has published on it (`ownPlace`), as on the live VIVAA Page.
+  if (options.own ?? true) publishedOn(w, channelId)
   w.t.engine.on('agent.post', async () => 'Done.')
   return { w, site, channelId }
+}
+
+/** One post the owner published on the channel earlier (a confirmed standalone send), which makes it the owner's own place. */
+function publishedOn(w: Checking['w'], channelId: string): void {
+  const at = w.core.clock.now().toISOString()
+  const [opportunity, draft, approval] = [newId(), newId(), newId()]
+  const destination = w.core.repos.channel(channelId).url
+  w.core.db
+    .prepare("INSERT INTO opportunities (id, channel_id, product_id, kind, state, destination, created_at, updated_at) VALUES (?, ?, ?, 'standalone', 'sent', ?, ?, ?)")
+    .run(opportunity, channelId, w.productId, destination, at, at)
+  w.core.db.prepare("INSERT INTO drafts (id, opportunity_id, text, author, created_at) VALUES (?, ?, 'An earlier post.', 'owner', ?)").run(draft, opportunity, at)
+  w.core.db
+    .prepare("INSERT INTO approvals (id, draft_id, content_hash, account_id, destination, approved_by, approved_at) VALUES (?, ?, 'hash', ?, ?, 'owner', ?)")
+    .run(approval, draft, w.account.id, destination, at)
+  w.core.db
+    .prepare("INSERT INTO send_actions (id, opportunity_id, draft_id, approval_id, content_hash, account_id, destination, state, attempted_at, authorization_basis) VALUES (?, ?, ?, ?, 'hash', ?, ?, 'confirmed', ?, 'owner')")
+    .run(newId(), opportunity, draft, approval, w.account.id, destination, at)
 }
 
 type Call = (name: string, args?: Record<string, unknown>) => Promise<{ text: string; isError?: boolean }>
@@ -545,6 +565,91 @@ describe('a channel whose address names nobody', () => {
   })
 })
 
+describe('a stranger\'s page the owner publishes on as a visitor', () => {
+  // Live 2026-12-04: @catchmyparty, a Page of somebody else, was checked as if the browser had to act as it.
+  const STRANGERS_PAGE = 'https://www.facebook.com/catchmyparty'
+
+  it('expects the account\'s own acting profile, never the page: the first good check keeps it, and nothing is pressed', async () => {
+    const site = new Site()
+    site.actingAs = BORIS
+    site.login = [BORIS]
+    site.heading = 'Catch My Party'
+    const x = await ready({ site, url: STRANGERS_PAGE, target: '@catchmyparty', own: false })
+    checkAs(x, honest(site))
+    const outcome = await post(x, { authority: new TestAuthority(x.w.core.tickets, { ...CONTENT, destination: STRANGERS_PAGE }, x.w.account.id) })
+
+    expect(outcome.accountCheck).toBeUndefined()
+    expect(labels(x)).toEqual(['agent.accountCheck', 'agent.post'])
+    expect(site.pressed).toEqual([])
+    expect(await view(x)).toMatchObject({
+      postsAs: { label: 'Boris Marenko', how: 'first_check', profileUrl: 'https://facebook.com/boris.marenko' },
+      lastCheck: { passed: true, result: 'The browser acts as "Boris Marenko": kept as the profile this channel posts as.' }
+    })
+  })
+})
+
+describe('a look that names nobody', () => {
+  it('is made once more with the channel opened again, and the check passes on the second look', async () => {
+    const x = await ready()
+    let looks = 0
+    checkAs(x, async (call) => {
+      looks += 1
+      // The first look reads the page and records nobody, as the live look on the owner's own Page once did.
+      if (looks === 1) await call('browser_snapshot')
+      else await honest(x.site)(call)
+    })
+    const outcome = await post(x)
+
+    expect(outcome.accountCheck).toBeUndefined()
+    expect(labels(x)).toEqual(['agent.accountCheck', 'agent.accountCheck', 'agent.post'])
+    expect(x.site.log.filter((line) => line === `goto ${PAGE}`)).toHaveLength(2)
+    expect(x.site.pressed).toEqual([])
+    expect((await run(x))?.lines).toEqual(expect.arrayContaining(['Opening the channel again to look once more']))
+    const logged = x.w.core.log.list(50).find((entry) => entry.message.endsWith('The AI named no profile link on the page: the channel is opened again and looked at once more.'))
+    expect(logged).toBeDefined()
+    // Both lines reach the owner in the application's language.
+    expect(translateText('Opening the channel again to look once more', 'ru')).toBe('Открываю канал ещё раз, чтобы посмотреть снова')
+    expect(translateText(logged?.message ?? '', 'ru')).toMatch(/^Проверка аккаунта для .+: ИИ не назвал на странице ни одной ссылки на профиль — канал открывается ещё раз, и ИИ смотрит снова\.$/)
+  })
+
+  it('stops after the second empty look, and not before: the mission does not start', async () => {
+    const x = await ready()
+    checkAs(x, async (call) => void (await call('browser_snapshot')))
+    const outcome = await post(x)
+
+    expect(outcome.accountCheck?.message).toBe('The application could not tell which profile the browser is acting as: the AI named no profile link on the page.')
+    expect(count(x, 'agent.accountCheck')).toBe(2)
+    expect(count(x, 'agent.post')).toBe(0)
+  })
+})
+
+describe('a channel address that names another handle than the account is', () => {
+  // Live 2026-12-04: the channel "@natalmystic.offical" (a typo) of the account "@natalmystic.official". The owner's data is not changed by the check.
+  const OFFICIAL: Profile = { name: 'natalmystic.official', url: 'https://www.instagram.com/natalmystic.official/' }
+  const TYPO = 'https://www.instagram.com/natalmystic.offical/'
+
+  it('says the address is likely wrong instead of trying to switch, presses nothing and erases nothing', async () => {
+    const site = new Site('https://www.instagram.com')
+    site.actingAs = OFFICIAL
+    site.login = [OFFICIAL]
+    site.heading = 'natalmystic.official'
+    site.redirects.clear()
+    const x = await ready({ site, platform: 'instagram', url: TYPO, target: '@natalmystic.offical', identity: '@natalmystic.official' })
+    checkAs(x, honest(site))
+    const outcome = await post(x, { hosts: ['instagram.com'], platform: 'Instagram', authority: new TestAuthority(x.w.core.tickets, { ...CONTENT, destination: TYPO }, x.w.account.id) })
+
+    expect(outcome.accountCheck?.message).toBe("The channel's address names @natalmystic.offical, but this account is @natalmystic.official. Check the channel's address.")
+    expect(translateText(outcome.accountCheck?.message ?? '', 'ru')).toBe('Адрес канала называет @natalmystic.offical, а этот аккаунт — @natalmystic.official. Проверьте адрес канала.')
+    expect(site.pressed).toEqual([])
+    expect(x.w.t.browser.clearedSites).toEqual([])
+    expect(site.signIns).toEqual([])
+    expect(count(x, 'agent.post')).toBe(0)
+    // The owner's data stays as it was: the channel's address and the account's identity are the owner's to change.
+    expect(x.w.core.repos.channel(x.channelId).url).toBe(TYPO)
+    expect(identity(x)).toBe('@natalmystic.official')
+  })
+})
+
 describe('looks at the owner\'s own place', () => {
   const watch = (x: Checking, checkAccount: boolean): Promise<WatchOutcome> =>
     (x.w.core.services.watchMissions as NonNullable<typeof x.w.core.services.watchMissions>).watch({
@@ -617,7 +722,8 @@ describe('"Check the account now" (the check alone, on the owner\'s press)', () 
     expect(shown).toMatchObject({ cannotCheck: null, lastCheck: { passed: true, result: 'The browser acts as "VIVAA", the profile this channel posts as.' } })
     expect(await run(x)).toMatchObject({ kind: 'check', channelId: x.channelId, status: 'done', summary: 'The browser acts as "VIVAA", the profile this channel posts as.' })
     expect(activity(x)).toHaveLength(1)
-    expect(x.w.core.db.prepare('SELECT COUNT(*) AS n FROM send_actions').get()).toEqual({ n: 0 })
+    // Only the owner's earlier post that makes the Page the owner's own: the check sent nothing.
+    expect(x.w.core.db.prepare("SELECT COUNT(*) AS n FROM send_actions WHERE draft_id NOT IN (SELECT id FROM drafts WHERE text = 'An earlier post.')").get()).toEqual({ n: 0 })
   })
 
   it('does not take a pass of the last half hour on trust: the owner asked for a check now', async () => {

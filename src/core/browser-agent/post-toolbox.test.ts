@@ -247,7 +247,8 @@ describe('the tools of a post mission', () => {
     for (const tool of t.toolbox.tools) {
       expect(tool.name).not.toMatch(/approve|send|publish|post_|ticket|authori[sz]e/i)
       if (tool.name === 'browser_submit') {
-        expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(['link_ref', 'submit_ref', 'text_ref', 'title_ref'])
+        // next_ref is a Next or Continue the application presses after typing, for a form whose control that publishes is on the step after it.
+        expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(['link_ref', 'next_ref', 'submit_ref', 'text_ref', 'title_ref'])
         expect(JSON.stringify(tool.inputSchema)).not.toMatch(/"text"|"value"|"content"|"body"/)
       }
     }

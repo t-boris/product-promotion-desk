@@ -8,6 +8,8 @@ import { FakeClock, FakePage } from '../testing/fakes'
 import { TicketAuthority } from '../tickets'
 import {
   ACCOUNT_CHECK_TOOLS,
+  addressMisnamesAccount,
+  addressWords,
   confirmControlProblem,
   describeIdentity,
   expectedIdentity,
@@ -35,7 +37,7 @@ const PAGE_PROFILE = 'https://www.facebook.com/profile.php?id=61596875050054'
 const LEARNED = placeAddress(PAGE_PROFILE) as string
 
 const facebookPage = (places: string[] = [LEARNED]) =>
-  expectedIdentity({ platform: 'facebook', url: PAGE, target: 'VIVAA', accountIdentity: null, places, placeName: 'VIVAA', kept: null })
+  expectedIdentity({ platform: 'facebook', own: true, url: PAGE, target: 'VIVAA', accountIdentity: null, places, placeName: 'VIVAA', kept: null })
 
 describe('a place of a channel', () => {
   it('is an address read the same whatever "www.", "m." or fb.com, the case of the path and the noise of the query: only the number of a profile.php stays', () => {
@@ -93,19 +95,19 @@ describe('who a channel posts as', () => {
   })
 
   it('is the handle an Instagram address names, and the account\'s own user on Reddit', () => {
-    expect(expectedIdentity({ platform: 'instagram', url: 'https://www.instagram.com/natalmystic/', target: '@natalmystic', accountIdentity: null, places: [], placeName: null, kept: null })).toMatchObject({
+    expect(expectedIdentity({ platform: 'instagram', own: true, url: 'https://www.instagram.com/natalmystic/', target: '@natalmystic', accountIdentity: null, places: [], placeName: null, kept: null })).toMatchObject({
       handle: 'natalmystic',
       ids: ['natalmystic'],
       how: 'target'
     })
-    expect(expectedIdentity({ platform: 'reddit', url: 'https://www.reddit.com/r/astrology', target: 'r/astrology', accountIdentity: 'Natal_Bot', places: [], placeName: null, kept: null })).toMatchObject({
+    expect(expectedIdentity({ platform: 'reddit', own: false, url: 'https://www.reddit.com/r/astrology', target: 'r/astrology', accountIdentity: 'Natal_Bot', places: [], placeName: null, kept: null })).toMatchObject({
       handle: 'natal_bot',
       how: 'target'
     })
   })
 
   it('is what a first check kept when nothing else tells it, and nobody before that', () => {
-    const sources = { platform: 'fake', url: 'https://fake.test/r/astrology', target: 'r/astrology', accountIdentity: null, places: [], placeName: null }
+    const sources = { platform: 'fake', own: false, url: 'https://fake.test/r/astrology', target: 'r/astrology', accountIdentity: null, places: [], placeName: null }
     expect(expectedIdentity({ ...sources, kept: null })).toBeNull()
     expect(expectedIdentity({ ...sources, kept: { name: 'Boris Marenko', profileUrl: 'https://fake.test/u/boris', how: 'first_check' } })).toEqual({
       handle: null,
@@ -114,6 +116,29 @@ describe('who a channel posts as', () => {
       ids: ['boris'],
       how: 'first_check'
     })
+  })
+
+  it('is never a stranger\'s page the channel only watches or replies on: then it is what a first check kept, or nobody yet', () => {
+    // Live 2026-12-04: @catchmyparty, a Page the product watches, was checked as if the browser had to act as it.
+    const stranger = { platform: 'facebook', own: false, url: 'https://www.facebook.com/catchmyparty', target: '@catchmyparty', accountIdentity: null, places: [], placeName: 'Catch My Party' }
+    expect(expectedIdentity({ ...stranger, kept: null })).toBeNull()
+    expect(expectedIdentity({ ...stranger, kept: { name: 'Boris Marenko', profileUrl: 'https://www.facebook.com/boris.marenko', how: 'first_check' } })).toMatchObject({ name: 'Boris Marenko', how: 'first_check' })
+  })
+
+  it('names a mistyped address, not a switch, when the browser acts as the account itself and the address names another handle', () => {
+    // Live 2026-12-04: the channel "@natalmystic.offical" of the account "@natalmystic.official".
+    const expected = expectedIdentity({ platform: 'instagram', own: true, url: 'https://www.instagram.com/natalmystic.offical/', target: '@natalmystic.offical', accountIdentity: null, places: [], placeName: null, kept: null })
+    if (!expected) throw new Error('an Instagram address names a profile')
+    const seen = { name: 'natalmystic.official', profileUrl: 'https://www.instagram.com/natalmystic.official/' }
+    expect(addressMisnamesAccount('instagram', expected, seen, '@natalmystic.official')).toBe(true)
+    expect(addressWords(expected, '@natalmystic.official')).toBe("The channel's address names @natalmystic.offical, but this account is @natalmystic.official. Check the channel's address.")
+    // The browser acts as somebody else than the account: that is a wrong login, and the check switches or signs in as before.
+    expect(addressMisnamesAccount('instagram', expected, { name: 'someone', profileUrl: 'https://www.instagram.com/someone/' }, '@natalmystic.official')).toBe(false)
+    // The account's identity is not known, or is the handle the address names: nothing tells the address is wrong.
+    expect(addressMisnamesAccount('instagram', expected, seen, null)).toBe(false)
+    expect(addressMisnamesAccount('instagram', expected, seen, '@natalmystic.offical')).toBe(false)
+    // An identity a first check kept is not the address's: it is never "misnamed".
+    expect(addressMisnamesAccount('instagram', { handle: null, how: 'first_check' }, seen, '@natalmystic.official')).toBe(false)
   })
 
   it('is named to the owner by its name, else its handle, else the address of its profile', () => {

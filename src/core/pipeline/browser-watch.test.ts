@@ -309,6 +309,23 @@ describe('a channel the app only watches in the browser: a whole look', () => {
   })
 })
 
+describe('the account check before a look (DEC-105)', () => {
+  it('is asked for only on the owner\'s own place: a stranger\'s Page the product watches is read as any visitor reads it', async () => {
+    // Live 2026-12-04: the watch of @catchmyparty, somebody else's Page, stopped on a check that expected the browser to act as that Page.
+    const x = watched({ platform: 'facebook' })
+    x.w.core.db.prepare('UPDATE channels SET url = ?, target = ? WHERE id = ?').run('https://www.facebook.com/catchmyparty', '@catchmyparty', x.channelId)
+    await check(x)
+    expect(x.ai.requests.at(-1)?.checkAccount).toBe(false)
+
+    // The same address when the account is that Page: the owner's own place, so the check comes first.
+    x.w.core.db.prepare('UPDATE accounts SET identity = ? WHERE id = ?').run('@catchmyparty', x.w.account.id)
+    x.w.clock.advance(DAY)
+    await check(x)
+    expect(x.ai.requests).toHaveLength(2)
+    expect(x.ai.requests.at(-1)?.checkAccount).toBe(true)
+  })
+})
+
 describe('a look that was not whole', () => {
   const unmoved = (x: Watched): void => {
     expect(cursor(x)).toBeNull()

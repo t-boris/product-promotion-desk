@@ -494,6 +494,30 @@ export function looksLikeProgress(name: string): boolean {
 }
 
 /**
+ * Why a control is not one browser_submit may press as `next_ref`, in words for the AI; null when it may. The approved content is in the form when
+ * it is pressed, so it must be a step forward and nothing that could publish: a button whose whole name is Next or Continue (`looksLikeProgress`), not
+ * named like a control that publishes, and not a submit button of a form (a control the page marks as a native submit counts as one that publishes, as
+ * in DEC-051). A link is not one: it leads to another page, where the typed content is not.
+ */
+export function nextControlProblem(control: { role: string; name: string; submits?: boolean }): string | null {
+  const name = control.name.replace(/\s+/g, ' ').trim()
+  if (!/^(?:button|input:button)$/.test(control.role) || control.submits === true || !looksLikeProgress(name) || looksLikeSubmit(name)) {
+    return `"${name || 'that control'}" (${control.role}) is not a control that only goes on to the next step of the form: next_ref is a button named Next or Continue that does not publish (not a submit button of the form, not a link).`
+  }
+  return null
+}
+
+/**
+ * Whether a control closes or discards a form, by its whole name: Close, Discard (a post, a draft, the changes), the × of a dialog, and its Russian
+ * word. A post mission presses it while a form holds text only to clear a composer an earlier attempt left open (content this mission did not put
+ * there): a discard publishes nothing. Only a button that does not submit its form: a link of that name leads somewhere.
+ */
+const CLOSES_FORM = /^(?:close|discard(?:\s+(?:post|draft|changes))?|[×✕✖]|закрыть)$/iu
+export function closesForm(control: { role: string; name: string; submits?: boolean }): boolean {
+  return /^(?:button|input:button)$/.test(control.role) && control.submits !== true && CLOSES_FORM.test(control.name.replace(/\s+/g, ' ').trim())
+}
+
+/**
  * Whether a click on this control would open the system's file chooser: a file input itself, or a button or link whose whole name says it
  * picks a file or a picture from the computer ("Select from computer", "Choose files", "Upload a photo"). A chooser is a window of the
  * operating system that nobody answers and that holds the browser until a person does, so a post mission never clicks one: the picture

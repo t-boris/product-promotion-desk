@@ -217,6 +217,11 @@ export const addressIsProfile = (platform: string): boolean => ADDRESS_IS_PROFIL
 /** What the expected identity of a channel is told from. */
 export interface IdentitySources {
   platform: string
+  /**
+   * The channel is the owner's own place (`ownPlace`). Only then does a profile address say who the channel posts as: a stranger's page the owner
+   * watches, or replies on as a visitor, is never the identity the browser is expected to act as.
+   */
+  own: boolean
   /** The channel's address. */
   url: string
   /** The channel's target as the owner gave it ("@vivaa", "r/astrology"). */
@@ -232,13 +237,14 @@ export interface IdentitySources {
 }
 
 /**
- * Who a channel posts as. A channel whose address is a profile (Instagram, Threads, X, TikTok, Pinterest, LinkedIn, a Facebook Page or personal
- * profile) posts as that profile: its handle or number, the numbers of the places its address was sent to, and the name its page shows. A Reddit
- * channel posts as the account's own user. Anything else posts as the identity a first good check saw, or the owner said; null when none is known.
+ * Who a channel posts as. The owner's own channel whose address is a profile (Instagram, Threads, X, TikTok, Pinterest, LinkedIn, a Facebook Page or
+ * personal profile) posts as that profile: its handle or number, the numbers of the places its address was sent to, and the name its page shows. A
+ * Reddit channel posts as the account's own user. Anything else, a stranger's page among them, posts as the identity a first good check saw, or the
+ * owner said; null when none is known.
  */
 export function expectedIdentity(sources: IdentitySources): ChannelIdentity | null {
   const { platform } = sources
-  if (ADDRESS_IS_PROFILE.has(platform)) {
+  if (sources.own && ADDRESS_IS_PROFILE.has(platform)) {
     const own = profileKey(platform, sources.url) ?? (sources.target.trim().startsWith('@') && handleKey(sources.target) !== '' ? handleKey(sources.target) : null)
     if (own) {
       const ids = [own, ...sources.places.map((place) => profileKey(platform, place)).filter((key): key is string => key !== null)]
@@ -256,6 +262,19 @@ export function expectedIdentity(sources: IdentitySources): ChannelIdentity | nu
     return { handle: null, name: kept.name, profileUrl: kept.profileUrl, ids: key ? [key] : [], how: kept.how }
   }
   return null
+}
+
+/**
+ * Whether the channel's address names another handle than the account is known to be (accounts.identity), while the browser acts as that very
+ * account: no switch can put that right, and the address is most likely mistyped (live: the channel "@natalmystic.offical" of the account
+ * "@natalmystic.official"). Only a handle the channel's own address gave counts: a Facebook Page has none (its number names it, and one login acts as
+ * several Pages), and the profile link the AI named, which is on the page, decides who the browser acts as.
+ */
+export function addressMisnamesAccount(platform: string, expected: Pick<ChannelIdentity, 'handle' | 'how'>, seen: SeenIdentity, accountIdentity: string | null | undefined): boolean {
+  if (expected.how !== 'target' || !expected.handle || !accountIdentity) return false
+  const own = handleKey(accountIdentity)
+  if (own === '' || own === handleKey(expected.handle)) return false
+  return seen.profileUrl !== null && profileKey(platform, seen.profileUrl) === own
 }
 
 // ───────────────────────── reading the page ─────────────────────────
@@ -517,6 +536,8 @@ export interface AccountCheckSetup {
   expected: ChannelIdentity | null
   /** Whom the owner said the channel does not post as ("Not this one"); null when nobody. */
   rejected: SeenIdentity | null
+  /** Who the account is known to be (accounts.identity: a key account's handle); null or left out when it is not known. */
+  accountIdentity?: string | null
   state: CheckState
 }
 
@@ -579,6 +600,10 @@ export async function pressAccountMenu(context: CheckToolContext, reference: str
   const { state } = setup
   if (state.menuPresses >= MAX_MENU_PRESSES) return fail(`The account menu was pressed ${MAX_MENU_PRESSES} times in this check, and nothing more is pressed. Record what you see with identity_record, or write one short sentence and stop.`)
   if (!onHosts(await page.url(), hosts)) return fail('The page is not on the platform, so nothing was pressed. Write one short sentence and stop.')
+  // Recorded as the account itself while the address names another handle: no switch is sought, so the menu has nothing to offer.
+  if (state.seen && setup.expected && addressMisnamesAccount(setup.platform, setup.expected, state.seen, setup.accountIdentity)) {
+    return fail('The browser acts as this account itself, and the channel\'s address names another profile: nothing is switched, and nothing is pressed. Write one short sentence and stop.')
+  }
   const facts = await controlFacts(page, reference)
   if (!facts) return fail('That control is not on the page any more. Look again with browser_snapshot.')
   const problem = menuControlProblem(setup.platform, shown, facts, setup.expected)
@@ -626,6 +651,10 @@ export async function recordIdentity(context: CheckToolContext, name: string, pr
     return ok('Recorded. The check is done: write one short sentence and stop.')
   }
   if (sameIdentity(expected, seen, platform)) return ok('Recorded: this is the profile the channel posts as. The check is done: write one short sentence and stop.')
+  // The browser acts as the account itself and the channel's address names another handle: a switch would only leave the account, so none is sought.
+  if (addressMisnamesAccount(platform, expected, seen, setup.accountIdentity)) {
+    return ok(`Recorded: this is the account itself ("${named}"), and the channel's address names ${describeIdentity(expected)}. The address is likely wrong, and nothing is switched: write one short sentence and stop.`)
+  }
   if (state.switched) {
     return ok(
       state.confirmed
@@ -649,6 +678,7 @@ export async function pressSwitch(context: CheckToolContext, reference: string, 
   if (!expected) return fail('Nobody is named as the profile the channel posts as, so nothing is switched. Write one short sentence and stop.')
   if (!state.seen) return fail('Record who the browser acts as with identity_record first.')
   if (sameIdentity(expected, state.seen, platform)) return fail('The browser acts as the profile the channel posts as already: nothing is switched. Write one short sentence and stop.')
+  if (addressMisnamesAccount(platform, expected, state.seen, setup.accountIdentity)) return fail('The browser acts as this account itself, and the channel\'s address names another profile: nothing is switched. Write one short sentence and stop.')
   if (!onHosts(await page.url(), hosts)) return fail('The page is not on the platform, so nothing was pressed. Write one short sentence and stop.')
   const facts = await controlFacts(page, reference)
   if (!facts) return fail('That control is not on the page any more. Look again with browser_snapshot.')
@@ -711,6 +741,8 @@ export interface AccountCheckDeps {
   expected: () => ChannelIdentity | null
   /** Whom the owner said the channel does not post as. */
   rejected: SeenIdentity | null
+  /** Who the account is known to be (accounts.identity); null or left out when it is not known. */
+  accountIdentity?: string | null
   /**
    * A check of this channel passed less than half an hour ago and nobody used a sign-in, sign-out or switch page of the account since: the channel is
    * opened and nothing more is done, unless the page asks to sign in or shows a human check.
@@ -746,6 +778,9 @@ export const CHECK_TIMEOUT = 'The account check did not finish in time, so it is
 export const signedOutWords = (detail: string): string => `Sign-in required: the account is signed out on the site.${detail.trim() ? ` ${detail.trim()}` : ''}`
 export const wrongWords = (seen: SeenIdentity, expected: ChannelIdentity, reason: string): string =>
   `The browser is acting as "${describeIdentity(seen)}", and this channel posts as "${describeIdentity(expected)}". The application could not switch: ${reason}`
+/** The channel's address names another handle than the account is, while the browser acts as the account (`addressMisnamesAccount`). */
+export const addressWords = (expected: Pick<ChannelIdentity, 'handle'>, accountIdentity: string): string =>
+  `The channel's address names @${handleKey(expected.handle ?? '')}, but this account is @${handleKey(accountIdentity)}. Check the channel's address.`
 export const rejectedWords = (seen: SeenIdentity): string =>
   `The browser is acting as "${describeIdentity(seen)}", which you said this channel does not post as. Open the account's browser, switch to the profile this channel posts as once, then try again.`
 const signedOutAfterClearing = (seen: SeenIdentity, detail: string): string =>
@@ -849,7 +884,10 @@ async function lookOnce(deps: AccountCheckDeps, state: CheckState, again: boolea
   deps.say('Reading who the browser acts as')
   const expected = deps.expected()
   try {
-    await deps.look({ platform: deps.platform, expected, rejected: deps.rejected, state }, accountCheckPrompt({ platform: deps.platform, address: deps.address, expected, rejected: deps.rejected, again }))
+    await deps.look(
+      { platform: deps.platform, expected, rejected: deps.rejected, accountIdentity: deps.accountIdentity ?? null, state },
+      accountCheckPrompt({ platform: deps.platform, address: deps.address, expected, rejected: deps.rejected, again })
+    )
   } catch (error) {
     if ((error instanceof AiError && error.kind === 'cancelled') || error instanceof TakeoverError) throw error
     if (!state.seen) {
@@ -900,7 +938,27 @@ export async function runAccountCheck(deps: AccountCheckDeps): Promise<AccountCh
   }
 
   const state = newCheckState()
-  let judged = await lookOnce(deps, state, signedIn)
+  /**
+   * One look of the AI, and when it recorded nobody, the channel opened again and one more look before the check stops: on the owner's own Page a look
+   * once named no profile link while four others passed (2026-12-04), so one empty look is a misreading more often than a page that shows nobody.
+   */
+  const look = async (again: boolean): Promise<Judgement | AccountCheckVerdict> => {
+    const first = await lookOnce(deps, state, again)
+    if (first !== 'unknown') return first
+    deps.log('The AI named no profile link on the page: the channel is opened again and looked at once more.')
+    deps.say('Opening the channel again to look once more')
+    opened = await openUnlessStopped()
+    if (opened.captcha) return stop(CHECK_CAPTCHA, null, 'captcha')
+    if (opened.signedOut) return stop(signedOutWords(''), null, 'login')
+    learn(deps, opened)
+    return lookOnce(deps, state, again)
+  }
+  // The browser acts as the account itself and the channel's address names another handle: the address is what is wrong, so nothing is switched.
+  const misnamed = (seen: SeenIdentity, expected: ChannelIdentity): AccountCheckVerdict | null =>
+    deps.accountIdentity && addressMisnamesAccount(deps.platform, expected, seen, deps.accountIdentity) ? stop(addressWords(expected, deps.accountIdentity), seen) : null
+
+  let judged = await look(signedIn)
+  if (typeof judged !== 'string') return judged
   if (judged === 'right') named(deps, state.seen)
   if (judged === 'right' || judged === 'first') return { passed: true, seen: state.seen, expected: deps.expected(), skipped: false }
   if (judged === 'unknown') return stop(CHECK_UNKNOWN, null)
@@ -910,6 +968,8 @@ export async function runAccountCheck(deps: AccountCheckDeps): Promise<AccountCh
 
   // The browser acts as somebody else than the channel posts as.
   const expected = deps.expected() as ChannelIdentity
+  const wrongAddress = misnamed(seen, expected)
+  if (wrongAddress) return wrongAddress
   if (state.switched) return stop(wrongWords(seen, expected, REASON_SWITCH_DID_NOT_TAKE), seen)
   // Nothing is erased on a guess: only when the AI looked in the account menu and found no way to the profile is the login itself the wrong one.
   if (!state.menuOpened) return stop(wrongWords(seen, expected, REASON_NO_MENU), seen)
@@ -934,11 +994,12 @@ export async function runAccountCheck(deps: AccountCheckDeps): Promise<AccountCh
   if (opened.signedOut) return stop(signedOutAfterClearing(seen, 'The site still asks to sign in.'), seen, 'login')
   learn(deps, opened)
 
-  judged = await lookOnce(deps, state, true)
+  judged = await look(true)
+  if (typeof judged !== 'string') return judged
   if (judged === 'right') named(deps, state.seen)
   if (judged === 'right') return { passed: true, seen: state.seen, expected: deps.expected(), skipped: false }
   if (judged === 'unknown') return stop(CHECK_UNKNOWN, null)
   if (judged === 'timeout') return stop(CHECK_TIMEOUT, null)
   const after = state.seen as SeenIdentity
-  return stop(wrongWords(after, expected, state.switched ? REASON_SWITCH_DID_NOT_TAKE : REASON_AFTER_SIGN_IN), after)
+  return misnamed(after, expected) ?? stop(wrongWords(after, expected, state.switched ? REASON_SWITCH_DID_NOT_TAKE : REASON_AFTER_SIGN_IN), after)
 }

@@ -221,8 +221,11 @@ describe('a send while another mission that acts holds the account', () => {
     const x = await ready()
     publishes(x)
     let release = (): void => undefined
+    let looks = 0
+    // Only the first look waits: it names nobody, so the check looks once more, and that look answers at once.
     x.w.t.engine.on('agent.accountCheck', async () => {
-      await new Promise<void>((resolve) => (release = resolve))
+      looks += 1
+      if (looks === 1) await new Promise<void>((resolve) => (release = resolve))
       return 'Checked.'
     })
     const checking = checkNow(x).catch(() => undefined)

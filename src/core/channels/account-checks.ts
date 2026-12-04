@@ -18,6 +18,7 @@ import {
   type AccountCheckSetup,
   type AccountCheckVerdict
 } from '../browser-agent/account-check'
+import { ownPlace } from '../pipeline/own-place'
 import { found } from './errors'
 import type { SignInService } from './sign-in'
 import { webPlaces } from './web-places'
@@ -118,13 +119,15 @@ export class AccountCheckService {
     return null
   }
 
-  /** Who the channel posts as now: told by its address or its account's login, else kept from a check. */
+  /** Who the channel posts as now: told by its address (only on the owner's own place) or its account's login, else kept from a check. */
   expected(channel: Channel, account: Account): ChannelIdentity | null {
     const row = this.row(channel.id)
     const login = account.identity ?? (account.loginName && !account.loginName.includes('@') ? account.loginName : null)
     const kept = row && (row.how === 'first_check' || row.how === 'owner') && (row.name || row.profile_url) ? { name: row.name, profileUrl: row.profile_url, how: row.how as 'first_check' | 'owner' } : null
     return expectedIdentity({
       platform: channel.platform,
+      // The one rule of whose place a channel is, asked here so the pure function stays free of the database.
+      own: ownPlace(this.core, channel),
       url: channel.url,
       target: channel.target,
       accountIdentity: addressIsProfile(channel.platform) ? null : login,
@@ -200,6 +203,7 @@ export class AccountCheckService {
       hosts,
       expected: () => this.expected(channel, account),
       rejected,
+      accountIdentity: account.identity,
       trusted: !input.fresh && this.trusted(channel.id, account.id, epoch),
       learnPlace: (address, how) => this.learnPlace(channel, address, how, hosts),
       notePlaceName: (name) => this.write(channel.id, { place_name: name }),

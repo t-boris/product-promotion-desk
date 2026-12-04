@@ -29,7 +29,6 @@ import {
   type WatchStat,
   type WatchRecorded
 } from '../browser-agent/watch'
-import { addressIsProfile } from '../browser-agent/account-check'
 import { MAX_LOOK_BACK_DAYS } from '../channels/settings'
 import { webPlaces } from '../channels/web-places'
 import { platformLabel } from '../../shared/post-format'
@@ -38,6 +37,7 @@ import type { FindingStore } from './findings'
 import type { FindingPictures } from './finding-pictures'
 import type { Ingestor } from './ingest'
 import type { FlowStore } from './store'
+import { ownPlace } from './own-place'
 import { OVERLAP_MS } from './triage'
 import { errorMessage } from './util'
 
@@ -138,8 +138,9 @@ export class BrowserWatchFlow {
 
     let outcome: WatchOutcome
     try {
-      // A channel whose address is the account's own profile is the owner's own place: the account check comes first (DEC-105).
-      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: webPlaces(channel).hosts, brief: this.brief(channel, account, firstLook, days, since), record, recordStats, recordBody, checkAccount: addressIsProfile(channel.platform), scheduled })
+      // The account check comes first only on the owner's own place (DEC-105). A stranger's page the product only watches is read as any visitor reads
+      // it: the browser is not expected to act as that page, and a check that expected it stopped the watch of @catchmyparty (2026-12-04).
+      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: webPlaces(channel).hosts, brief: this.brief(channel, account, firstLook, days, since), record, recordStats, recordBody, checkAccount: ownPlace(this.core, channel), scheduled })
     } catch (error) {
       if (error instanceof ApiError && NOT_STARTED.has(error.code)) return deferred(`The channel was not looked at: ${error.message}`)
       this.core.log.error('monitor', `The look at the channel stopped unexpectedly: ${errorMessage(error)}`, channel.id)

@@ -2311,3 +2311,21 @@ Plan:
 - [x] A send (and the owner's presses) stops the looks running on the account through the existing Stop path and starts; a send behind another task that acts waits up to 15 minutes with a waiting state; looks start only when nothing else runs or waits on the account, and not for 5 minutes after a task that acts; a second scheduled look of the same account is skipped for the cycle.
 - [x] A check stopped part way records nothing; a reused pass no longer extends the 30 minutes.
 - Unproven live: how fast a real engine run stops; a second send on the same account waits in the send flow's per-account lock without waiting words; due scheduled sends go one at a time.
+
+## Two live defects of 2026-12-04: the check on strangers' pages, and Facebook's two-step composer
+A. "Account check of @catchmyparty (Personal Boris): stopped. The application could not tell which profile the browser is acting as": a stranger's Page the product only watches was checked as if the browser had to act as it (the watch passed `checkAccount: addressIsProfile(platform)`).
+- [x] Looks check the account only on the owner's own place (`ownPlace`); audience and post numbers keep `true` where their flow guarantees it (say which).
+- [x] Who a channel posts as comes from its address only when it is the owner's own place (computed in core, passed to `expectedIdentity`); a stranger's page posts as the identity a first good check kept, or the owner's.
+- [x] A look that records nobody ('unknown') is made once more with the channel opened again, before the check stops.
+- [x] A channel address that names another handle than the account's own known identity, while the browser acts as that identity: say the address is probably wrong ("Check the channel's address"), never try to switch.
+B. Facebook's composer keeps the text and the pictures on step 1 and "Post" on step 2 (after Next); `browser_submit` could not type and then go on.
+- [x] `browser_submit` with `next_ref` (a Next/Continue control, never one that publishes): types, reads back, presses Next, records the typed content for this document; then `browser_submit` with `submit_ref` only presses the publishing control under a ticket after checking the page shows nothing else than the approved content. Field refs in the second call are refused; submit-only without the typed step is refused for a post with text.
+- [x] While the typed content is in the form only Next/Continue are clicked (as with pictures).
+- [x] A composer left open by an earlier attempt (content this mission did not put there): the brief says to close it (Close, Discard, ×; confirm "Discard") and start again; the click guards let exactly those through while a field holds text.
+- [x] Brief, tool descriptions, Russian strings; tests (Facebook shape, Instagram shape unchanged, refusals, discard); `npm run verify`.
+### Review
+- Built, not committed, no version change; `npm run verify` passes (7720+ tests).
+- The scope rule is `ownPlace` everywhere: the watch asks for the check only on the owner's own place; audience and post numbers keep `true` (their flows only reach own places). A stranger's page expects the identity a first check kept.
+- Unproven live: Facebook's real composer (whether its Next is a plain button, whether step 2 shows the text in a field, whether "Discard post?" names its button "Discard"); the retry on the owner's own Page; the address wording on the owner's Natal Mystic channel.
+- Gap: the owner's own profile with no confirmed post and an account identity that does not match its address (e.g. @sirius.art.studio24) now counts as a stranger's page: its check keeps the first good identity instead of the address.
+- Residual: a composer left open with only a picture (no text) is not seen by any guard; the brief tells the AI to discard it.

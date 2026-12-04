@@ -14,6 +14,7 @@ export const RU_ACCOUNT_CHECK: Record<string, string> = {
   'Opening the channel to check the account': 'Открываю канал, чтобы проверить аккаунт',
   'Signing in with the saved password': 'Вхожу с сохранённым паролем',
   'Reading who the browser acts as': 'Смотрю, от чьего имени действует браузер',
+  'Opening the channel again to look once more': 'Открываю канал ещё раз, чтобы посмотреть снова',
   'Erasing this site’s data in the account’s browser': 'Удаляю данные этого сайта в браузере аккаунта',
   'Pressed the account menu': 'Нажато меню аккаунта',
   'Recorded who the browser acts as': 'Записано, от чьего имени действует браузер',
@@ -89,6 +90,7 @@ const VERDICTS: readonly PatternRule[] = [
     (_, seen, detail) => `Требуется вход: приложение вышло из этого сайта в браузере аккаунта, потому что он действовал от имени «${seen}», а сохранённый пароль не выполнил вход снова.${detail ? ` ${ruDetail(detail)}` : ''}`
   ],
   [/^Sign-in required: the account is signed out on the site\.(?: (.+))?$/, (_, detail) => `Требуется вход: на сайте выполнен выход из аккаунта.${detail ? ` ${ruDetail(detail)}` : ''}`],
+  [/^The channel's address names (@\S+), but this account is (@\S+)\. Check the channel's address\.$/, (_, named, account) => `Адрес канала называет ${named}, а этот аккаунт — ${account}. Проверьте адрес канала.`],
   [/^The browser acts as "(.+)", the profile this channel posts as\.$/, (_, seen) => `Браузер действует от имени «${seen}» — профиля, от которого публикует этот канал.`],
   [/^The browser acts as "(.+)": kept as the profile this channel posts as\.$/, (_, seen) => `Браузер действует от имени «${seen}»: он запомнен как профиль, от которого публикует этот канал.`]
 ]
@@ -128,6 +130,10 @@ export const RU_ACCOUNT_CHECK_PATTERNS: readonly PatternRule[] = [
   [
     /^Account check of (.+?) \((.+?)\): The channel's address opened as (.+): kept as the same place of the channel\.$/,
     (_, channel, account, address) => `Проверка аккаунта для ${channel} (${account}): адрес канала открылся как ${address} — запомнен как то же место канала.`
+  ],
+  [
+    /^Account check of (.+?) \((.+?)\): The AI named no profile link on the page: the channel is opened again and looked at once more\.$/,
+    (_, channel, account) => `Проверка аккаунта для ${channel} (${account}): ИИ не назвал на странице ни одной ссылки на профиль — канал открывается ещё раз, и ИИ смотрит снова.`
   ],
   [
     /^Account check of (.+?) \((.+?)\): The account is signed out on the site \((.+)\): the saved password is tried\.$/,

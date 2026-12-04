@@ -601,3 +601,7 @@
 - What happened: the owner's Send failed twice with "The AI is already working on Personal Boris": a scheduled look had started after one of my restarts of the installed app. I had restarted the app several times while the owner was using it, and each start begins with looks.
 - Rule: anything the owner presses (send, reply, check) has priority over reading the application does by itself; a busy account makes the owner's action wait or stop the reading, never fail at once. When adding a new kind of background run, check what happens if the owner presses something on the same account during it.
 - Rule for me: restarting the owner's installed app starts its schedule; do it once per release, not repeatedly for checks, and say so when the owner is working in it.
+
+## 2026-12-04: one rule decides "the owner's own place"
+- What happened: 1.2.0 ran the account check on every Facebook/Instagram channel (`addressIsProfile(platform)`), so a watched stranger's Page (@catchmyparty) was expected to be the profile the browser acts as, and its watch stopped with "needs owner".
+- Rule: whenever a step depends on whether a channel is the owner's own (account check, who it posts as, presses on own pages), ask `ownPlace(core, channel)`; never infer it from the platform or the address shape. Test a watched stranger's page for every new step of a look.

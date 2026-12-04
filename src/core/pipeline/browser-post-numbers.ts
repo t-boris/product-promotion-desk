@@ -120,7 +120,8 @@ export class BrowserPostNumbers {
     }
     let outcome: WatchOutcome
     try {
-      // The numbers under the owner's own posts are read as the owner: the account check comes first (DEC-105).
+      // The numbers under the owner's own posts are read as the owner, so the account check comes first (DEC-105). Only confirmed standalone posts of
+      // this channel are read (its connector reads Reddit's), so the owner publishes on it and `ownPlace` holds: `true` never checks a stranger's page.
       outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: site.hosts, brief, record: () => ({ stored: 0, known: 0 }), numbers: { posts: posts.length, record }, checkAccount: true, scheduled: !byOwner })
     } catch (error) {
       if (error instanceof ApiError && NOT_STARTED.has(error.code)) return this.cannot(byOwner, error.message)
