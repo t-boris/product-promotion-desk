@@ -387,12 +387,12 @@ describe('which control only goes on to the next step of a form', () => {
 })
 
 describe('which control only declines an offer the site makes after the press (the owner\'s decision of 2026-12-04)', () => {
-  it.each(['Not now', 'Not Now', '  not   now ', 'Skip', 'No thanks', 'No, thanks', 'Maybe later', 'Cancel', 'Не сейчас', 'Пропустить', 'Нет, спасибо', 'Нет спасибо'])('a button named "%s" is one', (name) => {
+  it.each(['Not now', 'Not Now', '  not   now ', 'Skip', 'No thanks', 'No, thanks', 'Maybe later', 'Не сейчас', 'Пропустить', 'Нет, спасибо', 'Нет спасибо'])('a button named "%s" is one', (name) => {
     expect(declinesOffer({ role: 'button', name })).toBe(true)
     expect(declinesOffer({ role: 'input:button', name })).toBe(true)
   })
 
-  it.each(['Add button', 'Boost post', 'Boost', 'Post', 'Share now', 'Share', 'Publish', 'Edit', 'Add', 'Not now, post later', 'Skip and post', 'Cancel post', '×', 'Close', 'Log out', 'Next', 'Done', 'OK', 'Not', ''])('a button named "%s" is not', (name) => {
+  it.each(['Add button', 'Boost post', 'Boost', 'Post', 'Share now', 'Share', 'Publish', 'Edit', 'Add', 'Not now, post later', 'Skip and post', 'Cancel', 'Cancel post', 'Отмена', '×', 'Close', 'Log out', 'Next', 'Done', 'OK', 'Not', ''])('a button named "%s" is not', (name) => {
     expect(declinesOffer({ role: 'button', name })).toBe(false)
   })
 

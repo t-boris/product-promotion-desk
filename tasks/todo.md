@@ -2341,3 +2341,4 @@ B. Facebook's composer keeps the text and the pictures on step 1 and "Post" on s
 - Live: Facebook held the approved post behind "Add button" / "Not now" after Post; the mission could press nothing, the post never appeared.
 - [x] `declinesOffer`: after the publishing press, one click on a new control that only declines (Not now, Skip, No thanks…), checked on the AI's look and a fresh one; everything else stays refused. In the brief and the AI's steps.
 - Unproven: the real Facebook prompt (its control's role and name).
+- 1.2.7: "Cancel" removed from the decline words. The owner approved Not now / Skip / No thanks; a Cancel shown after the press may stop the upload of the approved post. "Cancel" and "Отмена" are tested as refused.

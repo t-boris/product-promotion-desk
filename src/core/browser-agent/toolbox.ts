@@ -520,7 +520,7 @@ const SUBMITTED =
 const DECLINE_LOOK_FIRST =
   'To decline an offer the site laid over the page after the press (its Not now or Skip), look at the page with browser_snapshot first and use a label from that look.'
 const NOT_A_DECLINE = (name: string): string =>
-  `"${oneLine(name, 60) || 'That control'}" is not the Not now or Skip of an offer: after the press, browser_click presses only a button whose whole name declines (Not now, Skip, No thanks, Maybe later, Cancel), once.`
+  `"${oneLine(name, 60) || 'That control'}" is not the Not now or Skip of an offer: after the press, browser_click presses only a button whose whole name declines (Not now, Skip, No thanks, Maybe later), once.`
 const BEFORE_THE_PRESS = (name: string): string => `"${oneLine(name, 60) || 'That control'}" was on the page before the press, so it is not part of an offer the site made after it.`
 /** The owner used a sign-in or sign-out page of the account's session while the mission worked (DEC-038): who is signed in is not known any more. */
 export const SESSION_MOVED =

@@ -522,7 +522,8 @@ export function closesForm(control: { role: string; name: string; submits?: bool
  * behind "Add button" / "Not now" until the offer was answered (live, 2026-12-04). The whole name counts, and only these words (the owner's decision of
  * 2026-12-04): a name that says more ("Not now, post later"), a sign (×) and anything that adds, changes, publishes again or signs out is not one.
  */
-const DECLINES_OFFER = /^(?:not now|skip|no,? thanks|maybe later|cancel|не сейчас|пропустить|нет,? спасибо)$/iu
+// "Cancel" is not one: after the press a site may show it to stop the upload of the approved post, and pressing it would keep the post from going out.
+const DECLINES_OFFER = /^(?:not now|skip|no,? thanks|maybe later|не сейчас|пропустить|нет,? спасибо)$/iu
 /** What an offer itself does. Kept apart from the list above, so that a word added to the list later cannot let one of these through. */
 const OFFER_ACTION = /(?<![\p{L}\p{N}])(?:add|boost|edit|share|publish|post|добавить|продвигать|продвинуть|редактировать|изменить|поделиться|опубликовать)(?![\p{L}\p{N}])/iu
 
@@ -531,7 +532,7 @@ export const DECLINE_OFFER_RULE =
   'After browser_submit pressed the control that publishes, if the site covers the page with an offer to add something to the post (a button, a boost) with a choice like Not now or Skip, press that Not now or Skip once with browser_click: it declines the offer, and the post goes out as approved. Press nothing else.'
 
 /**
- * Whether a control only declines an offer of the site (Not now, Skip, No thanks, Maybe later, Cancel; Не сейчас, Пропустить, Нет, спасибо), by its whole
+ * Whether a control only declines an offer of the site (Not now, Skip, No thanks, Maybe later; Не сейчас, Пропустить, Нет, спасибо), by its whole
  * name with the spacing folded: a button that does not submit a form. A link leads somewhere, and a control named like one that publishes, or one that
  * names what an offer does (Add, Boost, Edit, Share, Publish, Post), is never one.
  */
