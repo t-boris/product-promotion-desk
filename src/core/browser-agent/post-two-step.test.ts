@@ -14,7 +14,7 @@ import type { PageStep, PageStepResult } from '../ports'
 import { FakeClock, FakePage } from '../testing/fakes'
 import { TicketAuthority } from '../tickets'
 import { TestAuthority } from './post-test-helpers'
-import { closesForm, nextControlProblem, type ApprovedContent, type ApprovedFile } from './post-submit'
+import { DECLINE_OFFER_RULE, closesForm, nextControlProblem, type ApprovedContent, type ApprovedFile } from './post-submit'
 import { BrowserToolbox } from './toolbox'
 
 interface Item {
@@ -44,6 +44,16 @@ class ComposerPage extends FakePage {
   preview: 'none' | 'ours' | 'other' = 'none'
   /** The first step's Next is a submit button of the form. */
   nextSubmits = false
+  /**
+   * Offers laid over the page after Post, one after another (live on Facebook, 2026-12-04: "Add button" and "Not now"): the post is held, with the
+   * composer behind the offer, until the first one is answered.
+   */
+  offers = 0
+  /** The offer shown now (1 for the first), or 0 when none is. */
+  private offer = 0
+  private held: { text: string; pictures: number } | null = null
+  /** A banner of the page from the start, with a "Not now" of its own (a site's "Turn on notifications?"). */
+  notice = false
   readonly clicked: string[] = []
   readonly published: { text: string; pictures: number }[] = []
 
@@ -52,6 +62,12 @@ class ComposerPage extends FakePage {
   }
 
   items(): Item[] {
+    const at = 3 * this.offer + 3
+    const offer = this.offer > 0 ? [{ ref: `e${at}`, role: 'button', name: 'Add button' }, { ref: `e${at + 1}`, role: 'button', name: 'Not now' }, { ref: `e${at + 2}`, role: 'button', name: 'Boost post' }] : []
+    return [...this.composer(), ...offer, ...(this.notice ? [{ ref: 'e20', role: 'button', name: 'Not now' }] : [])]
+  }
+
+  private composer(): Item[] {
     if (!this.open) return [{ ref: 'e1', role: 'button', name: "What's on your mind?" }]
     // "Discard post?" lies over the composer, whose text field is still there behind it.
     if (this.confirming) return [{ ref: 'e1', role: 'button', name: 'Discard' }, { ref: 'e2', role: 'button', name: 'Continue editing' }, { ref: 'e3', role: 'textbox', name: "What's on your mind, VIVAA?" }]
@@ -139,9 +155,15 @@ class ComposerPage extends FakePage {
     } else if (item.name === 'Discard') Object.assign(this, { confirming: false, open: false, step: 1, text: '', pictures: 0 })
     else if (item.name === 'Continue editing') this.confirming = false
     else if (item.name === 'Next') this.step = 2
+    else if (item.name === 'Post' && this.offers > 0 && this.offer === 0) Object.assign(this, { held: { text: this.text, pictures: this.pictures }, offer: 1 })
     else if (item.name === 'Post' || item.name === 'Share') {
       this.published.push({ text: this.text, pictures: this.pictures })
       Object.assign(this, { open: false, step: 1, text: '', pictures: 0 })
+    } else if (item.name === 'Not now' && item.ref !== 'e20') {
+      if (this.held) this.published.push(this.held)
+      this.held = null
+      this.offer = this.offer < this.offers ? this.offer + 1 : 0
+      if (this.offer === 0) Object.assign(this, { open: false, step: 1, text: '', pictures: 0 })
     }
     return { status: 'done', detail: 'ok' }
   }
@@ -373,5 +395,82 @@ describe('a composer an earlier attempt left open', () => {
     expect(closesForm({ role: 'button', name: 'Close', submits: true })).toBe(false)
     expect(closesForm({ role: 'link', name: 'Close' })).toBe(false)
     for (const name of ['Close and post', 'Post', 'Discard and share', 'Closed groups']) expect(closesForm({ role: 'button', name }), name).toBe(false)
+  })
+})
+
+describe('an offer the site lays over the page after the press (Facebook\'s "Add button" / "Not now", the owner\'s decision of 2026-12-04)', () => {
+  const DECLINED = 'After the press, declined the site\'s offer: "Not now"'
+
+  it('is declined once with Not now: the post Facebook held goes out as approved, and the press is in the AI\'s steps', async () => {
+    const t = setup()
+    t.page.offers = 1
+    t.page.preview = 'ours' // the composer still holds the approved text behind the offer
+    await typedBeforeNext(t)
+    const pressed = await t.call('browser_submit', { submit_ref: 'e2' })
+    expect(pressed.isError).toBeUndefined()
+    expect(pressed.text).toContain(DECLINE_OFFER_RULE)
+    // Facebook holds the post until the offer is answered.
+    expect(t.page.published).toEqual([])
+    expect(t.authority.committed).toBe(true)
+
+    await t.call('browser_snapshot')
+    for (const ref of ['e6', 'e8']) expect(await t.call('browser_click', { ref }), ref).toMatchObject({ isError: true, text: expect.stringContaining('nothing more may be clicked') }) // Add button, Boost post
+    const declined = await t.call('browser_click', { ref: 'e7' })
+
+    expect(declined.isError).toBeUndefined()
+    expect(declined.text).toContain(DECLINED)
+    expect(t.page.published).toEqual([{ text: CAPTION, pictures: 1 }])
+    expect(t.page.clicked).toEqual(['Next', 'Post', 'Not now'])
+    expect(t.page.typings).toBe(1)
+    expect(t.authority.leases).toBe(2)
+    expect(t.said).toContain(DECLINED)
+    expect(t.toolbox.steps).toContain('after the press, declined the site\'s offer: "Not now"')
+    expect(t.toolbox.steps).toContain('clicked "Add button" (refused: The approved content was submitted')
+  })
+
+  it('is declined only once: the Not now of a second offer, and every other tool, is refused after it', async () => {
+    const t = setup()
+    t.page.offers = 2
+    await typedBeforeNext(t)
+    await t.call('browser_submit', { submit_ref: 'e2' })
+    await t.call('browser_snapshot')
+    expect((await t.call('browser_click', { ref: 'e7' })).isError).toBeUndefined()
+    await t.call('browser_snapshot')
+
+    expect(await t.call('browser_click', { ref: 'e10' })).toMatchObject({ isError: true, text: expect.stringContaining('nothing more may be clicked') }) // the second offer's Not now
+    for (const [tool, args] of [['browser_select', { ref: 'e4', option: 'Only me' }], ['browser_navigate', { url: PAGE }], ['browser_attach', { ref: 'e1' }], ['browser_submit', { submit_ref: 'e2' }]] as const) {
+      expect(await t.call(tool, args), tool).toMatchObject({ isError: true, text: expect.stringContaining('was submitted') })
+    }
+    expect(t.page.clicked).toEqual(['Next', 'Post', 'Not now'])
+    expect(t.page.published).toHaveLength(1)
+    expect(t.authority.leases).toBe(2)
+  })
+
+  it('takes a look after the press and a control new since it: a Not now the page had before the press follows the old rules, and is no offer after it', async () => {
+    const t = setup()
+    t.page.notice = true
+    t.page.offers = 1
+    await t.call('browser_snapshot')
+    // Before the press a Not now is an ordinary click: it goes on while the form is empty, and it is not the one press after the press.
+    expect((await t.call('browser_click', { ref: 'e20' })).isError).toBeUndefined()
+    await typedBeforeNext(t)
+    expect(await t.call('browser_click', { ref: 'e20' })).toMatchObject({ isError: true, text: expect.stringContaining('only a control named Next or Continue is clicked') })
+    expect((await t.call('browser_submit', { submit_ref: 'e2' })).isError).toBeUndefined()
+
+    // The labels the AI holds are those of its look before the press.
+    expect(await t.call('browser_click', { ref: 'e7' })).toMatchObject({ isError: true, text: expect.stringContaining('look at the page with browser_snapshot first') })
+    await t.call('browser_snapshot')
+    expect(await t.call('browser_click', { ref: 'e20' })).toMatchObject({ isError: true, text: expect.stringContaining('was on the page before the press') })
+    // Neither refusal used the press up.
+    expect((await t.call('browser_click', { ref: 'e7' })).isError).toBeUndefined()
+    expect(t.page.clicked).toEqual(['Not now', 'Next', 'Post', 'Not now'])
+    expect(t.page.published).toEqual([{ text: CAPTION, pictures: 1 }])
+    expect(t.toolbox.steps).toContain('2. clicked "Not now" |')
+  })
+
+  it('is told to the AI in its instructions, in browser_click and in the answer of the press', () => {
+    const t = setup()
+    expect(t.toolbox.instructions).toContain(DECLINE_OFFER_RULE)
+    expect(t.toolbox.tools.find((tool) => tool.name === 'browser_click')?.description).toContain(DECLINE_OFFER_RULE)
   })
 })

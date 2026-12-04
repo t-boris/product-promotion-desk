@@ -11,6 +11,7 @@ describe('a call in a few words', () => {
     ['browser_click', { label: 'Reply' }, 'clicked "Reply"'],
     ['browser_click', { textBox: true }, 'clicked a text box'],
     ['browser_click', {}, 'clicked'],
+    ['browser_click', { label: 'Not now', afterPress: true }, 'after the press, declined the site\'s offer: "Not now"'],
     ['browser_select', { label: 'Sort by', option: 'Best' }, 'chose "Best" in "Sort by"'],
     ['browser_select', { textBox: true, option: 'Best' }, 'chose "Best" in a text box'],
     ['browser_attach', {}, 'put the pictures in'],

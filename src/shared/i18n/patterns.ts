@@ -210,6 +210,8 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^Menu(.+)$/, (_, rest) => `Меню${rest}`],
   [/^Mail (.+)$/, (_, rest) => `Почта ${rest}`],
   [/^The AI is waiting for you — (.+)$/, (_, label) => `ИИ ждёт вас — ${label}`],
+  // The one press a post mission makes after the press that published: the control's name stays as the site shows it.
+  [/^After the press, declined the site's offer: "(.+?)"(?: \((.+)\))?$/, (_, name, detail) => `После нажатия кнопки публикации отклонено предложение сайта: «${name}»${detail ? ` (${detail})` : ''}`],
   [/^\(1 of (\d+)\)$/, (_, n) => `(1 из ${n})`],
   [/^Showing (\d+) of (\d+) channels; the others are in each channel's own tile\.$/, (_, a, b) => `Показано ${a} из ${b} каналов; остальные — в карточках отдельных каналов.`],
   [/^Showing (\d+) of (\d+)$/, (_, a, b) => `Показано ${a} из ${b}`],

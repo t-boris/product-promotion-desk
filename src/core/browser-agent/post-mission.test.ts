@@ -135,6 +135,15 @@ describe('what the brief says about clicking (DEC-051)', () => {
     expect(newPost()).not.toContain('Once the approved pictures are in the form')
   })
 
+  it('says the one press after the press: the Not now or Skip of an offer the site lays over the page, once, and nothing else', () => {
+    for (const text of [reply(), newPost(), brief('facebook'), brief('instagram')]) {
+      expect(text).toContain(
+        '- After browser_submit pressed the control that publishes, if the site covers the page with an offer to add something to the post (a button, a boost) with a choice like Not now or Skip, press that Not now or Skip once with browser_click: it declines the offer, and the post goes out as approved. Press nothing else.'
+      )
+      expect(text).toContain('If it says the button was pressed, never call it again and never click anything else, but for the one Not now or Skip below.')
+    }
+  })
+
   it('says how a form with the text and the control that publishes on different steps is published, and to discard a composer left open', () => {
     for (const text of [reply(), newPost(), brief('facebook')]) {
       expect(text).toContain("If the form's text field and its publishing control are on different steps (a Next or Continue between them), call browser_submit with the text fields and next_ref, then browser_submit with submit_ref only.")

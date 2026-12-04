@@ -34,6 +34,8 @@ export interface StepSubject {
   option?: string
   /** What a report_result said (done, needs_owner or failed). */
   status?: string
+  /** The click was the one decline of an offer the site laid over the page after the press that published: the log says so, not a bare "clicked". */
+  afterPress?: boolean
 }
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
@@ -51,6 +53,7 @@ export function describeCall(tool: string, subject: StepSubject = {}): string {
     case 'browser_navigate':
       return subject.address ? `opened ${clip(subject.address, TRACE_ADDRESS_MAX)}` : 'opened an address'
     case 'browser_click':
+      if (subject.afterPress && target) return `after the press, declined the site's offer: ${target}`
       return target ? `clicked ${target}` : 'clicked'
     case 'browser_select':
       return subject.option ? `chose "${clip(subject.option, TRACE_LABEL_MAX)}"${target ? ` in ${target}` : ''}` : `chose in ${target || 'a list'}`

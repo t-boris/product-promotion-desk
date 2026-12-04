@@ -518,6 +518,29 @@ export function closesForm(control: { role: string; name: string; submits?: bool
 }
 
 /**
+ * The words that only decline what a site offers to add to a post or change about it, after the press that published: Facebook held an approved post
+ * behind "Add button" / "Not now" until the offer was answered (live, 2026-12-04). The whole name counts, and only these words (the owner's decision of
+ * 2026-12-04): a name that says more ("Not now, post later"), a sign (×) and anything that adds, changes, publishes again or signs out is not one.
+ */
+const DECLINES_OFFER = /^(?:not now|skip|no,? thanks|maybe later|cancel|не сейчас|пропустить|нет,? спасибо)$/iu
+/** What an offer itself does. Kept apart from the list above, so that a word added to the list later cannot let one of these through. */
+const OFFER_ACTION = /(?<![\p{L}\p{N}])(?:add|boost|edit|share|publish|post|добавить|продвигать|продвинуть|редактировать|изменить|поделиться|опубликовать)(?![\p{L}\p{N}])/iu
+
+/** What the AI is told about the one press after the press that published: the brief, the toolbox's instructions and the answer of browser_submit say it. */
+export const DECLINE_OFFER_RULE =
+  'After browser_submit pressed the control that publishes, if the site covers the page with an offer to add something to the post (a button, a boost) with a choice like Not now or Skip, press that Not now or Skip once with browser_click: it declines the offer, and the post goes out as approved. Press nothing else.'
+
+/**
+ * Whether a control only declines an offer of the site (Not now, Skip, No thanks, Maybe later, Cancel; Не сейчас, Пропустить, Нет, спасибо), by its whole
+ * name with the spacing folded: a button that does not submit a form. A link leads somewhere, and a control named like one that publishes, or one that
+ * names what an offer does (Add, Boost, Edit, Share, Publish, Post), is never one.
+ */
+export function declinesOffer(control: { role: string; name: string; submits?: boolean }): boolean {
+  const name = control.name.replace(/\s+/g, ' ').trim()
+  return /^(?:button|input:button)$/.test(control.role) && control.submits !== true && DECLINES_OFFER.test(name) && !looksLikeSubmit(name) && !OFFER_ACTION.test(name)
+}
+
+/**
  * Whether a click on this control would open the system's file chooser: a file input itself, or a button or link whose whole name says it
  * picks a file or a picture from the computer ("Select from computer", "Choose files", "Upload a photo"). A chooser is a window of the
  * operating system that nobody answers and that holds the browser until a person does, so a post mission never clicks one: the picture

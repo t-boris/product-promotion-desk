@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changesProfile, composePageOf, describeHeld, destinationMatches, fieldValueScript, formTextScript, isAttachControl, opensFileChooser, usesComposerDialog, looksLikeProgress, looksLikeSubmit, neverClicked, normalizeText, onComposePage, parseHeldText, platformWarning, replyTarget, sameContent } from './post-submit'
+import { changesProfile, composePageOf, declinesOffer, describeHeld, destinationMatches, fieldValueScript, formTextScript, isAttachControl, opensFileChooser, usesComposerDialog, looksLikeProgress, looksLikeSubmit, neverClicked, normalizeText, onComposePage, parseHeldText, platformWarning, replyTarget, sameContent } from './post-submit'
 
 const HOSTS = ['reddit.com']
 const COMMENT = 'https://www.reddit.com/r/astrology/comments/abc123/my_chart/def456/'
@@ -383,6 +383,22 @@ describe('which control only goes on to the next step of a form', () => {
   it('is never a control that publishes', () => {
     for (const name of ['Next', 'Continue', 'Далее']) expect(looksLikeSubmit(name)).toBe(false)
     for (const name of ['Share', 'Post', 'Publish']) expect(looksLikeProgress(name)).toBe(false)
+  })
+})
+
+describe('which control only declines an offer the site makes after the press (the owner\'s decision of 2026-12-04)', () => {
+  it.each(['Not now', 'Not Now', '  not   now ', 'Skip', 'No thanks', 'No, thanks', 'Maybe later', 'Cancel', 'Не сейчас', 'Пропустить', 'Нет, спасибо', 'Нет спасибо'])('a button named "%s" is one', (name) => {
+    expect(declinesOffer({ role: 'button', name })).toBe(true)
+    expect(declinesOffer({ role: 'input:button', name })).toBe(true)
+  })
+
+  it.each(['Add button', 'Boost post', 'Boost', 'Post', 'Share now', 'Share', 'Publish', 'Edit', 'Add', 'Not now, post later', 'Skip and post', 'Cancel post', '×', 'Close', 'Log out', 'Next', 'Done', 'OK', 'Not', ''])('a button named "%s" is not', (name) => {
+    expect(declinesOffer({ role: 'button', name })).toBe(false)
+  })
+
+  it('is a button that does not submit a form: never a link, a submit button, a menu item or a text box of that name', () => {
+    expect(declinesOffer({ role: 'button', name: 'Not now', submits: true })).toBe(false)
+    for (const role of ['link', 'input:submit', 'menuitem', 'textbox', 'option']) expect(declinesOffer({ role, name: 'Not now' }), role).toBe(false)
   })
 })
 

@@ -216,6 +216,10 @@ describe('translateText engine & dynamic patterns', () => {
     expect(translateText('The AI could not publish. Nothing was submitted. The AI says: Timeout.', 'ru')).toBe(
       'ИИ не смог опубликовать. Ничего не было отправлено. Ответ ИИ: Timeout.'
     )
+    expect(translateText('After the press, declined the site\'s offer: "Not now"', 'ru')).toBe('После нажатия кнопки публикации отклонено предложение сайта: «Not now»')
+    expect(translateText('After the press, declined the site\'s offer: "Не сейчас" (the page did not confirm it)', 'ru')).toBe(
+      'После нажатия кнопки публикации отклонено предложение сайта: «Не сейчас» (the page did not confirm it)'
+    )
     expect(translateText('How this account writes and what it may talk about. Up to 280 characters.', 'ru')).toBe(
       'Как пишет этот аккаунт и о чём может говорить. До 280 символов.'
     )

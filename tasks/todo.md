@@ -2336,3 +2336,8 @@ B. Facebook's composer keeps the text and the pictures on step 1 and "Post" on s
 - [x] The feed verify script counts story_message blocks as loaded posts (tested on a stand-in DOM, and run on the real Page in the copy: shimmers → loaded 2 after scrolling, no false hit; an older post found).
 - [x] When the page cannot be read after a press, the AI's words are kept in the result as when the text is not found.
 - Unproven: what Facebook showed after Post (the AI's words); whether a real publish is confirmed by the fallback (no time label on the card, rule 4 of pickFreshBrowserPost).
+
+## 1.2.6: one decline press after the press that publishes (owner's yes, 2026-12-04)
+- Live: Facebook held the approved post behind "Add button" / "Not now" after Post; the mission could press nothing, the post never appeared.
+- [x] `declinesOffer`: after the publishing press, one click on a new control that only declines (Not now, Skip, No thanks…), checked on the AI's look and a fresh one; everything else stays refused. In the brief and the AI's steps.
+- Unproven: the real Facebook prompt (its control's role and name).
