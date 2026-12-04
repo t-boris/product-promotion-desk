@@ -2303,4 +2303,5 @@ Plan:
 - Live on the owner's "Facebook Boris" (installed 1.2.0): the scheduled look's check at 21:13 learned facebook.com/profile.php?id=61596875050054 as the same place and passed ("acts as Boris Marenko"); "Check the account now" passed again; Insta Boris passed ("borisbuildsparties").
 - The browser was already acting as Boris Marenko (the owner had switched it by hand after the failures), so the SWITCH path, the session clearing and the sign-in with the saved password are unproven live.
 - Found live: the channel's "Posts as" read "Manage Page", the admin banner heading of the Page; 1.2.1 reads a page's name from its title first ("Boris Marenko | Facebook").
+- 1.2.1 on the owner's page still read "Manage Page" (Facebook gives it in the title too). 1.2.2: a check that passed against the channel's own numbers names the channel after the profile it saw; the page's words only fill an empty name.
 - Two tests are timing-sensitive under heavy load (post-material "shows the AI only as much text…" 15 s; post-format "is fast on long runs…" 1.5 s): passed alone 3 of 3.

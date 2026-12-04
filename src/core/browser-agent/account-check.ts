@@ -819,7 +819,16 @@ function learn(deps: AccountCheckDeps, opened: Opened): void {
     deps.log(`The channel's address opened as ${shownAddress(landing)}: kept as the same place of the channel.`)
     own = true
   }
-  if (own && opened.name) deps.notePlaceName(opened.name)
+  // A page's own words name it only until a check has seen who the channel posts as: after that the name a passing check saw is kept (see named).
+  if (own && opened.name && !deps.expected()?.name) deps.notePlaceName(opened.name)
+}
+
+/**
+ * A check passed against the identity the channel's address gives (its handle or numbers): the name the AI saw on that identity is the name of the
+ * profile the channel posts as, better than the page's title or heading (the owner's Facebook Page showed the admin banner "Manage Page" in both).
+ */
+function named(deps: AccountCheckDeps, seen: SeenIdentity | null): void {
+  if (seen?.name && deps.expected()?.how === 'target') deps.notePlaceName(seen.name)
 }
 
 type Judgement = 'right' | 'first' | 'unknown' | 'timeout' | 'rejected' | 'wrong'
@@ -892,6 +901,7 @@ export async function runAccountCheck(deps: AccountCheckDeps): Promise<AccountCh
 
   const state = newCheckState()
   let judged = await lookOnce(deps, state, signedIn)
+  if (judged === 'right') named(deps, state.seen)
   if (judged === 'right' || judged === 'first') return { passed: true, seen: state.seen, expected: deps.expected(), skipped: false }
   if (judged === 'unknown') return stop(CHECK_UNKNOWN, null)
   if (judged === 'timeout') return stop(CHECK_TIMEOUT, null)
@@ -925,6 +935,7 @@ export async function runAccountCheck(deps: AccountCheckDeps): Promise<AccountCh
   learn(deps, opened)
 
   judged = await lookOnce(deps, state, true)
+  if (judged === 'right') named(deps, state.seen)
   if (judged === 'right') return { passed: true, seen: state.seen, expected: deps.expected(), skipped: false }
   if (judged === 'unknown') return stop(CHECK_UNKNOWN, null)
   if (judged === 'timeout') return stop(CHECK_TIMEOUT, null)

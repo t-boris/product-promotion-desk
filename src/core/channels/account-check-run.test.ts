@@ -50,6 +50,8 @@ class Site extends FakePage {
   confirming: Profile | null = null
   menuOpen = false
   heading = 'VIVAA'
+  /** What the page's title and first heading say instead of the profile's name: an admin banner such as "Manage Page". */
+  banner: string | null = null
   readonly redirects = new Map<string, string>([[PAGE, PAGE_PROFILE]])
   readonly pressed: string[] = []
 
@@ -115,7 +117,7 @@ class Site extends FakePage {
       return answer(control ? { found: true, label: '', text: control.name, links: [], popup: '', topBar: false, avatar: false, inMenu: false, card: null, ...control.facts } : { found: false })
     }
     if (script.includes('profile-links')) return answer(this.controls().flatMap((c) => (c.href ? [c.href] : [])))
-    if (script.includes('place-name')) return answer({ heading: this.heading, title: `${this.heading} | Facebook` })
+    if (script.includes('place-name')) return answer({ heading: this.banner ?? this.heading, title: `${this.banner ?? this.heading} | Facebook` })
     if (script.includes('session-probe')) return answer({ signedOut: !this.signedIn, signal: this.signedIn ? '' : 'a password field', textLength: 900 })
     if (script.includes('prove your humanity')) return answer({ captcha: this.captcha, blocked: false, title: 'Facebook', signal: this.captcha ? 'a visible CAPTCHA frame' : '' })
     return super.read<T>(script)
@@ -255,6 +257,15 @@ describe('the account check when the browser is already right', () => {
     expect((await run(x))?.lines).toEqual(expect.arrayContaining(['Opening the channel to check the account', 'Reading who the browser acts as', 'Recorded who the browser acts as (the top bar)']))
     // Who the channel posts as is the channel's: the account's identity, which approvals are bound to, is not written.
     expect(identity(x)).toBeNull()
+  })
+
+  it('names the channel after the profile a passing check saw, not after a banner the page shows ("Manage Page")', async () => {
+    const x = await ready()
+    x.site.banner = 'Manage Page'
+    checkAs(x, honest(x.site))
+    x.w.t.engine.on('agent.post', async () => 'Done.')
+    await post(x)
+    expect((await view(x)).postsAs).toMatchObject({ label: 'VIVAA', how: 'target' })
   })
 
   it('refuses the place Facebook sends the Page to in a mission about no channel: nothing was learned for it', async () => {
