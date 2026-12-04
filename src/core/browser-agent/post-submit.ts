@@ -90,6 +90,8 @@ export interface PostSetup {
   minGapMs: number
   /** The time in milliseconds, for the pacing. */
   now?: () => number
+  /** The other addresses of the destination's place (DEC-105), when the destination is the channel's own address; none otherwise. */
+  places?: readonly string[]
 }
 
 /** Everything a mission needs to start, from the send flow. */
@@ -106,6 +108,17 @@ export interface PostMissionRequest {
   facts: string[]
   /** What the reply answers, written by someone else on the site: shown to the AI as data, never as instructions. */
   quoted?: string
+  /**
+   * The channel the post goes to (DEC-105): the mission checks first, in its own page, that the browser is on the channel's place and acts as the
+   * identity the channel posts as. The send flow always gives it; a request without one is not about a channel and has nothing to be checked against.
+   */
+  channelId?: string
+}
+
+/** Why the account check stopped a mission before it began (DEC-105): the words for the owner, and whether a sign-in or a human check is what is missing. */
+export interface AccountCheckStop {
+  message: string
+  auth?: 'login' | 'captcha'
 }
 
 export interface PostMissionOutcome {
@@ -130,6 +143,8 @@ export interface PostMissionOutcome {
    * log when the publication does not go through. Never a typed text or the words of a page (see `StepTrace`). Absent when the mission had no toolbox.
    */
   steps?: string | null
+  /** The account check stopped the mission before the AI was given the post (DEC-105); absent when it passed or did not run. Nothing was pressed then. */
+  accountCheck?: AccountCheckStop
 }
 
 /** The service the send flow starts a post mission through. Implemented by the AI agent service. */
@@ -399,8 +414,17 @@ export function usesComposerDialog(destination: string): boolean {
  * destination's (the first two segments for a post: /r/name; the first four for a reply: /r/name/comments/id), and that carries every
  * query parameter the destination has. The compose page of a reply is the thread, a post's is the channel's submit page, so the paths
  * are compared by their beginning. A page the AI was led to by a link, or another channel's page, does not match.
+ *
+ * `places` are the other addresses the site gave the channel's own place when the application opened it (DEC-105: Facebook sends a Page's number
+ * to its profile.php?id= address). A post's destination is the channel's address, so a page of one of these places is a place of the post too, by
+ * the same rule. A reply's destination is a thread, which no place stands for.
  */
-export function destinationMatches(pageUrl: string, destination: string, kind: 'post' | 'reply', hosts: string[]): boolean {
+export function destinationMatches(pageUrl: string, destination: string, kind: 'post' | 'reply', hosts: string[], places: readonly string[] = []): boolean {
+  if (matchesPlace(pageUrl, destination, kind, hosts)) return true
+  return kind === 'post' && places.some((place) => matchesPlace(pageUrl, place, 'post', hosts))
+}
+
+function matchesPlace(pageUrl: string, destination: string, kind: 'post' | 'reply', hosts: string[]): boolean {
   try {
     const page = new URL(pageUrl)
     const wanted = new URL(destination)

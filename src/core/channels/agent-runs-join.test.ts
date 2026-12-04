@@ -8,7 +8,7 @@ import { FakeConnector } from '../testing/fake-connector'
 import type { FakeBrowserService } from '../testing/fakes'
 import { JOIN_PRESSED } from '../browser-agent/join'
 import type { McpToolHost } from '../mcp/protocol'
-import { makeReadyWorld, type World } from './test-helpers'
+import { makeReadyWorld, passAccountCheck, type World } from './test-helpers'
 
 /** A platform whose communities an account can join, and that says whether it has. */
 class Joinable extends FakeConnector {
@@ -55,6 +55,8 @@ async function ready(over: { status?: string } = {}): Promise<Joining> {
   w.core.db.prepare("UPDATE accounts SET status = ?, identity = 'natal_bot' WHERE id = ?").run(over.status ?? 'ready', w.account.id)
   const channel = await w.call('channels.connect', { productId: w.productId, accountId: w.account.id, target: 'r/astrology' })
   w.t.browser.page(w.account.id).responses = [{ match: 'agent-snapshot', value: community }]
+  // The account check before the join (DEC-105) finds the account's own user: what these tests look at is the join.
+  passAccountCheck(w, 'https://fake.test/u/natal_bot')
   return { w, fake, channelId: channel.id }
 }
 
@@ -212,7 +214,10 @@ describe('a join run', () => {
     const j = await ready()
     j.w.t.engine.on('agent.join', () => new Promise<string>(() => undefined))
     const run = await start(j)
-    expect(run).toMatchObject({ kind: 'join', status: 'running', channelId: j.channelId, summary: 'The AI is opening the community page.' })
+    // The account check opens the community page first (DEC-105): its line is the first the run shows.
+    expect(run).toMatchObject({ kind: 'join', status: 'running', channelId: j.channelId, summary: 'Opening the channel to check the account' })
+    for (let i = 0; i < 50 && !j.w.t.browser.page(j.w.account.id).log.includes('goto https://fake.test/r/astrology'); i++) await tick()
+    expect(j.w.t.browser.page(j.w.account.id).log).toContain('goto https://fake.test/r/astrology')
     expect(await state(j)).toMatchObject({ channelId: j.channelId })
   })
 

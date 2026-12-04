@@ -33,6 +33,24 @@ export function persistentPartition(partition: string): string {
   return name
 }
 
+/** The sub-domains a site's pages are served from besides its own name (Facebook: www, m, web): their storage is the site's too. */
+const SITE_SUBDOMAINS = ['', 'www.', 'm.', 'web.', 'mobile.']
+
+/**
+ * The origins whose data is a site's, for erasing it (DEC-105): each host with the sub-domains its pages use, over https. Cookies are kept by the
+ * browser per domain, not per origin, so these cover the cookies of every sub-domain of the hosts as well.
+ */
+export function siteOrigins(hosts: string[]): string[] {
+  const names = hosts.map((host) => host.trim().toLowerCase().replace(/^\.+|\.+$/g, '')).filter((host) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(host))
+  return [...new Set(names.flatMap((host) => SITE_SUBDOMAINS.map((sub) => `https://${sub}${host}`)))]
+}
+
+/** Whether a cookie's domain (".facebook.com", "www.facebook.com") belongs to one of the hosts. */
+export function cookieOfHosts(domain: string, hosts: string[]): boolean {
+  const name = domain.trim().toLowerCase().replace(/^\./, '')
+  return hosts.some((host) => name === host || name.endsWith(`.${host}`))
+}
+
 /** Chromium user-agent tokens kept when removing the Electron/app tokens. */
 const BROWSER_TOKENS = /^(Mozilla|AppleWebKit|Chrome|Safari|Version|Gecko|Mobile)\//
 const PAREN_GROUP = /^\(.*\)$/

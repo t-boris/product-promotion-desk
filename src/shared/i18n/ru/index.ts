@@ -4,6 +4,7 @@
  * source strings and live browser DOM text nodes match identically.
  */
 
+import { RU_ACCOUNT_CHECK } from './account-check'
 import { RU_ACCOUNTS } from './accounts'
 import { RU_AUDIENCE } from './audience'
 import { RU_STUDIO } from './studio'
@@ -399,6 +400,7 @@ const MODULES: readonly Record<string, string>[] = [
   RU_AUDIENCE,
   RU_STUDIO,
   RU_AI_ACTIVITY,
+  RU_ACCOUNT_CHECK,
   RU_EXTRA
 ]
 

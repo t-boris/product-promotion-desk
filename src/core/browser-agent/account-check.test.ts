@@ -1,0 +1,334 @@
+// DEC-105: the rules of the account check that read no page and run no AI. The places of a channel (where the site sends its address), who a channel
+// posts as, whether the browser acts as that identity, and which controls the application presses for the AI in a check. The check itself, with a site
+// and an engine, is tested in channels/account-check-run.test.ts.
+
+import { describe, expect, it } from 'vitest'
+import { ControlledSession } from '../browser-session'
+import { FakeClock, FakePage } from '../testing/fakes'
+import { TicketAuthority } from '../tickets'
+import {
+  ACCOUNT_CHECK_TOOLS,
+  confirmControlProblem,
+  describeIdentity,
+  expectedIdentity,
+  isSignInAddress,
+  landingIsPlace,
+  menuControlProblem,
+  newCheckState,
+  placeAddress,
+  profileKey,
+  sameIdentity,
+  samePlace,
+  switchControlProblem,
+  type AccountCheckSetup,
+  type ControlFacts
+} from './account-check'
+import { postMissionPrompt } from './post-mission'
+import { destinationMatches, type PostAuthority, type PostMissionRequest } from './post-submit'
+import { BrowserToolbox } from './toolbox'
+
+const FB_HOSTS = ['facebook.com', 'fb.com']
+/** A Facebook Page's address, and the address Facebook sends it to (the Page's profile in the new Pages experience). */
+const PAGE = 'https://www.facebook.com/1486598477868133'
+const PAGE_PROFILE = 'https://www.facebook.com/profile.php?id=61596875050054'
+const LEARNED = placeAddress(PAGE_PROFILE) as string
+
+const facebookPage = (places: string[] = [LEARNED]) =>
+  expectedIdentity({ platform: 'facebook', url: PAGE, target: 'VIVAA', accountIdentity: null, places, placeName: 'VIVAA', kept: null })
+
+describe('a place of a channel', () => {
+  it('is an address read the same whatever "www.", "m." or fb.com, the case of the path and the noise of the query: only the number of a profile.php stays', () => {
+    expect(placeAddress('http://WWW.Facebook.com/Profile.php?id=61596875050054&sk=about&ref=bookmarks')).toBe('https://facebook.com/profile.php?id=61596875050054')
+    expect(placeAddress('https://fb.com/1486598477868133/')).toBe('https://facebook.com/1486598477868133')
+    expect(samePlace('https://m.facebook.com/1486598477868133?ref=share', PAGE)).toBe(true)
+    expect(samePlace(PAGE_PROFILE, 'https://www.facebook.com/profile.php?id=100000000000001')).toBe(false)
+    expect(samePlace('https://www.instagram.com/NatalMystic/', 'https://instagram.com/natalmystic')).toBe(true)
+    expect(placeAddress('mailto:owner@example.com')).toBeNull()
+    expect(placeAddress('not an address')).toBeNull()
+  })
+
+  it('is learned from where the site sent the channel\'s address: Facebook\'s Page number to its profile.php?id= address', () => {
+    expect(landingIsPlace(PAGE, PAGE_PROFILE, FB_HOSTS)).toBe(true)
+    expect(landingIsPlace(PAGE, 'https://web.facebook.com/profile.php?id=61596875050054&sk=photos', FB_HOSTS)).toBe(true)
+  })
+
+  it('is never a sign-in, sign-up, check or recovery page, the front page of the site, the same address, or a page of another site', () => {
+    for (const page of [
+      'https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2F1486598477868133',
+      'https://www.facebook.com/login.php',
+      'https://www.facebook.com/checkpoint/1501092823525282/',
+      'https://www.facebook.com/two_step_verification/authentication/',
+      'https://www.facebook.com/recover/initiate/',
+      'https://www.facebook.com/r.php',
+      'https://www.facebook.com/',
+      'https://www.facebook.com/1486598477868133/',
+      'https://evil.test/profile.php?id=61596875050054'
+    ]) {
+      expect(landingIsPlace(PAGE, page, FB_HOSTS), page).toBe(false)
+    }
+    expect(isSignInAddress('https://www.facebook.com/login/')).toBe(true)
+    expect(isSignInAddress('https://www.instagram.com/accounts/login/')).toBe(true)
+    expect(isSignInAddress('https://www.instagram.com/challenge/')).toBe(true)
+    expect(isSignInAddress(PAGE_PROFILE)).toBe(false)
+  })
+
+  it('lets a post mission open the address the site sent the channel to only once it was learned, and never for a reply', () => {
+    expect(destinationMatches(PAGE_PROFILE, PAGE, 'post', FB_HOSTS)).toBe(false)
+    expect(destinationMatches(PAGE_PROFILE, PAGE, 'post', FB_HOSTS, [LEARNED])).toBe(true)
+    expect(destinationMatches('https://www.facebook.com/profile.php?id=61596875050054&sk=about', PAGE, 'post', FB_HOSTS, [LEARNED])).toBe(true)
+    // Another profile.php is another place.
+    expect(destinationMatches('https://www.facebook.com/profile.php?id=100000000000001', PAGE, 'post', FB_HOSTS, [LEARNED])).toBe(false)
+    // A reply goes to a thread: a place of the channel never stands for it.
+    expect(destinationMatches(PAGE_PROFILE, 'https://www.facebook.com/1486598477868133/posts/pfbid02abc', 'reply', FB_HOSTS, [LEARNED])).toBe(false)
+    // The channel's own address still matches, and the composer exception of the front page is kept.
+    expect(destinationMatches(PAGE, PAGE, 'post', FB_HOSTS, [LEARNED])).toBe(true)
+    expect(destinationMatches('https://www.facebook.com/', PAGE, 'post', FB_HOSTS, [LEARNED])).toBe(true)
+  })
+})
+
+describe('who a channel posts as', () => {
+  it('is the profile a Facebook Page\'s address names, with the numbers of the places it was sent to, and the name its page shows', () => {
+    expect(facebookPage()).toEqual({ handle: null, name: 'VIVAA', profileUrl: 'https://facebook.com/1486598477868133', ids: ['1486598477868133', '61596875050054'], how: 'target' })
+  })
+
+  it('is the handle an Instagram address names, and the account\'s own user on Reddit', () => {
+    expect(expectedIdentity({ platform: 'instagram', url: 'https://www.instagram.com/natalmystic/', target: '@natalmystic', accountIdentity: null, places: [], placeName: null, kept: null })).toMatchObject({
+      handle: 'natalmystic',
+      ids: ['natalmystic'],
+      how: 'target'
+    })
+    expect(expectedIdentity({ platform: 'reddit', url: 'https://www.reddit.com/r/astrology', target: 'r/astrology', accountIdentity: 'Natal_Bot', places: [], placeName: null, kept: null })).toMatchObject({
+      handle: 'natal_bot',
+      how: 'target'
+    })
+  })
+
+  it('is what a first check kept when nothing else tells it, and nobody before that', () => {
+    const sources = { platform: 'fake', url: 'https://fake.test/r/astrology', target: 'r/astrology', accountIdentity: null, places: [], placeName: null }
+    expect(expectedIdentity({ ...sources, kept: null })).toBeNull()
+    expect(expectedIdentity({ ...sources, kept: { name: 'Boris Marenko', profileUrl: 'https://fake.test/u/boris', how: 'first_check' } })).toEqual({
+      handle: null,
+      name: 'Boris Marenko',
+      profileUrl: 'https://fake.test/u/boris',
+      ids: ['boris'],
+      how: 'first_check'
+    })
+  })
+
+  it('is named to the owner by its name, else its handle, else the address of its profile', () => {
+    expect(describeIdentity({ name: '  Boris   Marenko ' })).toBe('Boris Marenko')
+    expect(describeIdentity({ handle: '@NatalMystic' })).toBe('@natalmystic')
+    expect(describeIdentity({ profileUrl: PAGE_PROFILE })).toBe('facebook.com/profile.php?id=61596875050054')
+    expect(describeIdentity({})).toBe('an unknown profile')
+  })
+})
+
+describe('sameIdentity', () => {
+  it('takes the profile the site sent the Page to as the Page, once that place is known, and not before', () => {
+    expect(sameIdentity(facebookPage() as NonNullable<ReturnType<typeof facebookPage>>, { name: 'VIVAA', profileUrl: PAGE_PROFILE }, 'facebook')).toBe(true)
+    expect(sameIdentity(facebookPage([]) as NonNullable<ReturnType<typeof facebookPage>>, { name: 'VIVAA', profileUrl: PAGE_PROFILE }, 'facebook')).toBe(false)
+  })
+
+  it('goes by the profile\'s address: a profile with the same name at another address is another profile', () => {
+    const page = facebookPage() as NonNullable<ReturnType<typeof facebookPage>>
+    expect(sameIdentity(page, { name: 'Boris Marenko', profileUrl: 'https://www.facebook.com/boris.marenko' }, 'facebook')).toBe(false)
+    expect(sameIdentity(page, { name: 'VIVAA', profileUrl: 'https://www.facebook.com/vivaa.copy' }, 'facebook')).toBe(false)
+    expect(sameIdentity(page, { name: 'Something else', profileUrl: 'https://m.facebook.com/1486598477868133/' }, 'facebook')).toBe(true)
+    expect(sameIdentity(page, { name: 'VIVAA', profileUrl: null }, 'facebook')).toBe(false)
+  })
+
+  it('reads handles whatever their case, and a Reddit user by its own address only', () => {
+    const insta = { handle: 'natalmystic', name: null, profileUrl: 'https://instagram.com/natalmystic', ids: ['natalmystic'] }
+    expect(sameIdentity(insta, { name: 'Natal Mystic', profileUrl: 'https://www.instagram.com/NatalMystic/' }, 'instagram')).toBe(true)
+    expect(sameIdentity(insta, { name: 'natalmystic', profileUrl: 'https://www.instagram.com/natal.mystic/' }, 'instagram')).toBe(false)
+    const reddit = { handle: 'natal_bot', name: null, profileUrl: null, ids: ['natal_bot'] }
+    expect(sameIdentity(reddit, { name: 'u/natal_bot', profileUrl: 'https://www.reddit.com/user/natal_bot/' }, 'reddit')).toBe(true)
+    expect(sameIdentity(reddit, { name: 'natal_bot', profileUrl: 'https://www.reddit.com/user/someone_else/' }, 'reddit')).toBe(false)
+  })
+
+  it('compares names, exactly but for case and spaces, only when nothing else is known of the expected identity', () => {
+    const named = { handle: null, name: 'Boris Marenko', profileUrl: null, ids: [] }
+    expect(sameIdentity(named, { name: '  boris   MARENKO ', profileUrl: 'https://fake.test/u/whoever' }, 'fake')).toBe(true)
+    expect(sameIdentity(named, { name: 'Boris', profileUrl: null }, 'fake')).toBe(false)
+    expect(sameIdentity({ handle: null, name: null, profileUrl: null, ids: [] }, { name: '', profileUrl: null }, 'fake')).toBe(false)
+  })
+
+  it('never takes an address that leads to whoever is signed in as a profile', () => {
+    expect(profileKey('facebook', 'https://www.facebook.com/me')).toBeNull()
+    expect(profileKey('fake', 'https://fake.test/settings/profile')).toBeNull()
+    expect(profileKey('facebook', 'https://www.facebook.com/people/Vivaa/61596875050054/')).toBe('61596875050054')
+    expect(profileKey('facebook', PAGE_PROFILE)).toBe('61596875050054')
+  })
+})
+
+const facts = (over: Partial<ControlFacts> = {}): ControlFacts => ({ label: '', text: '', links: [], popup: '', topBar: false, avatar: false, inMenu: false, card: null, ...over })
+const button = (name: string, role = 'button') => ({ role, name })
+const SEEN_BORIS = { name: 'Boris Marenko', profileUrl: 'https://facebook.com/boris.marenko' }
+
+describe('what the check presses as the account menu', () => {
+  const page = facebookPage()
+
+  it.each(['Your profile', 'Account menu', 'See all profiles', 'Switch accounts', 'Switch profiles', 'Ваш профиль', 'Все профили'])('presses a control named %j wherever it is', (name) => {
+    expect(menuControlProblem('facebook', button(name), facts(), page)).toBeNull()
+    expect(menuControlProblem('facebook', button(name), facts({ inMenu: true }), page)).toBeNull()
+  })
+
+  it('presses the avatar that opens a menu in the top bar, the word "Profile" there, and "More" of the side bar, but none of them inside an open menu', () => {
+    expect(menuControlProblem('facebook', button(''), facts({ popup: 'menu', topBar: true, avatar: true }), page)).toBeNull()
+    expect(menuControlProblem('instagram', button('Profile', 'link'), facts({ topBar: true }), null)).toBeNull()
+    expect(menuControlProblem('instagram', button('More', 'link'), facts({ topBar: true }), null)).toBeNull()
+    expect(menuControlProblem('instagram', button('More', 'link'), facts({ topBar: true, inMenu: true }), null)).toMatch(/not the account or profile menu/)
+    expect(menuControlProblem('facebook', button('Profile'), facts({ topBar: false }), page)).toMatch(/not the account or profile menu/)
+    expect(menuControlProblem('facebook', button(''), facts({ popup: 'menu', topBar: true, avatar: false }), page)).toMatch(/not the account or profile menu/)
+  })
+
+  it.each([
+    'Log out',
+    'Log Out',
+    'Sign out',
+    'Settings',
+    'Settings & privacy',
+    'Privacy Center',
+    'Accounts Center',
+    'Add account',
+    'Add another profile',
+    'Create new profile or Page',
+    'Create',
+    'Help & support',
+    'Report a problem',
+    'Manage profiles',
+    'Log in',
+    'Выйти',
+    'Настройки и конфиденциальность',
+    'Добавить аккаунт',
+    'Your profile settings'
+  ])('never presses %j, even where an account menu would be', (name) => {
+    expect(menuControlProblem('facebook', button(name), facts({ topBar: true, popup: 'menu', avatar: true }), page)).toMatch(/never presses it/)
+  })
+
+  it('reads the aria label and the words inside the control too: a settings cog with an empty name is still a setting', () => {
+    expect(menuControlProblem('facebook', button(''), facts({ label: 'Settings', topBar: true, popup: 'menu', avatar: true }), page)).toMatch(/never presses it/)
+    expect(menuControlProblem('facebook', button('Your profile'), facts({ text: 'Your profile Log out' }), page)).toMatch(/never presses it/)
+  })
+
+  it('sends a control that names the profile the channel posts as to identity_switch: a press on it may switch', () => {
+    expect(menuControlProblem('facebook', button('VIVAA'), facts({ topBar: true }), page)).toMatch(/use identity_switch/)
+    expect(menuControlProblem('facebook', button('Open profile'), facts({ links: [PAGE_PROFILE] }), page)).toMatch(/use identity_switch/)
+  })
+})
+
+describe('what the check presses as the switch', () => {
+  const page = facebookPage() as NonNullable<ReturnType<typeof facebookPage>>
+
+  it('presses the entry of the profile the channel posts as in the list of profiles, by its name or a link to it', () => {
+    expect(switchControlProblem('facebook', button('VIVAA', 'menuitemradio'), facts({ inMenu: true }), page, SEEN_BORIS)).toBeNull()
+    expect(switchControlProblem('facebook', button('Page', 'link'), facts({ inMenu: true, links: [PAGE_PROFILE] }), page, SEEN_BORIS)).toBeNull()
+  })
+
+  it('presses "Switch" in a card that names that profile: Facebook\'s "You\'re switching to VIVAA" card counts', () => {
+    expect(switchControlProblem('facebook', button('Switch'), facts({ card: { text: "Switch to VIVAA's Page? You'll be able to post as VIVAA. Switch Cancel", links: [] } }), page, SEEN_BORIS)).toBeNull()
+    expect(switchControlProblem('facebook', button('Switch Now'), facts({ card: { text: 'VIVAA', links: [PAGE_PROFILE] } }), page, SEEN_BORIS)).toBeNull()
+  })
+
+  it('refuses a control that names another identity, or the one the browser acts as now', () => {
+    expect(switchControlProblem('facebook', button('Natal Mystic Shop', 'menuitemradio'), facts({ inMenu: true }), page, SEEN_BORIS)).toMatch(/Neither this control nor the card/)
+    expect(switchControlProblem('facebook', button('Switch'), facts({ card: { text: 'Switch to Natal Mystic Shop', links: [] } }), page, SEEN_BORIS)).toMatch(/Neither this control nor the card/)
+    expect(switchControlProblem('facebook', button('Boris Marenko', 'menuitemradio'), facts({ inMenu: true }), page, SEEN_BORIS)).toMatch(/the profile the browser acts as now/)
+  })
+
+  it('refuses a card that names both, a control with no switch words beside a card that names it, and a press that signs out', () => {
+    expect(switchControlProblem('facebook', button('Switch'), facts({ card: { text: 'Boris Marenko VIVAA Switch', links: [] } }), page, SEEN_BORIS)).toMatch(/names both/)
+    expect(switchControlProblem('facebook', button('Learn more'), facts({ card: { text: 'Switch to VIVAA', links: [] } }), page, SEEN_BORIS)).toMatch(/neither a switch/)
+    expect(switchControlProblem('facebook', button('Log out of VIVAA'), facts(), page, SEEN_BORIS)).toMatch(/never presses it/)
+    expect(switchControlProblem('facebook', button('Add VIVAA to Accounts Center'), facts(), page, SEEN_BORIS)).toMatch(/never presses it/)
+  })
+
+  it('confirms a switch only with a button whose whole name confirms, in a card that names that profile and not the current one', () => {
+    const card = { text: "You're switching to VIVAA. Switch Cancel", links: [] }
+    expect(confirmControlProblem('facebook', button('Switch'), facts({ card }), page, SEEN_BORIS)).toBeNull()
+    expect(confirmControlProblem('facebook', button('Cancel'), facts({ card }), page, SEEN_BORIS)).toMatch(/only the button that confirms it/)
+    expect(confirmControlProblem('facebook', button('Switch'), facts({ card: { text: 'Switch to Natal Mystic Shop', links: [] } }), page, SEEN_BORIS)).toMatch(/does not name/)
+    expect(confirmControlProblem('facebook', button('Switch'), facts({ card: { text: 'Boris Marenko → VIVAA', links: [] } }), page, SEEN_BORIS)).toMatch(/names both/)
+    expect(confirmControlProblem('facebook', button('Switch'), facts(), page, SEEN_BORIS)).toMatch(/does not name/)
+  })
+})
+
+describe('the toolbox of a check', () => {
+  const toolbox = (over: Partial<AccountCheckSetup> = {}) => {
+    const page = new FakePage()
+    page.currentUrl = PAGE_PROFILE
+    const session = new ControlledSession('acc', async () => page, new TicketAuthority(new FakeClock()))
+    const setup: AccountCheckSetup = { platform: 'facebook', expected: facebookPage(), rejected: null, state: newCheckState(), ...over }
+    const box = new BrowserToolbox({
+      withPage: (work) => session.withAgentControl('check', work),
+      hosts: FB_HOSTS,
+      values: {},
+      sleep: async () => undefined,
+      say: () => undefined,
+      ask: async () => 'Nobody can be asked in this check.',
+      note: () => undefined,
+      report: () => undefined,
+      maxCalls: 30,
+      check: setup
+    })
+    return { page, box, setup }
+  }
+
+  it('has exactly the six tools: three that read and the three the application answers itself', () => {
+    const { box } = toolbox()
+    expect(box.tools.map((tool) => tool.name)).toEqual(['browser_snapshot', 'browser_scroll', 'browser_wait_for', 'account_menu_open', 'identity_record', 'identity_switch'])
+    expect(ACCOUNT_CHECK_TOOLS.map((tool) => tool.name)).toEqual(['account_menu_open', 'identity_record', 'identity_switch'])
+  })
+
+  it.each(['browser_click', 'browser_type', 'browser_navigate', 'browser_evaluate', 'browser_submit', 'report_result', 'ask_owner'])('refuses %s', async (name) => {
+    const { box, page } = toolbox()
+    const result = await box.call(name, { ref: 'e1', text: 'x', url: PAGE })
+    expect(result.isError).toBe(true)
+    expect(page.steps).toEqual([])
+  })
+
+  it('refuses a profile link that is not on the page, off the site, or one that names nobody, and keeps nothing', async () => {
+    const { box, page, setup } = toolbox()
+    page.responses = [{ match: 'profile-links', value: ['https://www.facebook.com/boris.marenko', 'https://www.facebook.com/me'] }]
+    expect(await box.call('identity_record', { name: 'VIVAA', profile_url: PAGE_PROFILE })).toMatchObject({ isError: true, text: expect.stringMatching(/No link with this address is on the page/) })
+    expect(await box.call('identity_record', { name: 'VIVAA', profile_url: 'https://evil.test/profile.php?id=61596875050054' })).toMatchObject({ isError: true, text: expect.stringMatching(/must be on the platform/) })
+    expect(await box.call('identity_record', { name: 'Me', profile_url: 'https://www.facebook.com/me' })).toMatchObject({ isError: true, text: expect.stringMatching(/does not name one profile/) })
+    expect(await box.call('identity_record', { name: 'Login', profile_url: 'https://www.facebook.com/login/' })).toMatchObject({ isError: true })
+    expect(setup.state.seen).toBeNull()
+    expect(await box.call('identity_record', { name: 'Boris Marenko', profile_url: '/boris.marenko' })).toMatchObject({ text: expect.stringMatching(/the browser acts as "Boris Marenko", and the channel posts as VIVAA/) })
+    expect(setup.state.seen).toEqual({ name: 'Boris Marenko', profileUrl: 'https://facebook.com/boris.marenko' })
+  })
+
+  it('presses nothing for a label that was not in the last snapshot', async () => {
+    const { box, page } = toolbox()
+    expect(await box.call('account_menu_open', { ref: 'e3' })).toMatchObject({ isError: true, text: expect.stringMatching(/not in your last browser_snapshot/) })
+    expect(await box.call('identity_switch', { ref: 'e3' })).toMatchObject({ isError: true })
+    expect(page.steps).toEqual([])
+  })
+})
+
+describe('the brief of a post mission', () => {
+  const request = (kind: 'post' | 'reply'): PostMissionRequest => {
+    const content = { kind, title: null, text: 'A caption.', link: null, destination: kind === 'post' ? PAGE : `${PAGE}/posts/1` }
+    return { accountId: 'a1', accountLabel: 'VIVAA', authority: { content } as unknown as PostAuthority, hosts: FB_HOSTS, platform: 'Facebook', facts: [] }
+  }
+
+  it('is as it was when no check ran (a mission about no channel)', () => {
+    const text = postMissionPrompt(request('post'), '2026-12-04')
+    expect(text).toContain(`- Start by opening this address with browser_navigate: ${PAGE}`)
+    expect(text).not.toContain('checked that the browser acts as')
+  })
+
+  it('says the application opened the channel and checked the account, and lets the AI start by looking, when a check ran', () => {
+    const post = postMissionPrompt(request('post'), '2026-12-04', true)
+    expect(post).toContain(`The application has opened this address and checked that the browser acts as the profile this channel posts as: ${PAGE}`)
+    expect(post).toContain('Start with browser_snapshot.')
+    expect(post).toContain('the other addresses the site gives it')
+    expect(post).not.toContain('Start by opening this address')
+    const reply = postMissionPrompt(request('reply'), '2026-12-04', true)
+    expect(reply).toContain(`Open the thread with browser_navigate: ${PAGE}/posts/1`)
+    // Everything else of the brief is the same: the rules of publishing are not touched.
+    const strip = (text: string) => text.split('\n').filter((line) => !/opening this address|has opened|^\s+(Then call|Start with) browser_snapshot/.test(line))
+    expect(strip(post)).toEqual(strip(postMissionPrompt(request('post'), '2026-12-04')))
+  })
+})

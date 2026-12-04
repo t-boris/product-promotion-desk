@@ -23,7 +23,7 @@ import type { Core } from '../core'
 import { TakeoverError, type Connector, type ConnectorContext, type LoginState, type PublishedRef, type PublishRequest } from '../ports'
 import { EXTENSION_BY_MIME } from './attachments'
 import { chooseExecutor, scheduledByOwner, sendWays, type Executor } from './send-ways'
-import type { ApprovedContent, ApprovedFile, LeaseResult, PostAuthority, PostMissionOutcome, PostMissionRequest, SubmitLease } from '../browser-agent/post-submit'
+import type { AccountCheckStop, ApprovedContent, ApprovedFile, LeaseResult, PostAuthority, PostMissionOutcome, PostMissionRequest, SubmitLease } from '../browser-agent/post-submit'
 import type { GateGrant, SendGate } from './gate'
 import { contentHash } from './hash'
 import type { FlowStore } from './store'
@@ -79,6 +79,16 @@ const HOST_ALIASES: readonly (readonly string[])[] = [
 ]
 
 /** The hosts a mission may work on: the platform of the destination and of the channel, without the decoration of one of its sub-domains. */
+/**
+ * How a send ends when the account check stopped its mission (DEC-105). A sign-in the saved password could not make, or a human check, is a failure like a
+ * connector's, so the account waits for the owner; the wrong identity is a hold: nothing was sent, the approval is kept, and Send tries again once the
+ * owner has put the browser right.
+ */
+function checkStopped(stop: AccountCheckStop): MissionResult {
+  if (stop.auth) return { status: 'failed', auth: stop.auth, error: stop.message }
+  return { status: 'not_started', error: stop.message }
+}
+
 export function missionHosts(...urls: string[]): string[] {
   const hosts = new Set<string>()
   for (const url of urls) {
@@ -232,13 +242,16 @@ export class MissionPublisher {
     if (!missions) return { status: 'not_started', error: 'The AI browser is not available in this build.' }
     const { connector, ctx } = pair
 
-    // The session first: a signed-out account or a CAPTCHA is a definite failure that suspends the account, as for a connector. What the owner does
-    // in the session from here on is counted from before this check, so a sign-out during it is not missed.
+    // The session first: a CAPTCHA or another identity is a definite failure that suspends the account, as for a connector. A signed-out account is the
+    // mission's account check's to put right with the saved password (DEC-105): its stop is the failure when it cannot. What the owner does in the session
+    // from here on is counted from before this check, so a sign-out during it is not missed.
     const session = ctx.session
     const checkedAt = session.identityEpoch()
     try {
-      const refusal = this.signInProblem(await connector.checkLogin(ctx), grant)
+      const state = await connector.checkLogin(ctx)
+      const refusal = state.loggedIn || state.captcha ? this.signInProblem(state, grant) : null
       if (refusal) return refusal
+      if (!state.loggedIn && !state.captcha) this.core.log.info('send', 'The account is signed out on the site: the account check of the AI browser signs it in with its saved password first.', grant.channel.id)
     } catch (error) {
       if (error instanceof TakeoverError) return { status: 'not_started', error: 'The account browser is under your control. Hand it back so the application can send.' }
       // The check itself failed (the site did not answer): the mission looks at the page anyway and the gate re-checks at the submit.
@@ -265,6 +278,8 @@ export class MissionPublisher {
       crash = errorMessage(error)
     }
 
+    // The account check stopped the mission before the AI was given the post (DEC-105): nothing was pressed, and its words say why.
+    if (!authority.committed && outcome?.accountCheck) return checkStopped(outcome.accountCheck)
     // The authority's word decides whether the control was pressed. The AI's report is a note and is only ever shown.
     const result = !authority.committed ? (authority.sessionMoved ? await this.afterSessionChange(pair, grant) : this.notSubmitted(outcome, crash)) : await this.readBack(pair, grant, attemptedAt, outcome, crash)
     // A publication that did not go through (it failed, was stopped, or is not known) leaves what the AI did in the log, in one event: the run keeps one line, and
@@ -316,6 +331,7 @@ export class MissionPublisher {
     return {
       accountId: account.id,
       accountLabel: account.label,
+      channelId: channel.id,
       authority,
       hosts: missionHosts(authority.content.destination, channel.url),
       platform: channel.platform,

@@ -4,6 +4,7 @@ import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ConfirmAction, ErrorNote, formatTime, Hint, useMainVariant } from '../../ui'
 import { useWatchingContext } from '../feed/useWatching'
 import { isWatchable, isWatchedInBrowser, watchingLine } from '../feed/watching-line'
+import { ChannelAccountCheck } from './ChannelAccountCheck'
 import { ChannelAccount, ChannelAddress } from './ChannelPlace'
 import { JoinChannel } from './JoinChannel'
 import { CHANNEL_STATUS_LABEL, CHANNEL_STATUS_TONE, capabilityOf, membershipWord, nextCheckText, publishingQuotaText } from './model'
@@ -68,6 +69,7 @@ export function ChannelStatusCard({ channel, product, account, accounts, platfor
         <dd className="small">
           <ChannelAddress channel={channel} />
         </dd>
+        <ChannelAccountCheck channelId={channel.id} accountId={channel.accountId} />
         <dt>Status</dt>
         <dd data-testid="channel-status">
           <Badge tone={CHANNEL_STATUS_TONE[channel.status]}>{CHANNEL_STATUS_LABEL[channel.status]}</Badge> <span className="muted">{channel.statusDetail}</span>

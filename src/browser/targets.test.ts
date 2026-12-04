@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanUserAgent, isAbortedNavigation, normalizeBrowserUrl, persistentPartition } from './targets'
+import { cleanUserAgent, cookieOfHosts, isAbortedNavigation, normalizeBrowserUrl, persistentPartition, siteOrigins } from './targets'
 
 describe('browser address normalization', () => {
   it('accepts http(s) addresses and adds https to bare hosts', () => {
@@ -54,5 +54,33 @@ describe('navigation errors', () => {
   it('recognizes an aborted navigation caused by a redirect', () => {
     expect(isAbortedNavigation(new Error("ERR_ABORTED (-3) loading 'https://x/'"))).toBe(true)
     expect(isAbortedNavigation(new Error('ERR_NAME_NOT_RESOLVED (-105) loading'))).toBe(false)
+  })
+})
+
+describe('the data of a site, for erasing it (DEC-105)', () => {
+  it('is the origins of its hosts with the sub-domains its pages use, over https, and nothing for a host that is not one', () => {
+    expect(siteOrigins(['facebook.com', ' FB.com ', 'not a host', ''])).toEqual([
+      'https://facebook.com',
+      'https://www.facebook.com',
+      'https://m.facebook.com',
+      'https://web.facebook.com',
+      'https://mobile.facebook.com',
+      'https://fb.com',
+      'https://www.fb.com',
+      'https://m.fb.com',
+      'https://web.fb.com',
+      'https://mobile.fb.com'
+    ])
+    expect(siteOrigins([])).toEqual([])
+  })
+
+  it('takes the cookies of the hosts and their sub-domains, and of no other site', () => {
+    const hosts = ['facebook.com']
+    expect(cookieOfHosts('.facebook.com', hosts)).toBe(true)
+    expect(cookieOfHosts('www.facebook.com', hosts)).toBe(true)
+    expect(cookieOfHosts('facebook.com', hosts)).toBe(true)
+    expect(cookieOfHosts('.instagram.com', hosts)).toBe(false)
+    expect(cookieOfHosts('notfacebook.com', hosts)).toBe(false)
+    expect(cookieOfHosts('facebook.com.evil.test', hosts)).toBe(false)
   })
 })

@@ -13,6 +13,8 @@ export interface JoinSetup {
   now?: () => number
   /** Whether the owner used a sign-in or sign-out page of the account's session since the mission began (DEC-038): then nothing is pressed any more. */
   sessionMoved?: () => boolean
+  /** The other addresses of the community's place (DEC-105): its pages are the community's too. */
+  places?: readonly string[]
 }
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

@@ -737,15 +737,65 @@ describe('what a mission that did not press leaves behind', () => {
     expect(world.core.repos.activeApproval(world.core.repos.latestDraft(opp.id)!.id)).not.toBeNull()
   })
 
-  it('does not start a mission for a signed-out account, a CAPTCHA wall or another identity, and presses nothing', async () => {
+  it('leaves a signed-out account to the account check of the mission (DEC-105): when the saved password cannot sign it in, that is the failure, and nothing is pressed', async () => {
     world = makeWorld()
-    const missions = useMissions(async () => undefined)
+    const missions = useMissions(async () => ({ accountCheck: { message: 'Sign-in required: the account is signed out on the site. The saved password was not tried: no password is saved for Main.', auth: 'login' } }))
     const opp = await world.readyReply()
 
     world.connector.login = { loggedIn: false, identity: null, captcha: false }
     expect((await sending().send(opp.id)).state).toBe('failed')
-    expect(missions.requests).toEqual([])
+    expect(missions.requests).toHaveLength(1)
+    expect(missions.requests[0]?.channelId).toBe(world.channel.id)
+    expect(world.connector.published).toEqual([])
     expect((world.core.db.prepare('SELECT error FROM send_actions WHERE opportunity_id = ?').get(opp.id) as { error: string }).error).toMatch(/^Sign-in required: /)
+  })
+
+  it('does not start a mission behind a CAPTCHA wall, and presses nothing', async () => {
+    world = makeWorld()
+    const missions = useMissions(async () => undefined)
+    const opp = await world.readyReply()
+    world.connector.login = { loggedIn: false, identity: null, captcha: true }
+    expect((await sending().send(opp.id)).state).toBe('failed')
+    expect(missions.requests).toEqual([])
+    expect((world.core.db.prepare('SELECT error FROM send_actions WHERE opportunity_id = ?').get(opp.id) as { error: string }).error).toMatch(/^CAPTCHA required: /)
+  })
+
+  it('holds the post when the account check finds the browser acting as another profile (DEC-105): nothing was sent, the approval is kept', async () => {
+    world = makeWorld()
+    const message = 'The browser is acting as "VIVAA", and this channel posts as "Boris Marenko". The application could not switch: the AI did not open the account menu, so nothing was switched.'
+    useMissions(async () => ({ accountCheck: { message } }))
+    const opp = await world.readyReply()
+    const action = await sending().send(opp.id)
+    expect(action.state).toBe('failed')
+    expect(actionRow(action.id).error).toBe(message)
+    expect(world.opportunity(opp.id)).toMatchObject({ state: 'ready', reason: `Not sent: ${message} The approval is kept; press Send to try again.` })
+    expect(world.core.repos.activeApproval(world.core.repos.latestDraft(opp.id)!.id)).not.toBeNull()
+    expect(world.connector.published).toEqual([])
+  })
+
+  it('lets an approval made before an account check pass the gate as it did (DEC-105): what a check keeps is the channel\'s, never the account\'s identity', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    const draft = world.core.repos.latestDraft(opp.id)!
+    const approved = world.core.repos.activeApproval(draft.id)!
+    const before = world.core.repos.account(world.account.id).identity
+    // What a check leaves behind: who the channel posts as, its last result, and another address of its place.
+    const now = world.core.clock.now().toISOString()
+    world.core.db
+      .prepare("INSERT INTO channel_identities (channel_id, name, profile_url, how, set_at, checked_at, check_passed, check_result, seen_name, seen_url) VALUES (?, 'Boris Marenko', 'https://fake.test/u/boris', 'first_check', ?, ?, 1, 'The browser acts as the profile this channel posts as.', 'Boris Marenko', 'https://fake.test/u/boris')")
+      .run(world.channel.id, now, now)
+    world.core.db.prepare("INSERT INTO channel_places (channel_id, address, how, learned_at) VALUES (?, 'https://fake.test/r/test-renamed', 'redirect', ?)").run(world.channel.id, now)
+    const missions = useMissions(async (request) => {
+      await press(request)
+      return { reported: { status: 'done', reason: 'Posted.' } }
+    })
+
+    const action = await sending().send(opp.id)
+
+    expect(missions.requests).toHaveLength(1)
+    expect(action.state).toBe('confirmed')
+    expect(actionRow(action.id).basis).toBe(`user approval ${approved.id}; ${AI_BROWSER_BASIS}`)
+    expect(world.core.repos.account(world.account.id).identity).toBe(before)
   })
 
   it('does not start a mission when the browser is signed in as someone else than the approved account', async () => {
@@ -919,16 +969,20 @@ describe('the owner\'s windows share the account\'s session with a mission (DEC-
     expect(missions.requests).toHaveLength(2)
   })
 
-  it('the owner\'s sign-out page used BEFORE the AI\'s sign-in check is caught by that check (the epoch starts at the check, not before)', async () => {
+  it('the owner\'s sign-out page used BEFORE the AI\'s sign-in check is caught by that check (the epoch starts at the check, not before): the account check signs in or stops', async () => {
     world = makeWorld()
     const opp = await world.readyReply()
     owner().ownerNavigated(world.account, 'https://fake.test/logout')
     world.connector.login = { loggedIn: false, identity: null, captcha: false }
-    const missions = useMissions(async () => undefined)
+    // The mission's account check could not sign the account in (DEC-105): nothing was pressed, and the sign-in is what is missing.
+    const missions = useMissions(async (request) => {
+      expect(request.authority.sessionMoved).toBe(false)
+      return { accountCheck: { message: 'Sign-in required: the account is signed out on the site.', auth: 'login' } }
+    })
     const action = await sending().send(opp.id)
     expect(action.state).toBe('failed')
     expect(actionRow(action.id).error).toMatch(/^Sign-in required: /)
-    expect(missions.requests).toEqual([])
+    expect(missions.requests).toHaveLength(1)
   })
 
   it('a sign-out in the owner\'s window AFTER the control was pressed does not take the press back: the application\'s own read-back decides', async () => {

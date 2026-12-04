@@ -139,6 +139,9 @@ export interface FakeBrowser extends EventEmitter {
   newPageOptions: Array<{ type?: string; background?: boolean } | undefined>
   /** The next page made fails its first `goto` with this error (a slow or unreachable site). */
   nextGotoError: Error | null
+  /** The cookies the browser keeps (tests set them), and the ones `deleteCookie` was asked to delete. */
+  cookieJar: Array<{ name: string; domain: string; path: string }>
+  deletedCookies: Array<{ name: string; domain: string; path: string }>
 }
 
 export function fakeBrowser(first: (FakePage & Page) | null = fakePage()): FakeBrowser & Browser {
@@ -149,7 +152,14 @@ export function fakeBrowser(first: (FakePage & Page) | null = fakePage()): FakeB
   emitter.closeCalls = 0
   emitter.newPageOptions = []
   emitter.nextGotoError = null
+  emitter.cookieJar = []
+  emitter.deletedCookies = []
   return Object.assign(emitter, {
+    cookies: async () => emitter.cookieJar.map((cookie) => ({ ...cookie })),
+    deleteCookie: async (...cookies: Array<{ name: string; domain: string; path: string }>) => {
+      emitter.deletedCookies.push(...cookies)
+      emitter.cookieJar = emitter.cookieJar.filter((kept) => !cookies.some((gone) => gone.name === kept.name && gone.domain === kept.domain && gone.path === kept.path))
+    },
     pages: async () => emitter.pageList.filter((page) => !page.closed),
     newPage: async (options?: { type?: string; background?: boolean }) => {
       const page = fakePage()

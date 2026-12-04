@@ -8,6 +8,7 @@
 
 import type { PeopleSetup } from './audience'
 import type { NumbersSetup, OwnPostBrief } from './post-numbers'
+import type { AccountCheckStop } from './post-submit'
 import type { FindingLabel, FindingTopic } from '../../shared/types'
 import { isRecord, oneLine } from '../assist/kit'
 import { hostMatches } from '../channels/presets'
@@ -254,6 +255,12 @@ export interface WatchMissionRequest {
   numbers?: NumbersSetup
   /** A reading of people: where the people of the list go. */
   people?: PeopleSetup
+  /**
+   * The look reads the owner's own place (DEC-105): the numbers under the own posts, the followers and the likers, or the channel whose address is the
+   * account's own profile. The account check comes first then: the browser on the channel's place, acting as the identity the channel posts as. A look at
+   * somebody else's community, or at one post the owner asked to have read, reads public pages and is not checked.
+   */
+  checkAccount?: boolean
 }
 
 export interface WatchOutcome {
@@ -270,6 +277,8 @@ export interface WatchOutcome {
   outOfCalls: boolean
   /** What the site said on the last page that tells to wait (a rate limit, "try again later"), as the application read it; absent or null when it said nothing. */
   warning?: string | null
+  /** The account check stopped the look before the AI was given it (DEC-105): the words for the owner, and whether a sign-in or a human check is missing. */
+  account?: AccountCheckStop
 }
 
 /** The service the monitor's watch flow starts a check through. Implemented by the AI agent service. */

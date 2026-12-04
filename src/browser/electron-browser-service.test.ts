@@ -607,6 +607,24 @@ describe('removing an account', () => {
   })
 })
 
+describe('erasing one site of an account (DEC-105)', () => {
+  it('erases the cookies and storage of the site\'s origins in the account\'s partition, and nothing else of it', async () => {
+    const { service } = setup()
+    const acc = account('a')
+    await service.session(acc).withAgentControl('t', async (page) => page.goto('https://www.facebook.com/'))
+    await service.clearSiteData(acc, ['facebook.com'])
+    const ses = created.sessions.get('persist:ppd-a')!
+    expect(ses.clearedData).toEqual([
+      {
+        origins: ['https://facebook.com', 'https://www.facebook.com', 'https://m.facebook.com', 'https://web.facebook.com', 'https://mobile.facebook.com'],
+        dataTypes: ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'webSQL', 'cache']
+      }
+    ])
+    // The whole partition is not wiped: that is what removing the account does.
+    expect([ses.cleared, ses.cacheCleared]).toEqual([0, 0])
+  })
+})
+
 describe('what the account\'s page shows and did (DEC-016)', () => {
   const dirs: string[] = []
   afterEach(async () => {

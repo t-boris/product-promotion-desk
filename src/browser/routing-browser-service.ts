@@ -14,6 +14,7 @@ export interface FullBrowserService extends BrowserService, PageObserver {
   showUserWindow(account: Account): boolean
   closeUserWindow(account: Account): void
   forgetAccount(account: Account): Promise<void>
+  clearSiteData(account: Account, hosts: string[]): Promise<void>
   releaseAccount?(account: Account): Promise<void>
   ownerPage?(account: Account): Promise<OwnerPage | null>
 }
@@ -85,6 +86,11 @@ export class RoutingBrowserService implements FullBrowserService {
   }
   async ownerPage(account: Account): Promise<OwnerPage | null> {
     return (await this.serving(account).ownerPage?.(account)) ?? null
+  }
+
+  /** The sites' data is erased in the browser that serves the account now: that is where the mission and its check work. */
+  async clearSiteData(account: Account, hosts: string[]): Promise<void> {
+    await this.serving(account).clearSiteData(account, hosts)
   }
 
   /** The account is about to move to the other browser: `account` is still the one with the old setting, so this lets go of the browser it leaves. */

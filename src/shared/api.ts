@@ -6,6 +6,7 @@ import type { PositioningAnswers } from './positioning'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
 import type { TrialMetric } from './channel-trial'
+import type { ChannelAccountView } from './channel-account'
 import type { CalendarKind } from './seasonal'
 import type { AudienceChannelState, AudienceReadStarted, PeoplePage, PeoplePageQuery, Person, PersonDetail, PersonFields, PersonInteraction } from './people'
 import type { ThemeView } from './post-themes'
@@ -519,6 +520,11 @@ export interface ApiMethods {
   'channels.assess': [{ channelId: Id }, Channel]
   /** Remaining daily publishing allowance from the platform API (Threads, Instagram — DEC-096); `{ supported: false }` on other channels. */
   'channels.publishingQuota': [{ channelId: Id }, PublishingQuotaInfo]
+  /** Who the channel posts as, the other addresses of its place, and the last account check before a mission (DEC-105). */
+  'channels.accountCheck': [{ channelId: Id }, ChannelAccountView]
+  /** "Not this one": the identity a check kept for the channel is not the one it posts as; the next check looks again. */
+  'channels.notThisIdentity': [{ channelId: Id }, ChannelAccountView]
+  'channels.runAccountCheck': [{ channelId: Id }, ChannelAccountView]
   /** How a post to the channel would go out if the owner pressed Send: what the approval judges it by, for the preview to judge it the same. */
   'channels.sendWays': [{ channelId: Id }, SendWays]
   /** What the channel's platform charges the owner's developer app for an answer sent now, in words; null where an answer costs nothing. */

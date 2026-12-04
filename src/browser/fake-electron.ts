@@ -63,6 +63,11 @@ export class FakeSession {
   async clearStorageData(): Promise<void> {
     this.cleared += 1
   }
+  /** What each `clearData` call was asked to erase. */
+  readonly clearedData: Array<{ origins?: string[]; dataTypes?: string[] }> = []
+  async clearData(options: { origins?: string[]; dataTypes?: string[] } = {}): Promise<void> {
+    this.clearedData.push(options)
+  }
   async clearCache(): Promise<void> {
     this.cacheCleared += 1
   }

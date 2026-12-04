@@ -103,3 +103,15 @@ export async function makeReadyWorld(options: { fake?: FakeConnector; extra?: Fa
   world.account = await world.addAccount()
   return world
 }
+
+/**
+ * The account check before a mission (DEC-105), made to pass for the tests of a mission that are not about it: the AI records the profile the browser acts
+ * as by a link the page has (`profileUrl`, whose last part is the account's own name). Call it after the page's responses are set.
+ */
+export function passAccountCheck(world: World, profileUrl: string, name = 'Natal Bot'): void {
+  world.t.browser.page(world.account.id).responses.push({ match: 'profile-links', value: [profileUrl] })
+  world.t.engine.on('agent.accountCheck', async () => {
+    await world.t.bridge.host.call('identity_record', { name, profile_url: profileUrl })
+    return 'Checked.'
+  })
+}

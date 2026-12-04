@@ -7,7 +7,7 @@ import { pageReadingScript, type PageReading } from './page-scripts'
 import { PageRecorder } from './page-recorder'
 import { addressOf, forgetReports, saveReport } from './page-report'
 import { isSessionAddress } from '../core/session-address'
-import { cleanUserAgent, normalizeBrowserUrl, persistentPartition } from './targets'
+import { cleanUserAgent, normalizeBrowserUrl, persistentPartition, siteOrigins } from './targets'
 import { UserBrowserWindow } from './user-window'
 
 /** Size of the hidden agent window: sites lay out and test visibility against a real viewport, not 0 x 0. */
@@ -380,6 +380,17 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     this.disposeAgentPages(entry)
     this.accounts.delete(account.id)
     this.owners.delete(entry.partition)
+  }
+
+  /**
+   * Erases the cookies and storage of these sites in the account's partition, and nothing of any other site (DEC-105): the site's session of the
+   * account ends without a press on a page. The pages that are open stay open; the next page load finds the site signed out.
+   */
+  async clearSiteData(account: Account, hosts: string[]): Promise<void> {
+    const origins = siteOrigins(hosts)
+    if (origins.length === 0) return
+    const partition = this.accounts.get(account.id)?.partition ?? persistentPartition(account.partition)
+    await electronSession.fromPartition(partition).clearData({ origins, dataTypes: ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'webSQL', 'cache'] })
   }
 
   /** Called when an account is deleted: closes its windows and wipes the stored session (cookies, storage). */

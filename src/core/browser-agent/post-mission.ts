@@ -40,7 +40,11 @@ function picturesBrief(platform: string, names: string[]): string[] {
   ]
 }
 
-export function postMissionPrompt(request: PostMissionRequest, today: string): string {
+/**
+ * The brief of a post mission. `checked`: the account check ran before it (DEC-105), so the channel's page is open already and the browser acts as the
+ * profile the channel posts as; the AI starts by looking at it.
+ */
+export function postMissionPrompt(request: PostMissionRequest, today: string, checked = false): string {
   const { content } = request.authority
   const what = content.kind === 'reply' ? 'reply' : 'post'
   const pictures = content.attachments ?? []
@@ -61,7 +65,11 @@ export function postMissionPrompt(request: PostMissionRequest, today: string): s
     '',
     'HOW TO WORK:',
     `- You work in the account's own browser, which the owner watches in a window, through the tools of the "ppd" MCP server (browser_snapshot, browser_navigate, browser_click, browser_select, ${pictures.length > 0 ? 'browser_attach, ' : ''}browser_wait_for, browser_submit, ask_owner, report_result). Use only those tools for web pages: no other browser, no fetching pages yourself, nothing on this computer.`,
-    `- Start by opening this address with browser_navigate: ${content.destination}\n  Then call browser_snapshot. browser_navigate opens only this page and ${content.kind === 'reply' ? 'its thread' : 'the pages of its community'}: if the site asks the account to sign in, call report_result with needs_owner.`,
+    checked
+      ? content.kind === 'reply'
+        ? `- The application has opened the channel's page and checked that the browser acts as the profile this channel posts as. Open the thread with browser_navigate: ${content.destination}\n  Then call browser_snapshot. browser_navigate opens only this page and its thread: if the site asks the account to sign in, call report_result with needs_owner.`
+        : `- The application has opened this address and checked that the browser acts as the profile this channel posts as: ${content.destination}\n  Start with browser_snapshot. browser_navigate opens only this page, the other addresses the site gives it, and the pages of its community; open it again only when the page shown is not it. If the site asks the account to sign in, call report_result with needs_owner.`
+      : `- Start by opening this address with browser_navigate: ${content.destination}\n  Then call browser_snapshot. browser_navigate opens only this page and ${content.kind === 'reply' ? 'its thread' : 'the pages of its community'}: if the site asks the account to sign in, call report_result with needs_owner.`,
     content.kind === 'reply'
       ? '- Find the comment this reply answers on the page and open the reply form under it: click the "Reply" control under that comment (a link or a button), or use the comment box of the thread. Open only that one reply form and leave it empty. Then look at the page again with browser_snapshot, find the empty reply field and the button that publishes in that form, and name them in browser_submit.'
       : '- Open the form for a new post in this place (the "Create post" or "Submit" page of the community: a new post is published only from there; a "Create post" button opens it). Leave the form empty.',

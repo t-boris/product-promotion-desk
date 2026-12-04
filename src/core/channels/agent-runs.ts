@@ -16,10 +16,11 @@ import { join as pathJoin } from 'node:path'
 import { ApiError } from '../../shared/api'
 import type { Account, Channel, Profile, AgentAsk, AgentReadiness, AgentRun, AgentTaskKind, MissionKind } from '../../shared/types'
 import { AiError, TakeoverError, type AgentTask, type AiEngine } from '../ports'
+import { ACCOUNT_CHECK_MAX_CALLS, ACCOUNT_CHECK_TIMEOUT_MS, type AccountCheckVerdict } from '../browser-agent/account-check'
 import { joinMissionPrompt } from '../browser-agent/join'
 import { missionPrompt, type Mission } from '../browser-agent/mission'
 import { postMissionPrompt } from '../browser-agent/post-mission'
-import type { PostMissionOutcome, PostMissionRequest, PostMissionService } from '../browser-agent/post-submit'
+import type { AccountCheckStop, PostMissionOutcome, PostMissionRequest, PostMissionService } from '../browser-agent/post-submit'
 import { BrowserToolbox, type MissionStatus, type Rhythm } from '../browser-agent/toolbox'
 import { WATCH_MAX_CALLS, WATCH_MAX_FINDINGS, WATCH_MIN_GAP_MS, WATCH_TIMEOUT_MS, type WatchMissionRequest, type WatchMissionService, type WatchOutcome, type WatchSetup } from '../browser-agent/watch'
 import { watchMissionPrompt } from '../browser-agent/watch-mission'
@@ -29,6 +30,7 @@ import type { Core } from '../core'
 import type { Connector, Membership } from '../ports'
 import type { LessonService } from './lessons'
 import type { PersonProfileService } from './person-profile'
+import { CHECK_PASSED, type AccountCheckService } from './account-checks'
 import type { AccountsService } from './accounts'
 import type { ChannelService } from './channel-service'
 import { BROWSER_BUSY, browserError, found } from './errors'
@@ -68,9 +70,9 @@ interface MissionSpec {
   /**
    * `owner`: through `agent.start`. `send_flow`: only the send flow starts it, with a ticket for one approved publication in hand. `watch_flow`: only the
    * monitor's watch flow starts it, for one channel the app reads through the browser (DEC-042). `quick_help`: only the quick-post composer's trend
-   * search starts it, when the owner asks for it (REQ-004).
+   * search starts it, when the owner asks for it (REQ-004). `channel_page`: only "Check the account now" on a channel's page starts it (DEC-105).
    */
-  startedBy: 'owner' | 'send_flow' | 'watch_flow' | 'quick_help'
+  startedBy: 'owner' | 'send_flow' | 'watch_flow' | 'quick_help' | 'channel_page'
   timeoutMs: number
   /** Tool calls the mission has; the toolbox's own default when not given. */
   maxCalls?: number
@@ -89,7 +91,8 @@ const MISSIONS: Record<MissionKind, MissionSpec> = {
   fill_page: { startedBy: 'owner', timeoutMs: RUN_TIMEOUT_MS, opening: 'The AI is opening your Facebook Page to fill in its details.', doing: 'fill in a Facebook Page with' },
   post: { startedBy: 'send_flow', timeoutMs: POST_TIMEOUT_MS, maxCalls: POST_MAX_CALLS, opening: 'The AI is opening the page to publish.', doing: 'publish for' },
   watch: { startedBy: 'watch_flow', timeoutMs: WATCH_TIMEOUT_MS, maxCalls: WATCH_MAX_CALLS, opening: 'The AI is opening the page to look at.', doing: 'watch a channel of' },
-  research: { startedBy: 'quick_help', timeoutMs: RESEARCH_TIMEOUT_MS, maxCalls: RESEARCH_MAX_CALLS, opening: 'The AI is opening the search to look at.', doing: 'search for trends with' }
+  research: { startedBy: 'quick_help', timeoutMs: RESEARCH_TIMEOUT_MS, maxCalls: RESEARCH_MAX_CALLS, opening: 'The AI is opening the search to look at.', doing: 'search for trends with' },
+  check: { startedBy: 'channel_page', timeoutMs: ACCOUNT_CHECK_TIMEOUT_MS, maxCalls: ACCOUNT_CHECK_MAX_CALLS, opening: 'Opening the channel to check the account', doing: 'check the account of a channel with' }
 }
 
 /** What differs between the two missions that only look: what is said when the owner takes the browser, when the time is up, and what the log says it did. */
@@ -134,7 +137,9 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     private readonly profiles: PersonProfileService,
     private readonly lessons: LessonService,
     /** Reads the channel again once the account has joined, so every row of the table is current (DEC-029). */
-    private readonly channels: Pick<ChannelService, 'assess'>
+    private readonly channels: Pick<ChannelService, 'assess'>,
+    /** The account check before a mission on a channel (DEC-105); without it no mission is checked, as before. */
+    private readonly checks?: AccountCheckService
   ) {}
 
   /** What the AI is doing on the account: the mission that acts, else the look that began last (running ones first), else how the last one ended. */
@@ -547,26 +552,33 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     let ended: PostMissionOutcome['ended'] = 'finished'
     let error: string | null = null
     let toolbox: BrowserToolbox | null = null
+    let checkStop: AccountCheckStop | null = null
     try {
       // Everything after the claim is inside the try: whatever throws here ends the run as failed, and never leaves it "running".
       this.core.log.info('accounts', `The AI started to ${spec.doing} ${account.label} on ${request.hosts[0] ?? 'the platform'} (${engine.label}).`)
       this.core.events.changed('accounts')
       const task = await this.openTask(account, live, 'agent-post', 'publishing the approved post')
-      toolbox = new BrowserToolbox({
-        withPage: (work) => task.withAgentControl(work),
-        hosts: request.hosts,
-        values: {},
-        sleep: this.core.sleep,
-        say: (line) => this.say(live, line),
-        ask: (question) => this.ask(live, question),
-        note: () => undefined,
-        report: (result) => void (live.reported = result),
-        signal: live.abort.signal,
-        maxCalls: spec.maxCalls,
-        post: { authority: request.authority, minGapMs: POST_MIN_GAP_MS, now: () => this.core.clock.now().getTime() }
-      })
-      const said = await this.runEngine(live, engine, toolbox, 'agent.post', account.profileId ?? account.id, postMissionPrompt(request, this.core.clock.now().toISOString().slice(0, 10)), spec.timeoutMs, true)
-      if (said.trim()) this.say(live, `The AI: ${said.trim().replace(/\s+/g, ' ').slice(0, 240)}`)
+      // The account check first (DEC-105): the right place and the right identity, or the AI is never given the post.
+      const verdict = await this.checkAccount(account, live, task, engine, request.channelId, request.hosts)
+      if (verdict && !verdict.passed) checkStop = { message: verdict.message, ...(verdict.auth ? { auth: verdict.auth } : {}) }
+      else {
+        toolbox = new BrowserToolbox({
+          withPage: (work) => task.withAgentControl(work),
+          hosts: request.hosts,
+          values: {},
+          sleep: this.core.sleep,
+          say: (line) => this.say(live, line),
+          ask: (question) => this.ask(live, question),
+          note: () => undefined,
+          report: (result) => void (live.reported = result),
+          signal: live.abort.signal,
+          maxCalls: spec.maxCalls,
+          // The other addresses the site gave the channel's place when the check opened it are the channel's page too.
+          post: { authority: request.authority, minGapMs: POST_MIN_GAP_MS, now: () => this.core.clock.now().getTime(), places: this.placesFor(request.channelId, request.authority.content.destination) }
+        })
+        const said = await this.runEngine(live, engine, toolbox, 'agent.post', account.profileId ?? account.id, postMissionPrompt(request, this.core.clock.now().toISOString().slice(0, 10), verdict !== null), spec.timeoutMs, true)
+        if (said.trim()) this.say(live, `The AI: ${said.trim().replace(/\s+/g, ' ').slice(0, 240)}`)
+      }
     } catch (caught) {
       if (caught instanceof AiError && caught.kind === 'cancelled') ended = 'stopped'
       else if (caught instanceof AiError && caught.kind === 'timeout') ended = 'timeout'
@@ -585,7 +597,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     const reported = live.reported ? { status: live.reported.status, reason: live.reported.reason } : null
     const observed = toolbox?.observed ?? { humanCheck: null, warning: null, required: null, topic: null }
     if (live.run.status === 'running') {
-      if (committed) this.finish(live, 'done', 'The AI pressed the button that publishes. The application is checking that the text is on the site.')
+      if (checkStop) this.finish(live, 'needs_owner', checkStop.message)
+      else if (committed) this.finish(live, 'done', 'The AI pressed the button that publishes. The application is checking that the text is on the site.')
       else if (ended === 'timeout') this.finish(live, 'needs_owner', 'The AI did not finish in a quarter of an hour and was stopped. Nothing was published.')
       else if (ended === 'error') this.finish(live, 'failed', `The AI stopped because of an error: ${error}`)
       else this.finish(live, reported?.status === 'failed' ? 'failed' : 'needs_owner', reported?.reason || 'The AI did not publish anything.')
@@ -595,7 +608,95 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (toolbox?.submitDiag) {
       this.core.log.info('send', `Submit diagnostics (${account.label}): ${toolbox.submitDiag}`)
     }
-    return { ended, committed, reported, humanCheck: observed.humanCheck, warning: observed.warning, required: observed.required, topic: observed.topic, error, steps: toolbox?.steps ?? null }
+    return { ended, committed, reported, humanCheck: observed.humanCheck, warning: observed.warning, required: observed.required, topic: observed.topic, error, steps: toolbox?.steps ?? null, ...(checkStop ? { accountCheck: checkStop } : {}) }
+  }
+
+  /**
+   * The account check alone, on the owner's press of "Check the account now" on the channel's page (DEC-105): the step a mission begins with, in a window
+   * of its own as a mission's, and no mission after it: nothing is published. A pass of the last half hour is not taken on trust, since the owner asked
+   * for a check now. It acts on the account (it may sign in, switch the profile or erase the site's data), so it runs alone on the account, as every
+   * mission that acts does; the browser is left as the check left it. Resolves when the check is over; how it went is the channel's last check and the
+   * run's summary. Stopped like any run: from the AI activity panel while the AI reads the page, or with the account's Stop.
+   */
+  async checkNow(channelId: unknown): Promise<void> {
+    const checks = this.checks
+    if (!checks) throw new ApiError('not_supported', 'The account check is not available in this build.')
+    const channel = found(() => this.core.repos.channel(String(channelId)), 'The channel')
+    const account = this.accounts.account(channel.accountId)
+    const refusal = checks.cannotCheckNow(channel, account)
+    if (refusal) throw new ApiError('not_supported', refusal)
+    const engine = await this.readyEngine(account)
+    const spec = MISSIONS.check
+    const live: Live = {
+      abort: new AbortController(),
+      answer: null,
+      reported: null,
+      exchange: null,
+      task: null,
+      run: { accountId: account.id, kind: 'check', channelId: channel.id, status: 'running', summary: spec.opening, lines: [], typed: [], question: null, learned: [], startedAt: this.core.clock.now().toISOString(), finishedAt: null }
+    }
+    // The engine check above awaited: another start may have taken the account meanwhile.
+    this.assertIdle(account)
+    this.runs.set(account.id, live)
+    const hosts = checks.hostsOf(channel)
+    this.core.log.info('accounts', `The AI started to ${spec.doing} ${account.label} on ${hosts[0] ?? 'the platform'} (${engine.label}).`)
+    this.core.events.changed('accounts')
+    let kept = false
+    try {
+      const task = await this.openTask(account, live, 'agent-check', `the AI is checking the account of ${channel.target}`)
+      const verdict = await this.checkAccount(account, live, task, engine, channel.id, hosts, true)
+      kept = verdict !== null
+      if (verdict && live.run.status === 'running') this.finish(live, verdict.passed ? 'done' : 'needs_owner', verdict.passed ? (checks.view(channel.id).lastCheck?.result ?? CHECK_PASSED) : verdict.message)
+    } catch (caught) {
+      if (live.run.status === 'running') {
+        if (caught instanceof AiError && caught.kind === 'cancelled') this.finish(live, 'stopped', CHECK_STOPPED)
+        else if (caught instanceof TakeoverError || (caught instanceof ApiError && caught.code === 'browser_busy')) this.finish(live, 'needs_owner', BROWSER_BUSY)
+        else this.finish(live, 'failed', `The account check stopped because of an error: ${caught instanceof Error ? caught.message : String(caught)}`)
+      }
+    }
+    if (kept) return
+    // A check that ended without a verdict (stopped, the browser taken, an error) leaves the channel's last check as it was: the log keeps why, and the
+    // press is answered in words. A verdict is logged by the check itself.
+    this.core.log.info('accounts', `The account check of ${channel.target} on ${account.label} ended without a verdict: ${live.run.summary}`, channel.id)
+    throw new ApiError(live.run.status === 'stopped' ? 'cancelled' : 'check_failed', live.run.summary)
+  }
+
+  /** The other addresses of the place a mission goes to, when it is the channel's own (DEC-105); none without a channel. */
+  private placesFor(channelId: string | undefined, destination: string): string[] {
+    return channelId && this.checks ? this.checks.placesFor(channelId, destination) : []
+  }
+
+  /**
+   * The account check before a mission in the account's browser (DEC-105), on the mission's own page: null when the mission is about no channel. Its look
+   * is a run of the AI of its own, with the check's six tools, quiet and held to the application's tools like a publication.
+   */
+  private async checkAccount(account: Account, live: Live, task: AgentTask, engine: AiEngine, channelId: string | undefined, hosts: string[], fresh = false): Promise<AccountCheckVerdict | null> {
+    if (!channelId || !this.checks) return null
+    return this.checks.check({
+      account,
+      channelId,
+      hosts,
+      task,
+      fresh,
+      signal: live.abort.signal,
+      say: (line) => this.say(live, line),
+      look: async (setup, prompt) => {
+        const toolbox = new BrowserToolbox({
+          withPage: (work) => task.withAgentControl(work),
+          hosts,
+          values: {},
+          sleep: this.core.sleep,
+          say: (line) => this.say(live, line),
+          ask: async () => 'Nobody can be asked in this check.',
+          note: () => undefined,
+          report: () => undefined,
+          signal: live.abort.signal,
+          maxCalls: ACCOUNT_CHECK_MAX_CALLS,
+          check: setup
+        })
+        await this.runEngine(live, engine, toolbox, 'agent.accountCheck', account.profileId ?? account.id, prompt, ACCOUNT_CHECK_TIMEOUT_MS, true)
+      }
+    })
   }
 
   /** What a look at a channel needs (DEC-042): an account that is signed in, no run going on it, and an engine that can work the browser. */
@@ -621,7 +722,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     // A reading of people is named in the AI panel by what it reads; the other looks keep the name they had.
     const reading = request.people ? (request.people.kind === 'followers' ? `Reading who follows ${request.brief.channelTarget}` : `Reading who liked the posts of ${request.brief.channelTarget}`) : undefined
     const title = request.people ? `the AI is ${(reading as string).replace(/^R/, 'r')}` : request.numbers ? `the AI is reading the numbers under your posts in ${request.brief.channelTarget}` : `the AI is looking at ${request.brief.channelTarget}`
-    return this.look('watch', account, engine, { channelId: request.channelId, maxCalls: request.brief.maxCalls, title, ...(reading ? { aiTitle: reading } : {}), subject: account.profileId ?? account.id, hosts: request.hosts, prompt: watchMissionPrompt(request.brief, this.core.clock.now()), setup })
+    // The account check (DEC-105) comes before every look that reads the owner's own place; the flow that asks for the look says whether it does.
+    return this.look('watch', account, engine, { channelId: request.channelId, checkAccount: request.checkAccount === true, maxCalls: request.brief.maxCalls, title, ...(reading ? { aiTitle: reading } : {}), subject: account.profileId ?? account.id, hosts: request.hosts, prompt: watchMissionPrompt(request.brief, this.core.clock.now()), setup })
   }
 
   /** What a search for trends needs (REQ-004): an account that is signed in, no run going on it, and an engine that can work the browser. */
@@ -660,7 +762,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     kind: 'watch' | 'research',
     account: Account,
     engine: AiEngine,
-    options: { channelId?: string; title: string; aiTitle?: string; subject: string; hosts: string[]; prompt: string; maxCalls?: number; setup: { watch: WatchSetup } | { research: ResearchSetup } }
+    options: { channelId?: string; checkAccount?: boolean; title: string; aiTitle?: string; subject: string; hosts: string[]; prompt: string; maxCalls?: number; setup: { watch: WatchSetup } | { research: ResearchSetup } }
   ): Promise<WatchOutcome> {
     const spec = MISSIONS[kind]
     const words = LOOKS[kind]
@@ -679,10 +781,13 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     let error: string | null = null
     let toolbox: BrowserToolbox | null = null
     let lastWords = ''
+    let checkStop: AccountCheckStop | null = null
     try {
       this.core.log.info('accounts', `The AI started to ${spec.doing} ${account.label} on ${options.hosts[0] ?? 'the platform'} (${engine.label}).`)
       this.core.events.changed('accounts')
       const task = await this.openTask(account, live, `agent-${kind}`, options.title)
+      const verdict = options.checkAccount ? await this.checkAccount(account, live, task, engine, options.channelId, options.hosts) : null
+      if (verdict && !verdict.passed) throw new CheckStopped({ message: verdict.message, ...(verdict.auth ? { auth: verdict.auth } : {}) })
       toolbox = new BrowserToolbox({
         withPage: (work) => task.withAgentControl(work),
         hosts: options.hosts,
@@ -701,7 +806,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       lastWords = said.trim().replace(/\s+/g, ' ').slice(0, LAST_WORDS_MAX)
       if (lastWords) this.say(live, `The AI: ${lastWords.slice(0, 240)}`)
     } catch (caught) {
-      if (caught instanceof AiError && caught.kind === 'cancelled') ended = 'stopped'
+      if (caught instanceof CheckStopped) checkStop = caught.stop
+      else if (caught instanceof AiError && caught.kind === 'cancelled') ended = 'stopped'
       else if (caught instanceof AiError && caught.kind === 'timeout') ended = 'timeout'
       else if (caught instanceof TakeoverError || (caught instanceof ApiError && caught.code === 'browser_busy')) ended = 'busy'
       else {
@@ -715,6 +821,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (toolbox?.watchPaused) ended = 'busy'
     if (live.run.status !== 'running') ended = 'stopped' // the owner stopped it (its run was finished by `stop`)
 
+    // A check that stopped the look stands for the AI's report: the callers that know nothing of the check say "needs you" with its words.
+    if (checkStop && live.run.status === 'running') live.reported = { status: 'needs_owner', reason: checkStop.message }
     const reported = live.reported ? { status: live.reported.status, reason: live.reported.reason } : null
     // A look that ended by itself without saying how it went: the log keeps how far it got and its last words, never what the pages said, so the next
     // look is not a guess (the owner saw this end six times in a row with nothing to go on).
@@ -726,7 +834,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       else this.finish(live, reported?.status ?? 'failed', reported?.reason || 'The AI ended without saying how it went.')
     }
     this.core.log.info('accounts', `${words.did} ${account.label}${reported ? ` (it reported "${reported.status}")` : ''}.`)
-    return { ended, reported, humanCheck: toolbox?.observed.humanCheck ?? null, error, said: lastWords, outOfCalls: toolbox?.progress.outOfCalls ?? false, ...(toolbox?.observed.warning ? { warning: toolbox.observed.warning } : {}) }
+    return { ended, reported, humanCheck: toolbox?.observed.humanCheck ?? null, error, said: lastWords, outOfCalls: toolbox?.progress.outOfCalls ?? false, ...(toolbox?.observed.warning ? { warning: toolbox.observed.warning } : {}), ...(checkStop ? { account: checkStop } : {}) }
   }
 
   /** One line in the log for a look that ended without its report: the calls it made, what it recorded, the last page it was on and what it said last. */
@@ -898,6 +1006,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     const startedAt = session.identityEpoch()
     // Smaller copies of a picture, for a site that limits its size; they are removed when the mission ends.
     const shrunkDir = pathJoin(this.core.dataDir, 'shrunk', account.id)
+    // The other addresses of the community's place (DEC-105) are filled in after the account check, which may learn one, and before the AI's first call.
+    const places: string[] = []
     const toolbox = new BrowserToolbox({
       // Each call holds the mission's page only for itself, so an explicit Take control can come between two calls.
       withPage: (work) => this.taskOf(live).withAgentControl(work),
@@ -913,9 +1023,15 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       report: (result) => void (live.reported = result),
       signal: live.abort.signal,
       // A join mission has its own seven tools, one allowed click and a pause between actions; the others are as they were.
-      ...(join ? { maxCalls: MISSIONS[kind].maxCalls, join: { community: join.community, destination: join.destination, minGapMs: JOIN_MIN_GAP_MS, now: () => this.core.clock.now().getTime(), sessionMoved: () => session.identityEpoch() !== startedAt } } : {})
+      ...(join ? { maxCalls: MISSIONS[kind].maxCalls, join: { community: join.community, destination: join.destination, minGapMs: JOIN_MIN_GAP_MS, now: () => this.core.clock.now().getTime(), sessionMoved: () => session.identityEpoch() !== startedAt, places } } : {})
     })
     try {
+      if (join) {
+        // The account check (DEC-105): a join is made by the identity the channel's account acts as, or not at all.
+        const verdict = await this.checkAccount(account, live, this.taskOf(live), engine, join.channelId, mission.hosts)
+        if (verdict && !verdict.passed) return this.finish(live, 'needs_owner', verdict.message)
+        places.push(...this.placesFor(join.channelId, join.destination))
+      }
       const today = this.core.clock.now().toISOString().slice(0, 10)
       // A join mission is quiet for every engine, and held to the application's tools alone when the engine can be, like a publication.
       const said = await this.runEngine(live, engine, toolbox, `agent.${kind}`, account.profileId ?? account.id, join ? joinMissionPrompt(join, today) : missionPrompt(mission, today), MISSIONS[kind].timeoutMs, join !== undefined)
@@ -1181,6 +1297,16 @@ function profileFacts(profile: Profile): string[] {
   if (profile.about) facts.push(`About-text: ${profile.about}`)
   if (profile.website) facts.push(`Website: ${profile.website}`)
   return facts
+}
+
+const CHECK_STOPPED = 'You stopped the account check. Nothing more was done in the account\'s browser.'
+
+/** The account check stopped a look before the AI was given it (DEC-105): carried out of the look's work to its ending, like every other way a look ends. */
+class CheckStopped extends Error {
+  constructor(readonly stop: AccountCheckStop) {
+    super(stop.message)
+    this.name = 'CheckStopped'
+  }
 }
 
 const snapshot = (run: AgentRun): AgentRun => ({ ...run, lines: [...run.lines], typed: run.typed.map((t) => ({ ...t })), question: run.question ? { ...run.question } : null, learned: run.learned.map((l) => ({ ...l })) })

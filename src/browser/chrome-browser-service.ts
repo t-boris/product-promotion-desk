@@ -22,7 +22,7 @@ import { chromeArguments, findChrome, isProfileDir, launchChrome, openPlainChrom
 import { pageReadingScript, type PageReading } from './page-scripts'
 import { PageRecorder } from './page-recorder'
 import { addressOf, forgetReports, saveReport, withoutQueries } from './page-report'
-import { normalizeBrowserUrl } from './targets'
+import { cookieOfHosts, normalizeBrowserUrl, siteOrigins } from './targets'
 
 /** What a session says that was kept somewhere after its account was let go of. */
 const RETIRED = 'The browser of this account was changed (or the account was removed), so this page is not used any more.'
@@ -421,6 +421,29 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
       return Buffer.from(await page.screenshot({ type: 'png' }))
     } catch {
       return null
+    }
+  }
+
+  /**
+   * Erases the cookies and storage of these sites in the account's Chrome, and nothing of any other site (DEC-105): the cookies through the browser's
+   * own cookie store, the storage of each of the sites' origins through DevTools. The site's session of the account ends without a press on a page.
+   */
+  async clearSiteData(account: Account, hosts: string[]): Promise<void> {
+    const origins = siteOrigins(hosts)
+    if (origins.length === 0) return
+    const entry = this.entry(account)
+    const browser = await this.running(account, entry)
+    const cookies = (await browser.cookies()).filter((cookie) => cookieOfHosts(cookie.domain, hosts))
+    if (cookies.length > 0) await browser.deleteCookie(...cookies)
+    // DevTools is reached through an open page: the check erases between two turns of its mission, whose page is open. Without one, the cookies,
+    // which hold the session, are gone already.
+    const page = (await browser.pages()).find((open) => !open.isClosed())
+    if (!page) return
+    const cdp = await page.createCDPSession()
+    try {
+      for (const origin of origins) await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage,indexeddb,service_workers,cache_storage,websql,file_systems' })
+    } finally {
+      await cdp.detach().catch(() => undefined)
     }
   }
 

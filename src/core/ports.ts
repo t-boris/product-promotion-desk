@@ -442,6 +442,12 @@ export interface BrowserService {
   /** Optional (DEC-026): lets go of the page and the window kept for an account, without erasing its session; called when the account moves to the other browser. */
   releaseAccount?(account: Account): Promise<void>
   /**
+   * Optional (DEC-105): erases what the account's browser keeps for these sites (their cookies and storage) and nothing of any other site, so the
+   * site's session of that account ends the way a sign-out ends it, without anything pressed on a page. Only the account check calls it, when the
+   * browser is signed in to the site as somebody else, right before it signs in again with the saved password.
+   */
+  clearSiteData?(account: Account, hosts: string[]): Promise<void>
+  /**
    * Optional (DEC-028, DEC-038): the address and title of the page the owner was last on in their windows of the account, as the browser reports
    * them; null when the owner has no window. Nothing is read from the page itself (no text, no picture; the only script is a fixed one that asks
    * whether a tab is showing, run in Chrome when the owner has more than one tab). The core strips the address down to what may be shown.

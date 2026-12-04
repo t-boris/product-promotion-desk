@@ -277,6 +277,14 @@ export class FakeBrowserService implements BrowserService {
     this.released.push(account.id)
   }
 
+  /** The sites whose data was erased in an account's browser (DEC-105), in order; `onClearSite` lets a test change what the page shows next. */
+  readonly clearedSites: { accountId: string; hosts: string[] }[] = []
+  onClearSite: ((account: Account, hosts: string[]) => void) | null = null
+  async clearSiteData(account: Account, hosts: string[]): Promise<void> {
+    this.clearedSites.push({ accountId: account.id, hosts: [...hosts] })
+    this.onClearSite?.(account, hosts)
+  }
+
   /** The addresses of the owner's open windows of each account (DEC-038: any number), and how many times a window was brought to the front. */
   readonly windows = new Map<string, string[]>()
   readonly shown: string[] = []

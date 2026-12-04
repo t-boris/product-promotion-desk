@@ -568,6 +568,32 @@ describe('ChromeBrowserService', () => {
     })
   })
 
+  describe('clearSiteData (DEC-105)', () => {
+    it('deletes the cookies of the site and of its sub-domains through the browser, erases the storage of its origins through DevTools, and leaves other sites', async () => {
+      const { service } = make()
+      const fb = account('a')
+      // The check erases between two turns of its mission, whose page stays open.
+      const task = service.session(fb).task('t')
+      await task.withAgentControl(async (page) => page.url())
+      const browser = launches[0].browser
+      browser.cookieJar = [
+        { name: 'c_user', domain: '.facebook.com', path: '/' },
+        { name: 'xs', domain: 'www.facebook.com', path: '/' },
+        { name: 'sessionid', domain: '.instagram.com', path: '/' }
+      ]
+      const before = browser.pageList.map((page) => page.sessionsOpened - page.sessionsClosed)
+      await service.clearSiteData(fb, ['facebook.com'])
+      expect(browser.deletedCookies.map((cookie) => cookie.name)).toEqual(['c_user', 'xs'])
+      expect(browser.cookieJar.map((cookie) => cookie.name)).toEqual(['sessionid'])
+      const commands = browser.pageList.flatMap((page) => page.commands)
+      const cleared = commands.filter((command) => command.method === 'Storage.clearDataForOrigin').map((command) => (command.params as { origin?: string } | undefined)?.origin)
+      expect(cleared).toEqual(['https://facebook.com', 'https://www.facebook.com', 'https://m.facebook.com', 'https://web.facebook.com', 'https://mobile.facebook.com'])
+      // The DevTools session it opened is let go of again.
+      expect(browser.pageList.map((page) => page.sessionsOpened - page.sessionsClosed)).toEqual(before)
+      await task.close()
+    })
+  })
+
   describe('forgetAccount', () => {
     it('closes its Chrome, removes its profile folder, and leaves everything else', async () => {
       const { service } = make({ diagnostics: true })

@@ -6,6 +6,7 @@
 import type { Core } from '../core'
 import type { Clock, Connector } from '../ports'
 import type { Db } from '../db/database'
+import { AccountCheckService } from './account-checks'
 import { AccountsService } from './accounts'
 import { draftSiteProfile, planChannel, proposeProfile, suggestChannels, suggestGoal, suggestRoles } from './ai-help'
 import { ChannelService } from './channel-service'
@@ -53,7 +54,9 @@ export function register(core: Core): void {
   const signIn = new SignInService(core, accounts, vault, store)
   const people = new PersonProfileService(core, store, { proposeProfile })
   const lessons = new LessonService(core)
-  const agent = new AgentRunService(core, accounts, vault, people, lessons, channels)
+  // The account check before every mission on a channel (DEC-105), with the saved-password sign-in under the hourly rule of the automatic one.
+  const checks = new AccountCheckService(core, signIn)
+  const agent = new AgentRunService(core, accounts, vault, people, lessons, channels, checks)
   // An account found signed out gets one try with its saved password (DEC-014), without holding up the check that found it.
   accounts.onSignedOut = (account) => void signIn.maybeAutomatic(account)
 
@@ -163,6 +166,13 @@ export function register(core: Core): void {
     'goals.suggest': (args) => goalIdeas.suggest(args),
     'channels.preparePlan': (args) => plans.prepare(args),
     'channels.draftProfile': (args) => profiles.draftProfile(args),
-    'channels.saveProfile': (args) => profiles.saveProfile(args)
+    'channels.saveProfile': (args) => profiles.saveProfile(args),
+    'channels.accountCheck': (args) => checks.view(args.channelId),
+    'channels.notThisIdentity': (args) => checks.notThisOne(args.channelId),
+    // The check alone, on the owner's press; it resolves when the check is over, with what the channel shows of it then.
+    'channels.runAccountCheck': async (args) => {
+      await agent.checkNow(args.channelId)
+      return checks.view(args.channelId)
+    }
   })
 }

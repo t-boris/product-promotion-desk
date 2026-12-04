@@ -29,6 +29,7 @@ import {
   type WatchStat,
   type WatchRecorded
 } from '../browser-agent/watch'
+import { addressIsProfile } from '../browser-agent/account-check'
 import { MAX_LOOK_BACK_DAYS } from '../channels/settings'
 import { webPlaces } from '../channels/web-places'
 import { platformLabel } from '../../shared/post-format'
@@ -133,7 +134,8 @@ export class BrowserWatchFlow {
 
     let outcome: WatchOutcome
     try {
-      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: webPlaces(channel).hosts, brief: this.brief(channel, account, firstLook, days, since), record, recordStats, recordBody })
+      // A channel whose address is the account's own profile is the owner's own place: the account check comes first (DEC-105).
+      outcome = await missions.watch({ accountId: account.id, channelId: channel.id, hosts: webPlaces(channel).hosts, brief: this.brief(channel, account, firstLook, days, since), record, recordStats, recordBody, checkAccount: addressIsProfile(channel.platform) })
     } catch (error) {
       if (error instanceof ApiError && NOT_STARTED.has(error.code)) return deferred(`The channel was not looked at: ${error.message}`)
       this.core.log.error('monitor', `The look at the channel stopped unexpectedly: ${errorMessage(error)}`, channel.id)
@@ -223,6 +225,8 @@ export class BrowserWatchFlow {
     if (outcome.ended === 'stopped') return deferred('You stopped the AI. The channel is looked at again at its next check.', false)
     if (outcome.ended === 'timeout') return { status: 'failed', reason: `The AI did not finish in ${WATCH_TIMEOUT_MS / MINUTE_MS} minutes and was stopped.` }
     if (outcome.ended === 'error') return { status: 'failed', reason: `The AI stopped because of an error: ${outcome.error ?? 'unknown error'}` }
+    // The account check stopped the look before it began (DEC-105): its own words, which say what the owner does.
+    if (outcome.account) return { status: 'needs_owner', reason: outcome.account.message, humanCheck: outcome.account.auth === 'captcha' }
     if (outcome.humanCheck) return { status: 'needs_owner', reason: `The site shows a human check (${outcome.humanCheck}): solve it in the account's browser.`, humanCheck: true }
     if (reported?.status === 'needs_owner') return { status: 'needs_owner', reason: `The AI needs you: ${reported.reason || 'the site asks for something only a person can do.'}`, humanCheck: false }
     // Out of calls: what the AI said about how it went does not make the look whole, however it put it. What it saved stands and the next look goes on.

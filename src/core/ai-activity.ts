@@ -38,6 +38,7 @@ export const AI_TITLES: Record<string, string> = {
   'triage.read': 'Reading a post',
   'agent.research': 'Searching the platform for what people talk about',
   'agent.watch': 'Looking at the channel in the browser',
+  'agent.accountCheck': 'Checking the account in the browser',
   'quick.caption': 'Writing the caption',
   'quick.picture': 'Planning the picture',
   'quick.angle': 'Choosing an angle from the trends',

@@ -31,6 +31,11 @@ export interface SignInOptions {
   openBrowser?: boolean
   url?: string
   fresh?: boolean
+  /**
+   * The account check before a mission (DEC-105): the owner's window is opened only when the sign-in needs the owner (a code, a check, a form the
+   * application could not fill), at the page where it stopped; a sign-in that worked opens nothing.
+   */
+  handOff?: boolean
 }
 
 interface SignInFeedback {
@@ -161,15 +166,48 @@ export class SignInService {
    * password (a lookup in the vault file) nothing here asks the keychain; a keychain that already refused the app is not asked again.
    */
   async maybeAutomatic(account: Account): Promise<void> {
-    if (account.access === 'api' || account.signsInVia || !account.loginName || !this.vault.has(account) || this.core.secrets.blocked() !== null) return
-    const last = this.store.lastLoginAttempt(account.id)
-    if (last !== null && this.core.clock.now().getTime() - Date.parse(last) < AUTOMATIC_INTERVAL_MS) return
+    if (this.automaticRefusal(account) !== null) return
     try {
       const result = await this.run(account)
       this.core.log.info('accounts', `Automatic sign-in of ${account.label}: ${result.outcome === 'signed_in' ? 'signed in' : result.detail}`)
     } catch (error) {
       // Not an error for the owner: the account stays "sign-in needed" and appears on the attention list as before.
       if (!(error instanceof ApiError && error.code === 'user_window_open')) this.core.log.warn('accounts', `Automatic sign-in of ${account.label} did not run: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Why the saved password is not tried on the application's own initiative now, in words that end a sentence; null when it may be. The same rule for the
+   * automatic sign-in of an account found signed out and for the account check before a mission (DEC-105): at most once an hour per account.
+   */
+  automaticRefusal(account: Account): string | null {
+    if (account.access === 'api') return `${account.label} is connected through its key, and its browser is signed in by you`
+    if (account.signsInVia) return `${account.label} has no password of its own: it signs in through another account`
+    if (!account.loginName || !this.vault.has(account)) return `no password is saved for ${account.label}`
+    if (this.core.secrets.blocked() !== null) return 'the keychain refused the application'
+    const last = this.store.lastLoginAttempt(account.id)
+    if (last !== null && this.core.clock.now().getTime() - Date.parse(last) < AUTOMATIC_INTERVAL_MS) return 'it was tried less than an hour ago, and it is tried at most once an hour'
+    return null
+  }
+
+  /** Why the account check may not sign the account in now (DEC-105): the rule of the automatic sign-in, and no sign-in of the account under way. */
+  checkRefusal(account: Account): string | null {
+    return this.automaticRefusal(account) ?? (this.running.has(account.id) ? `${account.label} is being signed in already` : null)
+  }
+
+  /**
+   * The saved password, typed by the application for the account check before a mission (DEC-105), under the rule of the automatic sign-in. A code or a
+   * check the site asks for goes to the owner's window. Never throws: how it went is in `detail`, in words for the owner.
+   */
+  async forCheck(account: Account): Promise<{ signedIn: boolean; detail: string }> {
+    const refused = this.checkRefusal(account)
+    if (refused) return { signedIn: false, detail: `The saved password was not tried: ${refused}.` }
+    try {
+      const result = await this.run(account, { handOff: true })
+      this.core.log.info('accounts', `Sign-in of ${account.label} for the account check: ${result.outcome === 'signed_in' ? 'signed in' : result.detail}`)
+      return { signedIn: result.outcome === 'signed_in', detail: result.outcome === 'signed_in' ? '' : result.detail }
+    } catch (error) {
+      return { signedIn: false, detail: error instanceof Error ? error.message : String(error) }
     }
   }
 
@@ -211,7 +249,7 @@ export class SignInService {
         }
       }
       if (outcome.stopped) {
-        if (options.openBrowser) await this.openWindow(account, target.url)
+        if (options.openBrowser || options.handOff) await this.openWindow(account, target.url)
         return this.needsYou(account, outcome.stopped)
       }
     } catch (error) {
@@ -237,7 +275,7 @@ export class SignInService {
       }
       const why = failureDetail(browser.captcha, outcome)
       this.core.log.info('accounts', `Browser sign-in of ${account.label} needs attention: ${why}`)
-      if (options.openBrowser) await this.openWindow(current, handoffUrl)
+      if (options.openBrowser || options.handOff) await this.openWindow(current, handoffUrl)
       return { account: current, outcome: 'needs_you', detail: why }
     }
 
@@ -250,7 +288,7 @@ export class SignInService {
     }
     const why = failureDetail(checked.status === 'captcha', outcome)
     this.core.log.info('accounts', `Sign-in of ${account.label} needs attention: ${why}`)
-    if (options.openBrowser) await this.openWindow(checked, handoffUrl)
+    if (options.openBrowser || options.handOff) await this.openWindow(checked, handoffUrl)
     return { account: checked, outcome: 'needs_you', detail: why }
   }
 

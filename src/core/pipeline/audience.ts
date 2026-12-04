@@ -404,7 +404,8 @@ export class AudienceReads {
     const missions = this.core.services.watchMissions
     if (!missions) return { tried: false, problem: '' }
     try {
-      return await missions.watch({ accountId: account.id, channelId: channel.id, hosts: how.hosts ?? [], brief, record: () => ({ stored: 0, known: 0 }), people: { ...people, platform: channel.platform } })
+      // Followers and likers are read on the owner's own place: the account check comes first (DEC-105).
+      return await missions.watch({ accountId: account.id, channelId: channel.id, hosts: how.hosts ?? [], brief, record: () => ({ stored: 0, known: 0 }), people: { ...people, platform: channel.platform }, checkAccount: true })
     } catch (error) {
       if (error instanceof ApiError && error.code === 'not_ready') return { tried: false, problem: signInProblem(channel.platform) }
       if (error instanceof ApiError && NOT_STARTED.has(error.code)) return { tried: false, problem: '' }

@@ -20,6 +20,7 @@ function fake(name: string): FullBrowserService & { calls: string[] } {
     closeUserWindow: (a) => void calls.push(`close:${a.id}`),
     pageReport: async (a) => (calls.push(`report:${a.id}`), { address: name } as unknown as PageReport),
     forgetAccount: async (a) => void calls.push(`forget:${a.id}`),
+    clearSiteData: async (a, hosts) => void calls.push(`clear:${a.id}:${hosts.join(',')}`),
     ownerPage: async (a) => (calls.push(`owner:${a.id}`), { url: `https://${name}.example/`, title: name })
   }
   return service
@@ -41,6 +42,14 @@ describe('RoutingBrowserService', () => {
     expect(await routing.openForUser(account('d', 'internal'))).toEqual({ tabId: 'internal' })
     expect(chrome.calls).toEqual(['session:b', 'open:c:https://www.facebook.com/'])
     expect(internal.calls).toEqual(['session:a', 'open:d:'])
+  })
+
+  it('erases the data of a site in the browser that serves the account, and in no other (DEC-105)', async () => {
+    const { routing, internal, chrome } = make()
+    await routing.clearSiteData(account('f', 'chrome'), ['facebook.com', 'fb.com'])
+    await routing.clearSiteData(account('g', 'internal'), ['instagram.com'])
+    expect(chrome.calls).toEqual(['clear:f:facebook.com,fb.com'])
+    expect(internal.calls).toEqual(['clear:g:instagram.com'])
   })
 
   it('serves an account that has no setting with the internal browser', () => {

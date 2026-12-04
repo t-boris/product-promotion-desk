@@ -289,5 +289,38 @@ ALTER TABLE accounts ADD COLUMN identity_url TEXT;
 ALTER TABLE channels ADD COLUMN starred_at TEXT;
 ALTER TABLE channels ADD COLUMN overview_hidden INTEGER NOT NULL DEFAULT 0;
 `
+  },
+  {
+    id: 218,
+    name: 'channels: the other addresses of a channel\'s place, who it posts as, and its last account check (DEC-105)',
+    sql: `
+-- Another address the site gave the channel's place when the application itself opened the channel's address ('redirect'), or the profile link of
+-- the channel's own identity that a check saw ('seen'). The address guard of a mission accepts these as the channel's own address.
+CREATE TABLE channel_places (
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  address TEXT NOT NULL,
+  how TEXT NOT NULL,
+  learned_at TEXT NOT NULL,
+  PRIMARY KEY (channel_id, address)
+);
+-- Who a channel posts as, kept per channel and never on the account, so the identity an approval was bound to does not move. A channel whose address
+-- names its profile needs no row for it: the identity kept here is one a first good check saw ('first_check'), the name the channel's own page shows,
+-- the identity the owner said is not the one ("Not this one"), and the last account check with whom it saw.
+CREATE TABLE channel_identities (
+  channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+  name TEXT,
+  profile_url TEXT,
+  how TEXT,
+  set_at TEXT,
+  place_name TEXT,
+  rejected_name TEXT,
+  rejected_url TEXT,
+  checked_at TEXT,
+  check_passed INTEGER,
+  check_result TEXT,
+  seen_name TEXT,
+  seen_url TEXT
+);
+`
   }
 ]
