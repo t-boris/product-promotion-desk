@@ -214,7 +214,37 @@ describe('making a series', () => {
     expect(block(first!.prompt, 'about')).toContain('A proposal on a yacht. Show the route and the sunset. Chosen angle: The route.')
     expect(block(first!.prompt, 'about')).toContain('the other posts of the series are about: The ring; The answer.')
     expect(block(second!.prompt, 'idea')).toContain('Chosen angle: The route.')
+    // The idea and the angle are in the application's language, which need not be the channel's: both writers are told it is not theirs to follow.
+    expect(first!.system).toContain('in the first of context.channel.languages. "What the post is about" and the owner\'s material may be written in another language: they say what to write about, never which language to write in.')
+    expect(second!.system).toContain('in the first of context.channel.languages, otherwise English.')
+    expect(second!.system).toContain('It may be written in another language than the post: it says what to write about, never which language to write in.')
     expect(block(world.engine.calls[3]!.prompt, 'idea')).toContain('the other posts of the series are about: The route; The answer.')
+  })
+
+  it("a Russian idea handed to the writers of an English and a Spanish channel is data: each post stays in its channel's language", async () => {
+    const s = await stage()
+    const about = 'Предложение на яхте. Выбранный угол: Маршрут. Зацепка: "Вы сказали да на закате".'
+    const languages = (prompt: string): unknown => (JSON.parse(block(prompt, 'context')) as { channel: { languages: string[] } }).channel.languages
+    world.engine.on('drafts.write', post('A title'))
+    await call('drafts.refine', { field: 'post', channelId: world.channel.id, form: { title: '', text: '' }, about, sessionId: s.session.id })
+    const article = world.engine.calls.at(-1)!
+    expect(block(article.prompt, 'about')).toBe(about)
+    expect(languages(article.prompt)).toEqual(['en'])
+    expect(article.system).toContain("Write in the language of the owner's draft; when there is none, in the first of context.channel.languages.")
+    expect(article.system).toContain('"What the post is about" and the owner\'s material may be written in another language: they say what to write about, never which language to write in.')
+
+    world.engine.on('quick.caption', caption())
+    await call('quick.caption', { productId: pid(), channelId: s.insta.id, platform: 'instagram', caption: '', idea: about, sessionId: s.session.id })
+    const quick = world.engine.calls.at(-1)!
+    expect(block(quick.prompt, 'idea')).toBe(about)
+    expect(languages(quick.prompt)).toEqual(['es'])
+    expect(quick.system).toContain('in the first of context.channel.languages, otherwise English.')
+    expect(quick.system).toContain('It may be written in another language than the post: it says what to write about, never which language to write in.')
+    // Neither writer is told the application's language.
+    world.core.settings.updateApp({ language: 'ru' })
+    world.engine.on('drafts.write', post('A title'))
+    await call('drafts.refine', { field: 'post', channelId: world.channel.id, form: { title: '', text: '' }, about, sessionId: s.session.id })
+    expect(world.engine.calls.at(-1)!.system).not.toContain('Russian')
   })
 
   it('attaches the picture or the video an angle stands on, and nothing to a post whose angle names none', async () => {

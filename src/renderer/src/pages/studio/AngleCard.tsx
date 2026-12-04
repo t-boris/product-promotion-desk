@@ -1,16 +1,18 @@
 import { useId } from 'react'
 import type { AngleStatus, StudioAngle } from '../../../../shared/studio'
+import { angleTexts } from '../../../../shared/studio-translate'
 import { clockOf } from '../../../../shared/transcripts'
 import { Badge, Button } from '../../ui'
 import { ScoreMeters } from './ScoreMeters'
+import { StudioTranslate } from './StudioTranslate'
 import { platformName } from './studio-view'
 import { ANGLE_FORMAT_LABEL, angleToggles, crossedFrom } from './workbench-view'
 
 /**
  * One way to make the post, as the AI proposed it: its name, the hook (the first line the reader sees, quoted), how the post would go, for whom,
  * the format and the platforms, the four scores with their reasons, how it suits each platform, what could go wrong and what the owner must
- * provide. The owner keeps it or drops it (either press again takes it back), ticks it for a cross, and uses it for the post. Nothing here writes
- * or posts anything.
+ * provide. The owner keeps it or drops it (either press again takes it back), ticks it for a cross, and uses it for the post. "Translate" shows
+ * its words in another language under the original. Nothing here writes or posts anything.
  *
  * `aligned` is the card in the row of kept angles: every section is there even when empty, so the same sections of neighbouring cards stand on
  * one line.
@@ -134,6 +136,8 @@ export function AngleCard({
 
       {line('Risks', angle.risks, 'angle-risks')}
       {line('You need', angle.needs, 'angle-needs')}
+
+      <StudioTranslate kind="angle" id={angle.id} fields={angleTexts(angle)} names={{ knownPlatforms, uses: angle.uses.map((use) => use.title) }} />
 
       <div className="studio-idea-actions">
         <Button aria-pressed={toggles.keep.pressed} variant={toggles.keep.pressed ? 'secondary' : 'ghost'} onClick={() => onStatus(toggles.keep.next)} disabled={busy} data-testid={`angle-keep-${angle.id}`}>

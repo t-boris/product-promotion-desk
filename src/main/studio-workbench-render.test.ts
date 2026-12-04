@@ -225,7 +225,7 @@ describe('the kept angles', () => {
     expect(from(bench(talked(), { view: 'kept' }), 'workbench-no-kept')).toContain('No angle is kept yet.')
   })
 
-  it('an aligned card has exactly the eight sections the rows of the shared grid are for (studio-css.test.ts)', () => {
+  it('an aligned card has exactly the nine sections the rows of the shared grid are for (studio-css.test.ts)', () => {
     const markup = bench(talked({}, [angle('a1', { status: 'kept' })]), { view: 'kept' })
     const card = markup.slice(markup.indexOf('<article'), markup.indexOf('</article>'))
     const depth = (text: string): number => (text.match(/<(?!\/)(?!input|br)[a-z0-9]+[^>]*[^/]>|<(?!\/)[a-z0-9]+>/g) ?? []).length - (text.match(/<\/[a-z0-9]+>/g) ?? []).length
@@ -237,7 +237,7 @@ describe('the kept angles', () => {
       sections += 1
       rest = rest.slice(end.index + end[0].length)
     }
-    expect(sections).toBe(8)
+    expect(sections).toBe(9)
   })
 })
 

@@ -116,6 +116,10 @@ export const RU_STUDIO: Record<string, string> = {
   'From a date ahead': 'Из ближайшей даты',
   'from:': 'из:',
   'your wish': 'ваше пожелание',
+
+  // Translate on a card: the translation is shown under the original.
+  'Hide translation': 'Скрыть перевод',
+  'Where it came from': 'Откуда идея',
   'Scores': 'Оценки',
   'Suits': 'Подходит для',
   'Appeal': 'Привлекательность',

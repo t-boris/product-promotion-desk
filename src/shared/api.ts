@@ -10,6 +10,7 @@ import type { CalendarKind } from './seasonal'
 import type { AudienceChannelState, AudienceReadStarted, PeoplePage, PeoplePageQuery, Person, PersonDetail, PersonFields, PersonInteraction } from './people'
 import type { ThemeView } from './post-themes'
 import type { MediaTranscript, SpeechLanguage, TranscriptionState } from './transcripts'
+import type { StudioTranslateKind, StudioTranslation } from './studio-translate'
 import type { SeriesOptions, SeriesRhythm, SeriesRow, StudioSeries } from './studio-series'
 import type { AngleStatus, MaterialForPost, MaterialRefusal, StudioMaterial, IdeaSourcesView, IdeaStatus, IdeasMade, IdeasPage, IdeasPageQuery, OwnerIdeaSource, PostOriginIds, SessionAsk, StudioIdea, StudioSessionDetail, StudioSessionListItem } from './studio'
 import type { SiteVisitsView, VisitSource } from './site-visits'
@@ -908,6 +909,11 @@ export interface ApiMethods {
   'studio.series.make': [{ sessionId: Id; rhythm: SeriesRhythm; firstDay: string; rows: SeriesRow[] }, StudioSeries]
   /** Stops a series being written: the post in the making is finished, the rest are left unmade. What was made stays. */
   'studio.series.stop': [{ id: Id }, StudioSeries]
+  /**
+   * The AI translates the texts of one card of the Studio (an idea, an angle, a reply of the AI) into `language` (one of `READING_LANGUAGES`), all
+   * of them in one call. Nothing is stored and nothing is changed: the window shows the translation under the original while it is open.
+   */
+  'studio.translate': [{ kind: StudioTranslateKind; id: Id; language: string }, StudioTranslation]
   /** The first 500 of the product's people, the latest met first. Kept for the screen that still lists them whole; `people.page` is the list. */
   'people.list': [{ productId: Id }, Person[]]
   'people.page': [PeoplePageQuery, PeoplePage]

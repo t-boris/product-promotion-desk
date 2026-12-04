@@ -2280,3 +2280,9 @@ Plan (one screen "Studio" in the sidebar, per product):
 - [x] The application (not the AI) presses the followers count once on the owner's own Instagram profile; the AI reads the opened list with reading tools only; no list → one plain problem, no second try. Threads followers and Facebook likes unchanged.
 - [x] Live in the installed 1.1.1 ("Read now" on the owner's data): Insta Vivaa — "Opened the followers list on Instagram", 4 seen, di_amond_lady, innatroya and glaxalg stored as followers. Insta Boris — pressed once, no list opened (reason unknown; perhaps no followers). The reading did not see the end of Vivaa's list ("whole" not set) though it is short.
 - [x] A test of the transcription queue failed once in a full run (a fixed 30 ms pause); the four fixed pauses in that file now wait for the state.
+
+## 1.1.2: the Studio speaks the application's language; Translate (2026-12-04, the owner's correction)
+- [x] Ideas, mixes, the AI's replies, summaries and angle cards are written in the language the application is set to (the core reads the stored setting); the wish's language decides nothing. Posts for a channel stay in the channel's language.
+- [x] "Translate" on an idea, an angle and an AI reply: a language from the Feed's list of ten, shown under the original, kept for the window. The Studio's own target starts at English (Russian when the application is English).
+- [x] Checked with the real engine in a paused copy, application in Russian: 8 ideas in Russian; an idea translated into English under the original; the reply and four angles in Russian.
+- Not built: storing translations; languages beyond the ten of the list. In the language dropdown "Russian" and "English" show untranslated beside translated names (the Feed's picker, older).

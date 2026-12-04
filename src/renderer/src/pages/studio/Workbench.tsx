@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { MAX_SESSION_TEXT, type AngleStatus, type SessionAsk, type StudioSessionDetail } from '../../../../shared/studio'
+import { turnTexts } from '../../../../shared/studio-translate'
 import type { Blocked } from '../../assist/block'
 import { AiProgressPanel } from '../../AiProgress'
 import { useAssistBlock } from '../../assist/useAssistBlock'
@@ -11,6 +12,7 @@ import { IdeaPosts } from './IdeaPosts'
 import { MaterialPanel } from './MaterialPanel'
 import { SeriesList } from './SeriesList'
 import { SeriesPanel } from './SeriesPanel'
+import { StudioTranslate } from './StudioTranslate'
 import { planOffReason } from './series-view'
 import { EMPTY_THREAD, NO_KEPT, QUICK_ASKS, askOffReason, canSend, canTickCross, chosenOf, crossBar, isSendKey, keptOf, liveSelection, threadOf, toggleCross, viewOptions, type WorkbenchView as View } from './workbench-view'
 
@@ -180,6 +182,8 @@ export function WorkbenchView({
                 {askLabel && <span className="badge">{askLabel}</span>}
                 {turn.text && <span data-no-i18n>{turn.text}</span>}
               </div>
+              {/* What the AI said can be read in another language; the owner's own words need no translation for the owner. */}
+              {!mine && <StudioTranslate kind="turn" id={turn.id} fields={turnTexts(turn)} />}
               {turn.angles.length > 0 && <div className="studio-turn-angles">{turn.angles.map((angle) => card(angle))}</div>}
             </div>
           ))}

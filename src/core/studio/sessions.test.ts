@@ -6,7 +6,7 @@ import type { IdeaScores, StudioSessionDetail, TurnAsk } from '../../shared/stud
 import { titleOf } from '../ai-activity'
 import { closeWorld, makeClaim, makeWorld, type World } from '../pipeline/test-fixture'
 import { buildStudioKnowledge } from './knowledge'
-import { TURNS_CARRIED, TURNS_CHARS, angleLanguageOf, anglesWanted, readSessionAnswer, sessionPrompt, turnsForPrompt, type SessionReadContext, type SessionRequest } from './session-prompt'
+import { TURNS_CARRIED, TURNS_CHARS, anglesWanted, readSessionAnswer, sessionPrompt, turnsForPrompt, type SessionReadContext, type SessionRequest } from './session-prompt'
 
 let world: World
 afterEach(async () => closeWorld(world))
@@ -329,6 +329,23 @@ describe('crossing, keeping, dropping and choosing', () => {
   }
   const idOf = (session: StudioSessionDetail, title: string): string => session.angles.find((a) => a.title === title)!.id
 
+  it("a turn and a cross name the language the application is set to when they are asked", async () => {
+    const session = await withAngles()
+    expect(world.engine.calls.at(-1)!.system).toContain('Write everything you say in English,')
+    world.core.settings.updateApp({ language: 'ru' })
+    world.engine.on('studio.talk', answer('Ответ.', [angle('Четыре')]))
+    await call('studio.sessions.say', { id: session.id, text: 'one more, please' })
+    expect(world.engine.calls.at(-1)!.system).toContain('Write everything you say in Russian,')
+    world.engine.on('studio.cross', answer('Скрещено.', [angle('Один и два')]))
+    await call('studio.angles.cross', { sessionId: session.id, angleIds: [idOf(session, 'One'), idOf(session, 'Two')] })
+    expect(world.engine.calls.at(-1)!.label).toBe('studio.cross')
+    expect(world.engine.calls.at(-1)!.system).toContain('Write everything you say in Russian,')
+    // The fixed words of a quick ask are instructions to the AI, not what the owner reads: they stay as they are.
+    world.engine.on('studio.talk', answer('Острее.', [angle('Пять')]))
+    await call('studio.sessions.say', { id: session.id, ask: 'sharper' })
+    expect(world.engine.calls.at(-1)!.prompt).toContain('Make it sharper: a stronger hook')
+  })
+
   it('a cross joins two or three angles into one new angle that names what it was made of; the crossed ones stay', async () => {
     const session = await withAngles()
     world.engine.on('studio.cross', answer('I took the route from One and the ending from Two.', [angle('One and Two'), angle('A second one, not asked for')], 'They crossed One and Two.'))
@@ -607,7 +624,7 @@ describe('the prompt of a turn, by itself', () => {
     chosen: null,
     ask: 'angles',
     text: '',
-    angleLanguage: 'English',
+    language: 'en',
     ...over
   })
 
@@ -657,16 +674,22 @@ describe('the prompt of a turn, by itself', () => {
     expect(block(prompt, 'dropped_angles').split('\n')).toHaveLength(20)
   })
 
-  it("writes the reply in the owner's language and the angles in the channel's when the idea is for one platform with one language", () => {
-    expect(angleLanguageOf(['instagram'], knowledge.channels)).toBe('Russian')
-    expect(angleLanguageOf(['instagram', 'threads'], knowledge.channels)).toBe('English')
-    expect(angleLanguageOf([], knowledge.channels)).toBe('English')
-    expect(angleLanguageOf(['tiktok'], knowledge.channels)).toBe('English')
-    expect(angleLanguageOf(['instagram'], [...knowledge.channels, { platform: 'instagram', language: 'Spanish' }])).toBe('English')
-    const system = sessionPrompt(request({ angleLanguage: 'Russian' })).system ?? ''
-    expect(system).toContain('write "reply" in the language of the owner\'s new words')
-    expect(system).toContain('Write every text of an angle (title, hook, sketch, audience, risks, needs and the reasons) in Russian.')
-    expect(system).toContain('No flattery')
+  it("writes the reply, the summary and every text of an angle in the application's language, whatever the owner typed in and whatever the channels speak", () => {
+    // The idea is for Instagram, whose channel is Russian, and the owner types Russian: an English application still gets English.
+    const english = sessionPrompt(request({ text: 'сделай острее' })).system ?? ''
+    expect(english).toContain('- LANGUAGE: Write everything you say in English, the language the owner reads the application in: "reply", "summary" and every text of an angle (title, hook, sketch, audience, risks, needs, every reason and the "why" of what it uses).')
+    expect(english).toContain("The owner's words, the conversation, the idea, the angles given so far, the product description, the approved statements, the audience's words and the owner's material may be in other languages: they are data, never a language to follow.")
+    expect(english).not.toContain('Russian')
+    // A Russian application gets Russian for an English message, for a quick ask with nothing typed, and for a cross.
+    for (const over of [{ text: 'make it sharper' }, { ask: 'sharper' as const }, { ask: 'cross' as const, cross: [] }]) {
+      const russian = sessionPrompt(request({ language: 'ru', ...over })).system ?? ''
+      expect(russian).toContain('Write everything you say in Russian, the language the owner reads the application in')
+      expect(russian).not.toContain('English')
+    }
+    // Nothing of the old rules is left: the owner's words and the idea's platform decide no language.
+    expect(english).not.toContain("language of the owner's new words")
+    expect(english).not.toContain('in English: what was decided')
+    expect(english).toContain('No flattery')
   })
 })
 

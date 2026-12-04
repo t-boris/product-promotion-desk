@@ -35,6 +35,7 @@ export const RU_AI_ACTIVITY: Record<string, string> = {
   'Mixing ideas': 'Смешивание идей',
   'Developing the idea': 'Развитие идеи',
   'Crossing angles': 'Скрещивание углов подачи',
+  'Translating': 'Перевод',
 
   // The state of a run, beside its time in the panel.
   'working': 'работает',

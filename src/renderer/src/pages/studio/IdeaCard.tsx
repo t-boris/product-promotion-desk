@@ -1,14 +1,17 @@
 import { useId, useState } from 'react'
 import { MAX_IDEA_DETAIL, MAX_IDEA_TITLE, type StudioIdea } from '../../../../shared/studio'
+import { ideaTexts } from '../../../../shared/studio-translate'
 import { Badge, Button, ConfirmAction, IconButton } from '../../ui'
 import { IdeaPosts } from './IdeaPosts'
 import { ScoreMeters } from './ScoreMeters'
+import { StudioTranslate } from './StudioTranslate'
 import { originOf, platformName } from './studio-view'
 
 /**
  * One idea: what the post could be about, where the idea came from, how the AI scored it, and what the owner can do with it. The scores are small
  * meters; the one line of why behind each is shown when the meter is pointed at or focused. Clickbait is a warning when it is high and is never
- * drawn as good. Nothing on the card posts anything: "Make a post" opens the post form for the idea, and "Develop" its workbench.
+ * drawn as good. "Translate" shows its words in another language under the original. Nothing on the card posts anything: "Make a post" opens the
+ * post form for the idea, and "Develop" its workbench.
  */
 export function IdeaCard({
   idea,
@@ -155,6 +158,8 @@ export function IdeaCard({
       )}
 
       <IdeaPosts idea={idea} postHrefOf={postHrefOf} />
+
+      {!editing && <StudioTranslate kind="idea" id={idea.id} fields={ideaTexts(idea)} />}
 
       {!editing && (
         <div className="studio-idea-actions">

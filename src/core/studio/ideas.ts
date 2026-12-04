@@ -46,6 +46,7 @@ import {
   type OwnerIdeaSource,
   type StudioIdea
 } from '../../shared/studio'
+import { translateText } from '../../shared/i18n'
 import { resultsOf, type IdeaPostVersion } from '../../shared/studio-series'
 import type { Id, OpportunityState, Product } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
@@ -479,7 +480,8 @@ export class StudioIdeas implements IdeaLinks {
         count,
         source: 'ai',
         parents: [],
-        fallbackNote: wish !== '' ? 'your wish' : ''
+        // Said in the application's language, like the note the AI writes itself.
+        fallbackNote: wish !== '' ? translateText('your wish', this.core.settings.app().language) : ''
       })
     )
   }
@@ -540,6 +542,7 @@ export class StudioIdeas implements IdeaLinks {
           knowledge,
           wish: request.wish,
           count: request.count,
+          language: this.core.settings.app().language,
           mix: request.mix
         }),
         (raw) => readIdeas(raw, context),

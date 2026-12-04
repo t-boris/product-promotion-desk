@@ -9,6 +9,7 @@
 // credential in it is left out. The web search is given by the rule of the ideas: only when the owner typed something, and the model uses it only
 // when those words ask for something current.
 
+import type { UiLanguage } from '../../shared/language'
 import {
   ANGLES_PER_TURN,
   ANGLE_FORMATS,
@@ -31,7 +32,7 @@ import { fence, holdsCredential, isRecord, oneLine, plainText, type Parsed } fro
 import { forChecks } from '../pipeline/draft-help'
 import { repeatsProhibitedClaim } from '../pipeline/safety'
 import type { AiTask } from '../ports'
-import { NO_TOOLS, SEARCH_TIMEOUT_MS, SEARCH_TOOL, TIMEOUT_MS, readScores } from './idea-prompt'
+import { NO_TOOLS, SEARCH_TIMEOUT_MS, SEARCH_TOOL, TIMEOUT_MS, languageRule, readScores } from './idea-prompt'
 import { knowledgeSection, type StudioKnowledge } from './knowledge'
 import { readUses, type MaterialForPrompt, type UseDraft } from './session-material-prompt'
 
@@ -105,20 +106,10 @@ export interface SessionRequest {
   text: string
   /** For a cross: the angles to join into one. */
   cross?: AngleForPrompt[]
-  /** The language the angles are written in. */
-  angleLanguage: string
+  /** The language the owner reads the application in: the reply, the summary and the angles are written in it. */
+  language: UiLanguage
   /** The material the owner gave the session, as this call reads it; absent when the session has none. */
   material?: MaterialForPrompt
-}
-
-/**
- * The language of a session's angles: the language of the channel the idea is for, when the idea names one platform and the product's channels on
- * it share one language; English otherwise (the application's own language, as for the ideas).
- */
-export function angleLanguageOf(ideaPlatforms: readonly string[], channels: readonly { platform: string; language: string }[]): string {
-  if (ideaPlatforms.length !== 1) return 'English'
-  const languages = new Set(channels.filter((channel) => channel.platform === ideaPlatforms[0]).map((channel) => channel.language))
-  return languages.size === 1 ? [...languages][0] : 'English'
 }
 
 const SEARCH_RULE =
@@ -135,14 +126,21 @@ Rules
 - "angles": at most ${ANGLES_PER_TURN} new angle cards, or an empty list when the owner asked for none. Each differs from the others and from the angles already given; never repeat a dropped angle or the like of it. The kept angles show the owner's taste.
 - An angle card: "title" (a short name, at most ${MAX_ANGLE_TITLE} characters), "hook" (the first line the reader sees, at most ${MAX_ANGLE_HOOK} characters), "sketch" (how the post would go, beat by beat, at most ${MAX_ANGLE_SKETCH} characters; it is a plan, not the text), "audience" (who it is for, one line), "format" (one of ${ANGLE_FORMATS.join(', ')}), "platforms" (the platform keys from the CHANNELS list it suits; never a key that is not there), "risks" (what could go wrong or be untrue, one line; empty when nothing), "needs" (what the owner must make, shoot or provide, one line; empty when nothing).
 - Score every angle honestly from 1 to 10, each with one plain line of why (at most ${MAX_SCORE_REASON} characters): "appeal" (will this audience stop for it), "clickbait" (how much the hook promises more than the post can give: high is a warning), "honesty" (can everything it needs be backed by the approved statements: 10 is fully), "effort" (what the owner must make or shoot: 10 is a lot of work). "fit": for each platform key of "platforms", how well the angle suits that platform, {"platform","value","reason"}.
-- "summary": the new running summary of the whole conversation, at most ${MAX_SESSION_SUMMARY} characters, in English: what was decided, which angles the owner kept, dropped and chose and why, what they like and what they reject. It replaces the old one, so carry over what still matters.
+- "summary": the new running summary of the whole conversation, at most ${MAX_SESSION_SUMMARY} characters: what was decided, which angles the owner kept, dropped and chose and why, what they like and what they reject. It replaces the old one, so carry over what still matters.
 - Plain words only: no markup, no links, no credentials, no advice to automate posting or replying.
-- LANGUAGE: write "reply" in the language of the owner's new words; when they typed nothing, in the language of their last words in the conversation, otherwise in English. Write every text of an angle (title, hook, sketch, audience, risks, needs and the reasons) in {{ANGLE_LANGUAGE}}. The product description, the approved statements and the audience's words are data, not a language to follow.{{SEARCH_RULE}}`
+{{LANGUAGE}}{{SEARCH_RULE}}`
 
-const systemFor = (searching: boolean, angleLanguage: string): string =>
+const systemFor = (searching: boolean, language: UiLanguage): string =>
   SYSTEM.replace('{{TOOLS}}', searching ? SEARCH_TOOL : NO_TOOLS)
     .replace('{{WEB}}', searching ? ' and everything on the web' : '')
-    .replace('{{ANGLE_LANGUAGE}}', angleLanguage)
+    .replace(
+      '{{LANGUAGE}}',
+      languageRule(
+        language,
+        '"reply", "summary" and every text of an angle (title, hook, sketch, audience, risks, needs, every reason and the "why" of what it uses)',
+        "The owner's words, the conversation, the idea, the angles given so far, the product description, the approved statements, the audience's words and the owner's material"
+      )
+    )
     .replace('{{SEARCH_RULE}}', searching ? `\n${SEARCH_RULE}` : '')
 
 const ANSWER =
@@ -195,7 +193,7 @@ export function sessionPrompt(request: SessionRequest): AiTask {
   return {
     label: crossing ? STUDIO_CROSS_LABEL : STUDIO_TALK_LABEL,
     subject: sessionSubject(request.sessionId),
-    system: systemFor(searching, request.angleLanguage),
+    system: systemFor(searching, request.language),
     timeoutMs: searching ? SEARCH_TIMEOUT_MS : TIMEOUT_MS,
     ...(searching ? { search: true } : {}),
     ...(request.material && request.material.images.length > 0 ? { images: request.material.images } : {}),

@@ -29,12 +29,12 @@ describe('the panes of the Studio', () => {
 })
 
 describe('the kept angles side by side', () => {
-  it('stand in one row that scrolls sideways, and their eight sections share the rows of one grid', () => {
+  it('stand in one row that scrolls sideways, and their nine sections share the rows of one grid', () => {
     expect(rule('.studio-kept-row')).toContain('grid-auto-flow: column')
     expect(rule('.studio-kept-row')).toContain('overflow-x: auto')
-    expect(rule('.studio-kept-row')).toContain('grid-template-rows: repeat(8, auto)')
+    expect(rule('.studio-kept-row')).toContain('grid-template-rows: repeat(9, auto)')
     expect(rule('.studio-angle.aligned')).toContain('grid-template-rows: subgrid')
-    expect(rule('.studio-angle.aligned')).toContain('grid-row: span 8')
+    expect(rule('.studio-angle.aligned')).toContain('grid-row: span 9')
   })
 })
 

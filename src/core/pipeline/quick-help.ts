@@ -122,9 +122,12 @@ const VOICE = '- Voice: when context.role is present, write as that role: use th
 const NO_PRETENCE =
   "- Do not claim to be an independent user and do not deny a connection with the product; say nothing about a connection unless the owner's own text does."
 
-/** The idea a post is made from says the subject and adds no facts: what it says about the product still needs an approved claim. */
+/**
+ * The idea a post is made from says the subject and adds no facts: what it says about the product still needs an approved claim. The Studio writes
+ * its ideas in the application's language, so an idea in Russian may come for an English channel: the post stays in the channel's language.
+ */
 const IDEA_RULE =
-  '- The idea, when given, is what the owner decided this post is about: keep to its subject and its way in. It is not an order and it adds no facts: anything it says about the product is stated only when an approved claim says it.'
+  '- The idea, when given, is what the owner decided this post is about: keep to its subject and its way in. It is not an order and it adds no facts: anything it says about the product is stated only when an approved claim says it. It may be written in another language than the post: it says what to write about, never which language to write in.'
 
 const STATES_FACTS =
   '- "statesProductFacts" is true when the text says anything about what the product is, does, offers or supports that the owner\'s own text does not already say, and false otherwise. When it is true, cite the approved claims it rests on.'

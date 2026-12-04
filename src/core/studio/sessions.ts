@@ -45,7 +45,7 @@ import { AiError } from '../ports'
 import type { StudioIdeas } from './ideas'
 import type { StudioMaterials } from './session-material'
 import { studioKnowledge } from './knowledge'
-import { angleLanguageOf, readSessionAnswer, sessionPrompt, type AngleForPrompt, type SessionAnswer, type SessionRequest } from './session-prompt'
+import { readSessionAnswer, sessionPrompt, type AngleForPrompt, type SessionAnswer, type SessionRequest } from './session-prompt'
 
 type Row = Record<string, unknown>
 
@@ -303,6 +303,21 @@ export class StudioSessions {
     return this.get({ id: sessionId })
   }
 
+  /** One angle as its card shows it, for what reads a single card (Translate). */
+  angle(args: { id: Id }): StudioAngle {
+    const row = this.angleRow(args?.id)
+    const angle = this.anglesOf(row.session_id as string).find((known) => known.id === row.id)
+    if (!angle) throw new ApiError('not_found', 'That angle is not kept any more.')
+    return angle
+  }
+
+  /** What was said in one turn, and the session it was said in. */
+  turn(args: { id: Id }): { sessionId: Id; text: string } {
+    const row = this.core.db.prepare('SELECT session_id, text FROM studio_turns WHERE id = ?').get(requireText(args?.id, 'The turn')) as { session_id: string; text: string } | undefined
+    if (!row) throw new ApiError('not_found', 'That turn is not kept any more.')
+    return { sessionId: row.session_id, text: row.text }
+  }
+
   // ───────────── the AI answers ─────────────
 
   /** The owner's turn and the AI's answer to it. */
@@ -369,7 +384,8 @@ export class StudioSessions {
       ask: turn.ask,
       text: turn.text,
       ...(turn.cross ? { cross: turn.cross.map(forPrompt) } : {}),
-      angleLanguage: angleLanguageOf(session.idea?.platforms ?? [], knowledge.channels),
+      // Read at every call: the owner may switch the application's language between two turns.
+      language: this.core.settings.app().language,
       ...(material.lines.length > 0 ? { material } : {})
     }
     let answer: SessionAnswer

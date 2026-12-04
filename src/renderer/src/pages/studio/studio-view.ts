@@ -186,7 +186,7 @@ export function originOf(idea: Pick<StudioIdea, 'source' | 'sourceNote' | 'paren
   }
 }
 
-const SCORE_LABEL: Record<IdeaScoreKey, string> = {
+export const SCORE_LABEL: Record<IdeaScoreKey, string> = {
   appeal: 'Appeal',
   clickbait: 'Clickbait',
   honesty: 'Honesty',

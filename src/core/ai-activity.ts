@@ -45,7 +45,8 @@ export const AI_TITLES: Record<string, string> = {
   'studio.ideas': 'Proposing post ideas',
   'studio.mix': 'Mixing ideas',
   'studio.talk': 'Developing the idea',
-  'studio.cross': 'Crossing angles'
+  'studio.cross': 'Crossing angles',
+  'studio.translate': 'Translating'
 }
 
 /** A run that corrects the answer of an earlier one ("<label>.repair") is named after it. */
