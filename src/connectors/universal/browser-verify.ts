@@ -20,6 +20,7 @@ export interface BrowserPostHit {
 export interface BrowserFeedProbe {
   bodyLength: number
   articleCount: number
+  /** Posts that loaded: articles with text, and Facebook's post text blocks outside them (a Page's timeline marks only its shimmers as articles). */
   loadedArticleCount: number
   hits: BrowserPostHit[]
 }
@@ -412,6 +413,14 @@ export function browserFeedVerifyScript(needles: string[]): string {
       }
     }
   }
+
+  // A Facebook Page's timeline (seen 2026-12-04) gives role="article" only to its loading shimmers: a post that loaded carries neither role="article"
+  // nor aria-posinset, and its text sits in a block marked data-ad-rendering-role="story_message". Such a block is a loaded post too, so a timeline
+  // that loaded without the approved text reads as "not found", not as "still loading".
+  const counted = articles.filter((el) => !isSkeleton(el) && norm(el.innerText || '').length >= 30);
+  const storyNodes = [...document.querySelectorAll('[data-ad-rendering-role="story_message"], [data-ad-preview="message"]')]
+    .filter((el) => shown(el) && !el.closest('[role="dialog"]') && !counted.some((art) => art.contains(el)));
+  loadedArticleCount += storyNodes.filter((el) => !storyNodes.some((other) => other !== el && other.contains(el))).length;
 
   return { bodyLength: bodyText.length, articleCount: articles.length, loadedArticleCount, hits };
 })()`

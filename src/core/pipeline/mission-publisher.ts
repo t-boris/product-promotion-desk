@@ -395,7 +395,12 @@ export class MissionPublisher {
         if (ref?.externalId && this.store.externalIdUsed(ref.externalId, grant.account.id, grant.actionId)) ref = null
       }
     } catch (error) {
-      return { status: 'unknown', error: `${pressed} The application could not check that the text is on the site (${errorMessage(error)}), so it is not known whether it was published.` }
+      // The AI's own words are kept here as well: when the page could not be read they are the only account of what the press did.
+      return {
+        status: 'unknown',
+        error: `${pressed} The application could not check that the text is on the site (${errorMessage(error)}), so it is not known whether it was published.`,
+        note: outcome?.reported ? `The AI says: ${bounded(outcome.reported.reason)}` : undefined
+      }
     }
     if (ref) return { status: 'confirmed', url: ref.url, externalId: ref.externalId }
     return {

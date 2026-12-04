@@ -2329,3 +2329,10 @@ B. Facebook's composer keeps the text and the pictures on step 1 and "Post" on s
 - Unproven live: Facebook's real composer (whether its Next is a plain button, whether step 2 shows the text in a field, whether "Discard post?" names its button "Discard"); the retry on the owner's own Page; the address wording on the owner's Natal Mystic channel.
 - Gap: the owner's own profile with no confirmed post and an account identity that does not match its address (e.g. @sirius.art.studio24) now counts as a stranger's page: its check keeps the first good identity instead of the address.
 - Residual: a composer left open with only a picture (no text) is not seen by any guard; the brief tells the AI to discard it.
+
+## 1.2.5: a Facebook Page's loaded timeline is not "still loading"; the AI's words kept (2026-12-04)
+- Live (owner's approved post, Facebook Boris, 23:20 UTC): the two-step submit of 1.2.4 worked (typed into e56, Next, then Post pressed: "Clicked e131"); the AI then reported needs_owner; the read-back said "The page on facebook.com was still loading its posts" every 5 minutes.
+- Read on a scratch copy of the account's browser (read-only, deleted after): the Page's timeline marks only its loading shimmers role="article"; loaded posts carry no role="article"/aria-posinset, their text sits in data-ad-rendering-role="story_message". So "still loading" was false. The approved text was on neither the Boris Marenko Page nor the VIVAA Page at 23:30 and 23:34: most likely not published (the AI's words, shown in the AI activity panel, say why).
+- [x] The feed verify script counts story_message blocks as loaded posts (tested on a stand-in DOM, and run on the real Page in the copy: shimmers → loaded 2 after scrolling, no false hit; an older post found).
+- [x] When the page cannot be read after a press, the AI's words are kept in the result as when the text is not found.
+- Unproven: what Facebook showed after Post (the AI's words); whether a real publish is confirmed by the fallback (no time label on the card, rule 4 of pickFreshBrowserPost).

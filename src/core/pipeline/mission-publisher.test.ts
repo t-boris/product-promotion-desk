@@ -188,11 +188,14 @@ describe('a mission that goes right', () => {
     const opp = await world.readyReply()
     useMissions(async (request) => {
       await press(request, { show: true })
+      return { reported: { status: 'needs_owner', reason: 'Facebook showed "Something went wrong" after Post.' } }
     })
     world.connector.findPublishedError = new Error('the site did not answer')
     const action = await sending().send(opp.id)
     expect(action.state).toBe('unknown')
     expect(actionRow(action.id).error).toContain('the site did not answer')
+    // The AI's words are the only account of what the press did when the page cannot be read: they are kept for the owner.
+    expect(actionRow(action.id).error).toContain('Facebook showed "Something went wrong" after Post.')
     expect(world.opportunity(opp.id).state).toBe('unknown_result')
   })
 
