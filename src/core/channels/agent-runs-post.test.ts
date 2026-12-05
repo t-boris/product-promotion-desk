@@ -30,7 +30,9 @@ async function ready(): Promise<{ w: World; authority: TestAuthority; request: P
     { match: 'agent-snapshot', value: thread },
     { match: 'ppd-field e1', value: REPLY.text },
     // The form is empty, as the page the AI opened.
-    { match: 'ppd-form-text', value: [] }
+    { match: 'ppd-form-text', value: [] },
+    // After a press the page shows nothing that is still sending.
+    { match: 'ppd-sending', value: { busy: [], done: null, textShown: false } }
   ]
   const authority = new TestAuthority(w.core.tickets, REPLY, w.account.id)
   const request: PostMissionRequest = {
@@ -247,7 +249,8 @@ describe('how a post mission ends: the authority says whether the control was pr
       required: null,
       topic: null,
       error: null,
-      steps: `The AI's steps: 1. looked at the page | 2. called browser_submit with "Reply" | 3. reported done`
+      steps: `The AI's steps: 1. looked at the page | 2. called browser_submit with "Reply" | 3. reported done`,
+      sending: { state: 'finished', waitedMs: 1500, boundMs: 180_000 }
     })
     expect(authority.committed).toBe(true)
     const final = (await state(w)) as AgentRun

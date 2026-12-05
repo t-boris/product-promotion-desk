@@ -16,6 +16,7 @@ import { DECLINE_OFFER_RULE, DOCUMENT_TOKEN_SCRIPT, approvedFileProblem, blurFie
 import { choosesFromList, findConfirm, findExpander, findFlairOption, flairShown, offeredFlairs, openerProblem, requiredUnmet } from './flair'
 import { isJoinControl, joinNamesCommunity, JOIN_AMBIGUOUS, JOIN_CHANGED, JOIN_CLICK_ONLY, JOIN_INSTRUCTIONS, JOIN_PRESSED, JOIN_WRONG_PAGE, type JoinSetup } from './join'
 import { describeBox, describeScroll, parseSnapshot, renderElements, renderPictures, snapshotScript, snapshotSignature, type PageSnapshot, type SnapshotElement } from './snapshot'
+import { markComposerScript } from './post-sending'
 import { RESEARCH_MAX_ITEMS_PER_CALL, readResearchTopics, type ResearchSetup } from './research'
 import { PEOPLE_MAX_PER_CALL, PROFILES_SHOWN_MAX, profilesOn, readPeopleItems, type PeopleSetup, type ShownProfile } from './audience'
 import { FOLLOWERS_NOT_OPENED, openFollowersList, type FollowersPressOutcome } from './followers-press'
@@ -515,7 +516,7 @@ const researchTools = (research: ResearchSetup): McpTool[] =>
   )
 
 const SUBMITTED =
-  'The approved content was submitted: the control was pressed, and nothing more may be clicked, chosen or opened in this mission. Look at the page once (browser_snapshot or browser_wait_for), then call report_result. The application checks by itself that the text is on the site.'
+  'The approved content was submitted: the control was pressed, and nothing more may be clicked, chosen or opened in this mission. Look at the page once (browser_snapshot or browser_wait_for), then call report_result with what it shows (done, or still sending). The application itself keeps the page open until the site has finished sending, however long an upload takes, and checks by itself that the text is on the site.'
 /** Why a click after the press is not the one decline of an offer (see `declineOffer`): said after SUBMITTED, which stays the rule for everything else. */
 const DECLINE_LOOK_FIRST =
   'To decline an offer the site laid over the page after the press (its Not now or Skip), look at the page with browser_snapshot first and use a label from that look.'
@@ -1985,6 +1986,9 @@ export class BrowserToolbox implements McpToolHost {
     const problem = this.targetProblem(now, parts, submitRef, false, true, { next: step.next })
     if (problem) return { refused: problem }
 
+    // The dialog the control sits in is marked, so that the application can see afterwards whether the site still keeps it open (`waitForSending`).
+    // A page that refuses the mark is pressed all the same: the other signs of a site that is still sending remain.
+    if (!step.next) await page.read<unknown>(markComposerScript(submitRef)).catch(() => undefined)
     // No wait between this look and the point of no return: whatever ended the mission before it is seen here, and `commit` itself refuses after a seal.
     const over = this.overNow() ?? this.sessionProblem()
     if (over) return { refused: over }

@@ -112,6 +112,27 @@ describe('the words about a video of a post, in Russian', () => {
   })
 })
 
+describe('the wait for a site to finish sending a post, in Russian', () => {
+  it('says the run\'s line with the time waited, with and without a video', () => {
+    expect(translateText('Waiting for facebook.com to finish sending the post (video uploads take a while)… 2 min 5 s', 'ru')).toBe('Ждём, пока facebook.com закончит отправку поста (видео загружается долго)… 2 мин 5 с')
+    expect(translateText('Waiting for instagram.com to finish sending the post… 12 s', 'ru')).toBe('Ждём, пока instagram.com закончит отправку поста… 12 с')
+    expect(translateText('Waiting for instagram.com to finish sending the post…', 'ru')).toBe('Ждём, пока instagram.com закончит отправку поста…')
+  })
+
+  it('says that the window was left open, and keeps what the AI said beside it', () => {
+    const words = 'The site was still sending the post after 15 minutes; the browser window was left open so it can finish. Look at the page and say whether it was published.'
+    expect(translateText(words, 'ru')).toBe('Через 15 мин сайт всё ещё отправлял пост; окно браузера оставлено открытым, чтобы отправка завершилась. Посмотрите страницу и скажите, опубликован ли пост.')
+    expect(translateText(`${words} The AI says: still uploading`, 'ru')).toMatch(/опубликован ли пост\. Ответ ИИ: still uploading$/)
+  })
+
+  it('says where a video that was not found may be', () => {
+    const words =
+      'The AI browser pressed the control. The application did not find the text on the site afterwards, so it is not known whether it was published. A video can take a few minutes to appear, and a site may show it only under its video or Reels tab, where the application does not look: it checks again by itself, and you can look at the page and say whether it was published.'
+    expect(translateText(words, 'ru')).toMatch(/^ИИ-браузер нажал кнопку публикации\..*вкладке видео или Reels.*опубликован ли пост\.$/)
+    expect(translateText(`${words} The AI says: done`, 'ru')).toMatch(/Ответ ИИ: done$/)
+  })
+})
+
 describe('Russian dictionary integrity (RU_EXACT)', () => {
   it('has broad coverage with non-empty Russian values and no leaked HTML entities', () => {
     const entries = Object.entries(RU_EXACT)

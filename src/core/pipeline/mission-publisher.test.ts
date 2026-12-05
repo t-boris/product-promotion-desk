@@ -183,6 +183,46 @@ describe('a mission that goes right', () => {
     expect(publishCalls()).toBe(0)
   })
 
+  it('reads the site back only after the mission is over: while the mission still waits for the site to finish sending, nothing is looked for', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    let letGo = (): void => undefined
+    const stillSending = new Promise<void>((resolve) => (letGo = resolve))
+    useMissions(async (request) => {
+      await press(request)
+      // The mission service is inside its wait for the site (the upload): it has not answered yet.
+      await stillSending
+      return { sending: { state: 'finished', waitedMs: 45_000, boundMs: 900_000 } }
+    })
+
+    const send = sending().send(opp.id)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(world.connector.calls.filter((c) => c === 'findPublished')).toHaveLength(0)
+    letGo()
+
+    expect((await send).state).toBe('confirmed')
+    expect(world.connector.calls.filter((c) => c === 'findPublished')).toHaveLength(1)
+  })
+
+  it('is unknown in plain words when the site was still sending at the end of the wait: nothing is read back, the window stays, and a resend is blocked', async () => {
+    world = makeWorld()
+    const opp = await world.readyReply()
+    const missions = useMissions(async (request) => {
+      await press(request, { show: false })
+      return { reported: { status: 'needs_owner', reason: 'The Reel settings window is still open.' }, sending: { state: 'still_sending', waitedMs: 900_000, boundMs: 900_000 } }
+    })
+
+    const action = await sending().send(opp.id)
+
+    expect(action.state).toBe('unknown')
+    expect(actionRow(action.id).error).toContain('The site was still sending the post after 15 minutes; the browser window was left open so it can finish. Look at the page and say whether it was published.')
+    expect(actionRow(action.id).error).toContain('The Reel settings window is still open.')
+    expect(world.connector.calls.filter((c) => c === 'findPublished')).toHaveLength(0)
+    expect(world.opportunity(opp.id).state).toBe('unknown_result')
+    expect(await blocked(world.opportunity(opp.id))).toMatch(/./)
+    expect(missions.requests).toHaveLength(1)
+  })
+
   it('is unknown, with the reason, when the application cannot read the site back at all', async () => {
     world = makeWorld()
     const opp = await world.readyReply()

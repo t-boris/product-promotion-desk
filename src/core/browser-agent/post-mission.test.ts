@@ -45,6 +45,18 @@ describe('the brief of a quick post (one picture, a caption or none)', () => {
   })
 })
 
+describe('what the AI is told about the time after the press', () => {
+  it.each(['instagram', 'facebook', 'fake'])('%s: the application waits for the upload; the AI looks once and reports what it sees, and "not in the feed yet" is not a reason for needs_owner', (platform) => {
+    const text = brief(platform)
+    expect(text).toContain('The application itself keeps this page open and watches it until the site has finished')
+    expect(text).toContain('a video takes minutes: you do NOT wait for that')
+    expect(text).toContain('also report done, saying "still sending", when the page is still sending or the post is not in the feed yet')
+    expect(text).toContain('Report needs_owner or failed only for what the page itself says went wrong')
+    // The AI is no longer the one that waits for "Sharing" to end.
+    expect(text).not.toContain('up to twice')
+  })
+})
+
 describe('the brief of a video post', () => {
   const video = [{ name: 'video-1.mp4', path: '/data/media/v.mp4', sha256: 'b'.repeat(64) }]
   it.each(['instagram', 'facebook', 'threads', 'reddit'])('%s: names the file a video, puts it in with browser_attach, waits for the site to read it and never shrinks it', (platform) => {

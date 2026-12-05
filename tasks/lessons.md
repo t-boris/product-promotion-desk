@@ -611,3 +611,9 @@
 - Rule: reproduce the owner's exact steps (here: open from the Studio, change channels while the AI writes) in the running window on a copy of the data before and after the fix. A unit test of a guessed cause is not a proof.
 - Rule: an answer that arrives after the screen changed must still have a place to go, or the work is started again for what is shown; never silently dropped.
 - Found on the way: the form's AI help was asked about the first ticked channel but for the tightest platform ("That channel is not on this platform" with Facebook ticked before Instagram).
+
+## 2026-12-05: the page that sends is not let go of until the site has finished
+- What happened: the owner's video and pictures were posted right, and the mission closed its window 27 s and 17 s after the press, when the AI reported. The upload runs in that page; the result was unknown twice. The brief had asked the AI to wait 5 s twice.
+- Rule: a wait that the result depends on belongs to the application, with a bound and a visible line, never to the AI's patience or its brief.
+- Rule: before closing or reusing a page after an action, ask what the site still does in it (upload, processing), and look at the page for it; "the AI ended" is not "the site finished".
+- Rule: when a bound is hit while work is visibly going on, leave the work alone, say so in plain words, and say what was left open.

@@ -23,6 +23,7 @@ import type { Core } from '../core'
 import { TakeoverError, type Connector, type ConnectorContext, type LoginState, type PublishedRef, type PublishRequest } from '../ports'
 import { EXTENSION_BY_MIME } from './attachments'
 import { chooseExecutor, scheduledByOwner, sendWays, type Executor } from './send-ways'
+import { stillSendingWords } from '../browser-agent/post-sending'
 import type { AccountCheckStop, ApprovedContent, ApprovedFile, LeaseResult, PostAuthority, PostMissionOutcome, PostMissionRequest, SubmitLease } from '../browser-agent/post-submit'
 import type { GateGrant, SendGate } from './gate'
 import { contentHash } from './hash'
@@ -34,6 +35,12 @@ export const AI_BROWSER_BASIS = "published by the AI in the account's browser"
 /** The read-back looks for the publication this many times, this long apart, as the connectors do: a site shows a new comment a moment later. */
 export const READ_BACK_TRIES = 4
 export const READ_BACK_DELAY_MS = 2000
+
+/**
+ * Said when a post with a video was not found: the application looks at the page's timeline, and a site may still be processing a video, or show it
+ * only under a tab of its own (Facebook's Reels), where the application does not look.
+ */
+const VIDEO_NOT_FOUND = ' A video can take a few minutes to appear, and a site may show it only under its video or Reels tab, where the application does not look: it checks again by itself, and you can look at the page and say whether it was published.'
 
 /** What the mission service refuses with before anything was started: the AI browser cannot be used right now, and nothing happened. */
 const NOT_STARTED_CODES = ['agent_running', 'no_engine', 'engine_cannot_drive', 'engine_unavailable', 'no_agent_bridge']
@@ -375,6 +382,10 @@ export class MissionPublisher {
     const { connector, ctx } = pair
     const pressed = crash ? `The AI browser pressed the control and then stopped with an error (${crash}).` : 'The AI browser pressed the control.'
     const request = { ...grant.request, attemptedAt }
+    const note = outcome?.reported ? `The AI says: ${bounded(outcome.reported.reason)}` : undefined
+    // The site was still sending when the wait ended, and its page was left open to finish: nothing is looked for yet, because the post is not out
+    // yet. The check of unknown results that runs every few minutes looks for it later.
+    if (outcome?.sending?.state === 'still_sending') return { status: 'unknown', error: stillSendingWords(outcome.sending.boundMs), note }
     // A channel the app does not read cannot be read back (DEC-034): say so, and leave the finding to the owner, who looks at the page. The same for the owner's
     // own answer from a post of the Feed: it is made on a page the application cannot read, whatever the channel's connector can do.
     // A connector that finds the account's own posts without reading the channel (Reddit, from the account's profile) does look.
@@ -383,7 +394,7 @@ export class MissionPublisher {
       return {
         status: 'unknown',
         error: `${pressed} The app does not read this channel, so it cannot check that the post is up. Look at the page and tell the app whether it was published.`,
-        note: outcome?.reported ? `The AI says: ${bounded(outcome.reported.reason)}` : undefined
+        note
       }
     }
     let ref: PublishedRef | null = null
@@ -399,14 +410,14 @@ export class MissionPublisher {
       return {
         status: 'unknown',
         error: `${pressed} The application could not check that the text is on the site (${errorMessage(error)}), so it is not known whether it was published.`,
-        note: outcome?.reported ? `The AI says: ${bounded(outcome.reported.reason)}` : undefined
+        note
       }
     }
     if (ref) return { status: 'confirmed', url: ref.url, externalId: ref.externalId }
     return {
       status: 'unknown',
-      error: `${pressed} The application did not find the text on the site afterwards, so it is not known whether it was published.`,
-      note: outcome?.reported ? `The AI says: ${bounded(outcome.reported.reason)}` : undefined
+      error: `${pressed} The application did not find the text on the site afterwards, so it is not known whether it was published.${request.attachments.some((a) => isVideoMime(a.mime)) ? VIDEO_NOT_FOUND : ''}`,
+      note
     }
   }
 }

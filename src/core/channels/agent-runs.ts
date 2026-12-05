@@ -26,6 +26,7 @@ import { ACCOUNT_CHECK_MAX_CALLS, ACCOUNT_CHECK_TIMEOUT_MS, type AccountCheckVer
 import { joinMissionPrompt } from '../browser-agent/join'
 import { missionPrompt, type Mission } from '../browser-agent/mission'
 import { postMissionPrompt } from '../browser-agent/post-mission'
+import { SENDING_BOUND_MS, SENDING_BOUND_VIDEO_MS, hasVideo, lookAtSending, sendingNeedle, stillSendingWords, waitForSending, type SendingWait } from '../browser-agent/post-sending'
 import type { AccountCheckStop, PostMissionOutcome, PostMissionRequest, PostMissionService } from '../browser-agent/post-submit'
 import { BrowserToolbox, type MissionStatus, type Rhythm } from '../browser-agent/toolbox'
 import { WATCH_MAX_CALLS, WATCH_MAX_FINDINGS, WATCH_MIN_GAP_MS, WATCH_TIMEOUT_MS, type WatchMissionRequest, type WatchMissionService, type WatchOutcome, type WatchSetup } from '../browser-agent/watch'
@@ -187,6 +188,8 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
   private readonly sleepers = new Map<string, Set<() => void>>()
   /** Until when (clock milliseconds) scheduled looks keep off an account, after a mission that acts ended there. */
   private readonly restUntil = new Map<string, number>()
+  /** The page of a publication the site was still sending when its wait ended (`leaveOpen`), by account: at most one, closed by the next mission that acts. */
+  private readonly leftOpen = new Map<string, AgentTask>()
 
   constructor(
     private readonly core: Core,
@@ -704,6 +707,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     this.core.log.info('accounts', `The AI started to ${MISSIONS[kind].doing} ${account.label} on ${mission.hosts[0] ?? 'the platform'} (${engine.label}).`)
     this.core.events.changed('accounts')
     try {
+      await this.closeLeftOpen(account.id)
       // The owner watches the AI work in a window of its own, which the mission closes when it ends.
       await this.openTask(account, live, `agent-${kind}`)
     } catch (error) {
@@ -740,6 +744,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
       // Everything after the claim is inside the try: whatever throws here ends the run as failed, and never leaves it "running".
       this.core.log.info('accounts', `The AI started to ${spec.doing} ${account.label} on ${request.hosts[0] ?? 'the platform'} (${engine.label}).`)
       this.core.events.changed('accounts')
+      await this.closeLeftOpen(account.id)
       const task = await this.openTask(account, live, 'agent-post', 'publishing the approved post')
       // The account check first (DEC-105): the right place and the right identity, or the AI is never given the post.
       const verdict = await this.checkAccount(account, live, task, engine, request.channelId, request.hosts)
@@ -770,9 +775,19 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
         error = caught instanceof TakeoverError || (caught instanceof ApiError && caught.code === 'browser_busy') ? BROWSER_BUSY : caught instanceof Error ? caught.message : String(caught)
       }
     } finally {
+      // The engine has ended: nothing presses from here on, whatever is still looked at below.
       request.authority.seal()
       this.dropQuestion(live, 'The mission is over.')
-      await live.task?.close()
+    }
+    // The control was pressed: the site may still be sending (a video uploads for minutes), and it does that in this very page. The application
+    // looks at it until the site has finished, and only then lets the page go; whatever the AI reported meanwhile is a note and ends nothing.
+    let sending: SendingWait | null = null
+    try {
+      if (request.authority.committed && live.run.status === 'running' && live.task) sending = await this.awaitSending(account, live, live.task, request)
+    } finally {
+      // A site that still sends when the time is up keeps its page: closing it would end the upload. Everything else is closed with the mission.
+      if (sending?.state === 'still_sending' && live.run.status === 'running') this.leaveOpen(account, live)
+      else await live.task?.close()
       live.end()
     }
     if (live.run.status !== 'running') ended = 'stopped' // the owner stopped it (its run was finished by `stop`)
@@ -782,6 +797,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     const observed = toolbox?.observed ?? { humanCheck: null, warning: null, required: null, topic: null }
     if (live.run.status === 'running') {
       if (checkStop) this.finish(live, 'needs_owner', checkStop.message)
+      else if (sending?.state === 'still_sending') this.finish(live, 'needs_owner', stillSendingWords(sending.boundMs))
       else if (committed) this.finish(live, 'done', 'The AI pressed the button that publishes. The application is checking that the text is on the site.')
       else if (ended === 'timeout') this.finish(live, 'needs_owner', 'The AI did not finish in a quarter of an hour and was stopped. Nothing was published.')
       else if (ended === 'error') this.finish(live, 'failed', `The AI stopped because of an error: ${error}`)
@@ -792,7 +808,56 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (toolbox?.submitDiag) {
       this.core.log.info('send', `Submit diagnostics (${account.label}): ${toolbox.submitDiag}`)
     }
-    return { ended, committed, reported, humanCheck: observed.humanCheck, warning: observed.warning, required: observed.required, topic: observed.topic, error, steps: toolbox?.steps ?? null, ...(checkStop ? { accountCheck: checkStop } : {}) }
+    return { ended, committed, reported, humanCheck: observed.humanCheck, warning: observed.warning, required: observed.required, topic: observed.topic, error, steps: toolbox?.steps ?? null, ...(checkStop ? { accountCheck: checkStop } : {}), ...(sending ? { sending: { state: sending.state, waitedMs: sending.waitedMs, boundMs: sending.boundMs } } : {}) }
+  }
+
+  /**
+   * The wait after the press that publishes: looks at the mission's own page, every few seconds, until the site has finished sending, and says so in
+   * the run meanwhile. It reads only; the owner's Stop ends it (the run is then finished by `stop`, and its window closed).
+   */
+  private async awaitSending(account: Account, live: Live, task: AgentTask, request: PostMissionRequest): Promise<SendingWait> {
+    const { content } = request.authority
+    const video = hasVideo(content)
+    const needle = sendingNeedle(content)
+    const site = request.hosts[0] ?? account.platform
+    let told = false
+    const wait = await waitForSending({
+      look: () => task.withAgentControl((page) => lookAtSending(page, needle)),
+      sleep: this.core.sleep,
+      signal: live.abort.signal,
+      boundMs: video ? SENDING_BOUND_VIDEO_MS : SENDING_BOUND_MS,
+      waiting: (waitedMs) => {
+        if (live.run.status !== 'running') return
+        const line = waitingWords(site, video)
+        // One line in the run's steps; the time that passed is shown in the summary, which is replaced at every look.
+        if (!told) this.say(live, line)
+        told = true
+        live.run.summary = `${line} ${elapsedWords(waitedMs)}`
+        this.core.events.changed('accounts')
+      }
+    })
+    this.core.log.info('send', `After the press the application waited ${Math.round(wait.waitedMs / 1000)} s for ${site} to finish sending (${wait.state}${wait.signs.length > 0 ? `: ${wait.signs.join(', ')}` : ''}).`, request.channelId)
+    return wait
+  }
+
+  /**
+   * Leaves the mission's page and window as they are, shown to the owner, because the site is still sending in it. The page stays the session's
+   * task, so nothing leaks: it is closed by the next mission that acts on the account, when the account's browser is let go of, or by the owner.
+   */
+  private leaveOpen(account: Account, live: Live): void {
+    const task = live.task
+    if (!task) return
+    live.task = null
+    this.leftOpen.set(account.id, task)
+    void task.show('still sending the post: left open so it can finish').catch(() => undefined)
+  }
+
+  /** Closes the page an earlier publication of the account was left to finish in: the next mission that acts has the account to itself. */
+  private async closeLeftOpen(accountId: string): Promise<void> {
+    const left = this.leftOpen.get(accountId)
+    if (!left) return
+    this.leftOpen.delete(accountId)
+    await left.close().catch(() => undefined)
   }
 
   /**
@@ -1478,6 +1543,15 @@ function profileFacts(profile: Profile): string[] {
   if (profile.about) facts.push(`About-text: ${profile.about}`)
   if (profile.website) facts.push(`Website: ${profile.website}`)
   return facts
+}
+
+/** What the run says while the application waits for the site after the press. */
+const waitingWords = (site: string, video: boolean): string => `Waiting for ${site} to finish sending the post${video ? ' (video uploads take a while)' : ''}…`
+
+/** The time waited, as the run shows it: "12 s", "2 min 5 s". */
+function elapsedWords(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
 }
 
 const CHECK_STOPPED = 'You stopped the account check. Nothing more was done in the account\'s browser.'

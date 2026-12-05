@@ -149,7 +149,11 @@ export interface PostMissionOutcome {
    */
   steps?: string | null
   /** The account check stopped the mission before the AI was given the post (DEC-105); absent when it passed or did not run. Nothing was pressed then. */
-  accountCheck?: AccountCheckStop
+  accountCheck?: AccountCheckStop  /**
+   * After the press the application looked at the mission's page until the site had finished sending (`waitForSending`); absent when nothing was
+   * pressed or the page was never looked at. `still_sending` means the page was left open, in its window, for the site to finish.
+   */
+  sending?: { state: 'finished' | 'still_sending' | 'stopped' | 'unreadable'; waitedMs: number; boundMs: number }
 }
 
 /** The service the send flow starts a post mission through. Implemented by the AI agent service. */
