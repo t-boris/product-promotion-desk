@@ -11,7 +11,7 @@
 
 import { formOf } from './post-format'
 import { MAX_POST_ABOUT, type MediaSuggestion } from './studio'
-import type { CardColour, CardStyle } from './quick-post'
+import type { CardColour, CardSlide, CardStyle } from './quick-post'
 import type { Id } from './types'
 
 // ───────────────────────────── limits ─────────────────────────────
@@ -74,6 +74,11 @@ export interface QuickCaptionArgs {
    * headline of the card (not for a video post) and one line saying which picture or video would suit the post best. Only with an empty caption.
    */
   propose?: boolean
+  /**
+   * With `propose`: the form the post is written for can show a carousel of cards, so the AI may suggest one and then gives its slides in the same
+   * answer. Left out where nothing would draw the slides (a post of a series is made with one card).
+   */
+  carousel?: boolean
 }
 
 export interface QuickCaptionResult {
@@ -82,6 +87,8 @@ export interface QuickCaptionResult {
   headline?: string
   /** Asked with `propose`: which picture or video would suit the post, in the application's language. Kept by the core. */
   suggestion?: MediaSuggestion
+  /** With a suggestion of the kind `carousel`: its slides, in the caption's language, for the form's carousel. */
+  slides?: CardSlide[]
 }
 
 // ───────────────────────────── the picture ─────────────────────────────

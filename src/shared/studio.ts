@@ -390,7 +390,8 @@ export function originIds(origin: PostOrigin | null | undefined, suggestion: Pic
 /** The longest suggestion: one plain line. */
 export const MAX_MEDIA_SUGGESTION = 300
 
-export const MEDIA_SUGGESTION_KINDS = ['picture', 'video'] as const
+/** `carousel`: several cards swiped one after another; only the writer of a picture post may suggest it, and it brings the slides with it. */
+export const MEDIA_SUGGESTION_KINDS = ['picture', 'video', 'carousel'] as const
 export type MediaSuggestionKind = (typeof MEDIA_SUGGESTION_KINDS)[number]
 
 /**
@@ -404,7 +405,7 @@ export interface MediaSuggestion {
 }
 
 /** The application's words before the suggestion. */
-export const suggestionLabel = (kind: MediaSuggestionKind): string => (kind === 'video' ? 'Suggested video:' : 'Suggested picture:')
+export const suggestionLabel = (kind: MediaSuggestionKind): string => (kind === 'video' ? 'Suggested video:' : kind === 'carousel' ? 'Suggested carousel:' : 'Suggested picture:')
 
 /** The origin of a post made from an idea alone. */
 export const originOfIdea = (idea: Pick<StudioIdea, 'id' | 'title' | 'detail'>): PostOrigin => ({ ideaId: idea.id, sessionId: null, title: idea.title, detail: idea.detail, angle: null })

@@ -16,7 +16,7 @@ import { ApiError, type DraftInput } from '../../shared/api'
 import { channelDisplayName } from '../../shared/channel-name'
 import { mixedKindReasonOfType, postTypeOfPlatform, type PostType } from '../../shared/quick-post'
 import { hasTopicField } from '../../shared/topic-tag'
-import { characterCount, deadAddressNote, formOf, judgedForFit, kindsOf, platformLabel, renderForPlatform, siteLinkFor, type PostContent, type SendWays } from '../../shared/post-format'
+import { carouselRule, characterCount, deadAddressNote, formOf, judgedForFit, kindsOf, platformLabel, renderForPlatform, siteLinkFor, type PostContent, type SendWays } from '../../shared/post-format'
 import type {
   Channel,
   Draft,
@@ -682,6 +682,8 @@ export class PostGroupsFlow {
     const label = platformLabel(platform)
     const { pictures, videos } = kindsOf(content.attachments)
     if (form.videos === 'required') return `${label} needs a video, and this post has ${videos === 1 ? 'one' : videos === 0 ? 'none' : videos}.`
+    // A carousel that fits is told as the platform shows it (a swipe, or photos laid out together): the same line the form and the preview say.
+    if (content.postType === 'quick' && pictures > 1 && videos === 0) return carouselRule(platform, pictures).line
     if (form.pictures === 'required') return videos > 0 && form.videos !== 'none' ? `${label} takes it with its video.` : `${label} needs a picture, and this post has ${pictures === 1 ? 'one' : pictures}.`
     if (form.textLimit !== null && form.textLimit <= WISH_LIMIT_MAX) return `${text.length} of ${form.textLimit} characters.`
     return `${label} takes it as written.`

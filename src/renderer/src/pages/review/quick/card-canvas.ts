@@ -4,7 +4,7 @@
 
 import { CARD_PIXELS, type QuickCard } from '../../../../../shared/quick-post'
 import { fileToBase64 } from '../useMedia'
-import { layoutCard, type Measure } from './card-layout'
+import { layoutCard, type Measure, type SlideExtras } from './card-layout'
 import { drawCard } from './draw-card'
 
 let scratch: CanvasRenderingContext2D | null | undefined
@@ -17,8 +17,11 @@ const measure: Measure = (text, font) => {
   return scratch.measureText(text).width
 }
 
-/** The card drawn on a new canvas `width` pixels wide (its full size is `CARD_PIXELS`); `card.headline` is the headline as it is drawn. */
-function paint(card: QuickCard, width: number): HTMLCanvasElement {
+/** What is drawn: a card as it is (`card.headline` is the headline as it is drawn), or a slide of a carousel, which also has a text and its number. */
+export type DrawnCard = Pick<QuickCard, 'style' | 'colour' | 'shape' | 'headline'> & SlideExtras
+
+/** The card drawn on a new canvas `width` pixels wide (its full size is `CARD_PIXELS`). */
+function paint(card: DrawnCard, width: number): HTMLCanvasElement {
   const full = CARD_PIXELS[card.shape]
   const scale = width / full.width
   const canvas = document.createElement('canvas')
@@ -27,15 +30,15 @@ function paint(card: QuickCard, width: number): HTMLCanvasElement {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('The card could not be drawn: this window has no canvas.')
   ctx.scale(scale, scale)
-  drawCard(ctx, layoutCard(card.headline, card.style, card.shape, measure), card.colour)
+  drawCard(ctx, layoutCard(card.headline, card.style, card.shape, measure, { text: card.text, counter: card.counter }), card.colour)
   return canvas
 }
 
 /** The card as a small picture the page may show (a data address: nothing else is allowed as a picture). */
-export const cardDataUrl = (card: QuickCard, width: number): string => paint(card, width).toDataURL('image/png')
+export const cardDataUrl = (card: DrawnCard, width: number): string => paint(card, width).toDataURL('image/png')
 
 /** The card at its full size as a PNG, ready to be stored in the library. */
-export async function renderCardPng(card: QuickCard, name: string): Promise<{ base64: string; name: string }> {
+export async function renderCardPng(card: DrawnCard, name: string): Promise<{ base64: string; name: string }> {
   const canvas = paint(card, CARD_PIXELS[card.shape].width)
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('The card could not be turned into a picture. Try again.')

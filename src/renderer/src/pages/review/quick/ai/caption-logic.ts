@@ -53,7 +53,11 @@ export function captionArgs(post: { productId: Id; channelId: Id | null; platfor
   if (post.sessionId) args.sessionId = post.sessionId
   if (clean(post.headline)) args.headline = clean(post.headline)
   if (post.video) args.video = true
-  if (post.propose && !improving) args.propose = true
+  if (post.propose && !improving) {
+    args.propose = true
+    // The form shows a carousel of cards, so the AI may suggest one; a video the owner chose is the whole post, and no cards go with it.
+    if (!post.video) args.carousel = true
+  }
   return args
 }
 

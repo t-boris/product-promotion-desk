@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import type { DraftCheckResult, DraftFinding, Opportunity } from '../../shared/types'
+import { MAX_CARD_WORDS } from './draft-check'
 import { closeWorld, makeClaim, makeWorld, type World } from './test-fixture'
 
 let world: World
@@ -163,9 +164,9 @@ describe('drafts.check: what is found', () => {
     })) as { opportunity: Opportunity }
     expect((await check(mirrored.opportunity.id)).findings.map((f) => f.rule)).toEqual(['free'])
 
-    // Validation refuses non-string or overly long cardHeadline.
+    // Validation refuses non-string or overly long cardHeadline (the longest is every word of a full carousel's slides).
     expect(await refusal({ opportunityId: created.opportunity.id, form: { title: '', text: PLAIN, link: '', cardHeadline: 42 } })).toBe('invalid_input')
-    expect(await refusal({ opportunityId: created.opportunity.id, form: { title: '', text: PLAIN, link: '', cardHeadline: 'x'.repeat(301) } })).toBe('invalid_input')
+    expect(await refusal({ opportunityId: created.opportunity.id, form: { title: '', text: PLAIN, link: '', cardHeadline: 'x'.repeat(MAX_CARD_WORDS + 1) } })).toBe('invalid_input')
   })
 })
 

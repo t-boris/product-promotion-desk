@@ -31,6 +31,9 @@ export interface CardContext {
 /** How see-through the soft decorations are (the mark of the quote, the circle of the bold style): they are quiet shapes behind the words. */
 const MARK_ALPHA = 0.28
 const SHAPE_ALPHA = 0.1
+/** The text of a slide is read after its headline, and the slide's number last of all: each is a step quieter. */
+const BODY_ALPHA = 0.88
+const COUNTER_ALPHA = 0.7
 
 /** The large circle at a corner of a bold card: it gives a flat colour some depth without competing with the headline. */
 function drawCircle(ctx: CardContext, layout: CardLayout, ink: string): void {
@@ -44,7 +47,7 @@ function drawCircle(ctx: CardContext, layout: CardLayout, ink: string): void {
   ctx.restore()
 }
 
-/** Draws the card in its full size: the gradient, the mark of the style, the headline. The caller scales the context for a smaller picture. */
+/** Draws the card in its full size: the gradient, the mark of the style, the headline, and for a slide of a carousel its text and its number. The caller scales the context for a smaller picture. */
 export function drawCard(ctx: CardContext, layout: CardLayout, colour: CardColour): void {
   const palette = CARD_PALETTES[colour]
   const gradient = ctx.createLinearGradient(0, 0, layout.width, layout.height)
@@ -69,4 +72,21 @@ export function drawCard(ctx: CardContext, layout: CardLayout, colour: CardColou
   ctx.font = layout.font
   ctx.textAlign = layout.align
   for (const line of layout.lines) ctx.fillText(line.text, line.x, line.y)
+
+  // A slide of a carousel: the short text under the headline, a little lighter than it, and the slide's place among the others in the corner.
+  if (layout.body && layout.body.lines.length > 0) {
+    ctx.save()
+    ctx.globalAlpha = BODY_ALPHA
+    ctx.font = layout.body.font
+    for (const line of layout.body.lines) ctx.fillText(line.text, line.x, line.y)
+    ctx.restore()
+  }
+  if (layout.counter) {
+    ctx.save()
+    ctx.globalAlpha = COUNTER_ALPHA
+    ctx.font = layout.counter.font
+    ctx.textAlign = 'right'
+    ctx.fillText(layout.counter.text, layout.counter.x, layout.counter.y)
+    ctx.restore()
+  }
 }

@@ -17,7 +17,6 @@ export function CardControls({ form, onChange, disabled }: { form: QuickForm; on
   const id = useId()
   const headline = drawnCard(form).headline
   const own = form.card.headlineEdited
-  const colourName = `${id}-colour`
   return (
     <div className="quick-card-controls" data-testid="quick-card-controls">
       <div className="field">
@@ -44,6 +43,20 @@ export function CardControls({ form, onChange, disabled }: { form: QuickForm; on
           {own ? 'This headline is yours: it stays when the caption changes.' : 'Follows the first line of the caption until you change it here.'}
         </span>
       </div>
+      <CardLook form={form} onChange={onChange} disabled={disabled} />
+    </div>
+  )
+}
+
+/**
+ * The look of the card: its style, its shape and its colour. The one card and every slide of a carousel are drawn in it, so a carousel shows these
+ * controls once, for all its slides.
+ */
+export function CardLook({ form, onChange, disabled }: { form: QuickForm; onChange: (change: (form: QuickForm) => QuickForm) => void; disabled: boolean }) {
+  const id = useId()
+  const colourName = `${id}-colour`
+  return (
+    <>
       <div className="quick-card-row">
         <div className="quick-control">
           <span className="field-label">Style</span>
@@ -76,6 +89,6 @@ export function CardControls({ form, onChange, disabled }: { form: QuickForm; on
           </span>
         </div>
       </div>
-    </div>
+    </>
   )
 }

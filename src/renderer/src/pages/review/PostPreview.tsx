@@ -191,10 +191,11 @@ export function sketchVideoOf(rendered: RenderedPost, platform: string, reel: bo
  * The pictures of the post in the layout of the platform: one after another (Reddit), a grid with "+N" (a feed), an album (a chat), the first with a
  * count (Instagram). A post that is one video shows it in the frame the platform gives it (`video`); every video plays where it is shown.
  */
-function Pictures({ rendered, kind, thumbs, live, video }: { rendered: RenderedPost; kind: PreviewKind; thumbs: Thumbs; live?: LivePicture; video?: SketchVideo }) {
+function Pictures({ rendered, kind, thumbs, live, video, swipe }: { rendered: RenderedPost; kind: PreviewKind; thumbs: Thumbs; live?: LivePicture; video?: SketchVideo; swipe?: Swipe }) {
   const all = rendered.attachments
   const { shown, more } = visiblePictures(kind, all.length)
   if (shown === 0) return null
+  if (swipe && all.length > 1) return <SwipedPictures all={all} kind={kind} thumbs={thumbs} swipe={swipe} />
   const only = all.length === 1 ? all[0] : null
   if (video && only?.mediaId && isVideoMime(only.mime)) {
     return (
@@ -225,6 +226,46 @@ function Pictures({ rendered, kind, thumbs, live, video }: { rendered: RenderedP
   )
 }
 
+/** The slide of a carousel the sketch is on, and the way to another; `live` is the slides drawn from the form, while they are not saved yet. */
+interface Swipe {
+  at: number
+  onAt: (index: number) => void
+  live?: readonly LivePicture[]
+}
+
+/**
+ * The pictures of a carousel, one at a time, as a reader swipes through them: the slide, the two buttons that go to the one before and the one
+ * after, and its place ("2 / 4"). A platform that lays the pictures out together says so under the sketch; here every slide can be looked at whole.
+ */
+function SwipedPictures({ all, kind, thumbs, swipe }: { all: RenderedPost['attachments']; kind: PreviewKind; thumbs: Thumbs; swipe: Swipe }) {
+  const at = Math.max(0, Math.min(all.length - 1, swipe.at))
+  const one = all[at]
+  const drawn = swipe.live?.[at]
+  const viewable = all.flatMap((a) => (a.mediaId && !isVideoMime(a.mime) ? [mediaPicture({ id: a.mediaId, name: a.name }, thumbs[a.mediaId])] : []))
+  return (
+    <div className={`pv-pictures pv-pictures-${kind} pv-swipe n1`} data-testid="preview-pictures" data-swipe="yes" data-slide={at + 1}>
+      <div className="pv-picture">
+        {drawn?.url ? (
+          <ViewableImage src={drawn.url} alt={drawn.alt} picture={drawnPicture(drawn.url, CARD_PICTURE_NAME, drawn.alt)} data-testid="preview-live-picture" />
+        ) : one.mediaId && thumbs[one.mediaId] ? (
+          <ViewableImage src={thumbs[one.mediaId]} alt={one.name} picture={viewable.find((v) => v.key === one.mediaId) ?? viewable[0]} group={viewable} index={Math.max(0, viewable.findIndex((v) => v.key === one.mediaId))} />
+        ) : (
+          <span className="muted small">{drawn?.alt ?? one.name}</span>
+        )}
+      </div>
+      <button type="button" className="pv-swipe-btn prev" onClick={() => swipe.onAt(at - 1)} disabled={at === 0} aria-label="Previous slide" title="Previous slide" data-testid="preview-slide-prev">
+        ‹
+      </button>
+      <button type="button" className="pv-swipe-btn next" onClick={() => swipe.onAt(at + 1)} disabled={at === all.length - 1} aria-label="Next slide" title="Next slide" data-testid="preview-slide-next">
+        ›
+      </button>
+      <span className="pv-count" data-testid="preview-slide-count">
+        {at + 1} / {all.length}
+      </span>
+    </div>
+  )
+}
+
 function Author({ author, kind, line }: { author: PostAuthor; kind: PreviewKind; line?: string }) {
   return (
     <div className="pv-author">
@@ -251,9 +292,9 @@ function Words({ rendered, markdown }: { rendered: RenderedPost; markdown: boole
   ) : null
 }
 
-function Sketch({ rendered, kind, author, thumbs, markdown, live, flair, topic, video }: { rendered: RenderedPost; kind: PreviewKind; author: PostAuthor; thumbs: Thumbs; markdown: boolean; live?: LivePicture; flair?: string | null; topic?: string | null; video?: SketchVideo }) {
+function Sketch({ rendered, kind, author, thumbs, markdown, live, flair, topic, video, swipe }: { rendered: RenderedPost; kind: PreviewKind; author: PostAuthor; thumbs: Thumbs; markdown: boolean; live?: LivePicture; flair?: string | null; topic?: string | null; video?: SketchVideo; swipe?: Swipe }) {
   const link = rendered.link ? <div className="pv-link small" data-no-i18n>{rendered.link}</div> : null
-  const pictures = <Pictures rendered={rendered} kind={kind} thumbs={thumbs} live={live} video={video} />
+  const pictures = <Pictures rendered={rendered} kind={kind} thumbs={thumbs} live={live} video={video} swipe={swipe} />
   switch (kind) {
     case 'reddit':
       return (
@@ -352,6 +393,9 @@ export function PostPreview({
   platforms,
   ticked,
   livePicture,
+  liveSlides,
+  slideAt,
+  onSlideAt,
   pictureShape,
   flair = null,
   topic = null,
@@ -371,6 +415,11 @@ export function PostPreview({
   ticked?: readonly string[]
   /** The first picture of the post without a library id, drawn from what is on the screen (the card of a quick post that is not saved yet). */
   livePicture?: LivePicture
+  /** The slides of a carousel that is not saved yet, drawn from what is on the screen, in order. */
+  liveSlides?: readonly LivePicture[]
+  /** The slide shown, when the screen that holds the preview follows it (the composer's editor is on the same slide); left out, the preview keeps its own. */
+  slideAt?: number
+  onSlideAt?: (index: number) => void
   /** The shape of the picture when it is known (the card's): the sketch gives the picture that shape instead of its own. */
   pictureShape?: CardShape
   /** The flair of the post: Reddit shows it under the title. Nothing for a platform that has none. */
@@ -393,6 +442,10 @@ export function PostPreview({
       ? PREVIEW_PLATFORMS
       : [...PREVIEW_PLATFORMS, { platform: channelPlatform, label: platformLabel(channelPlatform) }]
   const kind = previewKind(platform)
+  // A quick post with several pictures is a carousel: the sketch shows one slide at a time, and the owner goes through them.
+  const [ownSlide, setOwnSlide] = useState(0)
+  const several = content.postType === 'quick' && content.attachments.length > 1 && content.attachments.every((a) => !isVideoMime(a.mime))
+  const swipe: Swipe | undefined = several ? { at: slideAt ?? ownSlide, onAt: onSlideAt ?? setOwnSlide, live: liveSlides } : undefined
   const voice = voices?.[platform]
   const speaker = voice?.author ?? author
   const rendered = renderForPlatform(voice && content.link === null ? { ...content, link: voice.link } : content, platform)
@@ -434,7 +487,7 @@ export function PostPreview({
         )}
       </div>
       <div className={`pv pv-${kind}`} data-testid="preview-sketch" data-kind={kind}>
-        {empty ? <div className="muted small">Nothing to show yet.</div> : <Sketch rendered={rendered} kind={kind} author={speaker} thumbs={thumbs} markdown={markdown} live={livePicture} flair={flair} topic={hasTopicField(platform) ? topic : null} video={video} />}
+        {empty ? <div className="muted small">Nothing to show yet.</div> : <Sketch rendered={rendered} kind={kind} author={speaker} thumbs={thumbs} markdown={markdown} live={livePicture} flair={flair} topic={hasTopicField(platform) ? topic : null} video={video} swipe={swipe} />}
       </div>
       <div className="muted small">{platforms && ticked && !ticked.includes(platform) ? sketchNoteLook(platform) : sketchNote(platform, platforms ? platform : channelPlatform)}</div>
       {!empty && (

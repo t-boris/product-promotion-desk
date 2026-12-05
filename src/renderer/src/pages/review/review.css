@@ -663,6 +663,38 @@
   font-size: 0.85em;
 }
 
+/* The preview of a carousel: one slide at a time, with the two buttons a reader's swipe stands for and the slide's place. */
+.pv-pictures.pv-swipe .pv-swipe-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pv-pictures.pv-swipe .pv-swipe-btn.prev {
+  left: var(--space-2);
+}
+.pv-pictures.pv-swipe .pv-swipe-btn.next {
+  right: var(--space-2);
+}
+.pv-pictures.pv-swipe .pv-swipe-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.pv-pictures.pv-swipe .pv-swipe-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 /* A short post: the mark on the left, the words and pictures to its right. */
 /* The row of a short post (avatar, then the words and pictures). Only the row: the sketch around it is `.pv.pv-short` too, and the row's
    "flex-start" there would size the row to its words, so a picture or a video in it would shrink to the width of a short caption. */

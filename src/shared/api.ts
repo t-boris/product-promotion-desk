@@ -129,7 +129,7 @@ import type {
   AnalysisStage,
   OverviewView
 } from './types'
-import type { PostType, QuickCard } from './quick-post'
+import type { CardSlide, PostType, QuickCard } from './quick-post'
 import type { AccountAccess, InstagramPostForm, InstagramUserTag, VideoAs, VideoCover } from './types'
 import type { QuickAssessArgs, QuickAssessment, QuickCaptionArgs, QuickCaptionResult, QuickPictureArgs, QuickPictureResult, QuickTrendsArgs, QuickTrendsResult } from './quick-ai'
 
@@ -658,6 +658,8 @@ export interface ApiMethods {
    */
   /** The owner's own draft put into another language (one of `READING_LANGUAGES`). Nothing is stored: the editor takes the answer and the owner saves. */
   'drafts.outline': [{ form: { title: string; text: string }; kind: 'carousel' | 'video' }, { kind: 'carousel' | 'video'; parts: { show: string; say: string }[] }]
+  /** The caption of a picture post cut into the slides of a carousel the application draws (a headline and a short text each). Nothing is stored. */
+  'drafts.slides': [{ caption: string }, { slides: CardSlide[] }]
   'drafts.words': [{ form: { title: string; text: string } }, { topic: string; keywords: string[] }]
   'drafts.translate': [{ form: { title: string; text: string }; language: string }, { title: string; text: string }]
   'drafts.refine': [{ field: DraftHelpField; opportunityId?: Id; channelId?: Id; form: { title: string; text: string }; instruction?: string; about?: string; sessionId?: Id; /** For `post` written from an idea of the Studio: the same call also suggests a picture or a video. */ propose?: boolean }, DraftHelpResult]

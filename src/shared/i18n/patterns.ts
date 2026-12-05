@@ -148,6 +148,26 @@ function ruWhen(when: string): string {
 }
 
 export const RU_PATTERNS: readonly PatternRule[] = [
+  // ───────────────────────────── The carousel of cards in the post form ─────────────────────────────
+  // Kept before the looser rules below, which would translate only a part of these lines.
+  [/^Slide (\d+) of (\d+)$/, (_, n, of) => `Слайд ${n} из ${of}`],
+  [/^Slide (\d+) has no headline\. Write one, or remove the slide\.$/, (_, n) => `У слайда ${n} нет заголовка. Напишите его или удалите слайд.`],
+  [/^Slide (\d+) is too long: a headline holds (\d+) characters and a text (\d+)\. Shorten it before saving\.$/, (_, n, h, t) => `Слайд ${n} слишком длинный: заголовок вмещает ${ruCount(h, 'символ', 'символа', 'символов')}, текст — ${t}. Сократите его перед сохранением.`],
+  [/^A carousel has at least (\d+) slides\. For one picture choose “Card”\.$/, (_, n) => `В карусели не меньше ${ruCount(n, 'слайда', 'слайдов', 'слайдов')}. Для одного изображения выберите «Карточка».`],
+  [/^A carousel has at least (\d+) slides\. Add a slide, or choose one card\.$/, (_, n) => `В карусели не меньше ${ruCount(n, 'слайда', 'слайдов', 'слайдов')}. Добавьте слайд или выберите одну карточку.`],
+  [/^A carousel has at most (\d+) slides\. Remove a slide before saving\.$/, (_, n) => `В карусели не больше ${ruCount(n, 'слайда', 'слайдов', 'слайдов')}. Удалите слайд перед сохранением.`],
+  [/^A carousel has at most (\d+) slides$/, (_, n) => `В карусели не больше ${ruCount(n, 'слайда', 'слайдов', 'слайдов')}`],
+  [/^([\d,\s\u00a0]+) \/ ([\d,\s\u00a0]+) characters$/, (_, a, b) => `${a} / ${b} символов`],
+  [/^(.+) takes no pictures with a post: a carousel cannot go there\.$/, (_, p) => `${p} не принимает изображения в постах: карусель туда отправить нельзя.`],
+  [/^(.+) takes one picture with a post: a carousel cannot go there\. Untick it, or choose one card instead\.$/, (_, p) => `${p} принимает одно изображение в посте: карусель туда отправить нельзя. Снимите отметку с этого канала или выберите одну карточку.`],
+  [/^(.+) takes at most (\d+) pictures in a post; this carousel has (\d+)\. Remove (a slide|(\d+) slides)\.$/, (_, p, max, cur, _what, extra) => `${p} принимает не более ${ruCount(max, 'изображения', 'изображений', 'изображений')} в посте; в этой карусели ${cur}. Удалите ${extra ? ruCount(extra, 'слайд', 'слайда', 'слайдов') : 'один слайд'}.`],
+  [/^(.+) shows the (\d+) slides as a carousel: one at a time, the reader swipes \(up to (\d+)\)\.$/, (_, p, n, max) => `${p} показывает ${ruCount(n, 'слайд', 'слайда', 'слайдов')} каруселью: по одному, читатель листает (до ${max}).`],
+  [/^(.+) shows the (\d+) slides together as a set of photos, not as a swipe: the reader opens them one by one \(up to (\d+)\)\.$/, (_, p, n, max) => `${p} показывает ${ruCount(n, 'слайд', 'слайда', 'слайдов')} вместе, набором фотографий, а не листаемой каруселью: читатель открывает их по одной (до ${max}).`],
+  [/^(.+) takes the (\d+) slides as (\d+) pictures of one post \(up to (\d+)\)\.$/, (_, p, n, _m, max) => `${p} принимает ${ruCount(n, 'слайд', 'слайда', 'слайдов')} как изображения одного поста (до ${max}).`],
+  [/^A carousel has one picture for each slide: it has (\d+) slides and (\d+) pictures\.$/, (_, n, m) => `В карусели по одному изображению на слайд: слайдов ${n}, изображений ${m}.`],
+  [/^The carousel is not valid: it has (\d+) to (\d+) slides, each with a headline of at most (\d+) characters and a text of at most (\d+)\.$/, (_, a, b, h, t) => `Карусель некорректна: в ней от ${a} до ${b} слайдов, у каждого заголовок до ${h} символов и текст до ${t}.`],
+  [/^The caption is too long for the AI to read whole \(up to ([\d,\s\u00a0]+) characters\)\.$/, (_, n) => `Подпись слишком длинная, чтобы ИИ прочитал её целиком (до ${n} символов).`],
+  [/^The words on the card are longer than ([\d,\s\u00a0]+) characters and cannot be checked whole\.$/, (_, n) => `Слова на карточке длиннее ${n} символов, проверить их целиком нельзя.`],
   // ───────────────────────────── People: the table, a person's history, followers and likes ─────────────────────────────
   // Kept first: each begins with its own words, and the looser rules below would translate only a part of these lines.
   [/^(\d[\d\s,.]*) (?:person|people)$/, (_, n) => ruCount(n, 'человек', 'человека', 'человек')],

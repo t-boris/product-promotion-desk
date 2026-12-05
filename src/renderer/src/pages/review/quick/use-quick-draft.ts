@@ -5,8 +5,8 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { DraftInput } from '../../../../../shared/api'
 import type { Draft, Id } from '../../../../../shared/types'
-import { cardAttachment, isCardPicture, needsNewCard, quickDirty, quickFormOf, quickInput, quickReason, reviewedForm, type QuickForm } from './quick-form'
-import { storeCard } from './store-card'
+import { cardAttachment, needsNewCard, quickDirty, quickFormOf, quickInput, quickReason, reviewedForm, type QuickForm } from './quick-form'
+import { storeDrawn } from './store-card'
 
 export interface QuickEdit {
   form: QuickForm
@@ -40,8 +40,8 @@ export function useQuickDraft(draft: Draft | null, productId: Id, active: boolea
   latest.current = { sent, draft, productId }
   const settle = useCallback(async (): Promise<DraftInput> => {
     const { sent: now, draft: saved, productId: product } = latest.current
-    if (!isCardPicture(now)) return quickInput(now)
-    return quickInput(now, needsNewCard(now, saved) ? await storeCard(product, now) : cardAttachment(now, saved))
+    // The card, or every slide of a carousel, is drawn again only when it would look different from the saved one.
+    return quickInput(now, needsNewCard(now, saved) ? await storeDrawn(product, now) : cardAttachment(now, saved))
   }, [])
   if (!active) return null
   return { form, setForm, dirty: quickDirty(sent, draft), reason: quickReason(sent), input: quickInput(sent, cardAttachment(sent, draft)), settle }

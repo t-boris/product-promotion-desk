@@ -442,7 +442,7 @@ describe('quick.assess: the marketer', () => {
     // A video in place of the picture: the marketer is told it is a video it cannot see or hear, and nothing more.
     await call('quick.assess', assessArgs(channel, { picture: { kind: 'video' } }))
     expect(block(last('quick.assess')?.prompt ?? '', 'picture')).toBe('A video the owner chose instead of a picture. You cannot see or hear it.')
-    expect(JSON.parse(block(last('quick.assess')?.prompt ?? '', 'context')).platform.pictures).toBe('the post has exactly one picture or one video')
+    expect(JSON.parse(block(last('quick.assess')?.prompt ?? '', 'context')).platform.pictures).toBe('the post has one picture, one video, or a carousel of up to 10 cards')
     await call('quick.assess', assessArgs(channel, { picture: { kind: 'none' }, caption: '' }))
     expect(block(last('quick.assess')?.prompt ?? '', 'picture')).toBe('No picture has been chosen yet.')
     await call('quick.assess', assessArgs(channel, { picture: { kind: 'illustration', description: 'A night sky' } }))

@@ -18,10 +18,10 @@ import './quick-ai.css'
  * The picture has its own help: this one never touches the card. The control is never the filled button.
  *
  * In a form opened from the Studio (`studio`) the help writes the whole post once by itself: the caption, the card's headline and the suggestion of
- * a picture or a video come from the one call. While it writes it says so, and a failure is shown with "Try again": the form is never empty
+ * a picture, a video or a carousel (with its slides) come from the one call. While it writes it says so, and a failure is shown with "Try again": the form is never empty
  * without a sign.
  */
-export function QuickCaptionAi({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video, disabled, onCaption, studio = null, onHeadline }: QuickCaptionAiProps) {
+export function QuickCaptionAi({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video, disabled, onCaption, studio = null, onHeadline, onSlides }: QuickCaptionAiProps) {
   const id = useId()
   const [wishOpen, setWishOpen] = useState(false)
   const [wish, setWish] = useState('')
@@ -32,8 +32,8 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
   const action = captionAction(caption)
   // The post as it is when the answer arrives: the owner may keep typing while the AI works, and the composer may be closed meanwhile.
   const around = captionAround(channelId, platform)
-  const latest = useRef({ value: caption, around, locked: disabled, onCaption, onHeadline, studio })
-  latest.current = { value: caption, around, locked: disabled, onCaption, onHeadline, studio }
+  const latest = useRef({ value: caption, around, locked: disabled, onCaption, onHeadline, onSlides, studio })
+  latest.current = { value: caption, around, locked: disabled, onCaption, onHeadline, onSlides, studio }
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -80,6 +80,9 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
     setApplied({ text: result.caption, before: asked.value })
     // A whole post written for the Studio: its headline goes on the card and its suggestion to the form, with the caption they were written for.
     if (result.headline) latest.current.onHeadline?.(result.headline)
+    // A carousel the AI suggested comes with its slides: they go in with the caption they were cut for. An answer that was dropped above took its
+    // slides with it, and the post that is written again in its place brings its own.
+    if (result.slides) latest.current.onSlides?.(result.slides)
     if (result.suggestion) latest.current.studio?.onSuggestion(result.suggestion)
   })
 

@@ -3,7 +3,7 @@
 
 import type { PostContent } from '../../../../../shared/post-format'
 import type { GroupChannelOption, Id } from '../../../../../shared/types'
-import { drawnCard, isCardPicture, quickInput, type QuickForm } from './quick-form'
+import { drawnCard, isCardPicture, isCarousel, quickInput, type QuickForm } from './quick-form'
 
 /** The platform the preview shows: the one the owner picked while it is still among the channels ticked, else the first of them. Null with nothing ticked. */
 export function previewPlatformOf(picked: string | null, platforms: readonly string[]): string | null {
@@ -31,9 +31,15 @@ export function previewContent(form: QuickForm): { content: PostContent; live: b
       altText: input.altText ?? null,
       userTags: input.userTags ?? []
     },
-    live: isCardPicture(form)
+    live: isCardPicture(form) || isCarousel(form)
   }
 }
+
+/** The name of a slide's picture for a screen reader: its place, and its headline. */
+export const slideAltText = (slide: { headline: string }, number: number, of: number): string => (slide.headline.trim() === '' ? `Slide ${number} of ${of}, with no headline yet` : `Slide ${number} of ${of}: ${slide.headline.trim()}`)
+
+/** The slide the preview and the editor are on, kept inside the slides there are (a slide removed at the end moves it back). */
+export const slideWithin = (at: number, count: number): number => Math.max(0, Math.min(count - 1, at))
 
 /** The headline the live card carries, for a name on the picture when it is described to a screen reader. */
 export const cardAltText = (form: QuickForm): string => {

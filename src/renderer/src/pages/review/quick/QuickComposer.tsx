@@ -1,5 +1,5 @@
-import type { Dispatch, ReactNode, SetStateAction } from 'react'
-import type { CardColour, CardShape, CardStyle } from '../../../../../shared/quick-post'
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import type { CardColour, CardShape, CardSlide, CardStyle } from '../../../../../shared/quick-post'
 import type { Draft, Id } from '../../../../../shared/types'
 import { useSendWays } from '../send-ways'
 import { Badge, Hint } from '../../../ui'
@@ -9,11 +9,12 @@ import { PostVideoAs } from '../PostVideoAs'
 import { CaptionField } from './CaptionField'
 import type { StudioWrite } from './studio-write'
 import { PictureSlot } from './PictureSlot'
-import { previewChoices, previewContent, type PreviewVoice } from './preview-model'
+import { previewChoices, previewContent, slideWithin, type PreviewVoice } from './preview-model'
+import { useSlidesCut } from './use-slides-cut'
 import { distinctPlatforms } from './kinds'
 import { tightestLimit } from './limits'
-import { drawnCard, followCaption, isCardPicture, withAngle, withCaption, withHeadline, withIllustrationWish, withLook, formAsSent, reelChoice, reelSetAside, REEL_SET_ASIDE, withVideoAs, type QuickForm } from './quick-form'
-import { useLiveCard } from './use-live-card'
+import { drawnCard, followCaption, isCardPicture, isCarousel, withProposedSlides, withAngle, withCaption, withHeadline, withIllustrationWish, withLook, formAsSent, reelChoice, reelSetAside, REEL_SET_ASIDE, withVideoAs, type QuickForm } from './quick-form'
+import { useLiveCard, useLiveSlides } from './use-live-card'
 import './quick-post.css'
 
 /**
@@ -49,12 +50,14 @@ export interface QuickSlotContext {
   /** Sets the card's headline as the owner's own; `null` makes it follow the caption again. `look` sets the style and the colour with it (one change, so one undo). */
   setHeadline: (headline: string | null, look?: { style?: CardStyle; colour?: CardColour }) => void
   setLook: (look: { style?: CardStyle; colour?: CardColour; shape?: CardShape }) => void
+  /** Puts in the slides the AI gave with a post it wrote whole (its suggestion was a carousel); slides the owner wrote are never replaced by it. */
+  setProposedSlides: (slides: readonly CardSlide[]) => void
   /** Any other change of the form, as a function of the form as it is then (a slow answer is applied to the form it finds, never to the one it was asked from). */
   update: Dispatch<SetStateAction<QuickForm>>
 }
 
 /**
- * The quick-post composer (REQ-002, REQ-003): one caption, one picture (the card the app draws, or the owner's own) or one video, and the post as the chosen
+ * The quick-post composer (REQ-002, REQ-003): one caption, one picture (the card the app draws, or the owner's own), one video or a carousel of cards, and the post as the chosen
  * channel shows it, live. It holds nothing of its own: the form is the parent's, so the new-post form and the review of a saved post use it the
  * same way, and what is saved is decided there.
  *
@@ -111,6 +114,11 @@ export function QuickComposer({
 }) {
   const ways = useSendWays(channelId)
   const live = useLiveCard(form)
+  // The carousel: its slides as pictures, the slide the owner is on (the editor and the preview show the same one), and the AI's cut of the caption.
+  const liveSlides = useLiveSlides(form)
+  const [slideAt, setSlideAt] = useState(0)
+  const cut = useSlidesCut({ productId, form, onChange, disabled })
+  const carousel = isCarousel(form)
   // The choice of a Reel is offered for one Facebook Page through its API; where it is not, the preview does not say it (`formAsSent`).
   const reelShown = reelChoice(ways?.reels === true, platforms.length, form)
   // Whether a Reel can be chosen here once there is a video: the video's notes say so before one is chosen too.
@@ -141,6 +149,7 @@ export function QuickComposer({
         return look ? withLook(headed, look) : headed
       }),
     setLook: (look) => onChange((current) => withLook(current, look)),
+    setProposedSlides: (slides) => onChange((current) => withProposedSlides(current, slides)),
     update: onChange
   }
   return (
@@ -154,7 +163,7 @@ export function QuickComposer({
       <div className="quick-pair">
         <div className="quick-fields">
           <CaptionField value={form.caption} onChange={context.setCaption} platforms={platforms} disabled={disabled} autoFocus={autoFocus} extras={captionExtras?.(context)} />
-          <PictureSlot productId={productId} form={form} onChange={onChange} platforms={platforms} live={live} disabled={disabled} reelOffered={reelAvailable} extras={pictureExtras?.(context)} />
+          <PictureSlot productId={productId} form={form} onChange={onChange} platforms={platforms} live={live} liveSlides={liveSlides} slideAt={slideAt} onSlideAt={setSlideAt} cut={cut} disabled={disabled} reelOffered={reelAvailable} extras={pictureExtras?.(context)} />
           {reelShown && <PostVideoAs value={form.videoAs} onChange={(videoAs) => onChange((current) => withVideoAs(current, videoAs))} disabled={disabled} />}
           {/* Said only once the channel has answered, so a saved Reel is not called set aside while its channel is asked. */}
           {ways !== undefined && reelSetAside(form, reelShown, platforms) && <Hint data-testid="quick-reel-set-aside">{REEL_SET_ASIDE}</Hint>}
@@ -180,7 +189,10 @@ export function QuickComposer({
               voices={voices}
               ways={ways}
               livePicture={live ?? undefined}
-              pictureShape={isCardPicture(form) ? form.card.shape : undefined}
+              liveSlides={carousel ? liveSlides : undefined}
+              slideAt={carousel ? slideWithin(slideAt, form.slides.length) : undefined}
+              onSlideAt={carousel ? setSlideAt : undefined}
+              pictureShape={isCardPicture(form) || carousel ? form.card.shape : undefined}
             />
           )}
           {thinkItThrough?.(context)}

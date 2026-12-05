@@ -23,11 +23,11 @@ function postOf(context: QuickSlotContext): QuickAiPost {
  */
 export const QUICK_SLOTS: QuickSlots = {
   captionExtras: (context) => (
-    <QuickCaptionAi {...postOf(context)} headline={context.cardPicture ? context.headline : ''} video={pictureSourceOf(context.form) === 'video'} onCaption={context.setCaption} studio={context.studio} onHeadline={(written) => context.setHeadline(written)} />
+    <QuickCaptionAi {...postOf(context)} headline={context.cardPicture ? context.headline : ''} video={pictureSourceOf(context.form) === 'video'} onCaption={context.setCaption} studio={context.studio} onHeadline={(written) => context.setHeadline(written)} onSlides={context.setProposedSlides} />
   ),
   pictureExtras: (context) => {
-    // A video is the owner's own: there is nothing for the picture's help to propose, with a video chosen or not yet.
-    if (context.form.source === 'video') return null
+    // A video is the owner's own, and a carousel has its own help (the cut of the caption into slides): the picture's help proposes for neither.
+    if (context.form.source === 'video' || context.form.source === 'carousel') return null
     const source = pictureSourceOf(context.form)
     return <QuickPictureAi {...postOf(context)} source={source} card={context.cardPicture ? drawnCard(context.form) : null} illustrationWish={context.illustrationWish} onHeadline={context.setHeadline} onIllustrationWish={context.setIllustrationWish} />
   },

@@ -1,7 +1,7 @@
 // What the AI helps of the quick-post composer are given (REQ-004). The composer (or the screen that holds it) owns the post; a help only proposes,
 // and changes the post through these callbacks when the owner presses to use what it proposed. Nothing here saves, approves or sends anything.
 
-import type { QuickCard } from '../../../../../../shared/quick-post'
+import type { CardSlide, QuickCard } from '../../../../../../shared/quick-post'
 import type { StudioWrite } from '../studio-write'
 import type { Id } from '../../../../../../shared/types'
 
@@ -39,6 +39,8 @@ export interface QuickCaptionAiProps extends QuickAiPost {
   studio?: StudioWrite | null
   /** Puts the headline the writer gave with a whole post on the card. */
   onHeadline?: (headline: string) => void
+  /** Puts in the slides the writer gave with a whole post when its suggestion was a carousel. */
+  onSlides?: (slides: readonly CardSlide[]) => void
   /** The headline the card shows now; '' when the picture is not a card. The caption goes with it and does not repeat it. */
   headline: string
   /** The post shows a video the owner chose instead of a picture. */

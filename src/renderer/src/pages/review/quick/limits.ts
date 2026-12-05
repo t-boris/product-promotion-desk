@@ -39,3 +39,9 @@ export function captionCounter(caption: string, platforms: readonly string[]): C
     whose: several && platform ? `${platformLabel(platform)} takes the least of the channels you chose.` : null
   }
 }
+
+/** The count beside a field of a slide: what is used against what the slide holds ("23 / 80 characters"); the field stops at the limit, and `full` says it is reached. */
+export function slideCounter(value: string, limit: number): { used: number; full: boolean; label: string } {
+  const used = characterCount(value)
+  return { used, full: used >= limit, label: `${count(used)} / ${count(limit)} characters` }
+}

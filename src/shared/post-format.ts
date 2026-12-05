@@ -710,6 +710,12 @@ export interface PlatformForm {
   /** `required`: a post without a picture is refused by the platform (Instagram). A video can stand in for the picture where the platform takes one (`videos` is not `none`). */
   pictures: 'none' | 'optional' | 'required'
   maxPictures: number
+  /**
+   * What a post with several pictures becomes there. `swiped`: a carousel, one picture at a time, the reader swipes (Instagram, Threads).
+   * `together`: one post that shows the pictures side by side as a set, and the reader opens them one by one (Facebook, X, LinkedIn, a Telegram
+   * album). Left out: the platform takes several pictures and this application does not say how it lays them out.
+   */
+  severalPictures?: 'swiped' | 'together'
   /** `none`: the platform takes no video with a post; `required`: a post without a video is refused (TikTok, YouTube). */
   videos: 'none' | 'optional' | 'required'
   /** A post carries one video, and a video goes alone: pictures and a video are not mixed in one post. */
@@ -730,12 +736,12 @@ const OTHER: PlatformForm = { format: 'plain', hasTitle: false, titleLimit: null
 /** What each platform of the application shows and holds. Limits are the platforms' published ones; a site that is not listed has none. */
 export const PLATFORM_FORMS: Record<string, PlatformForm> = {
   reddit: { format: 'markdown', hasTitle: true, titleLimit: 300, textLimit: 40_000, pictures: 'optional', maxPictures: 20, videos: 'optional', maxVideos: 1, link: 'field' },
-  instagram: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 2_200, apiVideos: 'public_address', apiPictures: 'public_address', apiPictureKind: 'jpeg', pictures: 'required', maxPictures: 10, videos: 'optional', maxVideos: 1, link: 'in_bio' },
-  facebook: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 63_206, apiOneKind: true, pictures: 'optional', maxPictures: 10, videos: 'optional', maxVideos: 1, link: 'in_text' },
-  threads: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 500, apiVideos: 'public_address', apiPictures: 'public_address', pictures: 'optional', maxPictures: 10, videos: 'optional', maxVideos: 1, link: 'in_text', topic: 'field' },
-  x: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 280, apiOneKind: true, apiPrice: { post: 0.015, withLink: 0.2, reply: 0.01, numbersADay: 0.001, asOf: '28 November 2026' }, pictures: 'optional', maxPictures: 4, videos: 'optional', maxVideos: 1, link: 'in_text' },
-  linkedin: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 3_000, apiOneKind: true, pictures: 'optional', maxPictures: 9, videos: 'optional', maxVideos: 1, link: 'in_text' },
-  telegram: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 4_096, apiCaptionLimit: 1_024, pictures: 'optional', maxPictures: 10, videos: 'optional', maxVideos: 1, link: 'in_text' },
+  instagram: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 2_200, apiVideos: 'public_address', apiPictures: 'public_address', apiPictureKind: 'jpeg', pictures: 'required', maxPictures: 10, severalPictures: 'swiped', videos: 'optional', maxVideos: 1, link: 'in_bio' },
+  facebook: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 63_206, apiOneKind: true, pictures: 'optional', maxPictures: 10, severalPictures: 'together', videos: 'optional', maxVideos: 1, link: 'in_text' },
+  threads: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 500, apiVideos: 'public_address', apiPictures: 'public_address', pictures: 'optional', maxPictures: 10, severalPictures: 'swiped', videos: 'optional', maxVideos: 1, link: 'in_text', topic: 'field' },
+  x: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 280, apiOneKind: true, apiPrice: { post: 0.015, withLink: 0.2, reply: 0.01, numbersADay: 0.001, asOf: '28 November 2026' }, pictures: 'optional', maxPictures: 4, severalPictures: 'together', videos: 'optional', maxVideos: 1, link: 'in_text' },
+  linkedin: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 3_000, apiOneKind: true, pictures: 'optional', maxPictures: 9, severalPictures: 'together', videos: 'optional', maxVideos: 1, link: 'in_text' },
+  telegram: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 4_096, apiCaptionLimit: 1_024, pictures: 'optional', maxPictures: 10, severalPictures: 'together', videos: 'optional', maxVideos: 1, link: 'in_text' },
   pinterest: { format: 'plain', hasTitle: true, titleLimit: 100, textLimit: 500, pictures: 'required', maxPictures: 5, videos: 'optional', maxVideos: 1, link: 'field' },
   tiktok: { format: 'plain', hasTitle: false, titleLimit: null, textLimit: 2_200, pictures: 'none', maxPictures: 0, videos: 'required', maxVideos: 1, link: 'field' },
   youtube: { format: 'plain', hasTitle: true, titleLimit: 100, textLimit: 5_000, pictures: 'none', maxPictures: 0, videos: 'required', maxVideos: 1, link: 'field' }
@@ -748,6 +754,22 @@ export function kindsOf(attachments: readonly Pick<Attachment, 'mime'>[]): { pic
 }
 
 export const formOf = (platform: string): PlatformForm => PLATFORM_FORMS[platform] ?? OTHER
+
+/**
+ * What a platform does with a carousel of `slides` pictures, said before the post is saved: whether it can go there at all, and what the slides
+ * become. Read from the one table of the platforms, so the line the form shows and the refusal of the approval (`formProblems`) cannot disagree.
+ * A platform that takes one picture, or none, refuses the carousel in words: only its first slide is never sent in its place.
+ */
+export function carouselRule(platform: string, slides: number): { fits: boolean; line: string } {
+  const form = formOf(platform)
+  const label = platformLabel(platform)
+  if (form.pictures === 'none' || form.maxPictures === 0) return { fits: false, line: `${label} takes no pictures with a post: a carousel cannot go there.` }
+  if (form.maxPictures === 1) return { fits: false, line: `${label} takes one picture with a post: a carousel cannot go there. Untick it, or choose one card instead.` }
+  if (slides > form.maxPictures) return { fits: false, line: `${label} takes at most ${form.maxPictures} pictures in a post; this carousel has ${slides}. Remove ${slides - form.maxPictures === 1 ? 'a slide' : `${slides - form.maxPictures} slides`}.` }
+  if (form.severalPictures === 'swiped') return { fits: true, line: `${label} shows the ${slides} slides as a carousel: one at a time, the reader swipes (up to ${form.maxPictures}).` }
+  if (form.severalPictures === 'together') return { fits: true, line: `${label} shows the ${slides} slides together as a set of photos, not as a swipe: the reader opens them one by one (up to ${form.maxPictures}).` }
+  return { fits: true, line: `${label} takes the ${slides} slides as ${slides} pictures of one post (up to ${form.maxPictures}).` }
+}
 
 /**
  * What the AI that writes a post is told about the platform's link: nothing when the form has a field for it, else where it goes. The same
@@ -975,7 +997,10 @@ export function renderForPlatform(content: PostContent, platform: string, option
     // A quick post is judged whole, by the rules of the platform, on the caption as it is written (plus the link where it is placed in the text).
     const problems = content.postType === 'quick' ? formProblems(form, label, { title, text: placed.text, link: placed.link, ...kindsOf(content.attachments) }) : over ? [`The text is ${characterCount(placed.text)} characters; ${label} allows ${form.textLimit}.`] : []
     const igNotes = platform === 'instagram' ? instagramMediaNotes(content, placed.text) : []
-    const notes = [placed.note, deadAddressNote(platform, content.text), reelNote, ...igNotes, titleNote].filter((note): note is string => note !== null)
+    // A quick post with several pictures is a carousel: what the platform makes of the slides is said, since not every one swipes them.
+    const slides = content.postType === 'quick' && kindsOf(content.attachments).videos === 0 ? content.attachments.length : 0
+    const several = slides > 1 ? carouselRule(platform, slides) : null
+    const notes = [placed.note, deadAddressNote(platform, content.text), reelNote, ...igNotes, several?.fits ? several.line : null, titleNote].filter((note): note is string => note !== null)
     return {
       title,
       text: placed.text,

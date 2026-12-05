@@ -153,6 +153,7 @@ export const RU_STUDIO: Record<string, string> = {
   // A post written from an idea: what the AI says while it writes, and its advice about the picture or the video.
   'The AI is writing the post from your idea…': 'ИИ пишет пост по вашей идее…',
   'Suggested picture:': 'Предлагаемое изображение:',
+  'Suggested carousel:': 'Предлагаемая карусель:',
   'Suggested video:': 'Предлагаемое видео:',
   'That suggestion is not kept any more.': 'Этого предложения больше нет.',
   'The suggestion of a post is named by its id.': 'Предложение к посту указывается по его идентификатору.',

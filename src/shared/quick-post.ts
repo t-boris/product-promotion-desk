@@ -54,8 +54,25 @@ export type CardColour = (typeof CARD_COLOURS)[number]
 export const CARD_HEADLINE_MAX = 140
 
 /**
+ * A carousel is several cards of one look, swiped one after another: a slide is a card with a headline and a short text under it. The limits are
+ * what a slide can show at a size a phone still reads; a post has at least two slides (one is a card) and at most ten (what every picture platform takes).
+ */
+export const CAROUSEL_MIN_SLIDES = 2
+export const CAROUSEL_MAX_SLIDES = 10
+export const SLIDE_HEADLINE_MAX = 80
+export const SLIDE_TEXT_MAX = 200
+
+export interface CardSlide {
+  headline: string
+  /** The short text under the headline; '' when the slide is its headline alone. */
+  text: string
+}
+
+/**
  * What the card is made of; kept in the draft (DEC-046) so a saved card can be changed and drawn again (REQ-003).
  * `headlineEdited` is false while the headline follows the first line of the caption, and true once the owner edited the headline itself.
+ * `slides`: the post is a carousel, and its pictures are these slides in order, all drawn in this card's style, colour and shape. The headline
+ * of a carousel's card is its first slide's, so everything that names a post by its card still does.
  */
 export interface QuickCard {
   style: CardStyle
@@ -63,6 +80,7 @@ export interface QuickCard {
   shape: CardShape
   headline: string
   headlineEdited: boolean
+  slides?: CardSlide[]
 }
 
 export const DEFAULT_CARD: QuickCard = { style: 'bold', colour: 'indigo', shape: 'square', headline: '', headlineEdited: false }
@@ -77,7 +95,33 @@ export function parseQuickCard(value: unknown): QuickCard | null {
   if (typeof v.headline !== 'string' || typeof v.headlineEdited !== 'boolean') return null
   const headline = v.headline.replace(/\s+/g, ' ').trim()
   if (characterCount(headline) > CARD_HEADLINE_MAX) return null
-  return { style: v.style, colour: v.colour, shape: v.shape, headline, headlineEdited: v.headlineEdited }
+  const card: QuickCard = { style: v.style, colour: v.colour, shape: v.shape, headline, headlineEdited: v.headlineEdited }
+  if (v.slides === undefined || v.slides === null) return card
+  const slides = parseSlides(v.slides)
+  return slides ? { ...card, slides } : null
+}
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** The slides of a carousel as they may be stored: two to ten, each with a headline, each within what a slide shows; anything else is refused (null). */
+export function parseSlides(value: unknown): CardSlide[] | null {
+  if (!Array.isArray(value) || value.length < CAROUSEL_MIN_SLIDES || value.length > CAROUSEL_MAX_SLIDES) return null
+  const slides: CardSlide[] = []
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null) return null
+    const raw = item as Record<string, unknown>
+    if (typeof raw.headline !== 'string' || typeof raw.text !== 'string') return null
+    const slide = { headline: oneLine(raw.headline), text: oneLine(raw.text) }
+    if (slide.headline === '' || characterCount(slide.headline) > SLIDE_HEADLINE_MAX || characterCount(slide.text) > SLIDE_TEXT_MAX) return null
+    slides.push(slide)
+  }
+  return slides
+}
+
+/** Every word a card puts on its picture or pictures, one line each: what a check of the post's words reads besides the caption. */
+export function cardWords(card: Pick<QuickCard, 'headline' | 'headlineEdited' | 'slides'>, caption: string): string {
+  if (card.slides) return card.slides.flatMap((slide) => [slide.headline, slide.text]).filter((line) => line !== '').join('\n')
+  return cardHeadline(card, caption)
 }
 
 /** The first line of the caption that has any words, trimmed and cut to what a card can show. This is the headline until the owner edits it. */

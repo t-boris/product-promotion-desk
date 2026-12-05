@@ -20,10 +20,10 @@ import { blockedChannels, channelOnPlatform, chosenPlatforms } from './quick/kin
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
 import { previewVoices } from './quick/preview-model'
-import { emptyQuickForm, formAsSent, isCardPicture, quickInput, quickQuestion, quickReason, reelChoice, withMaterial, type QuickForm } from './quick/quick-form'
+import { emptyQuickForm, formAsSent, quickInput, quickQuestion, quickReason, reelChoice, withMaterial, type QuickForm } from './quick/quick-form'
 import { useSendWays } from './send-ways'
 import { savePlan, saveReason } from './quick/save-plan'
-import { storeCard } from './quick/store-card'
+import { storeDrawn } from './quick/store-card'
 import type { StudioWrite } from './quick/studio-write'
 import { NOTHING_GIVEN, afterTicks, kindAfter } from './quick/switch-kind'
 
@@ -120,9 +120,9 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const studio = useMemo<StudioWrite | null>(() => (origin ? { auto: starts, onStarted: () => { flying.current = true; setAuto(false) }, onDropped: () => setAuto(true), onEnded: () => { flying.current = false }, onSuggestion: setSuggestion } : null), [origin !== null, starts])
   const fromMaterial = sessionId !== null && offered.data ? materialNote(offered.data, first.data?.name ?? null) : null
   const [create, creating] = useAction(async () => {
-    // A card is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
+    // A card, and every slide of a carousel, is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
     const sent = formAsSent(quick, reelShown)
-    const draft = kind === 'quick' ? quickInput(sent, isCardPicture(sent) ? await storeCard(productId, sent) : undefined) : input
+    const draft = kind === 'quick' ? quickInput(sent, await storeDrawn(productId, sent)) : input
     const plan = savePlan(intent, productId, draft, originIds(origin, suggestion))
     if (!plan) return
     const made = plan.method === 'publications.create' ? [(await call('publications.create', plan.args)).opportunity.id] : (await call('postGroups.create', plan.args)).versions.map((v) => v.card.opportunity.id)

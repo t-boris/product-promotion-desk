@@ -16,7 +16,7 @@ import {
   parseInstagramUserTags,
   storyProblem
 } from '../../shared/instagram-media'
-import { parseQuickCard, QUICK_PLATFORMS, type PostType, type QuickCard } from '../../shared/quick-post'
+import { CAROUSEL_MAX_SLIDES, CAROUSEL_MIN_SLIDES, parseQuickCard, QUICK_PLATFORMS, SLIDE_HEADLINE_MAX, SLIDE_TEXT_MAX, type PostType, type QuickCard } from '../../shared/quick-post'
 import { cleanTopicTag, hasTopicField, topicTagProblem } from '../../shared/topic-tag'
 import { reelProblem } from '../../shared/video-as'
 import { COVER_MAX_AT_MS, COVER_PICTURE_MIMES, coverVideoOf, videoCoverProblem } from '../../shared/video-cover'
@@ -72,7 +72,7 @@ export async function normalizeDraftInput(input: DraftInput, ctx: DraftInputCont
   else if (input.card === null) card = null
   else {
     card = parseQuickCard(input.card)
-    if (!card) throw new ApiError('invalid_input', 'The card parameters are not valid (style, colour, shape and a headline of at most 140 characters).')
+    if (!card) throw new ApiError('invalid_input', input.card.slides ? `The carousel is not valid: it has ${CAROUSEL_MIN_SLIDES} to ${CAROUSEL_MAX_SLIDES} slides, each with a headline of at most ${SLIDE_HEADLINE_MAX} characters and a text of at most ${SLIDE_TEXT_MAX}.` : 'The card parameters are not valid (style, colour, shape and a headline of at most 140 characters).')
   }
   if (text.length > MAX_TEXT_LENGTH) throw new ApiError('invalid_input', `The text is longer than ${MAX_TEXT_LENGTH} characters.`)
   if (title && title.length > MAX_TITLE_LENGTH) throw new ApiError('invalid_input', `The title is longer than ${MAX_TITLE_LENGTH} characters.`)
@@ -144,13 +144,19 @@ export async function normalizeDraftInput(input: DraftInput, ctx: DraftInputCont
 }
 
 /**
- * What makes a draft a quick post (DEC-046; a video since the quick composer's DEC-050, 0.128.0): exactly one picture or one video, no title, and no marks of its own; a card is a
+ * What makes a draft a quick post (DEC-046; a video since the quick composer's DEC-050, 0.128.0): exactly one picture or one video (or, for a carousel, one picture for each slide of its card), no title, and no marks of its own; a card is a
  * picture, so a video post has none. Stated once, so the first save, an edit that keeps the type and a group's versions all hold to it.
  */
 export function assertQuickPost(content: DraftContent): void {
   if (content.title) throw new ApiError('invalid_input', 'A quick post has no title: the caption is the text.')
-  if (content.attachments.length !== 1) throw new ApiError('invalid_input', 'A quick post is one picture or one video and a caption: it needs exactly one of them.')
   if (content.card && kindsOf(content.attachments).videos > 0) throw new ApiError('invalid_input', 'A card is a picture: a post with a video has no card.')
+  // A carousel is the one quick post with several pictures: one for each slide of its card, in the slides' order, so what is approved is every slide.
+  const slides = content.card?.slides
+  if (slides) {
+    if (content.attachments.length !== slides.length) throw new ApiError('invalid_input', `A carousel has one picture for each slide: it has ${slides.length} slides and ${content.attachments.length} pictures.`)
+    return
+  }
+  if (content.attachments.length !== 1) throw new ApiError('invalid_input', 'A quick post is one picture or one video and a caption: it needs exactly one of them.')
 }
 
 /**

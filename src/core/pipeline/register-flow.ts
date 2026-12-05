@@ -9,7 +9,7 @@ import { SectionEditor } from './section-flow'
 import { FindingPictures } from './finding-pictures'
 import { accountHealth, setWarmUp } from './account-health'
 import { AnswerCheck } from './answer-check'
-import { outlineDraft, wordsOfDraft } from './draft-outline'
+import { outlineDraft, slidesOfCaption, wordsOfDraft } from './draft-outline'
 import { translateDraft } from './draft-translate'
 import { AudienceReads } from './audience'
 import { AudienceWords } from './audience-words'
@@ -258,7 +258,7 @@ export function registerFlow(core: Core): void {
     'people.readAudience': (args) => audience.readNow({ productId: requireText(args?.productId, 'The product') })
   })
   // Translate my post (DEC-065): a translation of the editor's title and text; nothing is stored.
-  core.router.register({ 'drafts.translate': (args) => translateDraft(core, args), 'drafts.outline': (args) => outlineDraft(core, args), 'drafts.words': (args) => wordsOfDraft(core, args) })
+  core.router.register({ 'drafts.translate': (args) => translateDraft(core, args), 'drafts.outline': (args) => outlineDraft(core, args), 'drafts.slides': (args) => slidesOfCaption(core, args), 'drafts.words': (args) => wordsOfDraft(core, args) })
   // Account health (DEC-064): the share of what an account sent that carries the product's site, and its channels' reach, counted on demand.
   core.router.register({ 'accounts.health': (args) => accountHealth(core, args), 'accounts.warmUp': (args) => setWarmUp(core, args) })
   // The seasonal calendar (DEC-060): computed and listed dates, the owner's own, and a draft per date and channel on the owner's press.

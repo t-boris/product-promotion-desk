@@ -29,6 +29,7 @@ export const RU_AI_ACTIVITY: Record<string, string> = {
   'Looking at the channel in the browser': 'Просмотр канала в браузере',
   'Checking the account in the browser': 'Проверка аккаунта в браузере',
   'Writing the caption': 'Написание подписи',
+  'Cutting the caption into slides': 'Разбивка подписи на слайды',
   'Planning the picture': 'Планирование картинки',
   'Choosing an angle from the trends': 'Выбор угла подачи по трендам',
   'Assessing the post': 'Оценка поста',

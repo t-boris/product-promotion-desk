@@ -2401,3 +2401,27 @@ Plan:
 - [x] The form arms the start again when the kind changes during a by-itself write; a by-itself answer lost to a channel change in the same fields is written again; typing still wins.
 - [x] The AI help is asked about a ticked channel of the platform it writes for (`channelOnPlatform`).
 - Proven in the window on a paused copy of the data (Natal Mystic idea): Reddit off, Facebook + Instagram on while writing → "The AI is writing…" shown at once, caption + suggestion arrive, the late Reddit answer changes nothing; Vivaa: Facebook → Instagram swap rewritten for Instagram.
+
+## Plan: a carousel of cards in the post form (owner's yes 2026-12-05; layout approved; built, see the review)
+- Today: the picture post has one card, one picture or one video (`QuickForm.source`). The Instagram and Threads API connectors already send several files as a carousel (MOST_FILES 20), X 4, LinkedIn 9; "As a carousel" (DEC-069) only cuts a draft's text into slides as a plan.
+- [x] Layout approved by the owner (a fourth source "Carousel" in the picture slot; strip of slides; one slide edited at a time; one look for all slides).
+- [x] Form: `source: 'carousel'`, `slides: { headline, text }[]` (2 to 10), the card's style/colour/shape shared; add, remove, reorder; kept when the owner switches source.
+- [x] Drawing: each slide through the existing card drawing (`draw-card.ts`), with a short text under the headline and "n / N"; drawn and stored when the post is saved, as the one card is.
+- [x] AI: "Cut into slides" from the caption (the existing draft-outline call), run by itself for a post from a Studio idea when the suggestion says a carousel.
+- [x] Save and send: the slides are the draft's pictures in order; per platform the existing limits decide (a channel that takes one picture says so before saving). Preview swipes through the slides.
+- [x] Browser accounts and Facebook: attach all pictures in one step (DEC-031) — check what each takes; say on the channel when a carousel cannot go there.
+- [x] Tests; live check in the window on a copy of the data (owner's steps).
+- [ ] A real publish by the owner (nothing was approved or sent in the check).
+
+### Review (built 2026-12-04, not committed, no version bump)
+- Built: a fourth source "Carousel" in the picture slot (`CarouselEditor.tsx`): a strip of slides (press selects; drag, the two arrow buttons and Alt+arrow move; `+` adds after the slide being written), "Slide n of N", Headline (80) and Text (200) with counters, one look for all slides, "Cut the caption into slides with AI", and under it what each ticked platform does with the slides. The preview goes through the slides (prev/next, "n / N") and stays on the slide being written.
+- One drawing: `layoutCard` takes an optional text and "n / N" mark (`SlideExtras`); a card without them is laid out exactly as before.
+- Storage: the slides live in `draft.card.slides` (the card's JSON), the pictures are the draft's attachments in the slides' order. No migration: `card_json` is JSON and `studio_suggestions.kind` is free text. A saved carousel reopens as a carousel; its pictures are drawn again only when a slide would look different.
+- Approval: `contentHash` covers the name and sha256 of every attachment in order (read and tested): another slide, another order or a missing slide is another post. Nothing here approves or sends.
+- AI cut: one call `drafts.slides` (the mechanism of `draft-outline.ts`: caption as data, one repair, plain words, no address the caption has not). An answer that arrives after the owner changed the slides or the caption, or during a save, is held with "Use the AI's slides", never dropped; "Undo" while the slides are still the AI's.
+- Studio: the writer of `quick.caption` may suggest `carousel` only when the form says it can show one (`carousel: true`, never with a video, never for a post of a series), and then gives the slides in the same answer; they go into empty slides and make the post a carousel unless a picture or a video is already chosen (then they wait under "Carousel").
+- Channels, as found in the one table (`PLATFORM_FORMS`, new `severalPictures`, `carouselRule`): Instagram and Threads show up to 10 as a swipe; Facebook (and X 4, LinkedIn 9) lay them out together as photos, said in words before saving, in the preview notes and in "Where to publish"; more than the limit, or a one-picture platform, is refused in words and the first slide is never sent in its place. API accounts: Instagram/Threads carousel calls, Facebook Page `attached_media[]`. Browser accounts: all pictures in one `browser_attach` (DEC-031); what the site then makes of them is the site's.
+- Tests: `src/shared/carousel.test.ts`, `src/core/pipeline/quick-carousel.test.ts`, `src/main/quick-carousel-render.test.ts`; `npm run verify` passes.
+- Seen in the window on a paused copy of the data: carousel chosen, cut by the real engine (4 slides, Undo), an answer held after a change mid-flight then used and undone, edit, reorder by button / Alt+arrow / drag, add and remove, saved as a draft (3 stored pictures `slide-1-…png` to `slide-3-…png`), reopened as a carousel.
+- Unproven: a real publish of a carousel on any site (API and browser accounts); the Studio arrival with a carousel suggestion in the window (tests only); a real mouse drag (drag events were dispatched); the full-size PNG of a slide with a long text was not opened and looked at.
+

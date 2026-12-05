@@ -592,5 +592,31 @@ export const RU_REVIEW: Record<string, string> = {
   'Say how much of the video to read.': 'Укажите, сколько видео прочитать.',
   'The video ends before that point.': 'Видео заканчивается раньше этого места.',
   "The address in the text carries the tags of the link, so the site's analytics can tell where a visit came from.":
-    'Адрес в тексте получает метки ссылки, чтобы аналитика сайта видела, откуда пришёл посетитель.'
+    'Адрес в тексте получает метки ссылки, чтобы аналитика сайта видела, откуда пришёл посетитель.',
+  // The carousel of cards in the post form
+  'Carousel': 'Карусель',
+  'Slides of the carousel': 'Слайды карусели',
+  'Press to write this slide. Drag it, or press Alt with an arrow key, to move it.': 'Нажмите, чтобы писать этот слайд. Перетащите его или нажмите Alt со стрелкой, чтобы переместить.',
+  'Add a slide': 'Добавить слайд',
+  'Add a slide after this one': 'Добавить слайд после этого',
+  'Move this slide left': 'Переместить слайд влево',
+  'Move this slide right': 'Переместить слайд вправо',
+  'A short text under the headline (optional)': 'Короткий текст под заголовком (необязательно)',
+  'Look, shared by all slides': 'Оформление, общее для всех слайдов',
+  'Cut the caption into slides with AI': 'Разбить подпись на слайды с ИИ',
+  'Cutting…': 'Разбиваю…',
+  'Write the caption first: the slides are cut from it.': 'Сначала напишите подпись: слайды делаются из неё.',
+  'The AI is cutting the caption into slides. You can keep working: what you change is not written over.': 'ИИ разбивает подпись на слайды. Можно продолжать работу: то, что вы измените, не будет перезаписано.',
+  'Use the AI’s slides': 'Взять слайды ИИ',
+  'The AI cut these slides from the caption. Check them before you save.': 'ИИ сделал эти слайды из подписи. Проверьте их перед сохранением.',
+  'You changed the slides while the AI was working, so its slides were not put in. They are kept here: use them if you want them.':
+    'Вы изменили слайды, пока ИИ работал, поэтому его слайды не вставлены. Они сохранены здесь: возьмите их, если нужны.',
+  'You changed the caption while the AI was working, so its slides are of the caption as it was. They are kept here: use them, or cut again.':
+    'Вы изменили подпись, пока ИИ работал, поэтому его слайды сделаны из прежней подписи. Они сохранены здесь: возьмите их или разбейте заново.',
+  'The post was being saved while the AI was working, so its slides were not put in. They are kept here: use them if you want them.':
+    'Пост сохранялся, пока ИИ работал, поэтому его слайды не вставлены. Они сохранены здесь: возьмите их, если нужны.',
+  'Previous slide': 'Предыдущий слайд',
+  'Next slide': 'Следующий слайд',
+  'The caption is missing.': 'Нет подписи.',
+  'Say whether the form can show a carousel.': 'Укажите, может ли форма показать карусель.'
 }

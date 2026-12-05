@@ -64,7 +64,42 @@ export interface CardLayout {
   mark: { text: string; x: number; y: number; font: string } | null
   /** The short bar above the lines of the minimal style. */
   rule: { x: number; y: number; width: number; height: number } | null
+  /** The short text under the headline (a slide of a carousel); null for a card that is its headline alone. */
+  body: CardBody | null
+  /** The small "2 / 4" of a slide, in the bottom margin where no line of the card reaches; null for a card that is not a slide. */
+  counter: { text: string; x: number; y: number; font: string } | null
 }
+
+/** The lines of the short text of a slide, set smaller and lighter than the headline they stand under. */
+export interface CardBody {
+  font: string
+  fontSize: number
+  lineHeight: number
+  lines: CardLine[]
+  /** The text did not fit under the headline even at the smallest type and its end was cut. */
+  truncated: boolean
+}
+
+/** What a slide of a carousel adds to a card: a short text under the headline, and its place among the slides ("2 / 4"). */
+export interface SlideExtras {
+  text?: string
+  counter?: string
+}
+
+/** The text of a slide is half the headline's size, within what a phone still reads on a picture 1080 wide. */
+const BODY_SHARE = 0.5
+const BODY_MIN = 30
+const BODY_MAX = 46
+const BODY_LINE = 1.32
+/** The room between the headline and the text under it, in the text's own size. */
+const BODY_GAP = 0.9
+const COUNTER_SIZE = 28
+
+const bodySizeOf = (headlineSize: number): number => Math.max(BODY_MIN, Math.min(BODY_MAX, Math.round(headlineSize * BODY_SHARE)))
+
+/** The text of a slide is set upright and regular in the style's own family: it is read, the headline is seen. */
+export const bodyFontOf = (style: CardStyle, size: number): string => `400 ${size}px ${STYLE_SPECS[style].family}`
+export const counterFont = `600 ${COUNTER_SIZE}px ${SANS}`
 
 const ELLIPSIS = '…'
 const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim()
@@ -120,8 +155,12 @@ export function withEllipsis(line: string, maxWidth: number, font: string, measu
 /**
  * Lays the headline out on a card of this shape in this style: the largest type (down to the style's smallest) at which the lines fit the card
  * in width and height; below that the end is cut with an ellipsis rather than drawn off the card. An empty headline has no lines.
+ *
+ * A slide of a carousel (`slide`) is the same card with a short text under the headline and a small "n / N" in the bottom margin. The text is
+ * fitted with the headline: the type of both goes down together until they fit; at the smallest type the text is cut first (it is the lesser
+ * of the two), and left out when the headline alone fills the card.
  */
-export function layoutCard(headline: string, style: CardStyle, shape: CardShape, measure: Measure): CardLayout {
+export function layoutCard(headline: string, style: CardStyle, shape: CardShape, measure: Measure, slide: SlideExtras = {}): CardLayout {
   const spec = STYLE_SPECS[style]
   const { width, height } = CARD_PIXELS[shape]
   const marginX = Math.round(width * spec.margin)
@@ -132,30 +171,57 @@ export function layoutCard(headline: string, style: CardStyle, shape: CardShape,
   const top = marginY + markSpace
   const boxHeight = height - marginY - top
   const x = spec.align === 'center' ? width / 2 : marginX
-  const base: CardLayout = { width, height, style, font: fontOf(style, spec.maxFont), fontSize: spec.maxFont, lineHeight: Math.round(spec.maxFont * spec.lineHeight), align: spec.align, lines: [], truncated: false, mark: null, rule: null }
+  const mark = collapse(slide.counter ?? '')
+  // The mark of a slide sits in the middle of the bottom margin, at the right edge of the words: no line of the card is set that low.
+  const counter = mark === '' ? null : { text: mark, x: width - marginX, y: height - Math.round(marginY / 2), font: counterFont }
+  const base: CardLayout = { width, height, style, font: fontOf(style, spec.maxFont), fontSize: spec.maxFont, lineHeight: Math.round(spec.maxFont * spec.lineHeight), align: spec.align, lines: [], truncated: false, mark: null, rule: null, body: null, counter }
   const text = collapse(headline)
-  if (text === '') return withMarks(base, { top: height / 2, marginX, marginY, markSpace })
+  const under = collapse(slide.text ?? '')
+  if (text === '' && under === '') return withMarks(base, { top: height / 2, marginX, marginY, markSpace })
 
-  let size = spec.maxFont
-  let lines = wrapLines(text, boxWidth, fontOf(style, size), measure)
-  let lineHeight = Math.round(size * spec.lineHeight)
-  while (lines.length * lineHeight > boxHeight && size > spec.minFont) {
-    size = Math.max(spec.minFont, size - 2)
-    lines = wrapLines(text, boxWidth, fontOf(style, size), measure)
-    lineHeight = Math.round(size * spec.lineHeight)
+  /** The lines of the headline and of the text under it at one size of the headline, and the height they take together. */
+  const at = (size: number) => {
+    const lineHeight = Math.round(size * spec.lineHeight)
+    const lines = text === '' ? [] : wrapLines(text, boxWidth, fontOf(style, size), measure)
+    const bodySize = bodySizeOf(size)
+    const bodyLineHeight = Math.round(bodySize * BODY_LINE)
+    const bodyLines = under === '' ? [] : wrapLines(under, boxWidth, bodyFontOf(style, bodySize), measure)
+    const gap = lines.length > 0 && bodyLines.length > 0 ? Math.round(bodySize * BODY_GAP) : 0
+    return { size, lineHeight, lines, bodySize, bodyLineHeight, bodyLines, gap, total: lines.length * lineHeight + gap + bodyLines.length * bodyLineHeight }
   }
-  const font = fontOf(style, size)
+  let fit = at(spec.maxFont)
+  while (fit.total > boxHeight && fit.size > spec.minFont) fit = at(Math.max(spec.minFont, fit.size - 2))
+  const font = fontOf(style, fit.size)
+  const bodyFont = bodyFontOf(style, fit.bodySize)
+  let { lines, bodyLines, gap } = fit
   let truncated = false
-  const most = Math.max(1, Math.floor(boxHeight / lineHeight))
-  if (lines.length > most) {
-    truncated = true
-    lines = lines.slice(0, most)
-    lines[most - 1] = withEllipsis(lines[most - 1], boxWidth, font, measure)
+  let bodyTruncated = false
+  if (fit.total > boxHeight) {
+    // The headline keeps its lines as far as the card holds them; the text under it gets what room is left, and none when there is not a line of it.
+    const most = Math.max(1, Math.floor(boxHeight / fit.lineHeight))
+    if (lines.length > most) {
+      truncated = true
+      lines = lines.slice(0, most)
+      lines[most - 1] = withEllipsis(lines[most - 1], boxWidth, font, measure)
+    }
+    if (bodyLines.length > 0) {
+      const room = boxHeight - lines.length * fit.lineHeight - gap
+      const mostBody = Math.max(lines.length === 0 ? 1 : 0, Math.floor(room / fit.bodyLineHeight))
+      if (bodyLines.length > mostBody) {
+        bodyTruncated = true
+        bodyLines = bodyLines.slice(0, mostBody)
+        if (mostBody > 0) bodyLines[mostBody - 1] = withEllipsis(bodyLines[mostBody - 1], boxWidth, bodyFont, measure)
+        else gap = 0
+      }
+    }
   }
-  const block = lines.length * lineHeight
+  const block = lines.length * fit.lineHeight + gap + bodyLines.length * fit.bodyLineHeight
   const first = spec.anchor === 'bottom' ? height - marginY - block : top + (boxHeight - block) / 2
-  const placed = lines.map((line, index): CardLine => ({ text: line, x, y: Math.round(first + (index + 0.5) * lineHeight) }))
-  return withMarks({ ...base, font, fontSize: size, lineHeight, lines: placed, truncated }, { top: first, marginX, marginY, markSpace })
+  const placed = lines.map((line, index): CardLine => ({ text: line, x, y: Math.round(first + (index + 0.5) * fit.lineHeight) }))
+  const bodyTop = first + lines.length * fit.lineHeight + gap
+  const body: CardBody | null =
+    under === '' ? null : { font: bodyFont, fontSize: fit.bodySize, lineHeight: fit.bodyLineHeight, lines: bodyLines.map((line, index): CardLine => ({ text: line, x, y: Math.round(bodyTop + (index + 0.5) * fit.bodyLineHeight) })), truncated: bodyTruncated }
+  return withMarks({ ...base, font, fontSize: fit.size, lineHeight: fit.lineHeight, lines: placed, truncated, body }, { top: first, marginX, marginY, markSpace })
 }
 
 /** The quotation mark is a little over twice the room it is given (a quotation mark fills the top of its box), so it stands above the lines and never over them. */
@@ -167,6 +233,6 @@ function withMarks(layout: CardLayout, at: { top: number; marginX: number; margi
     const size = Math.round(at.markSpace * MARK_SIZE_PER_SPACE)
     return { ...layout, mark: { text: '\u201C', x: layout.width / 2, y: at.marginY + Math.round(at.markSpace * 0.6), font: `700 ${size}px ${SERIF}` } }
   }
-  if (layout.style === 'minimal' && layout.lines.length > 0) return { ...layout, rule: { x: at.marginX, y: Math.max(at.marginY, Math.round(at.top - 40)), width: 96, height: 8 } }
+  if (layout.style === 'minimal' && (layout.lines.length > 0 || (layout.body?.lines.length ?? 0) > 0)) return { ...layout, rule: { x: at.marginX, y: Math.max(at.marginY, Math.round(at.top - 40)), width: 96, height: 8 } }
   return layout
 }

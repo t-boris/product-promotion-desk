@@ -11,7 +11,7 @@
 
 import { ApiError } from '../../shared/api'
 import { renderForPlatform } from '../../shared/post-format'
-import { cardHeadline } from '../../shared/quick-post'
+import { CAROUSEL_MAX_SLIDES, cardWords, SLIDE_HEADLINE_MAX, SLIDE_TEXT_MAX } from '../../shared/quick-post'
 import type { DraftCheckResult, DraftFinding, Id, PostMarkup } from '../../shared/types'
 import { holdsCredential, isRecord } from '../assist/kit'
 import { requireText } from '../channels/errors'
@@ -27,6 +27,8 @@ import type { FlowStore } from './store'
 const MAX_TEXT = MAX_TEXT_LENGTH
 const MAX_TITLE = MAX_TITLE_LENGTH
 const MAX_LINK = MAX_TEXT_LENGTH
+// The words on the picture: a card's one headline, or every headline and text of a carousel's slides, a line each.
+export const MAX_CARD_WORDS = Math.max(MAX_TITLE, CAROUSEL_MAX_SLIDES * (SLIDE_HEADLINE_MAX + SLIDE_TEXT_MAX + 2) * 2)
 
 export interface DraftCheckArgs {
   opportunityId: Id
@@ -50,7 +52,7 @@ export class DraftCheck {
     // a platform has no place for is not read at all (DEC-030). A text that is not markdown is read as it is.
     const written = this.contentOf(opp.id, args.form)
     const shown = renderForPlatform({ title: written.title || null, text: written.text, link: written.link || null, attachments: [], markup: written.markup }, channel.platform)
-    // Q-008 / DEC-095: a quick post's card headline is drawn on the picture, so it is checked under the same rules as the caption even where the platform has no title field.
+    // Q-008 / DEC-095: a quick post's card headline (every slide's headline and text, for a carousel) is drawn on the picture, so it is checked under the same rules as the caption even where the platform has no title field.
     const titleToCheck = [shown.title ?? '', written.cardHeadline].filter((part) => part.trim() !== '').join('\n')
     const content = { title: titleToCheck, text: shown.text, link: shown.shownLink ?? '' }
     const product = this.core.repos.product(channel.productId)
@@ -99,12 +101,12 @@ export class DraftCheck {
       if (raw.title.length > MAX_TITLE) throw new ApiError('invalid_input', `The title is longer than ${MAX_TITLE} characters and cannot be checked whole.`)
       if (raw.link.length > MAX_LINK) throw new ApiError('invalid_input', `The link is longer than ${MAX_LINK} characters and cannot be checked whole.`)
       const headline = typeof raw.cardHeadline === 'string' ? raw.cardHeadline : ''
-      if (headline.length > MAX_TITLE) throw new ApiError('invalid_input', `The card headline is longer than ${MAX_TITLE} characters and cannot be checked whole.`)
+      if (headline.length > MAX_CARD_WORDS) throw new ApiError('invalid_input', `The words on the card are longer than ${MAX_CARD_WORDS} characters and cannot be checked whole.`)
       return { title: raw.title, text: raw.text, link: raw.link, markup: raw.markup === 'markdown' ? 'markdown' : 'legacy', cardHeadline: headline }
     }
     const draft = this.core.repos.latestDraft(opportunityId)
     if (!draft) throw new ApiError('no_draft', 'There is no draft to check. Write one first.')
-    const headline = draft.postType === 'quick' && draft.card ? cardHeadline(draft.card, draft.text) : ''
+    const headline = draft.postType === 'quick' && draft.card ? cardWords(draft.card, draft.text) : ''
     return { title: draft.title ?? '', text: draft.text, link: draft.link ?? '', markup: draft.markup, cardHeadline: headline }
   }
 }

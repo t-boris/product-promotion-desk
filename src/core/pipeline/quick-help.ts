@@ -42,7 +42,7 @@ import {
   type QuickTrendsResult,
   type QuickVerdict
 } from '../../shared/quick-ai'
-import { CARD_COLOURS, CARD_HEADLINE_MAX, CARD_STYLES, QUICK_PLATFORMS, type CardColour, type CardStyle } from '../../shared/quick-post'
+import { CARD_COLOURS, CARD_HEADLINE_MAX, CARD_STYLES, CAROUSEL_MAX_SLIDES, CAROUSEL_MIN_SLIDES, parseSlides, QUICK_PLATFORMS, SLIDE_HEADLINE_MAX, SLIDE_TEXT_MAX, type CardColour, type CardSlide, type CardStyle } from '../../shared/quick-post'
 import type { UiLanguage } from '../../shared/language'
 import type { Channel, Id } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
@@ -54,7 +54,7 @@ import type { Core } from '../core'
 import { collapseWhitespace } from '../passports/text'
 import { AiError, type AiEngine, type AiRunOptions, type AiTask } from '../ports'
 import { MATERIAL_NOTE, aiTextProblems, cleanDraft, forChecks, knowledgeKey, ownerLine } from './draft-help'
-import { HEADLINE_ANSWER, HEADLINE_RULE, KEPT_ANGLES_NOTE, MEDIA_ANSWER, mediaRule, readProposedMedia, type ProposedMedia } from './media-proposal'
+import { CAROUSEL_MEDIA_ANSWER, HEADLINE_ANSWER, HEADLINE_RULE, KEPT_ANGLES_NOTE, MEDIA_ANSWER, mediaRule, readProposedMedia, type ProposedMedia } from './media-proposal'
 import { loadKnowledge, postChannelView, roleView, type ChannelView, type ClaimView, type Knowledge, type ProductView, type RoleView } from './context'
 import { linksIn } from './safety'
 
@@ -100,7 +100,7 @@ export function quickContext(subject: QuickSubject): Record<string, unknown> {
       text: 'plain text, exactly as the platform shows it',
       captionLimit: captionLimit(subject.platform),
       hashtags: 'allowed',
-      pictures: 'the post has exactly one picture or one video',
+      pictures: 'the post has one picture, one video, or a carousel of up to 10 cards',
       link: linkRuleOf(subject.platform)
     },
     ...(subject.channel ? { channel: subject.channel } : {}),
@@ -217,7 +217,7 @@ export interface CaptionInput {
    * Set when the post is written whole from an idea of the Studio: the same answer also carries the suggestion of a picture or a video, in
    * `language` (the application's), and the card's headline when `headline` (the post has no video).
    */
-  propose?: { language: UiLanguage; headline: boolean }
+  propose?: { language: UiLanguage; headline: boolean; /** The AI may suggest a carousel of cards, and then gives its slides. */ carousel?: boolean }
 }
 
 /** What the caption writer hands over: the caption, and with `propose` the card's headline and the suggestion, not kept yet. */
@@ -225,6 +225,8 @@ export interface QuickCaptionAnswer {
   caption: string
   headline?: string
   proposed?: ProposedMedia
+  /** The slides of the carousel, when that is what the AI suggested: published words, checked like the card's headline. */
+  slides?: CardSlide[]
 }
 
 /** True when the AI writes the caption from nothing and false when it improves what the owner wrote. */
@@ -234,7 +236,7 @@ export function quickCaptionPrompt(input: CaptionInput): AiTask {
   const writing = isWritingCaption(input)
   return {
     label: QUICK_CAPTION_LABEL,
-    system: [CAPTION_SYSTEM, ...(input.propose ? [...(input.propose.headline ? [HEADLINE_RULE] : []), mediaRule(input.propose.language)] : [])].join('\n'),
+    system: [CAPTION_SYSTEM, ...(input.propose ? [...(input.propose.headline ? [HEADLINE_RULE] : []), mediaRule(input.propose.language, { carousel: input.propose.carousel === true })] : [])].join('\n'),
     timeoutMs: TIMEOUT_MS,
     prompt: [
       `The owner is working on the caption of a ${input.video ? 'video' : 'picture'} post for ${platformLabel(input.subject.platform)}.`,
@@ -255,7 +257,7 @@ export function quickCaptionPrompt(input: CaptionInput): AiTask {
       writing ? (input.propose ? `Write the caption${input.propose.headline ? ", the card's headline" : ''} and your advice about the picture or the video.` : 'Write the caption.') : 'Improve the caption.',
       '',
       'Answer with exactly one JSON object and nothing else:',
-      `{"caption":"the whole caption",${input.propose ? `${input.propose.headline ? `${HEADLINE_ANSWER},` : ''}${MEDIA_ANSWER},` : ''}"usedClaimIds":["ids of the approved claims the caption relies on"],"statesProductFacts":true or false}`
+      `{"caption":"the whole caption",${input.propose ? `${input.propose.headline ? `${HEADLINE_ANSWER},` : ''}${input.propose.carousel ? CAROUSEL_MEDIA_ANSWER : MEDIA_ANSWER},` : ''}"usedClaimIds":["ids of the approved claims the caption relies on"],"statesProductFacts":true or false}`
     ].join('\n')
   }
 }
@@ -326,9 +328,23 @@ export function readQuickCaption(raw: unknown, input: CaptionInput): Parsed<Quic
     if (wrong.length > 0) return { ok: false, error: `The headline was blocked by the safety checks: ${wrong.join('; ')}` }
     answer.headline = headline
   }
-  const proposed = readProposedMedia(raw.media)
+  // A carousel is suggested only where the form can show one and no video is chosen: it is made of cards.
+  const proposed = readProposedMedia(raw.media, { carousel: input.propose.carousel === true })
   if (typeof proposed === 'string') return { ok: false, error: proposed }
   answer.proposed = proposed
+  if (proposed.kind === 'carousel') {
+    // The slides are published on the pictures: each passes what the card's headline passes, with the caption as the text it may repeat facts of.
+    const slides = parseSlides(raw.slides)
+    if (!slides) return { ok: false, error: `with the kind "carousel", "slides" must be ${CAROUSEL_MIN_SLIDES} to ${CAROUSEL_MAX_SLIDES} objects, each with a "headline" of at most ${SLIDE_HEADLINE_MAX} characters and a "text" of at most ${SLIDE_TEXT_MAX} (it may be "")` }
+    for (const [index, slide] of slides.entries()) {
+      const words = [slide.headline, slide.text].filter((part) => part !== '').join('\n')
+      if (holdsCredential(forChecks(words))) return { ok: false, error: `slide ${index + 1} holds a credential; write it without one` }
+      const wrong = pictureTextProblems(words, `slide ${index + 1}`, SLIDE_HEADLINE_MAX + SLIDE_TEXT_MAX + 1, { ...claimed, subject: input.subject, ownerText: caption })
+      if (linksIn(forChecks(words)).hosts.length > 0) wrong.push('a card shows no link: take it out of the slide')
+      if (wrong.length > 0) return { ok: false, error: `Slide ${index + 1} was blocked by the safety checks: ${wrong.join('; ')}` }
+    }
+    answer.slides = slides
+  }
   return { ok: true, value: answer }
 }
 
@@ -663,14 +679,15 @@ export class QuickHelp {
     const keptAngles = this.core.services.studioWriting?.keptAngles(args.sessionId, args.productId) ?? ''
     const video = args.video === true
     // The headline and the suggestion come with a post written whole; an improvement of the owner's caption changes the caption only.
-    const propose = args.propose === true && caption.trim() === '' ? { language: this.core.settings.app().language, headline: !video } : undefined
+    if (args.carousel !== undefined && typeof args.carousel !== 'boolean') throw new ApiError('invalid_input', 'Say whether the form can show a carousel.')
+    const propose = args.propose === true && caption.trim() === '' ? { language: this.core.settings.app().language, headline: !video, ...(args.carousel === true && !video ? { carousel: true } : {}) } : undefined
     const input: CaptionInput = { subject: prepared.subject, caption, wish, angle, idea, ...(material ? { material } : {}), ...(keptAngles ? { keptAngles } : {}), headline: collapseWhitespace(headline), video, ...(propose ? { propose } : {}) }
     const answer = await this.ask(() => this.ai.caption(prepared.engine, input))
     this.current(prepared)
     // The suggestion is kept so that the saved post can show it and "Translate" can read it; the caption and the headline are not stored.
     const suggestion = answer.proposed ? this.core.services.studioWriting?.keepSuggestion(prepared.productId, answer.proposed) : undefined
     this.core.log.info('pipeline', `The AI ${caption.trim() === '' ? 'wrote' : 'improved'} the caption of a ${input.video ? 'video' : 'picture'} post for ${platformLabel(prepared.subject.platform)}. Nothing is saved.`, prepared.channel?.id)
-    return { caption: answer.caption, ...(answer.headline ? { headline: answer.headline } : {}), ...(suggestion ? { suggestion } : {}) }
+    return { caption: answer.caption, ...(answer.headline ? { headline: answer.headline } : {}), ...(suggestion ? { suggestion } : {}), ...(answer.slides ? { slides: answer.slides } : {}) }
   }
 
   /** Proposes what the picture is: a card's headline, style and colour, or an illustration's description. Nothing is made or saved. */

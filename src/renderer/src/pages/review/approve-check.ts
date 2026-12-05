@@ -2,7 +2,7 @@
 // Pure, so they are tested without the interface (lesson 101).
 
 import type { DraftInput } from '../../../../shared/api'
-import { cardHeadline } from '../../../../shared/quick-post'
+import { cardWords } from '../../../../shared/quick-post'
 import type { DraftFinding, PostMarkup } from '../../../../shared/types'
 
 /** What was pressed: "Approve" or "Approve and send". The panel keeps it so "Approve anyway" does exactly that. */
@@ -25,7 +25,7 @@ export const hasContent = (input: DraftInput, blocked: string | null): boolean =
 
 /** The editor as the core reads it. Includes the card headline on a quick post with a template card (Q-008, DEC-095). */
 export function checkForm(input: DraftInput): { title: string; text: string; link: string; markup: PostMarkup; cardHeadline?: string } {
-  const headline = input.postType === 'quick' && input.card ? cardHeadline(input.card, input.text) : ''
+  const headline = input.postType === 'quick' && input.card ? cardWords(input.card, input.text) : ''
   return {
     title: input.title ?? '',
     text: input.text,
@@ -40,7 +40,7 @@ export function checkForm(input: DraftInput): { title: string; text: string; lin
  * once they change, the findings are about something that is no longer on the screen and the panel goes. The attachments are not read by the rules and are not part of it.
  */
 export function fingerprint(input: DraftInput): string {
-  const headline = input.postType === 'quick' && input.card ? cardHeadline(input.card, input.text) : ''
+  const headline = input.postType === 'quick' && input.card ? cardWords(input.card, input.text) : ''
   return JSON.stringify([input.title ?? '', input.text, input.link ?? '', input.markup === 'markdown' ? 'markdown' : 'legacy', ...(headline ? [headline] : [])])
 }
 
