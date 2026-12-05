@@ -9,13 +9,15 @@
 //  - Stop lets the post being written finish (its words are already paid for) and leaves the rest unmade. What was made stays.
 //  - A picture or a video goes into a post when its angle names it (`uses`). A picture post cannot be saved without one, so an angle that names
 //    none gets what the post form itself starts such a post with (the session's first video, else its first picture); with no picture and no
-//    video in the session the row is refused before anything is written.
+//    video in the session it gets the card of the post form, with the headline the writer gave, drawn by the window (`CardRequests`).
+//  - No draft is made empty (owner, 2026-12-04): every post has its text, its title or its card's headline where its channel has one, and the
+//    AI's line about which picture or video would suit it, kept with the draft. A row that fails says why and can be written again alone.
 //  - The series is kept with what became of each row, so the workbench shows it again. A run does not outlive the application: rows that were
 //    still to be written when it closed are shown as stopped.
 
 import { ApiError, type DraftInput } from '../../shared/api'
 import { channelDisplayName } from '../../shared/channel-name'
-import { postTypeOfPlatform } from '../../shared/quick-post'
+import { DEFAULT_CARD, postTypeOfPlatform } from '../../shared/quick-post'
 import { ANGLE_FORMATS, type PostOrigin, type StudioAngle, type StudioSessionDetail } from '../../shared/studio'
 import {
   SERIES_ANGLES_MAX,
@@ -25,7 +27,6 @@ import {
   SERIES_PROBLEM_WORDS,
   SERIES_RHYTHMS,
   dayStart,
-  needsMedia,
   seriesAbout,
   seriesAttachments,
   seriesRowKey,
@@ -48,6 +49,7 @@ import { newId } from '../db/database'
 import { loadKnowledge } from '../pipeline/context'
 import { isCommunity, ownPlace } from '../pipeline/own-place'
 import { errorMessage } from '../pipeline/util'
+import type { CardRequests } from './card-requests'
 import type { StudioMaterials } from './session-material'
 import type { StudioSessions } from './sessions'
 
@@ -68,7 +70,8 @@ export class StudioSeries {
   constructor(
     private readonly core: Core,
     private readonly sessions: StudioSessions,
-    private readonly materials: StudioMaterials
+    private readonly materials: StudioMaterials,
+    private readonly cards: CardRequests
   ) {
     // A run ends with the application: what was still to be written when it closed was not, and says so.
     core.db.prepare("UPDATE studio_series_posts SET state = 'stopped' WHERE state IN ('waiting', 'writing')").run()
@@ -192,14 +195,8 @@ export class StudioSeries {
     })
     const chosen = new Set(clean.map((row) => row.angleId)).size
     if (chosen < SERIES_ANGLES_MIN || chosen > SERIES_ANGLES_MAX) throw new ApiError('invalid_input', `A series is made of ${SERIES_ANGLES_MIN} to ${SERIES_ANGLES_MAX} angles.`)
-    // A picture post cannot be saved without a picture or a video: a row that would have none is refused now, not after the AI wrote its words.
-    const materials = this.materials.list({ sessionId: session.id })
-    const files = sessionFiles(materials)
-    const lacksMedia = (row: SeriesRow): boolean => {
-      const platform = channels.find((channel) => channel.id === row.channelId)?.platform ?? ''
-      return needsMedia(platform) && seriesAttachments(platform, usedFiles(angles.get(row.angleId)?.uses ?? [], materials), files).length === 0
-    }
-    const problems = seriesRowProblems(clean, channels, this.core.clock.now(), lacksMedia)
+    // A picture post of a session with no picture and no video is not refused: it gets the card (see the top of this file).
+    const problems = seriesRowProblems(clean, channels, this.core.clock.now())
     const wrong = problems.findIndex((problem) => problem !== null)
     if (wrong >= 0) {
       const row = clean[wrong]!
@@ -238,6 +235,32 @@ export class StudioSeries {
       this.core.events.changed('studio')
     }
     return this.series(this.row(row.id))
+  }
+
+  /**
+   * Writes one post of a series again after it failed: that row waits its turn again and the others stay as they are. A row whose draft was made
+   * (only its time was refused) is not written twice.
+   */
+  retry(args: { postId: Id }): Series {
+    const post = this.core.db.prepare('SELECT p.id, p.series_id, p.state, p.opportunity_id, s.session_id FROM studio_series_posts p JOIN studio_series s ON s.id = p.series_id WHERE p.id = ?').get(requireText(args?.postId, 'The post of the series')) as
+      | { id: string; series_id: string; state: string; opportunity_id: string | null; session_id: string }
+      | undefined
+    if (!post) throw new ApiError('not_found', 'That series is not kept any more.')
+    if (post.state !== 'failed' || post.opportunity_id !== null) throw new ApiError('invalid_input', 'Only a post that was not made can be written again.')
+    const other = [...this.runs.entries()].find(([id, run]) => run.sessionId === post.session_id && id !== post.series_id)
+    if (other) throw new ApiError('busy', 'A series of this session is being written right now. Wait until it is done, or stop it.')
+    this.core.db.prepare("UPDATE studio_series_posts SET state = 'waiting', error = NULL WHERE id = ?").run(post.id)
+    // A series that is still being written takes the row in its turn; one that ended is started again for it.
+    if (!this.runs.has(post.series_id)) {
+      const run: Run = { sessionId: post.session_id, stop: false, done: Promise.resolve() }
+      this.runs.set(post.series_id, run)
+      run.done = this.write(post.series_id, run).finally(() => {
+        this.runs.delete(post.series_id)
+        this.core.events.changed('studio')
+      })
+    }
+    this.core.events.changed('studio')
+    return this.series(this.row(post.series_id))
   }
 
   /** Resolves when no series is being written. For the tests, and for a clean close. */
@@ -300,7 +323,9 @@ export class StudioSeries {
       return item ? [{ name: item.name, path: item.path, mime: item.mime, sha256: item.sha256, mediaId: item.id }] : []
     })
 
+    // The one call of the writer gives the whole post (`propose`): its words, the headline of its card, and which picture or video would suit it.
     let draft: DraftInput
+    let suggestionId: Id | undefined
     if (postTypeOfPlatform(channel.platform) === 'quick') {
       const written = await this.core.router.call('quick.caption', {
         productId: session.productId,
@@ -309,18 +334,30 @@ export class StudioSeries {
         caption: '',
         idea: about,
         sessionId: session.id,
-        video: attachments.some((file) => isVideoMime(file.mime))
+        video: attachments.some((file) => isVideoMime(file.mime)),
+        propose: true
       })
       if (written.caption.trim() === '') throw new ApiError('suggest_failed', 'The AI gave back no text.')
-      draft = { title: null, text: written.caption, link: null, attachments, markup: 'legacy', postType: 'quick', card: null }
+      suggestionId = written.suggestion?.id
+      if (attachments.length > 0) {
+        draft = { title: null, text: written.caption, link: null, attachments, markup: 'legacy', postType: 'quick', card: null }
+      } else {
+        // No picture and no video in the session: the post gets the card the post form makes, with the headline the writer gave for it.
+        if (!written.headline) throw new ApiError('suggest_failed', 'The AI gave back no headline for the card.')
+        const card = { ...DEFAULT_CARD, headline: written.headline, headlineEdited: true }
+        draft = { title: null, text: written.caption, link: null, attachments: [await this.cards.draw(session.productId, card)], markup: 'legacy', postType: 'quick', card }
+      }
     } else {
-      const written = await this.core.router.call('drafts.refine', { field: 'post', channelId: channel.id, form: { title: '', text: '' }, about, sessionId: session.id })
+      const written = await this.core.router.call('drafts.refine', { field: 'post', channelId: channel.id, form: { title: '', text: '' }, about, sessionId: session.id, propose: true })
       if (!written.text || written.text.trim() === '') throw new ApiError('suggest_failed', 'The AI gave back no text.')
-      draft = { title: written.title ?? null, text: written.text, link: null, attachments, markup: 'markdown' }
+      if (!written.title || written.title.trim() === '') throw new ApiError('suggest_failed', 'The AI gave back no title.')
+      suggestionId = written.suggestion?.id
+      draft = { title: written.title, text: written.text, link: null, attachments, markup: 'markdown' }
     }
+    if (!suggestionId) throw new ApiError('suggest_failed', 'The AI did not say which picture or video would suit the post.')
 
     // The same two calls the post form makes when the owner saves a post planned from the calendar: a draft, then its time. Neither approves.
-    const card = await this.core.router.call('publications.create', { channelId: channel.id, draft, sessionId: session.id, angleId: angle.id, ...(session.idea ? { ideaId: session.idea.id } : {}) })
+    const card = await this.core.router.call('publications.create', { channelId: channel.id, draft, sessionId: session.id, angleId: angle.id, suggestionId, ...(session.idea ? { ideaId: session.idea.id } : {}) })
     const opportunityId = card.opportunity.id
     try {
       await this.core.router.call('publications.schedule', { id: opportunityId, at: row.planned_at })

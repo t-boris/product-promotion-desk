@@ -374,7 +374,7 @@ describe('the post form opened from a session', () => {
     expect(chosen).toContain('You said yes at sunset')
     expect(chosen).toContain('Open on the ring, then the route, then the answer.')
     expect(chosen).toContain('Video')
-    expect(markup).toContain('The AI here is told about it, and the post you save is remembered on the idea in the Studio.')
+    expect(markup).toContain('The AI writes the post from it: read it and change it before you save. The post you save is remembered on the idea in the Studio.')
   })
 
   it('shows the idea alone while no angle is chosen', () => {

@@ -10,7 +10,7 @@
 // them stores anything: the owner reads the answer and presses to use it.
 
 import { formOf } from './post-format'
-import { MAX_POST_ABOUT } from './studio'
+import { MAX_POST_ABOUT, type MediaSuggestion } from './studio'
 import type { CardColour, CardStyle } from './quick-post'
 import type { Id } from './types'
 
@@ -69,10 +69,19 @@ export interface QuickCaptionArgs {
   idea?: string | null
   /** The session of the Studio the post is made from: the text of its material (notes, documents, transcripts) is read as data. */
   sessionId?: Id | null
+  /**
+   * True when the post is written whole from an idea of the Studio (the form opened from it, a post of a series): the same call also gives the
+   * headline of the card (not for a video post) and one line saying which picture or video would suit the post best. Only with an empty caption.
+   */
+  propose?: boolean
 }
 
 export interface QuickCaptionResult {
   caption: string
+  /** Asked with `propose`: the headline of the card, in the caption's language. */
+  headline?: string
+  /** Asked with `propose`: which picture or video would suit the post, in the application's language. Kept by the core. */
+  suggestion?: MediaSuggestion
 }
 
 // ───────────────────────────── the picture ─────────────────────────────

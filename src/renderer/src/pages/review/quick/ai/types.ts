@@ -2,6 +2,7 @@
 // and changes the post through these callbacks when the owner presses to use what it proposed. Nothing here saves, approves or sends anything.
 
 import type { QuickCard } from '../../../../../../shared/quick-post'
+import type { StudioWrite } from '../studio-write'
 import type { Id } from '../../../../../../shared/types'
 
 /**
@@ -34,6 +35,10 @@ export interface QuickAiPost {
 
 /** The help with the caption: writes it from nothing, or improves what is there. */
 export interface QuickCaptionAiProps extends QuickAiPost {
+  /** Set when the form was opened from the Studio. */
+  studio?: StudioWrite | null
+  /** Puts the headline the writer gave with a whole post on the card. */
+  onHeadline?: (headline: string) => void
   /** The headline the card shows now; '' when the picture is not a card. The caption goes with it and does not repeat it. */
   headline: string
   /** The post shows a video the owner chose instead of a picture. */

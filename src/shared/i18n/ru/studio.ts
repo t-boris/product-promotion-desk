@@ -72,8 +72,6 @@ export const RU_STUDIO: Record<string, string> = {
   'This time has passed.': 'Это время уже прошло.',
   'Another post of this channel is planned for this time.': 'На это время в этом канале уже запланирован другой пост.',
   'Two posts of the series are on one day in this channel.': 'Два поста серии стоят на один день в этом канале.',
-  'A picture post needs one picture or one video, and the session has none. Add one to the material, or remove this row.':
-    'Посту с изображением нужно одно изображение или одно видео, а в сессии их нет. Добавьте его в материал или уберите эту строку.',
 
   // A series: the list of those made, and their making.
   'Planned on': 'Запланирована',
@@ -91,6 +89,15 @@ export const RU_STUDIO: Record<string, string> = {
   'A post of the series names an angle that is not an angle of this session any more.': 'Пост серии называет угол подачи, которого в этой сессии больше нет.',
   'A post of the series names a channel that cannot take posts.': 'Пост серии называет канал, который не принимает посты.',
   'The AI gave back no text.': 'ИИ не вернул текст.',
+  'The AI gave back no title.': 'ИИ не вернул заголовок.',
+  'The AI gave back no headline for the card.': 'ИИ не вернул заголовок для карточки.',
+  'The AI did not say which picture or video would suit the post.': 'ИИ не сказал, какое изображение или видео подойдёт посту.',
+  'Only a post that was not made can be written again.': 'Написать заново можно только пост, который не был сделан.',
+  'The card of this post is drawn by the application’s window, and no window answered. Open the window and try again.':
+    'Карточку этого поста рисует окно приложения, а ни одно окно не ответило. Откройте окно и попробуйте снова.',
+  'The card could not be drawn.': 'Не удалось отрисовать карточку.',
+  'The card could not be drawn: the picture the window stored is not in this product’s library.':
+    'Не удалось отрисовать карточку: изображения, которое сохранило окно, нет в библиотеке этого продукта.',
   'No idea matches the search.': 'Поиску не соответствует ни одна идея.',
   'No new ideas. Ask the AI for more, or add your own.': 'Новых идей нет. Попросите ещё у ИИ или добавьте свою.',
   'No starred ideas yet. Star the ones worth a post.': 'Идей со звездой пока нет. Отметьте звездой те, что достойны поста.',
@@ -141,7 +148,16 @@ export const RU_STUDIO: Record<string, string> = {
   // The post form opened for an idea.
   'From your idea': 'Из вашей идеи',
 
-  'The AI here is told about it, and the post you save is remembered on the idea in the Studio.': 'ИИ в этой форме знает об этом, а пост, который вы сохраните, будет отмечен у идеи в Студии.',
+  'The AI writes the post from it: read it and change it before you save. The post you save is remembered on the idea in the Studio.':
+    'ИИ пишет пост по ней: прочитайте и поправьте его перед сохранением. Пост, который вы сохраните, будет отмечен у идеи в Студии.',
+  // A post written from an idea: what the AI says while it writes, and its advice about the picture or the video.
+  'The AI is writing the post from your idea…': 'ИИ пишет пост по вашей идее…',
+  'Suggested picture:': 'Предлагаемое изображение:',
+  'Suggested video:': 'Предлагаемое видео:',
+  'That suggestion is not kept any more.': 'Этого предложения больше нет.',
+  'The suggestion of a post is named by its id.': 'Предложение к посту указывается по его идентификатору.',
+  'An idea, an angle, a reply of the AI or its suggestion for a post can be translated.': 'Перевести можно идею, угол подачи, ответ ИИ или его предложение к посту.',
+  'Say whether the AI also suggests a picture or a video.': 'Укажите, предлагает ли ИИ ещё и изображение или видео.',
   'Chosen angle': 'Выбранный угол подачи',
 
   // The workbench: the ways in.

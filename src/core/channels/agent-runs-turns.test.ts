@@ -40,6 +40,8 @@ async function ready(): Promise<Turns> {
   const w = await makeReadyWorld()
   w.core.db.prepare("UPDATE accounts SET status = 'ready', identity = 'natal_bot' WHERE id = ?").run(w.account.id)
   const channel = await w.call('channels.connect', { productId: w.productId, accountId: w.account.id, target: 'r/astrology' })
+  // The owner replies in this community: a channel left on observe with nothing sent is only watched, and "Check the account now" is refused there.
+  w.core.db.prepare("UPDATE channels SET mode = 'approval' WHERE id = ?").run(channel.id)
   w.t.browser.page(w.account.id).responses = [
     { match: 'agent-snapshot', value: thread },
     { match: 'ppd-field e1', value: REPLY.text },

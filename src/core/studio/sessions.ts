@@ -123,6 +123,9 @@ const forPrompt = (angle: StudioAngle): AngleForPrompt => ({
   scores: angle.scores
 })
 
+/** The most text of the kept angles one writer of the post form is given. */
+const KEPT_ANGLES_CHARS = 2_000
+
 export class StudioSessions {
   /** One call of the AI at a time for a session: two answers at once would both write the summary. */
   private readonly locks = new KeyedMutex()
@@ -211,6 +214,32 @@ export class StudioSessions {
 
   get(args: { id: Id }): StudioSessionDetail {
     return this.detail(this.row(args?.id))
+  }
+
+  /** The session an idea is developed in (the latest one), or null. Nothing is opened: an idea nobody developed has none. */
+  ofIdea(args: { ideaId: Id }): StudioSessionDetail | null {
+    const row = this.core.db.prepare('SELECT * FROM studio_sessions WHERE idea_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1').get(requireText(args?.ideaId, 'The idea')) as Row | undefined
+    return row ? this.detail(row) : null
+  }
+
+  /**
+   * The other angles the owner kept in a session, as a writer of the post form is given them: one line each (its name and its first line), the
+   * chosen angle left out (the writer is told it as what the post is about). '' when there are none, or the session is another product's.
+   */
+  keptAngles(sessionId: unknown, productId: Id): string {
+    if (typeof sessionId !== 'string' || sessionId === '') return ''
+    const row = this.core.db.prepare('SELECT id, product_id, chosen_angle_id FROM studio_sessions WHERE id = ?').get(sessionId) as { id: string; product_id: string; chosen_angle_id: string | null } | undefined
+    if (!row || row.product_id !== productId) return ''
+    const lines: string[] = []
+    let size = 0
+    for (const angle of this.anglesOf(row.id)) {
+      if (angle.status !== 'kept' || angle.id === row.chosen_angle_id) continue
+      const line = `- ${angle.title}${angle.hook ? `: ${angle.hook}` : ''}`
+      if (size + line.length > KEPT_ANGLES_CHARS) break
+      lines.push(line)
+      size += line.length + 1
+    }
+    return lines.join('\n')
   }
 
   list(args: { productId: Id }): StudioSessionListItem[] {

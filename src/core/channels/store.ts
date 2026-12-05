@@ -397,6 +397,17 @@ export class ChannelsStore {
     return this.repos.listChannels().find((c) => c.productId === productId && c.accountId === accountId && c.target === target) ?? null
   }
 
+  /** Another channel of the product at this address, whatever account it works through, or null. */
+  findByAddress(productId: string, url: string, exceptChannelId: string): Channel | null {
+    return this.repos.listChannels().find((c) => c.productId === productId && c.id !== exceptChannelId && c.url === url) ?? null
+  }
+
+  /** How the last account check of the channel ended and whose profile link it saw (DEC-105), or null when none was made. */
+  lastAccountCheck(channelId: string): { passed: boolean; seenUrl: string | null } | null {
+    const row = this.db.prepare('SELECT check_passed AS passed, seen_url AS url FROM channel_identities WHERE channel_id = ? AND checked_at IS NOT NULL').get(channelId) as { passed: number | null; url: string | null } | undefined
+    return row ? { passed: row.passed === 1, seenUrl: row.url } : null
+  }
+
   insertChannel(input: NewChannel): Channel {
     const id = newId()
     this.db

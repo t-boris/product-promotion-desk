@@ -7,6 +7,7 @@ import { PostInstagramOptions } from '../PostInstagramOptions'
 import { PostPreview, type PostAuthor } from '../PostPreview'
 import { PostVideoAs } from '../PostVideoAs'
 import { CaptionField } from './CaptionField'
+import type { StudioWrite } from './studio-write'
 import { PictureSlot } from './PictureSlot'
 import { previewChoices, previewContent, type PreviewVoice } from './preview-model'
 import { distinctPlatforms } from './kinds'
@@ -39,6 +40,8 @@ export interface QuickSlotContext {
   idea: string
   /** The session of the Studio the form was opened from, or null. */
   sessionId: Id | null
+  /** Set when the form was opened from the Studio: the caption's help writes the whole post once by itself. */
+  studio: StudioWrite | null
   illustrationWish: string
   setAngle: (angle: string) => void
   setIllustrationWish: (description: string) => void
@@ -72,6 +75,7 @@ export function QuickComposer({
   autoFocus = false,
   idea = '',
   sessionId = null,
+  studio = null,
   captionExtras,
   pictureExtras,
   thinkItThrough
@@ -96,6 +100,8 @@ export function QuickComposer({
   idea?: string
   /** The session of the Studio the form was opened from: the caption's help reads the text of its material. */
   sessionId?: Id | null
+  /** Set when the form was opened from the Studio (`StudioWrite`). */
+  studio?: StudioWrite | null
   captionExtras?: (context: QuickSlotContext) => ReactNode
   pictureExtras?: (context: QuickSlotContext) => ReactNode
   thinkItThrough?: (context: QuickSlotContext) => ReactNode
@@ -121,6 +127,7 @@ export function QuickComposer({
     angle: form.angle,
     idea,
     sessionId,
+    studio,
     illustrationWish: form.illustrationWish,
     setAngle: (angle) => onChange((current) => withAngle(current, angle)),
     setIllustrationWish: (description) => onChange((current) => withIllustrationWish(current, description)),

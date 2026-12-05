@@ -10,6 +10,7 @@ import type { MediaService } from './media/service'
 import type { DownloadDeps } from './pipeline/picture-download'
 import type { PeopleBook } from './pipeline/people-book'
 import type { PeopleSync } from './pipeline/people-sync'
+import type { MediaSuggestion, MediaSuggestionKind } from '../shared/studio'
 import type { IdeaLinks } from './studio/ideas'
 import type { StudioMaterials } from './studio/session-material'
 import type { TranscriptionService } from './transcribe/service'
@@ -31,6 +32,11 @@ export interface PipelineHooks {
    * Returns the number of affected opportunities. Historical (sent) publications are never touched.
    */
   invalidateForChangedFacts(productId: Id, changedLineageIds: Id[]): number
+  /**
+   * The channel's address changed (it was `oldAddress`): every post of the channel that is not out and holds an approval for another address
+   * than it would go to now returns to review with `reason`. Returns how many. What was sent, and a post its platform already holds, stays as it is.
+   */
+  reviewAgainForAddress(channelId: Id, oldAddress: string, reason: string): number
 }
 
 
@@ -184,6 +190,11 @@ export interface CoreServices {
   studio?: IdeaLinks
   /** The material of the Studio's sessions: the writers of the post form read its text for a post made from a session. */
   studioMaterials?: StudioMaterials
+  /**
+   * What the writers of a post take from the Studio besides the material: the other angles kept in the session a post is made from ('' when
+   * there are none, or the session is another product's), and the keeping of the picture or video the AI suggested with a post it wrote whole.
+   */
+  studioWriting?: { keptAngles(sessionId: unknown, productId: string): string; keepSuggestion(productId: string, proposed: { kind: MediaSuggestionKind; text: string }): MediaSuggestion }
   /** The series of the Studio: `idle` resolves when no series is being written (the tests wait on it). */
   studioSeries?: { idle(): Promise<void> }
   /** Speech of the library's recordings turned into text on the computer (Studio, DEC-103). */

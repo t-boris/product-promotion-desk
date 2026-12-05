@@ -335,7 +335,7 @@ describe('the post form opened for an idea', () => {
     expect(markup).toContain('From your idea')
     expect(markup).toContain('A proposal on a yacht')
     expect(markup).toContain('Show the route, the sunset and the moment.')
-    expect(markup).toContain('The AI here is told about it, and the post you save is remembered on the idea in the Studio.')
+    expect(markup).toContain('The AI writes the post from it: read it and change it before you save. The post you save is remembered on the idea in the Studio.')
   })
 
   it('says nothing about ideas when it was opened without one', () => {

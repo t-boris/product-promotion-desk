@@ -24,6 +24,7 @@ const KEPT: ChannelAccountView = {
   places: [{ address: 'https://facebook.com/profile.php?id=61596875050054', how: 'redirect', learnedAt: '2026-12-04T10:00:00.000Z' }],
   postsAs: { label: 'Boris Marenko', profileUrl: 'https://facebook.com/boris.marenko', how: 'first_check' },
   canReject: true,
+  onlyWatched: false,
   cannotCheck: null,
   lastCheck: { at: '2026-12-04T10:00:00.000Z', passed: true, result: 'The browser acts as "Boris Marenko": kept as the profile this channel posts as.', seenName: 'Boris Marenko', seenUrl: 'https://facebook.com/boris.marenko' }
 }
@@ -82,7 +83,7 @@ describe('the account check rows of a channel', () => {
   })
 
   it('before anything is known, says the channel was not checked yet and offers the check', () => {
-    const out = rows({ places: [], postsAs: null, canReject: false, cannotCheck: null, lastCheck: null })
+    const out = rows({ places: [], postsAs: null, canReject: false, onlyWatched: false, cannotCheck: null, lastCheck: null })
     expect(out).not.toContain('Also opens as')
     expect(out).not.toContain('Posts as')
     expect(out).toContain('<dt>Last account check</dt>')
@@ -114,6 +115,24 @@ describe('the account check rows of a channel', () => {
     expect(checkButton(rows(KEPT))).not.toContain('title=')
   })
 
+  it('a page that is only watched shows one plain line: no "Posts as", no last check and no button, even when an old check is kept', () => {
+    const line = 'This page is only watched: nothing is posted here, so there is no profile to check.'
+    const failed = { at: '2026-12-05T01:24:38.000Z', passed: false, result: "The application could not tell which profile the browser is acting as: the AI did not find it in the site's top bar or account menu.", seenName: null, seenUrl: null }
+    const out = rows({ ...KEPT, onlyWatched: true, cannotCheck: line, lastCheck: failed })
+    expect(out).toContain('<dt>Account check</dt>')
+    expect(out).toMatch(new RegExp(`data-testid="channel-only-watched"[^>]*>${line}<`))
+    expect(out).toContain('<dt>Also opens as</dt>')
+    expect(out).not.toContain('Posts as')
+    expect(out).not.toContain('Last account check')
+    expect(out).not.toContain('Did not pass')
+    expect(out).not.toContain('could not tell')
+    expect(checkButton(out)).toBe('')
+    const shown = inRussian(out)
+    expect(shown).toContain('Проверка аккаунта')
+    expect(shown).toContain('За этой страницей только наблюдают: здесь ничего не публикуется, поэтому проверять профиль не нужно.')
+    expect(shown).not.toContain('only watched')
+  })
+
   it('says under the button why a check the owner asked for ended without a verdict', () => {
     const out = rows(KEPT, { checkError: "You stopped the account check. Nothing more was done in the account's browser." })
     expect(out).toContain('You stopped the account check.')
@@ -138,7 +157,7 @@ describe('the account check rows of a channel', () => {
     expect(shown).toContain('Проверить аккаунт сейчас')
     expect(shown).not.toMatch(/Also opens as|Posts as|Not this one|Last account check|Check the account now/)
     expect(inRussian(rows(KEPT, { checking: true }))).toContain('Проверка…')
-    expect(inRussian(rows({ places: [], postsAs: null, canReject: false, cannotCheck: null, lastCheck: null }))).toContain('Ещё не проверялось')
+    expect(inRussian(rows({ places: [], postsAs: null, canReject: false, onlyWatched: false, cannotCheck: null, lastCheck: null }))).toContain('Ещё не проверялось')
     expect(inRussian(rows({ ...KEPT, cannotCheck: API_REFUSAL }))).toContain('Vivaa Page подключён через ключ, а не через браузер, поэтому браузера для проверки нет.')
   })
 })

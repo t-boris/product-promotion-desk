@@ -1,12 +1,15 @@
 // Channels: connecting an address, assessing what the account can do there, settings and modes (REQ-002, REQ-003).
 
 import { ApiError, type PublishingQuotaInfo } from '../../shared/api'
+import { ADDRESS_CORRECTED_REASON, type AccountAddressOffer } from '../../shared/channel-address'
 import { CHANNEL_NAME_LIMIT, channelDisplayName, normalizeChannelName } from '../../shared/channel-name'
 import { keyPlaceRefusal } from '../../shared/key-place'
+import { handleFromProfileUrl, handleKey, profileUrlOf } from '../../shared/people'
 import { withDefaultPersonalMix } from '../../shared/personal-account'
 import type { Account, CapabilityKey, Channel, ChannelMode, ChannelSettings, Product } from '../../shared/types'
 import { DEFAULT_CHANNEL_SETTINGS } from '../../shared/types'
 import { connectorForPlatform } from './platforms'
+import { isCommunity, ownPlace } from '../pipeline/own-place'
 import { nextCheckFor } from '../pipeline/scheduler-timing'
 import type { Core } from '../core'
 import { UNIVERSAL_CONNECTOR_ID } from '../connector-registry'
@@ -31,6 +34,8 @@ interface AssessRun extends RunResult {
 
 export class ChannelService {
   private readonly assessing = new Set<string>()
+  /** Told when a channel took the address of another profile: what the account checks kept of the old address is forgotten (set where the services are wired). */
+  onAddressCorrected: ((channelId: string) => void) | null = null
 
   constructor(
     private readonly core: Core,
@@ -189,19 +194,56 @@ export class ChannelService {
   }
 
   /**
-   * The address of the place the channel's account holds, offered only where the platform cannot tell whether the channel is that place
-   * (a newer Facebook Page has two numbers and its API knows only one); null everywhere else, so a channel is never pointed at another place.
+   * The account's own address, offered to the channel in two cases and never otherwise, so a channel is never pointed at another place by chance:
+   *  - `same_place`: the platform cannot tell whether the channel is the place of the account's key (a newer Facebook Page has two numbers and its
+   *    API knows only one);
+   *  - `other_profile`: the channel is the owner's own place of this account, and its address names another profile than the account is
+   *    (`namesAnotherProfile`): the address is most likely mistyped.
    */
-  accountAddress(channelId: unknown): { name: string; url: string } | null {
+  accountAddress(channelId: unknown): AccountAddressOffer | null {
     const channel = this.channel(channelId)
     const account = this.accounts.account(channel.accountId)
-    const place = account.access === 'api' ? this.store.identityPlace(account.id) : null
+    const held = account.access === 'api' ? this.store.identityPlace(account.id) : null
+    const place = held?.url ? { id: held.id, url: held.url } : null
     const connector = this.core.connectors.get(channel.connectorId)
-    if (!place?.url || !connector?.mayBeKeyPlace?.(channel.url, { id: place.id, url: place.url })) return null
-    return { name: account.identity ?? account.label, url: place.url }
+    const name = account.identity ?? account.label
+    if (place && connector?.mayBeKeyPlace?.(channel.url, place)) return { kind: 'same_place', name, url: place.url }
+    // Who the account is: the place its key names, or the profile of the handle its sign-in showed.
+    const own = place?.url ?? account.identityUrl ?? (account.identity ? profileUrlOf(channel.platform, account.identity) : '')
+    if (!own || !this.namesAnotherProfile(channel, account, connector, place, own)) return null
+    return { kind: 'other_profile', name, url: own }
   }
 
-  /** Gives a channel the address `accountAddress` offers, keeping its history; it is assessed again with the same account. */
+  /**
+   * Whether the channel's address names another profile than its account is, on a channel that is the owner's own place of that account. A
+   * community and a page that is only watched are somebody else's, and their address is right as it is. Where the account could still be working
+   * at the channel's address, nothing is said either: a key of Meta's shared sign-in may hold several profiles (the channel's address chooses
+   * among them), and one browser may act as several, so only a channel whose check did not find the account there counts.
+   */
+  private namesAnotherProfile(channel: Channel, account: Account, connector: Connector | undefined, place: { id: string; url: string } | null, own: string): boolean {
+    if (isCommunity(channel) || !ownPlace(this.core, channel)) return false
+    const platform = channel.platform
+    const differ = (one: string, other: string): boolean => {
+      const [a, b] = [handleFromProfileUrl(platform, one), handleFromProfileUrl(platform, other)]
+      return a !== null && b !== null && handleKey(a) !== handleKey(b)
+    }
+    // A connector whose key names one place knows best when an address is certainly another one (a Page's number proves nothing).
+    const another = place && connector?.isAnotherPlace ? connector.isAnotherPlace(channel.url, place) : differ(channel.url, own)
+    if (!another) return false
+    if (account.access === 'api') {
+      // The channel's check found that the key cannot post here and left it to the owner. (A channel that works is 'needs_check' until its first
+      // send is confirmed, so 'verified' is not what tells the two apart.)
+      return channel.capabilities.find((c) => c.key === 'publish_post')?.status === 'needs_user'
+    }
+    const check = this.store.lastAccountCheck(channel.id)
+    return !(check?.passed && check.seenUrl && !differ(check.seenUrl, channel.url))
+  }
+
+  /**
+   * Gives a channel the address `accountAddress` offers, keeping its history; it is assessed again with the same account. An approval covers one
+   * address, so the posts approved for the old one return to review at once. The address of another profile also forgets what the account checks
+   * kept of the old address, and a name that was only the old handle.
+   */
   async useAccountAddress(args: { channelId: string }): Promise<Channel> {
     const channel = this.channel(args.channelId)
     const offered = this.accountAddress(channel.id)
@@ -212,7 +254,9 @@ export class ChannelService {
     const place = this.placeFor(account, offered.url)
     if (place.url === channel.url && place.target === channel.target) return channel
     this.requireMovable(channel, account, place)
-    const moved = this.store.relocateChannel(channel.id, {
+    const twin = this.store.findByAddress(channel.productId, place.url, channel.id)
+    if (twin) throw new ApiError('duplicate', `${place.url} is already the address of ${channelDisplayName(twin)}, another channel of this product, so this channel cannot take it.`)
+    let moved = this.store.relocateChannel(channel.id, {
       accountId: account.id,
       connectorId: place.connector.id,
       target: place.target,
@@ -221,6 +265,12 @@ export class ChannelService {
       status: channel.status,
       statusDetail: channel.statusDetail
     })
+    if (offered.kind === 'other_profile') {
+      // A name the owner gave stays; one that only repeated the old handle would go on showing the mistyped one.
+      if (channel.name && handleKey(channel.name) === handleKey(channel.target)) moved = this.store.updateChannel(channel.id, { name: null })
+      this.onAddressCorrected?.(channel.id)
+    }
+    this.core.services.pipeline?.reviewAgainForAddress(channel.id, channel.url, ADDRESS_CORRECTED_REASON)
     return this.afterMove(moved, `${channelDisplayName(channel)} now has the address of ${offered.name}, ${place.url} (it was ${channel.url}).`)
   }
 

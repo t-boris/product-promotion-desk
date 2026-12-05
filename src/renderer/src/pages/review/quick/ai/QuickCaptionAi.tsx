@@ -4,6 +4,7 @@ import { answerFate, canUndo, skippedNote, type AnswerFate, type AppliedText } f
 import { useAssistBlock } from '../../../../assist/useAssistBlock'
 import { call, useAction } from '../../../../hooks'
 import { Button, ErrorNote, Hint } from '../../../../ui'
+import { WRITING_FROM_IDEA, startsByItself } from '../studio-write'
 import { angleLine, captionAction, captionArgs, captionAround, captionBlockedReason } from './caption-logic'
 import type { QuickCaptionAiProps } from './types'
 import '../../../../assist/assist.css'
@@ -15,8 +16,12 @@ import './quick-ai.css'
  * is said here so the owner sees what the AI was told. The text goes into the caption, never into storage: the owner reads it and saves the post.
  * "Undo" puts back what was there, for as long as the owner has not typed over the AI's text; an answer that arrives after the owner typed is dropped.
  * The picture has its own help: this one never touches the card. The control is never the filled button.
+ *
+ * In a form opened from the Studio (`studio`) the help writes the whole post once by itself: the caption, the card's headline and the suggestion of
+ * a picture or a video come from the one call. While it writes it says so, and a failure is shown with "Try again": the form is never empty
+ * without a sign.
  */
-export function QuickCaptionAi({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video, disabled, onCaption }: QuickCaptionAiProps) {
+export function QuickCaptionAi({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video, disabled, onCaption, studio = null, onHeadline }: QuickCaptionAiProps) {
   const id = useId()
   const [wishOpen, setWishOpen] = useState(false)
   const [wish, setWish] = useState('')
@@ -27,8 +32,8 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
   const action = captionAction(caption)
   // The post as it is when the answer arrives: the owner may keep typing while the AI works, and the composer may be closed meanwhile.
   const around = captionAround(channelId, platform)
-  const latest = useRef({ value: caption, around, locked: disabled, onCaption })
-  latest.current = { value: caption, around, locked: disabled, onCaption }
+  const latest = useRef({ value: caption, around, locked: disabled, onCaption, onHeadline, studio })
+  latest.current = { value: caption, around, locked: disabled, onCaption, onHeadline, studio }
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -45,7 +50,7 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
     const asked = { value: caption, around }
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setSkipped(null)
-    const result = await call('quick.caption', captionArgs({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video }, wish))
+    const result = await call('quick.caption', captionArgs({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video, propose: studio !== null }, wish))
     if (!mounted.current) return // the composer was closed: nothing is left to fill
     setWishOpen(false)
     setWish('')
@@ -56,6 +61,9 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
     }
     latest.current.onCaption(result.caption)
     setApplied({ text: result.caption, before: asked.value })
+    // A whole post written for the Studio: its headline goes on the card and its suggestion to the form, with the caption they were written for.
+    if (result.headline) latest.current.onHeadline?.(result.headline)
+    if (result.suggestion) latest.current.studio?.onSuggestion(result.suggestion)
   })
 
   useEffect(() => {
@@ -69,6 +77,13 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
     else void run()
   }
   const off = blocked !== null || where !== null || state.busy || disabled
+  // The form has just come from the Studio: the post is written without a press, once.
+  const starts = startsByItself({ auto: studio?.auto === true, off, empty: caption.trim() === '' })
+  useEffect(() => {
+    if (!starts) return
+    studio?.onStarted()
+    void run()
+  }, [starts])
   const steer = angleLine(angle)
   const undoable = applied !== null && canUndo(caption, applied)
 
@@ -127,7 +142,17 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
             {where}
           </Hint>
         )}
+        {studio && state.busy && action.kind === 'write' && (
+          <p className="hint" role="status" data-testid="quick-caption-ai-writing">
+            {WRITING_FROM_IDEA}
+          </p>
+        )}
         <ErrorNote error={state.error} />
+        {studio && state.error && !state.busy && action.kind === 'write' && (
+          <Button variant="secondary" onClick={() => void run()} disabled={off} data-testid="quick-caption-ai-retry">
+            Try again
+          </Button>
+        )}
         {skipped && (
           <p className="hint" role="status" data-testid="quick-caption-ai-skipped">
             {skippedNote(skipped)}

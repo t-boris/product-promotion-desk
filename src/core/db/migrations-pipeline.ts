@@ -910,5 +910,22 @@ CREATE TABLE studio_series_posts (
 CREATE INDEX studio_series_posts_by_series ON studio_series_posts (series_id, position);
 CREATE INDEX studio_series_posts_by_post ON studio_series_posts (opportunity_id);
 `
+  },
+  {
+    id: 340,
+    name: 'studio: the picture or video the AI suggests with a post it wrote from an idea',
+    sql: `
+-- One line of advice the AI gave with a post it wrote whole: which picture (kind picture) or video (kind video) would suit it. It is said to
+-- the owner in the application's language and is never published. Kept when the post is written, so that the form and the saved post show the
+-- same line and "Translate" reads it; a post remembers it through its link to its idea. One the owner never saved a post with is removed later.
+CREATE TABLE studio_suggestions (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE studio_idea_posts ADD COLUMN suggestion_id TEXT REFERENCES studio_suggestions(id) ON DELETE SET NULL;
+`
   }
 ]

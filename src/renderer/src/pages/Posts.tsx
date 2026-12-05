@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { channelDisplayName } from '../../../shared/channel-name'
 import { localDay } from '../../../shared/local-day'
 import { isPersonalHumanAccount } from '../../../shared/personal-account'
-import { originOfIdea, originOfSession, type PostOrigin } from '../../../shared/studio'
+import { originOfAskedIdea, originOfSession, type PostOrigin } from '../../../shared/studio'
 import type { Channel, Id, IsoTime, Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
 import { useCurrentProduct } from '../product-context'
@@ -203,13 +203,16 @@ function PostsScreen({ product }: { product: Product }) {
   const [askedSession, setAskedSession] = useState(() => postsSessionOf(window.location.hash))
   const ideaQuery = useQuery('studio.ideas.get', { id: askedIdea ?? '' }, [], { skip: askedIdea === null || askedSession !== null })
   const sessionQuery = useQuery('studio.sessions.get', { id: askedSession ?? '' }, [], { skip: askedSession === null })
+  // An idea that was developed in the workbench brings its session with it: the post gets the session's material, its chosen angle and the angles
+  // kept there, whichever of the two buttons was pressed. An idea nobody developed has none (the answer is null), and goes alone.
+  const ideaSession = useQuery('studio.sessions.ofIdea', { ideaId: askedIdea ?? '' }, [], { skip: askedIdea === null || askedSession !== null })
   const askedOrigin: PostOrigin | null =
     askedSession !== null
       ? sessionQuery.data?.id === askedSession && sessionQuery.data.productId === product.id
         ? originOfSession(sessionQuery.data)
         : null
-      : askedIdea !== null && ideaQuery.data?.id === askedIdea && ideaQuery.data.productId === product.id
-        ? originOfIdea(ideaQuery.data)
+      : askedIdea !== null && ideaQuery.data?.id === askedIdea && ideaQuery.data.productId === product.id && (ideaSession.data !== undefined || ideaSession.error !== null)
+        ? originOfAskedIdea(ideaQuery.data, ideaSession.data ?? null)
         : null
   const askedKey = askedOrigin ? `${askedOrigin.ideaId}:${askedOrigin.sessionId}` : null
   useEffect(() => {

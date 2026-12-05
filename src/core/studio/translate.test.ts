@@ -85,7 +85,7 @@ describe('the AI translates a card of the Studio', () => {
     const session = await talked()
     world.engine.calls.length = 0
     await expect(call('studio.translate', { kind: 'idea', id: session.ideaId!, language: 'Klingon' })).rejects.toThrow('Choose one of the languages in the list.')
-    await expect(call('studio.translate', { kind: 'post' as never, id: session.ideaId!, language: 'Russian' })).rejects.toThrow('An idea, an angle or a reply of the AI can be translated.')
+    await expect(call('studio.translate', { kind: 'post' as never, id: session.ideaId!, language: 'Russian' })).rejects.toThrow('An idea, an angle, a reply of the AI or its suggestion for a post can be translated.')
     await expect(call('studio.translate', { kind: 'idea', id: 'gone', language: 'Russian' })).rejects.toThrow('That idea is not kept any more.')
     await expect(call('studio.translate', { kind: 'angle', id: 'gone', language: 'Russian' })).rejects.toThrow('That angle is not kept any more.')
     // The owner's turn of a quick ask has no words.

@@ -6,6 +6,7 @@ import { useDomI18n, useLanguage } from './i18n'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { attentionCountTone } from './pages/attention-tone'
 import { useAutomation, useEvents, useQuery } from './hooks'
+import { answerCardRequest } from './pages/review/quick/store-card'
 import { Icon, type IconName } from './icons'
 import { readMenuOpen, saveMenuOpen, type MenuStorage } from './menu-state'
 import { PAGES } from './pages'
@@ -64,6 +65,8 @@ export function App() {
   useEvents((event) => {
     const hash = navigateHashOf(event)
     if (hash) window.location.hash = hash
+    // The card of a post the core made by itself (a post of a series) is drawn here, whatever screen is open: only a window has a canvas.
+    if (event.type === 'card') void answerCardRequest(event)
   })
   const { current: currentProduct } = useCurrentProduct()
   // The number beside Inbox is the open product's, like the Inbox list: what waits for the owner in another product is not counted here.

@@ -7,13 +7,14 @@ import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './pro
 import type { SendWays } from './post-format'
 import type { TrialMetric } from './channel-trial'
 import type { ChannelAccountView } from './channel-account'
+import type { AccountAddressOffer } from './channel-address'
 import type { CalendarKind } from './seasonal'
 import type { AudienceChannelState, AudienceReadStarted, PeoplePage, PeoplePageQuery, Person, PersonDetail, PersonFields, PersonInteraction } from './people'
 import type { ThemeView } from './post-themes'
 import type { MediaTranscript, SpeechLanguage, TranscriptionState } from './transcripts'
 import type { StudioTranslateKind, StudioTranslation } from './studio-translate'
 import type { SeriesOptions, SeriesRhythm, SeriesRow, StudioSeries } from './studio-series'
-import type { AngleStatus, MaterialForPost, MaterialRefusal, StudioMaterial, IdeaSourcesView, IdeaStatus, IdeasMade, IdeasPage, IdeasPageQuery, OwnerIdeaSource, PostOriginIds, SessionAsk, StudioIdea, StudioSessionDetail, StudioSessionListItem } from './studio'
+import type { AngleStatus, MaterialForPost, MaterialRefusal, StudioMaterial, IdeaSourcesView, IdeaStatus, IdeasMade, IdeasPage, IdeasPageQuery, MediaSuggestion, OwnerIdeaSource, PostOriginIds, SessionAsk, StudioIdea, StudioSessionDetail, StudioSessionListItem } from './studio'
 import type { SiteVisitsView, VisitSource } from './site-visits'
 import type { ProductChoices, VenueState, VenueStep } from './product-choices'
 import type { GoalMeasure, GoalProgress } from './goal-target'
@@ -480,11 +481,15 @@ export interface ApiMethods {
    */
   'channels.setAccount': [{ channelId: Id; accountId: Id }, Channel]
   /**
-   * The address of the place the channel's account holds, only where the platform cannot tell whether the channel is that place (a newer Facebook
-   * Page has two numbers); null everywhere else.
+   * The account's own address, offered to the channel in two cases (`kind`): the platform cannot tell whether the channel is the place of the
+   * account's key (a newer Facebook Page has two numbers), or the channel is the owner's own place of this account and its address names another
+   * profile than the account is (a mistyped handle). Null everywhere else: a page that is only watched is never offered it.
    */
-  'channels.accountAddress': [{ channelId: Id }, { name: string; url: string } | null]
-  /** Gives the channel the address `channels.accountAddress` offers, keeping its history; then it is assessed again. Refused when none is offered. */
+  'channels.accountAddress': [{ channelId: Id }, AccountAddressOffer | null]
+  /**
+   * Gives the channel the address `channels.accountAddress` offers, keeping its history; then it is assessed again. Posts approved for the old
+   * address wait for the owner's approval again. Refused when none is offered, or when another channel of the product has that address.
+   */
   'channels.useAccountAddress': [{ channelId: Id }, Channel]
   /** AI ideas for channels of this product, from its approved passport. Unverified; nothing is connected. */
   'channels.preparePlan': [{ channelId: Id }, Channel]
@@ -655,7 +660,7 @@ export interface ApiMethods {
   'drafts.outline': [{ form: { title: string; text: string }; kind: 'carousel' | 'video' }, { kind: 'carousel' | 'video'; parts: { show: string; say: string }[] }]
   'drafts.words': [{ form: { title: string; text: string } }, { topic: string; keywords: string[] }]
   'drafts.translate': [{ form: { title: string; text: string }; language: string }, { title: string; text: string }]
-  'drafts.refine': [{ field: DraftHelpField; opportunityId?: Id; channelId?: Id; form: { title: string; text: string }; instruction?: string; about?: string; sessionId?: Id }, DraftHelpResult]
+  'drafts.refine': [{ field: DraftHelpField; opportunityId?: Id; channelId?: Id; form: { title: string; text: string }; instruction?: string; about?: string; sessionId?: Id; /** For `post` written from an idea of the Studio: the same call also suggests a picture or a video. */ propose?: boolean }, DraftHelpResult]
   /**
    * What is in the material the owner gave for a post (files and folders, full paths): the files in the order they will be read, a count in words, what is left out and
    * why. Reads files, writes nothing, asks no AI. `exclude` lists files the owner took out of the list.
@@ -889,6 +894,12 @@ export interface ApiMethods {
    */
   'studio.sessions.open': [{ productId: Id; ideaId?: Id; topic?: string }, StudioSessionDetail]
   'studio.sessions.get': [{ id: Id }, StudioSessionDetail]
+  /** The session an idea is developed in, when it has one; null otherwise. Nothing is opened: "Make a post" on an idea asks it, so the post gets the session's material and angles. */
+  'studio.sessions.ofIdea': [{ ideaId: Id }, StudioSessionDetail | null]
+  /** The picture or video the AI suggested for a post made from an idea, as it is kept with the post; null when it has none. */
+  'studio.suggestions.ofPost': [{ opportunityId: Id }, MediaSuggestion | null]
+  /** The window answers the core's request to draw a card (the event `card`): the picture it stored in the library, or why it could not. */
+  'studio.cards.drawn': [{ requestId: string; mediaId?: Id; error?: string }, { taken: boolean }]
   /** The product's sessions, the one worked on last first. */
   'studio.sessions.list': [{ productId: Id }, StudioSessionListItem[]]
   /**
@@ -915,6 +926,8 @@ export interface ApiMethods {
   'studio.series.make': [{ sessionId: Id; rhythm: SeriesRhythm; firstDay: string; rows: SeriesRow[] }, StudioSeries]
   /** Stops a series being written: the post in the making is finished, the rest are left unmade. What was made stays. */
   'studio.series.stop': [{ id: Id }, StudioSeries]
+  /** Writes one post of a series again after it failed: only that one, the others stay as they are. */
+  'studio.series.retry': [{ postId: Id }, StudioSeries]
   /**
    * The AI translates the texts of one card of the Studio (an idea, an angle, a reply of the AI) into `language` (one of `READING_LANGUAGES`), all
    * of them in one call. Nothing is stored and nothing is changed: the window shows the translation under the original while it is open.
@@ -1001,6 +1014,11 @@ export type ApiEvent =
   | { type: 'analysis'; productId: Id; stage: AnalysisStage }
   | { type: 'run'; run: Run }
   | { type: 'navigate'; hash: string }
+  /**
+   * The core asks an open window to draw the card of a post it made by itself (a post of a series): the card is drawn only by the window's canvas,
+   * the same drawing the post form saves. The window stores the picture in the product's library and answers with `studio.cards.drawn`.
+   */
+  | { type: 'card'; requestId: string; productId: Id; card: QuickCard }
 
 export interface ApiErrorShape {
   code: string

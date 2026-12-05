@@ -131,6 +131,8 @@ export interface PostFrom {
   ideaId?: unknown
   sessionId?: unknown
   angleId?: unknown
+  /** The picture or video the AI suggested with the post, as it was kept when the post was written. */
+  suggestionId?: unknown
 }
 
 /** What links a post to its idea when the post is saved. Implemented here; the handlers that create a post call it through `core.services.studio`. */
@@ -437,9 +439,12 @@ export class StudioIdeas implements IdeaLinks {
     if (!idea && !session) return null
     // An angle is remembered only as an angle of that session.
     const angle = session && angleId !== null ? (this.core.db.prepare('SELECT id FROM studio_angles WHERE id = ? AND session_id = ?').get(angleId, session.id) as { id: string } | undefined) : undefined
+    // A suggestion is remembered only as one of this product's; one that is gone (or another product's) is left out, and the post is saved all the same.
+    const suggestionId = named(from.suggestionId, 'The suggestion')
+    const suggestion = suggestionId === null ? undefined : (this.core.db.prepare('SELECT id FROM studio_suggestions WHERE id = ? AND product_id = ?').get(suggestionId, productId) as { id: string } | undefined)
     return (opportunityIds) => {
       const now = this.core.clock.now().toISOString()
-      const link = this.core.db.prepare('INSERT OR IGNORE INTO studio_idea_posts (idea_id, opportunity_id, session_id, angle_id, created_at) VALUES (?, ?, ?, ?, ?)')
+      const link = this.core.db.prepare('INSERT OR IGNORE INTO studio_idea_posts (idea_id, opportunity_id, session_id, angle_id, suggestion_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       this.core.db.transaction(() => {
         const sessionNow = session ? (this.core.db.prepare('SELECT id, idea_id, title FROM studio_sessions WHERE id = ?').get(session.id) as { id: string; idea_id: string | null; title: string } | undefined) : undefined
         let target = idea && this.core.db.prepare('SELECT 1 FROM studio_ideas WHERE id = ?').get(idea.id) ? idea.id : null
@@ -461,7 +466,8 @@ export class StudioIdeas implements IdeaLinks {
         // The idea may have been removed while the post was being saved: then there is nothing to link.
         if (target === null) return
         const angleNow = angle && this.core.db.prepare('SELECT 1 FROM studio_angles WHERE id = ?').get(angle.id) ? angle.id : null
-        for (const id of opportunityIds) link.run(target, id, sessionNow?.id ?? null, angleNow, now)
+        const suggestionNow = suggestion && this.core.db.prepare('SELECT 1 FROM studio_suggestions WHERE id = ?').get(suggestion.id) ? suggestion.id : null
+        for (const id of opportunityIds) link.run(target, id, sessionNow?.id ?? null, angleNow, suggestionNow, now)
       })()
       this.core.events.changed('studio')
     }

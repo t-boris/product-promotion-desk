@@ -2,7 +2,7 @@
 // saved as a draft with its planned time and its origin, a failure of one stops nothing, Stop leaves the rest unmade, and nothing is ever approved
 // or sent. Then what an idea shows of its posts: where each stands, the numbers of the sent ones, the order by results, and what the AI is told.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -32,8 +32,22 @@ const SCORES = { appeal: { value: 8, reason: 'r' }, clickbait: { value: 2, reaso
 const angle = (title: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({ title, hook: `Hook of ${title}`, sketch: `How ${title} goes.`, audience: 'Couples', format: 'picture', platforms: ['fake'], scores: SCORES, risks: '', needs: '', ...over })
 const CAPTION = 'Tu fecha, hora y lugar de nacimiento bastan para leer tu carta. ✨ #astrologia'
 const TEXT = 'It builds a natal chart from your birth date, time and place.'
-const caption = (): string => JSON.stringify({ caption: CAPTION, usedClaimIds: ['c1'], statesProductFacts: true })
-const post = (title: string): string => JSON.stringify({ title, text: TEXT, usedClaimIds: ['c1'], statesProductFacts: true })
+const HEADLINE = 'Tu carta natal en tres datos'
+const PICTURE_IDEA = { kind: 'picture', suggestion: 'Кольцо на ладони крупным планом, на фоне моря на закате.' }
+const VIDEO_IDEA = { kind: 'video', suggestion: 'Короткое видео: яхта выходит из гавани, в конце ответ «да».' }
+const caption = (over: Record<string, unknown> = {}): string => JSON.stringify({ caption: CAPTION, headline: HEADLINE, media: PICTURE_IDEA, usedClaimIds: ['c1'], statesProductFacts: true, ...over })
+const post = (title: string, over: Record<string, unknown> = {}): string => JSON.stringify({ title, text: TEXT, media: VIDEO_IDEA, usedClaimIds: ['c1'], statesProductFacts: true, ...over })
+/** A window that draws cards: it answers the core's request as the application's window does, with a picture it stored in the library. */
+function openWindow(): { asked: { headline: string; style: string }[]; close: () => void } {
+  const asked: { headline: string; style: string }[] = []
+  const close = world.core.events.subscribe((event) => {
+    if (event.type !== 'card') return
+    asked.push({ headline: event.card.headline, style: event.card.style })
+    void call('media.add', { productId: event.productId, name: 'card.png', base64: readFileSync(PICTURE).toString('base64'), origin: 'card', description: event.card.headline }).then((item) => call('studio.cards.drawn', { requestId: event.requestId, mediaId: item.id }))
+  })
+  return { asked, close }
+}
+const suggestionOf = (opportunityId: string) => call('studio.suggestions.ofPost', { opportunityId })
 const block = (prompt: string, tag: string): string => prompt.slice(prompt.indexOf(`<${tag}>\n`) + tag.length + 3, prompt.indexOf(`\n</${tag}>`))
 const count = (table: string): number => (world.core.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
 
@@ -281,6 +295,99 @@ describe('making a series', () => {
     expect(series.running).toBe(false)
   })
 
+  it('no draft of a series is empty: each has its text, its title where the channel has one, and the AI’s line about its picture or video, kept with it', async () => {
+    const s = await stage()
+    world.core.settings.setRaw('app', { ...world.core.settings.app(), language: 'ru' })
+    world.engine.on('quick.caption', caption())
+    world.engine.on('drafts.write', (task) => post(`A title for ${world.engine.calls.filter((c) => c.label === task.label).length}`))
+    const before = { approvals: count('approvals'), sends: count('send_actions') }
+    await make(s, await rowsFor(s, s.angles, [world.channel.id, s.insta.id]))
+    const series = await finished(s)
+    expect(series.posts.map((p) => p.state)).toEqual(Array(6).fill('done'))
+    for (const made of series.posts) {
+      const draft = draftOf(made.opportunityId as string)
+      expect(draft.text.trim(), made.channel).not.toBe('')
+      if (made.platform === 'fake') expect(draft.title).toMatch(/^A title for \d$/)
+      // The session has a picture and a video: a picture post carries one of them, so it needs no card.
+      else expect([draft.attachments.length, draft.card]).toEqual([1, null])
+      const suggestion = await suggestionOf(made.opportunityId as string)
+      expect(suggestion).toMatchObject(made.platform === 'fake' ? { kind: 'video', text: VIDEO_IDEA.suggestion } : { kind: 'picture', text: PICTURE_IDEA.suggestion })
+      expect(suggestion!.id).toBeTruthy()
+    }
+    // The line is asked for in the same call that writes the post, in the application's language; the post itself stays in the channel's.
+    for (const task of world.engine.calls) {
+      expect(task.system, task.label).toContain('"media" is your advice to the owner')
+      expect(task.system, task.label).toContain('write it in Russian, the language the owner reads the application in')
+      expect(task.prompt, task.label).toContain('"media":{"kind":"picture or video"')
+    }
+    expect(world.engine.calls).toHaveLength(6)
+    // The headline of the card is asked for only where the post has no video.
+    const captions = world.engine.calls.filter((c) => c.label === 'quick.caption')
+    expect(captions.map((c) => c.prompt.includes('"headline":"the one line on the card"'))).toEqual([false, true, false])
+    // Nothing is approved or sent: drafts stay drafts.
+    expect([count('approvals'), count('send_actions')]).toEqual([before.approvals, before.sends])
+    expect(world.connector.published).toEqual([])
+  })
+
+  it('a picture channel in a session with no picture and no video gets the card, with the headline the writer gave, drawn by the window', async () => {
+    const s = await stage()
+    for (const item of await call('studio.materials.list', { sessionId: s.session.id })) await call('studio.materials.remove', { id: item.id })
+    world.engine.on('quick.caption', caption())
+    const window = openWindow()
+    await make(s, await rowsFor(s, s.angles.slice(0, 2), [s.insta.id]))
+    const series = await finished(s)
+    window.close()
+    expect(series.posts.map((p) => [p.state, p.error])).toEqual([['done', null], ['done', null]])
+    expect(window.asked).toEqual([{ headline: HEADLINE, style: 'bold' }, { headline: HEADLINE, style: 'bold' }])
+    for (const made of series.posts) {
+      const draft = draftOf(made.opportunityId as string)
+      expect([draft.postType, draft.text, draft.attachments.map((a) => a.mime)]).toEqual(['quick', CAPTION, ['image/png']])
+      // The card is kept with the draft, so the owner changes its headline, style or colour in Posts and it is drawn again.
+      expect(draft.card).toEqual({ style: 'bold', colour: 'indigo', shape: 'square', headline: HEADLINE, headlineEdited: true })
+      expect(await suggestionOf(made.opportunityId as string)).toMatchObject({ kind: 'picture', text: PICTURE_IDEA.suggestion })
+      expect(world.opportunity(made.opportunityId as string).state).toBe('draft')
+    }
+  })
+
+  it('a post that fails is written again alone with "Try again": the others stay, and nothing is made twice', async () => {
+    const s = await stage()
+    for (const item of await call('studio.materials.list', { sessionId: s.session.id })) await call('studio.materials.remove', { id: item.id })
+    // The writer gives no advice about the picture the first time and after its one repair: that post is not made, never made empty.
+    let asked = 0
+    world.engine.on('quick.caption', () => {
+      asked += 1
+      return asked === 1 ? caption({ media: undefined }) : caption()
+    })
+    world.engine.on('quick.caption.repair', caption({ media: undefined }))
+    // A window that cannot draw: the second post has its words but no picture, so it is not made either.
+    const broken = world.core.events.subscribe((event) => {
+      if (event.type === 'card') void call('studio.cards.drawn', { requestId: event.requestId, error: 'The card could not be drawn: this window has no canvas.' })
+    })
+    await make(s, await rowsFor(s, s.angles.slice(0, 2), [s.insta.id]))
+    let series = await finished(s)
+    broken()
+    expect(series.posts.map((p) => [p.state, p.opportunityId])).toEqual([['failed', null], ['failed', null]])
+    expect(series.posts[0]!.error).toContain('"media" must be an object')
+    expect(series.posts[1]!.error).toBe('The card could not be drawn: this window has no canvas.')
+    expect(count('opportunities')).toBe(0)
+
+    // "Try again" on the second: only that one is written, now with a window that draws.
+    const window = openWindow()
+    const retried = await call('studio.series.retry', { postId: series.posts[1]!.id })
+    expect(retried.running).toBe(true)
+    series = await finished(s)
+    expect(series.posts.map((p) => p.state)).toEqual(['failed', 'done'])
+    expect(draftOf(series.posts[1]!.opportunityId as string).card?.headline).toBe(HEADLINE)
+    // A made post is not written again, and a row of a series that is gone is refused.
+    await expect(call('studio.series.retry', { postId: series.posts[1]!.id })).rejects.toThrow('Only a post that was not made can be written again.')
+    await expect(call('studio.series.retry', { postId: 'gone' })).rejects.toThrow('That series is not kept any more.')
+    await call('studio.series.retry', { postId: series.posts[0]!.id })
+    series = await finished(s)
+    window.close()
+    expect(series.posts.map((p) => p.state)).toEqual(['done', 'done'])
+    expect(count('opportunities')).toBe(2)
+  })
+
   it('Stop lets the post being written finish and leaves the rest unmade; what was made stays', async () => {
     const s = await stage()
     let id = ''
@@ -333,7 +440,7 @@ describe('making a series', () => {
     world.core.db.prepare("UPDATE studio_series_posts SET state = 'writing' WHERE id = ?").run(series.posts[1]!.id)
     // What the start of the application does.
     const { StudioSeries: Service } = await import('./series')
-    new Service(world.core, { get: () => s.session } as never, {} as never)
+    new Service(world.core, { get: () => s.session } as never, {} as never, {} as never)
     expect((await call('studio.series.list', { sessionId: s.session.id }))[0]!.posts.map((p) => p.state)).toEqual(['done', 'stopped', 'stopped'])
   })
 })
@@ -357,10 +464,6 @@ describe('what a series is refused for', () => {
     expect(await refusal(call('studio.series.make', { ...base, rows: [rows[0]!, { ...rows[1]!, at: new Date(world.clock.now().getTime() - 60_000).toISOString() }] }))).toMatch(/This time has passed\./)
     const many = Array.from({ length: 31 }, () => rows[0]!)
     expect(await refusal(call('studio.series.make', { ...base, rows: many }))).toMatch(/^invalid_input: A series makes at most 30 posts/)
-    // A picture post needs a picture or a video: with none in the session the row is refused before the AI is asked.
-    for (const item of await call('studio.materials.list', { sessionId })) await call('studio.materials.remove', { id: item.id })
-    const onInsta = await rowsFor(s, s.angles, [s.insta.id])
-    expect(await refusal(call('studio.series.make', { ...base, rows: onInsta }))).toMatch(/^invalid_input: “The route” on @vivaa: A picture post needs one picture or one video, and the session has none\./)
     // A dropped angle is no part of a series.
     await call('studio.angles.update', { id: s.angles[0]!.id, status: 'dropped' })
     expect(await refusal(call('studio.series.make', { ...base, rows }))).toMatch(/not an angle of this session any more/)

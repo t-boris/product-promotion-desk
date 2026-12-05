@@ -5,7 +5,7 @@
 
 import { IDEA_SCORE_KEYS, type IdeaScores, type StudioAngle, type StudioIdea, type StudioTurn } from './studio'
 
-export const STUDIO_TRANSLATE_KINDS = ['idea', 'angle', 'turn'] as const
+export const STUDIO_TRANSLATE_KINDS = ['idea', 'angle', 'turn', 'suggestion'] as const
 export type StudioTranslateKind = (typeof STUDIO_TRANSLATE_KINDS)[number]
 
 /** One text of a card under the key it is translated by: `title`, `detail`, `score.appeal`, `fit.instagram`, `use.0`. */
@@ -50,6 +50,11 @@ export function angleTexts(angle: Pick<StudioAngle, 'title' | 'hook' | 'sketch' 
 /** What of a turn is translated: what was said in it. */
 export function turnTexts(turn: Pick<StudioTurn, 'text'>): TextField[] {
   return kept([{ key: 'text', text: turn.text }])
+}
+
+/** What of a suggested picture or video is translated: its one line. */
+export function suggestionTexts(suggestion: { text: string }): TextField[] {
+  return kept([{ key: 'text', text: suggestion.text }])
 }
 
 /** What a translation was made of: when the words of the card change, a translation of the older words is no longer shown as theirs. */

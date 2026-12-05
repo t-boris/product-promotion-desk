@@ -147,9 +147,9 @@ export function registerFlow(core: Core): void {
     })
     .catch((error) => core.log.warn('pipeline', `Giving post versions their own site link failed: ${error instanceof Error ? error.message : String(error)}`))
   core.router.register({
-    'postGroups.create': async ({ productId, channelIds, draft, ideaId, sessionId, angleId }) => {
+    'postGroups.create': async ({ productId, channelIds, draft, ideaId, sessionId, angleId, suggestionId }) => {
       // As for one channel (flow-api.ts): what the post names is checked first, and every version is linked to it.
-      const link = ideaId === undefined && sessionId === undefined ? null : (core.services.studio?.forPost({ ideaId, sessionId, angleId }, productId) ?? null)
+      const link = ideaId === undefined && sessionId === undefined ? null : (core.services.studio?.forPost({ ideaId, sessionId, angleId, suggestionId }, productId) ?? null)
       const group = await groups.create(productId, channelIds, draft)
       link?.(group.versions.map((version) => version.card.opportunity.id))
       return group

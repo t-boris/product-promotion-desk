@@ -19,6 +19,21 @@ export function publishesOn(core: Core, channel: Pick<Channel, 'id'>): boolean {
   )
 }
 
+/** The product has sent, or tried to send, something of the owner's on this channel: a post, or a reply under somebody's post. */
+function sendsOn(core: Core, channel: Pick<Channel, 'id'>): boolean {
+  return core.db.prepare('SELECT 1 FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id WHERE o.channel_id = ? LIMIT 1').get(channel.id) !== undefined
+}
+
+/**
+ * Whether the channel is somebody else's page that the product only reads: it is set to observe (nothing is drafted for it), it is not the owner's
+ * own place, not a community the owner writes in, and nothing of the owner's was ever sent there. Nobody acts there, so the question "which
+ * profile does the browser act as" (DEC-105) has no answer to look for. The first reply the owner sends there ends it: its mission checks the
+ * account, and the channel shows that check from then on.
+ */
+export function onlyWatched(core: Core, channel: Channel): boolean {
+  return channel.mode === 'observe' && !isCommunity(channel) && !ownPlace(core, channel) && !sendsOn(core, channel)
+}
+
 /**
  * Whether the channel is the owner's own page:
  *  - a community is nobody's own page;

@@ -2054,8 +2054,12 @@ export class BrowserToolbox implements McpToolHost {
     if (!check) return fail(`There is no tool called "${name}" in this mission.`)
     return this.deps.withPage(async (page) => {
       const context = { page, hosts: this.deps.hosts, setup: check, sleep: this.deps.sleep, say: this.deps.say }
-      if (name === 'identity_record') return recordIdentity(context, str(args.name), str(args.profile_url), str(args.how_seen))
       const reference = str(args.ref)
+      // The control that shows the acting profile's name must be one of the last snapshot, as a control to press must.
+      if (name === 'identity_record') {
+        const control = reference === '' ? null : { ref: reference, shown: REF.test(reference) ? this.shown?.elements.find((e) => e.ref === reference) : undefined }
+        return recordIdentity(context, str(args.name), str(args.profile_url), str(args.how_seen), control)
+      }
       const shown = REF.test(reference) ? this.shown?.elements.find((e) => e.ref === reference) : undefined
       if (!shown) return fail(`${reference || 'That label'} is not in your last browser_snapshot. Look at the page with browser_snapshot and use a label from it.`)
       return name === 'account_menu_open' ? pressAccountMenu(context, reference, shown) : pressSwitch(context, reference, shown)

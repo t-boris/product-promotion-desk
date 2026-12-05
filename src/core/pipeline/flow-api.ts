@@ -206,10 +206,10 @@ export function registerFlowApi({ core, store, review, monitor, drafting, sendin
     // ───────────── standalone publications ─────────────
     'publications.suggest': async ({ channelId }) => card((await publications.suggest(channelId)).id),
     'publications.suggestPersonal': async ({ channelId }) => card((await publications.suggestPersonal(channelId)).id),
-    'publications.create': async ({ channelId, draft, ideaId, sessionId, angleId }) => {
+    'publications.create': async ({ channelId, draft, ideaId, sessionId, angleId, suggestionId }) => {
       // The idea (and the session and its angle) a post names is checked before the post is made, and linked once it is: a post of another
       // product's idea is never saved.
-      const link = ideaId === undefined && sessionId === undefined ? null : (core.services.studio?.forPost({ ideaId, sessionId, angleId }, store.requireChannel(channelId).productId) ?? null)
+      const link = ideaId === undefined && sessionId === undefined ? null : (core.services.studio?.forPost({ ideaId, sessionId, angleId, suggestionId }, store.requireChannel(channelId).productId) ?? null)
       const created = await publications.create(channelId, draft)
       link?.([created.id])
       return card(created.id)

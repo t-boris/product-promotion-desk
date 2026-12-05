@@ -13,6 +13,7 @@ import { CATEGORY_LABEL, DECISION_LABEL, KIND_LABEL, STATE_LABEL, STATE_TONE } f
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
 import { removalWords } from './removal-words'
+import { PostSuggestion } from '../studio/SuggestionLine'
 import type { ReviewItem } from './useReviewItem'
 import './review.css'
 
@@ -98,6 +99,8 @@ export function ReviewBody({ item, notes }: { item: ReviewItem; /** What the own
           post={standalone ? { productId: opp.productId, platform: card.channelPlatform, waysOf: opp.channelId, channelId: opp.channelId, author: { name: card.accountLabel, target: card.channelTarget } } : undefined}
         />
       )}
+      {/* A post the AI wrote from an idea of the Studio says which picture or video it suggested with it. */}
+      {standalone && <PostSuggestion opportunityId={opp.id} />}
       {!locked && (opp.findingId === null || opp.scheduledAt !== null) && (
         <ScheduleControl opportunity={opp} slots={card.channelPostingSlots} channelHref={channelHref(opp.channelId, 'settings')} busy={working} onSchedule={(at) => void actions.schedule(opp.id, at)} onEnqueue={() => void actions.enqueue(opp.id)} />
       )}

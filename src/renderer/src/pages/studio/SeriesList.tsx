@@ -5,7 +5,7 @@ import { SERIES_STATE_LABEL, SERIES_STATE_TONE, rhythmLabel, seriesTitle, standi
 
 /**
  * The series made from a session, the newest first. Each row is one post: when it is planned, for which channel, from which angle, and where its
- * making stands (waiting, being written, made, failed with the reason, or left unmade after Stop). A made draft links to itself in Posts and
+ * making stands (waiting, being written, made, failed with the reason and "Try again", or left unmade after Stop). A made draft links to itself in Posts and
  * says where it stands there. While a series is being written the list is open and is its progress; Stop leaves the rest unmade.
  */
 export function SeriesList({
@@ -13,7 +13,8 @@ export function SeriesList({
   stopping = false,
   error = null,
   postHrefOf,
-  onStop
+  onStop,
+  onRetry
 }: {
   series: readonly StudioSeries[]
   /** A Stop is being carried out. */
@@ -21,6 +22,8 @@ export function SeriesList({
   error?: string | null
   postHrefOf: (opportunityId: string) => string
   onStop: (seriesId: string) => void
+  /** Writes one failed post again; without it no "Try again" is offered. */
+  onRetry?: (postId: string) => void
 }) {
   const running = series.some((one) => one.running)
   // Open while a series is written, and it stays open when the writing ends: the owner is reading the result.
@@ -88,6 +91,12 @@ export function SeriesList({
                     <span className="studio-series-problem" data-testid={`series-post-error-${post.id}`}>
                       {post.error}
                     </span>
+                  )}
+                  {/* Only a post that was not made is written again: one whose draft exists (its time was refused) is opened in Posts. */}
+                  {onRetry && post.state === 'failed' && !post.opportunityId && (
+                    <Button variant="quiet" onClick={() => onRetry(post.id)} disabled={stopping} data-testid={`series-post-retry-${post.id}`}>
+                      Try again
+                    </Button>
                   )}
                 </li>
               )

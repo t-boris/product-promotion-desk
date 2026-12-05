@@ -8,6 +8,8 @@ import { FakeClock, FakePage } from '../testing/fakes'
 import { TicketAuthority } from '../tickets'
 import {
   ACCOUNT_CHECK_TOOLS,
+  accountCheckPrompt,
+  actingControl,
   addressMisnamesAccount,
   addressWords,
   confirmControlProblem,
@@ -131,7 +133,7 @@ describe('who a channel posts as', () => {
     if (!expected) throw new Error('an Instagram address names a profile')
     const seen = { name: 'natalmystic.official', profileUrl: 'https://www.instagram.com/natalmystic.official/' }
     expect(addressMisnamesAccount('instagram', expected, seen, '@natalmystic.official')).toBe(true)
-    expect(addressWords(expected, '@natalmystic.official')).toBe("The channel's address names @natalmystic.offical, but this account is @natalmystic.official. Check the channel's address.")
+    expect(addressWords(expected, '@natalmystic.official')).toBe("The channel's address names @natalmystic.offical, but this account is @natalmystic.official. Check the channel's address, or press Correct the channel's address on the channel's card.")
     // The browser acts as somebody else than the account: that is a wrong login, and the check switches or signs in as before.
     expect(addressMisnamesAccount('instagram', expected, { name: 'someone', profileUrl: 'https://www.instagram.com/someone/' }, '@natalmystic.official')).toBe(false)
     // The account's identity is not known, or is the handle the address names: nothing tells the address is wrong.
@@ -177,6 +179,24 @@ describe('sameIdentity', () => {
     expect(sameIdentity(named, { name: '  boris   MARENKO ', profileUrl: 'https://fake.test/u/whoever' }, 'fake')).toBe(true)
     expect(sameIdentity(named, { name: 'Boris', profileUrl: null }, 'fake')).toBe(false)
     expect(sameIdentity({ handle: null, name: null, profileUrl: null, ids: [] }, { name: '', profileUrl: null }, 'fake')).toBe(false)
+  })
+
+  it('judges a name the application read on the account control, where the site shows no link, by the expected name or handle; a bare name proves nothing', () => {
+    const page = facebookPage() as NonNullable<ReturnType<typeof facebookPage>>
+    // Facebook's account menu names the acting profile without a link that names it: the name read there decides.
+    expect(sameIdentity(page, { name: 'vivaa', profileUrl: null, readFrom: 'account_menu' }, 'facebook')).toBe(true)
+    expect(sameIdentity(page, { name: 'Boris Marenko', profileUrl: null, readFrom: 'account_menu' }, 'facebook')).toBe(false)
+    expect(sameIdentity(page, { name: 'VIVAA', profileUrl: null }, 'facebook')).toBe(false)
+    const insta = { handle: 'natalmystic', name: 'Natal Mystic', profileUrl: 'https://instagram.com/natalmystic', ids: ['natalmystic'] }
+    expect(sameIdentity(insta, { name: '@NatalMystic', profileUrl: null, readFrom: 'top_bar' }, 'instagram')).toBe(true)
+    expect(sameIdentity(insta, { name: 'natal mystic', profileUrl: null, readFrom: 'top_bar' }, 'instagram')).toBe(true)
+    expect(sameIdentity(insta, { name: 'natalmystic.shop', profileUrl: null, readFrom: 'top_bar' }, 'instagram')).toBe(false)
+    // A link, when the site gives one, still decides before any name.
+    expect(sameIdentity(page, { name: 'VIVAA', profileUrl: 'https://www.facebook.com/vivaa.copy', readFrom: 'account_menu' }, 'facebook')).toBe(false)
+    // The account itself, named by its handle without a link, while the channel's address names another handle.
+    const mistyped = { handle: 'natalmystic.offical', how: 'target' as const }
+    expect(addressMisnamesAccount('instagram', mistyped, { name: 'natalmystic.official', profileUrl: null, readFrom: 'top_bar' }, 'natalmystic.official')).toBe(true)
+    expect(addressMisnamesAccount('instagram', mistyped, { name: 'natalmystic.official', profileUrl: null }, 'natalmystic.official')).toBe(false)
   })
 
   it('never takes an address that leads to whoever is signed in as a profile', () => {
@@ -240,6 +260,48 @@ describe('what the check presses as the account menu', () => {
   it('sends a control that names the profile the channel posts as to identity_switch: a press on it may switch', () => {
     expect(menuControlProblem('facebook', button('VIVAA'), facts({ topBar: true }), page)).toMatch(/use identity_switch/)
     expect(menuControlProblem('facebook', button('Open profile'), facts({ links: [PAGE_PROFILE] }), page)).toMatch(/use identity_switch/)
+  })
+})
+
+describe('where the check reads a profile shown as a name without a link', () => {
+  it('takes the entry of the account menu the application opened in this look, and the account control of the top bar', () => {
+    expect(actingControl('Boris Marenko', button('Boris Marenko', 'link'), facts({ inMenu: true }), true)).toEqual({ from: 'account_menu' })
+    expect(actingControl('boris marenko', button('', 'link'), facts({ inMenu: true, text: 'Boris Marenko See all profiles' }), true)).toEqual({ from: 'account_menu' })
+    // X: the account switcher of the side bar is named "Account menu" and shows the name and the handle.
+    expect(actingControl('Natal Mystic', button('Account menu'), facts({ topBar: true, text: 'Natal Mystic @natalmystic' }), false)).toEqual({ from: 'top_bar' })
+    expect(actingControl('Natal Mystic', button('Natal Mystic'), facts({ topBar: true, popup: 'menu', avatar: true }), false)).toEqual({ from: 'top_bar' })
+  })
+
+  it('never takes a name from the content of the page, from a menu the application did not open, or from a control that does not show it', () => {
+    // The heading and the posts of a stranger's Page name the stranger, not the browser's profile.
+    expect(actingControl('Kara\'s Party Ideas', button('Kara\'s Party Ideas', 'link'), facts(), false)).toMatchObject({ problem: expect.stringMatching(/not the account control of the site/) })
+    expect(actingControl('Kara\'s Party Ideas', button('Kara\'s Party Ideas', 'link'), facts({ topBar: true }), false)).toMatchObject({ problem: expect.stringMatching(/not the account control of the site/) })
+    expect(actingControl('Kara\'s Party Ideas', button('Kara\'s Party Ideas', 'link'), facts({ inMenu: true }), false)).toMatchObject({ problem: expect.stringMatching(/did not open in this look/) })
+    expect(actingControl('Boris Marenko', button('Your profile'), facts({ topBar: true, popup: 'menu', avatar: true }), false)).toMatchObject({ problem: expect.stringMatching(/does not show the name/) })
+    expect(actingControl('B', button('B'), facts({ inMenu: true }), true)).toMatchObject({ problem: expect.stringMatching(/does not show the name/) })
+  })
+
+  it('never takes an entry that switches to a profile as the acting one, unless the words are the profile\'s own name', () => {
+    expect(actingControl('VIVAA', button('Switch to VIVAA'), facts({ inMenu: true }), true)).toMatchObject({ problem: expect.stringMatching(/switches to a profile/) })
+    expect(actingControl('Switch Studio', button('Switch Studio', 'link'), facts({ inMenu: true }), true)).toEqual({ from: 'account_menu' })
+  })
+})
+
+describe('the brief of a check', () => {
+  const brief = (own: boolean): string => accountCheckPrompt({ platform: 'facebook', address: PAGE, own, expected: own ? facebookPage() : null, rejected: null, again: false })
+
+  it('sends the AI to the site\'s account control and never to the content of the page, and lets it name a control when there is no link', () => {
+    for (const text of [brief(true), brief(false)]) {
+      expect(text).toContain('never by the content of the page')
+      expect(text).toContain('When the top bar does not name the profile (an avatar alone, "Your profile"), open the account menu: call account_menu_open')
+      expect(text).toContain('give ref instead of profile_url')
+    }
+  })
+
+  it('says a page that is not the owner\'s own is somebody else\'s, so its name and links are not looked at', () => {
+    expect(brief(false)).toContain("- This page is NOT the owner's own")
+    expect(brief(false)).toContain('Nobody is known yet as the profile this channel posts as')
+    expect(brief(true)).not.toContain("NOT the owner's own")
   })
 })
 
@@ -323,6 +385,52 @@ describe('the toolbox of a check', () => {
     expect(setup.state.seen).toBeNull()
     expect(await box.call('identity_record', { name: 'Boris Marenko', profile_url: '/boris.marenko' })).toMatchObject({ text: expect.stringMatching(/the browser acts as "Boris Marenko", and the channel posts as VIVAA/) })
     expect(setup.state.seen).toEqual({ name: 'Boris Marenko', profileUrl: 'https://facebook.com/boris.marenko' })
+  })
+
+  const snapshotOf = (elements: { ref: string; role: string; name: string }[]) => ({ url: PAGE_PROFILE, title: 'VIVAA', text: 'VIVAA', alerts: [], humanCheck: '', elements })
+  const control = (over: Partial<ControlFacts> & { text: string }) => ({ found: true, label: '', links: [], popup: '', topBar: false, avatar: false, inMenu: false, card: null, ...over })
+
+  it('records a profile the account menu shows as a name without a link, by the control that shows it, once the application opened that menu', async () => {
+    const { box, page, setup } = toolbox()
+    page.responses = [
+      { match: 'agent-snapshot', value: snapshotOf([{ ref: 'e1', role: 'button', name: 'Your profile' }, { ref: 'e7', role: 'link', name: 'VIVAA' }]) },
+      { match: 'profile-links', value: ['https://www.facebook.com/me/'] }
+    ]
+    const answers = new Map([
+      ['e1', control({ text: '', label: 'Your profile', topBar: true, popup: 'menu', avatar: true })],
+      ['e7', control({ text: 'VIVAA', inMenu: true, links: ['https://www.facebook.com/me/'] })]
+    ])
+    const read = page.read.bind(page)
+    page.read = async <T>(script: string): Promise<T> => (script.includes('account-control') ? (answers.get(/data-ppd-ref=\\"([^"\\]+)/.exec(script)?.[1] ?? '') as T) : read<T>(script))
+    await box.call('browser_snapshot', {})
+
+    // Before the menu was opened by the application an open dialog is not known to be the account menu; /me alone names nobody.
+    expect(await box.call('identity_record', { name: 'VIVAA', ref: 'e7' })).toMatchObject({ isError: true, text: expect.stringMatching(/did not open in this look/) })
+    expect(await box.call('identity_record', { name: 'VIVAA', profile_url: '/me/' })).toMatchObject({ isError: true, text: expect.stringMatching(/give ref instead/) })
+    expect(await box.call('identity_record', { name: 'VIVAA' })).toMatchObject({ isError: true, text: expect.stringMatching(/Give profile_url/) })
+    expect(await box.call('identity_record', { name: 'VIVAA', ref: 'e99' })).toMatchObject({ isError: true, text: expect.stringMatching(/not in your last browser_snapshot/) })
+    expect(setup.state.seen).toBeNull()
+
+    expect(await box.call('account_menu_open', { ref: 'e1' })).toMatchObject({ text: expect.stringMatching(/^Pressed/) })
+    await box.call('browser_snapshot', {})
+    // The link of the entry leads to whoever is signed in: the control that shows the name is read instead.
+    expect(await box.call('identity_record', { name: 'VIVAA', profile_url: 'https://www.facebook.com/me/', ref: 'e7', how_seen: 'the account menu' })).toMatchObject({
+      text: expect.stringMatching(/this is the profile the channel posts as/)
+    })
+    expect(setup.state.seen).toEqual({ name: 'VIVAA', profileUrl: null, readFrom: 'account_menu' })
+    expect(page.steps.map((s) => s.step)).toEqual([{ do: 'click', ref: 'e1' }])
+  })
+
+  it('never takes a link to a stranger\'s page itself for the acting profile, while the owner\'s own page may be named by its own link', async () => {
+    const strangers = toolbox({ expected: null, strangersPage: PAGE })
+    strangers.page.responses = [{ match: 'profile-links', value: [PAGE_PROFILE, 'https://www.facebook.com/boris.marenko'] }]
+    expect(await strangers.box.call('identity_record', { name: 'VIVAA', profile_url: PAGE_PROFILE })).toMatchObject({ isError: true, text: expect.stringMatching(/that page is somebody else's/) })
+    expect(strangers.setup.state.seen).toBeNull()
+    expect(await strangers.box.call('identity_record', { name: 'Boris Marenko', profile_url: 'https://www.facebook.com/boris.marenko' })).toMatchObject({ text: expect.stringMatching(/^Recorded\. The check is done/) })
+
+    const own = toolbox()
+    own.page.responses = [{ match: 'profile-links', value: [PAGE_PROFILE] }]
+    expect(await own.box.call('identity_record', { name: 'VIVAA', profile_url: PAGE_PROFILE })).toMatchObject({ text: expect.stringMatching(/this is the profile the channel posts as/) })
   })
 
   it('presses nothing for a label that was not in the last snapshot', async () => {

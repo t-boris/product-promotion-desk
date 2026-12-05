@@ -19,10 +19,15 @@ export interface ChannelIdentity {
   how: IdentityHow
 }
 
-/** Who the browser was seen acting as: the name the page shows, and the address of the profile link the page has for it. */
+/**
+ * Who the browser was seen acting as: the name the site shows, and the address of the profile link the page has for it. A site may show the acting
+ * profile as a name without a link: then `profileUrl` is null and `readFrom` says on which account control the application read the name itself.
+ * A name without either proves nothing.
+ */
 export interface SeenIdentity {
   name: string | null
   profileUrl: string | null
+  readFrom?: 'top_bar' | 'account_menu'
 }
 
 /** `redirect`: the site sent the channel's address there when the application opened it. `seen`: the profile link of the channel's identity a check saw. */
@@ -42,7 +47,12 @@ export interface ChannelAccountView {
   postsAs: { label: string; profileUrl: string | null; how: IdentityHow } | null
   /** Whether "Not this one" applies: the identity was kept from a check, not told by the channel's own address. */
   canReject: boolean
-  /** Why "Check the account now" cannot run for this channel (its account is connected through its key only), in a plain sentence; null when it can. */
+  /**
+   * The channel is somebody else's page that is only watched: nothing of the owner's is posted there, so nobody acts there and there is no profile to
+   * check. The card says so in one line (`cannotCheck`) instead of "Posts as", the last check and "Check the account now".
+   */
+  onlyWatched: boolean
+  /** Why "Check the account now" cannot run for this channel (its account is connected through its key only, or the page is only watched), in a plain sentence; null when it can. */
   cannotCheck: string | null
   /** The last account check, before a mission or on the owner's press; null before the first one. */
   lastCheck: { at: IsoTime; passed: boolean; result: string; seenName: string | null; seenUrl: string | null } | null

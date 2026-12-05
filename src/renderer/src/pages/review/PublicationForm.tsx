@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { postTypeOfPlatform } from '../../../../shared/quick-post'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { postTypeOfPlatform, type PostType } from '../../../../shared/quick-post'
 import { hasTopicField } from '../../../../shared/topic-tag'
-import { originIds, postAbout, type PostOrigin } from '../../../../shared/studio'
+import { originIds, postAbout, type MediaSuggestion, type PostOrigin } from '../../../../shared/studio'
 import type { GroupChannelOption, Id, IsoTime } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ErrorNote, useOpenForm } from '../../ui'
@@ -14,8 +14,9 @@ import { saveIntent, saveLabel, toggled, whereRows } from './post-group'
 import { WhereToPost, useChannelOptions } from './WhereToPost'
 import { plannedTimeNote } from '../posts/planned-note'
 import { materialNote } from '../studio/material-view'
+import { SuggestionLine } from '../studio/SuggestionLine'
 import { ANGLE_FORMAT_LABEL } from '../studio/workbench-view'
-import { blockedChannels, chosenPlatforms, kindOfChannels } from './quick/kinds'
+import { blockedChannels, chosenPlatforms } from './quick/kinds'
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
 import { previewVoices } from './quick/preview-model'
@@ -23,6 +24,8 @@ import { emptyQuickForm, formAsSent, isCardPicture, quickInput, quickQuestion, q
 import { useSendWays } from './send-ways'
 import { savePlan, saveReason } from './quick/save-plan'
 import { storeCard } from './quick/store-card'
+import type { StudioWrite } from './quick/studio-write'
+import { NOTHING_GIVEN, afterTicks, kindAfter } from './quick/switch-kind'
 
 /**
  * Write a post by hand for one channel, or for several (DEC-032). It is saved as a draft (a version for each channel): nothing is
@@ -30,11 +33,15 @@ import { storeCard } from './quick/store-card'
  *
  * The form follows the channels ticked (REQ-001): Instagram, Threads and Facebook make a picture post (a caption and one picture, with the card the
  * app draws as the default), every other channel an article (a title, the text, pictures in it). The two are never ticked together, so the other
- * kind's channels are off, with the reason, while one kind is ticked; with nothing ticked the article form shows and every channel is offered.
- * Each kind keeps what was typed in it while the form is open, so ticking the other kind and coming back loses nothing.
+ * kind's channels are off, with the reason, while one kind is ticked; with nothing ticked the form stays the kind it was and every channel is offered.
+ * Changing the channels never loses a word (owner, 2026-12-04): channels of the same kind share the one text, and when the kind changes, the text
+ * and the picture or video go to the other kind's fields (`switch-kind.ts`). Each channel's own version is made from that text when the post is saved.
  *
- * Opened from the Studio (`origin`: an idea, and the angle chosen for it in the workbench), the form says what it is made from, tells the AI helps of
- * both kinds of post what the post is about, and the saved post remembers it. Nothing is written for the owner: the fields start empty, as always.
+ * Opened from the Studio (`origin`: an idea, and the angle chosen for it in the workbench), the form says what it is made from, and arrives written
+ * (owner, 2026-12-04: "there must be no empty place when we make a post from an idea"): the writer of the kind shown starts once by itself and
+ * gives the text, the title or the card's headline, and one line about which picture or video would suit the post, shown under the fields and
+ * saved with the post. The session's picture or video is put in the post as before. Nothing is saved, approved or sent by this: the owner reads,
+ * changes and saves the draft, and the saved post remembers what it was made from.
  */
 export function PublicationForm({ productId, channelId, platform, author, plannedAt = null, origin = null, onCreated, onCancel }: { productId: Id; channelId: Id; platform: string; author: PostAuthor; /** What the post is made from in the Studio, or null. */ origin?: PostOrigin | null; /** The time the post is planned for when it was started from a day of the calendar; the draft is saved with it. */ plannedAt?: IsoTime | null; /** `note` says what could not be done beside saving (a time a channel cannot take). */ onCreated: (channelId: Id, note?: string) => void; onCancel: () => void }) {
   // The form is open on demand, so "Save as draft" is the screen's filled button while it is the form opened last.
@@ -51,7 +58,20 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const [known, setKnown] = useState<GroupChannelOption[] | undefined>(undefined)
   const own = { channelId, platform }
   const platforms = chosenPlatforms(known, chosen, own)
-  const kind = kindOfChannels(platforms)
+  // With nothing ticked the form stays the kind it was: unticking the last channel must not swap the fields for the other kind's empty ones.
+  const [lastKind, setLastKind] = useState<PostType>(() => postTypeOfPlatform(platform))
+  const kind = kindAfter(platforms, lastKind)
+  // What each kind's fields were last given from the other's, so that words changed there are never written over (`carried`).
+  const [given, setGiven] = useState(NOTHING_GIVEN)
+  const toggle = (id: Id): void => {
+    const next = toggled(chosen, id)
+    const after = afterTicks(chosenPlatforms(known, next, own), kind, { form, quick, given })
+    setPicked(next)
+    setLastKind(after.kind)
+    setForm(after.pair.form)
+    setQuick(after.pair.quick)
+    setGiven(after.pair.given)
+  }
   // The preview can also look at the post as the product's other connected channels of the same kind (nothing is sent to them): Threads next to Instagram.
   const lookAlso = [...new Set([own.platform, ...(known ?? []).map((row) => row.platform)])].filter((p) => postTypeOfPlatform(p) === kind)
   // A topic is sent only when one of the chosen channels has a field for it (Threads): for the others it would be a part of the post nothing can type.
@@ -78,19 +98,28 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const offered = useQuery('studio.materials.forPost', { sessionId: sessionId ?? '' }, [], { skip: sessionId === null })
   const first = useQuery('media.item', { id: offered.data?.preselect ?? '' }, [], { skip: !offered.data?.preselect })
   const placed = useRef(false)
+  const [placedNow, setPlacedNow] = useState(false)
   useEffect(() => {
     if (placed.current || !first.data) return
     placed.current = true
     const file = toAttachment(first.data)
     setQuick((current) => withMaterial(current, file))
     setForm((current) => (current.attachments.length > 0 ? current : { ...current, attachments: [file] }))
+    setPlacedNow(true)
   }, [first.data])
+  // The writer starts by itself once, and only after the session's picture or video is in the post: it is told whether the post shows a video.
+  const materialSettled = sessionId === null || offered.error !== null || (offered.data !== undefined && (!offered.data.preselect || first.error !== null || first.data === null || placedNow))
+  const [auto, setAuto] = useState(origin !== null)
+  // The AI's line about the picture or the video, from the call that wrote the post; saved with the post, and kept while channels change.
+  const [suggestion, setSuggestion] = useState<MediaSuggestion | null>(null)
+  const starts = auto && materialSettled
+  const studio = useMemo<StudioWrite | null>(() => (origin ? { auto: starts, onStarted: () => setAuto(false), onSuggestion: setSuggestion } : null), [origin !== null, starts])
   const fromMaterial = sessionId !== null && offered.data ? materialNote(offered.data, first.data?.name ?? null) : null
   const [create, creating] = useAction(async () => {
     // A card is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
     const sent = formAsSent(quick, reelShown)
     const draft = kind === 'quick' ? quickInput(sent, isCardPicture(sent) ? await storeCard(productId, sent) : undefined) : input
-    const plan = savePlan(intent, productId, draft, originIds(origin))
+    const plan = savePlan(intent, productId, draft, originIds(origin, suggestion))
     if (!plan) return
     const made = plan.method === 'publications.create' ? [(await call('publications.create', plan.args)).opportunity.id] : (await call('postGroups.create', plan.args)).versions.map((v) => v.card.opportunity.id)
     // A time chosen on the calendar goes on every version the channel can take; a refusal is reported, the draft stays.
@@ -106,6 +135,8 @@ export function PublicationForm({ productId, channelId, platform, author, planne
     }
     setForm(emptyForm(true))
     setQuick(emptyQuickForm())
+    setGiven(NOTHING_GIVEN)
+    setSuggestion(null)
     setPicked(null)
     onCreated(intent.kind === 'single' ? intent.channelId : channelId, plannedTimeNote(made.length, refused))
   })
@@ -147,18 +178,19 @@ export function PublicationForm({ productId, channelId, platform, author, planne
                 ))}
               </div>
             )}
-            <div className="muted small">The AI here is told about it, and the post you save is remembered on the idea in the Studio.</div>
+            <div className="muted small">The AI writes the post from it: read it and change it before you save. The post you save is remembered on the idea in the Studio.</div>
           </div>
         )}
         {kind === 'quick' ? (
-          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} sessionId={sessionId} />
+          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} sessionId={sessionId} studio={studio} />
         ) : (
           <>
             <PostFromMaterial productId={productId} channelId={channelId} form={form} onChange={setForm} />
-            <PostDrafter productId={productId} channelId={channelId} form={form} onChange={setForm} startAbout={about || undefined} sessionId={sessionId} />
+            <PostDrafter productId={productId} channelId={channelId} form={form} onChange={setForm} startAbout={about || undefined} sessionId={sessionId} studio={studio} />
             <DraftEditor form={form} onChange={setForm} withTitle disabled={creating.busy} draft={null} autoFocus={picked === null} ai={{ channelId }} post={{ productId, platform, author, voices, waysOf: channelId, platforms }} />
           </>
         )}
+        {suggestion && <SuggestionLine suggestion={suggestion} />}
         <WhereToPost
           heading="Where to post"
           note="Tick every channel this post should go to. Nothing is ticked for you but the channel you are on; “Suggested” only marks a channel the post fits. A picture post (Instagram, Threads, Facebook) and an article cannot go together."
@@ -166,7 +198,7 @@ export function PublicationForm({ productId, channelId, platform, author, planne
           loading={options.loading}
           error={options.error}
           chosen={chosen}
-          onToggle={(id) => setPicked(toggled(chosen, id))}
+          onToggle={toggle}
           disabled={creating.busy}
           blocked={blocked}
           alone="This product has no other channel that can post. Connect another one to write a post for several channels."

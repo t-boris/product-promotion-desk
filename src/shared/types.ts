@@ -10,6 +10,7 @@ import type { ChannelTrial, TrialMetric, TrialProgress } from './channel-trial'
 import type { WeekNumbers, WeekSums } from './weekly-review'
 import type { PostNumbers } from './post-numbers'
 import type { PostType, QuickCard } from './quick-post'
+import type { MediaSuggestion } from './studio'
 import type { InstagramPostForm, InstagramUserTag } from './instagram-media'
 import type { PostingSlot } from './schedule'
 import type { ThemeChoice } from './themes'
@@ -104,6 +105,8 @@ export interface DraftHelpResult {
   text?: string
   /** The pages the AI searched and used for the text (only when it searched), never put into the text itself. */
   sources?: DraftSource[]
+  /** Asked with `propose` for a whole post: which picture or video would suit it, in the application's language. Kept by the core. */
+  suggestion?: MediaSuggestion
 }
 
 /** How long the post made from material is: a few lines, an ordinary post, or an article with headings. */

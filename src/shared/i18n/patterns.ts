@@ -425,9 +425,19 @@ export const RU_PATTERNS: readonly PatternRule[] = [
       `${account} работает с ключом ${noun === 'Page' ? 'Страницы' : 'профиля'} ${name} (${own}), а ключ читает и публикует только ${noun === 'Page' ? 'на своей Странице' : 'в своём профиле'}. ${address} — ${noun === 'Page' ? 'другая Страница' : 'другой профиль'}. Чтобы наблюдать за ${noun === 'Page' ? 'чужой Страницей' : 'чужим профилем'}, используйте аккаунт ${platform}, который работает в браузере; если ${noun === 'Page' ? 'она ваша' : 'он ваш'}, сохраните ${noun === 'Page' ? 'её' : 'его'} собственный ключ на странице аккаунта.`
   ],
   [
-    /^The key of this account is the key of the (Page|profile) (.+) \((\S+)\), and a key reads and posts only on its own (?:Page|profile); this channel is (\S+)\. To watch a (?:Page|profile) that is not yours, use an? (.+) account that works in the browser; if it is yours, save its own key on the account's page\. The channel moves to another account with “Change” beside its account\.$/,
+    /^The key of this account is the key of the (Page|profile) (.+) \((\S+)\), and a key reads and posts only on its own (?:Page|profile); this channel is (\S+)\. To watch a (?:Page|profile) that is not yours, use an? (.+) account that works in the browser; if it is yours, save its own key on the account's page\. The channel moves to another account with “Change” beside its account, or press Correct the channel's address on the channel's card\.$/,
     (_, noun, name, own, address, platform) =>
-      `Ключ этого аккаунта — ключ ${noun === 'Page' ? 'Страницы' : 'профиля'} ${name} (${own}), а ключ читает и публикует только ${noun === 'Page' ? 'на своей Странице' : 'в своём профиле'}; этот канал — ${address}. Чтобы наблюдать за ${noun === 'Page' ? 'чужой Страницей' : 'чужим профилем'}, используйте аккаунт ${platform}, который работает в браузере; если ${noun === 'Page' ? 'она ваша' : 'он ваш'}, сохраните ${noun === 'Page' ? 'её' : 'его'} собственный ключ на странице аккаунта. Канал переносится на другой аккаунт кнопкой «Изменить» рядом с аккаунтом.`
+      `Ключ этого аккаунта — ключ ${noun === 'Page' ? 'Страницы' : 'профиля'} ${name} (${own}), а ключ читает и публикует только ${noun === 'Page' ? 'на своей Странице' : 'в своём профиле'}; этот канал — ${address}. Чтобы наблюдать за ${noun === 'Page' ? 'чужой Страницей' : 'чужим профилем'}, используйте аккаунт ${platform}, который работает в браузере; если ${noun === 'Page' ? 'она ваша' : 'он ваш'}, сохраните ${noun === 'Page' ? 'её' : 'его'} собственный ключ на странице аккаунта. Канал переносится на другой аккаунт кнопкой «Изменить» рядом с аккаунтом, или нажмите «Исправить адрес канала» на карточке канала.`
+  ],
+  // The account's own address offered to a channel whose address names another profile (shared/channel-address.ts).
+  [
+    /^The channel's address is (\S+), and the account is (.+) \((\S+)\)\. Pressing the button makes the channel (\S+): its history stays, and posts approved for the old address wait for your approval again\.$/,
+    (_, channel, name, own, becomes) =>
+      `Адрес канала — ${channel}, а аккаунт — ${name} (${own}). По нажатию кнопки канал станет ${becomes}: его история останется, а посты, одобренные для старого адреса, снова будут ждать вашего одобрения.`
+  ],
+  [
+    /^(\S+) is already the address of (.+), another channel of this product, so this channel cannot take it\.$/,
+    (_, address, channel) => `${address} — уже адрес канала «${channel}» этого продукта, поэтому этот канал не может его взять.`
   ],
   [/^Save the (.+)$/, (_, k) => `Сохранить ${k}`],
   [/^What to change in (.+)$/, (_, f) => `Что изменить в поле «${ruWord(f)}»`],

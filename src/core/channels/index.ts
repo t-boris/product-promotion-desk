@@ -56,6 +56,7 @@ export function register(core: Core): void {
   const lessons = new LessonService(core)
   // The account check before every mission on a channel (DEC-105), with the saved-password sign-in under the hourly rule of the automatic one.
   const checks = new AccountCheckService(core, signIn)
+  channels.onAddressCorrected = (channelId) => checks.forgetChannel(channelId)
   const agent = new AgentRunService(core, accounts, vault, people, lessons, channels, checks)
   // An account found signed out gets one try with its saved password (DEC-014), without holding up the check that found it.
   accounts.onSignedOut = (account) => void signIn.maybeAutomatic(account)

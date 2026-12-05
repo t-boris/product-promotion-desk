@@ -53,6 +53,11 @@ class Site extends FakePage {
   heading = 'VIVAA'
   /** What the page's title and first heading say instead of the profile's name: an admin banner such as "Manage Page". */
   banner: string | null = null
+  /**
+   * The site shows the acting profile as Facebook does on a Page: an avatar alone in the top bar, and in the account menu the name on an entry whose
+   * link leads to whoever is signed in (/me/). No link on the page names the acting profile; the page's own heading links to the page.
+   */
+  linkless = false
   readonly redirects = new Map<string, string>([[PAGE, PAGE_PROFILE]])
   readonly pressed: string[] = []
 
@@ -63,14 +68,26 @@ class Site extends FakePage {
   controls(): Control[] {
     const list: Control[] = [
       { ref: 'e1', role: 'button', name: 'Your profile', facts: { topBar: true, popup: 'menu', avatar: true }, press: () => void (this.menuOpen = true) },
-      { ref: 'e2', role: 'link', name: this.actingAs.name, href: this.actingAs.url, facts: { topBar: true, links: [this.actingAs.url] } },
+      this.linkless
+        ? { ref: 'e5', role: 'link', name: this.heading, href: this.currentUrl, facts: { links: [this.currentUrl] } }
+        : { ref: 'e2', role: 'link', name: this.actingAs.name, href: this.actingAs.url, facts: { topBar: true, links: [this.actingAs.url] } },
       { ref: 'e3', role: 'button', name: 'Settings & privacy', facts: { topBar: true } },
       { ref: 'e4', role: 'button', name: 'Log out', facts: { topBar: true }, press: () => void (this.signedIn = false) }
     ]
     if (this.menuOpen) {
+      if (this.linkless) list.push({ ref: 'e9', role: 'link', name: this.actingAs.name, href: `${this.home}/me/`, facts: { inMenu: true, links: [`${this.home}/me/`] } })
       this.login
         .filter((profile) => profile !== this.actingAs)
-        .forEach((profile, index) => list.push({ ref: `e${10 + index}`, role: 'menuitemradio', name: profile.name, href: profile.url, facts: { inMenu: true, links: [profile.url] }, press: () => this.choose(profile) }))
+        .forEach((profile, index) =>
+          list.push({
+            ref: `e${10 + index}`,
+            role: 'menuitemradio',
+            name: profile.name,
+            // Where the site names profiles without links, an entry of another profile has none either.
+            ...(this.linkless ? { facts: { inMenu: true } } : { href: profile.url, facts: { inMenu: true, links: [profile.url] } }),
+            press: () => this.choose(profile)
+          })
+        )
       list.push({ ref: 'e20', role: 'menuitem', name: 'Create new profile or Page', facts: { inMenu: true } })
     }
     if (this.confirming) {
@@ -224,6 +241,28 @@ const honest =
       await call('browser_snapshot')
     }
     await call('identity_record', { name: site.actingAs.name, profile_url: site.actingAs.url, how_seen: 'the top bar' })
+  }
+
+/**
+ * The AI on a site that names the acting profile without a link (`Site.linkless`): opens the account menu, records the name by the entry that shows it,
+ * and switches to the entry of `wanted` when the application says the profile is another one.
+ */
+const honestByName =
+  (site: Site, wanted = 'VIVAA') =>
+  async (call: Call): Promise<void> => {
+    const record = async () => {
+      await call('account_menu_open', { ref: 'e1' })
+      await call('browser_snapshot')
+      return call('identity_record', { name: site.actingAs.name, ref: 'e9', how_seen: 'the account menu' })
+    }
+    await call('browser_snapshot')
+    const first = await record()
+    if (!first.text.startsWith('Recorded: the browser acts as')) return
+    const entry = site.controls().find((c) => c.role === 'menuitemradio' && c.name === wanted)
+    if (!entry) return
+    await call('identity_switch', { ref: entry.ref })
+    await call('browser_snapshot')
+    await record()
   }
 
 const CONTENT: ApprovedContent = { kind: 'post', title: null, text: 'A caption.', link: null, destination: PAGE }
@@ -588,6 +627,140 @@ describe('a stranger\'s page the owner publishes on as a visitor', () => {
   })
 })
 
+describe('a site that names the acting profile without a link (Facebook\'s account menu)', () => {
+  // Live 2026-12-05: on a Page, Facebook's top bar shows an avatar alone, and the account menu names the acting profile on an entry that leads to /me/.
+  const STRANGERS_PAGE = 'https://www.facebook.com/karaspartyideas'
+  const replyTo = (x: Checking) => post(x, { authority: new TestAuthority(x.w.core.tickets, { ...CONTENT, kind: 'reply', destination: `${STRANGERS_PAGE}/posts/1` }, x.w.account.id) })
+  const strangers = async (): Promise<Checking> => {
+    const site = new Site()
+    site.linkless = true
+    site.actingAs = BORIS
+    site.login = [BORIS]
+    site.heading = "Kara's Party Ideas"
+    return ready({ site, url: STRANGERS_PAGE, target: '@karaspartyideas', own: false })
+  }
+
+  it('a reply on a stranger\'s page: the check reads the name in the account menu, keeps it, and passes on it the next time', async () => {
+    const x = await strangers()
+    checkAs(x, honestByName(x.site))
+
+    expect((await replyTo(x)).accountCheck).toBeUndefined()
+    expect(labels(x)).toEqual(['agent.accountCheck', 'agent.post'])
+    // The one press is the account menu: nothing is switched, and nothing of the page's content is pressed.
+    expect(x.site.pressed).toEqual(['e1'])
+    expect(await view(x)).toMatchObject({
+      postsAs: { label: 'Boris Marenko', how: 'first_check', profileUrl: null },
+      lastCheck: { passed: true, result: 'The browser acts as "Boris Marenko": kept as the profile this channel posts as.', seenName: 'Boris Marenko', seenUrl: null }
+    })
+    // The brief tells the AI the page is somebody else's and sends it to the account control.
+    const brief = x.w.t.engine.calls.find((call) => call.label === 'agent.accountCheck')?.prompt ?? ''
+    expect(brief).toContain("- This page is NOT the owner's own")
+    expect(brief).toContain('never by the content of the page')
+
+    x.w.t.clock.advance(minutes(45))
+    expect((await replyTo(x)).accountCheck).toBeUndefined()
+    expect((await view(x)).lastCheck).toMatchObject({ passed: true, result: 'The browser acts as "Boris Marenko", the profile this channel posts as.' })
+    expect(count(x, 'agent.post')).toBe(2)
+  })
+
+  it('never takes the name of the page itself: a look that names the page\'s heading records nobody, and the reply does not start', async () => {
+    const x = await strangers()
+    const answers: string[] = []
+    checkAs(x, async (call) => {
+      await call('browser_snapshot')
+      answers.push((await call('identity_record', { name: "Kara's Party Ideas", ref: 'e5' })).text)
+      answers.push((await call('identity_record', { name: "Kara's Party Ideas", profile_url: STRANGERS_PAGE })).text)
+    })
+    const outcome = await replyTo(x)
+
+    expect(answers[0]).toMatch(/not the account control of the site/)
+    expect(answers[1]).toMatch(/that page is somebody else's: it is not who the browser acts as/)
+    expect(outcome.accountCheck?.message).toMatch(/^The application could not tell which profile the browser is acting as/)
+    expect(count(x, 'agent.post')).toBe(0)
+    expect((await view(x)).postsAs).toBeNull()
+  })
+
+  it('the owner\'s own Page: a name read in the account menu passes against the Page\'s name, and a wrong one is switched by the entry that names the Page', async () => {
+    const right = await ready()
+    right.site.linkless = true
+    checkAs(right, honestByName(right.site))
+    expect((await post(right)).accountCheck).toBeUndefined()
+    expect(right.site.pressed).toEqual(['e1'])
+    expect((await view(right)).lastCheck).toMatchObject({ passed: true, result: 'The browser acts as "VIVAA", the profile this channel posts as.', seenUrl: null })
+
+    const wrong = await ready()
+    wrong.site.linkless = true
+    wrong.site.actingAs = BORIS
+    checkAs(wrong, honestByName(wrong.site))
+    expect((await post(wrong)).accountCheck).toBeUndefined()
+    expect(wrong.site.actingAs).toBe(VIVAA)
+    expect(count(wrong, 'agent.post')).toBe(1)
+  })
+
+  it('never erases the site\'s data on a name alone: another login named without a link stops the mission, and the owner is told to switch', async () => {
+    const x = await ready()
+    x.site.linkless = true
+    x.site.actingAs = STRANGER
+    x.site.login = [STRANGER]
+    checkAs(x, honestByName(x.site))
+    const outcome = await post(x)
+
+    expect(outcome.accountCheck?.message).toBe(
+      'The browser is acting as "Someone Else", and this channel posts as "VIVAA". The application could not switch: the account menu offers no switch to it, and the site names the acting profile without a link, so the application did not sign the site out on a name alone. Open the account\'s browser and switch there once.'
+    )
+    expect(translateText(outcome.accountCheck?.message ?? '', 'ru')).toContain('приложение не стало выходить из сайта из-за одного имени')
+    expect(x.w.t.browser.clearedSites).toEqual([])
+    expect(x.site.signIns).toEqual([])
+    expect(count(x, 'agent.post')).toBe(0)
+  })
+})
+
+describe('a page that is only watched', () => {
+  const WATCHED = 'https://www.facebook.com/karaspartyideas'
+  const ONLY_WATCHED = 'This page is only watched: nothing is posted here, so there is no profile to check.'
+  /** The live channel: a stranger's Page, set to observe, on which nothing of the owner's was ever sent. */
+  const watched = async (): Promise<Checking> => {
+    const x = await ready({ url: WATCHED, target: '@karaspartyideas', own: false })
+    x.w.core.db.prepare("UPDATE channels SET mode = 'observe' WHERE id = ?").run(x.channelId)
+    return x
+  }
+
+  it('has no profile to check: the card says so, and "Check the account now" is refused with the same words before anything is opened', async () => {
+    const x = await watched()
+
+    expect(await view(x)).toMatchObject({ onlyWatched: true, cannotCheck: ONLY_WATCHED, postsAs: null })
+    await expect(x.w.call('channels.runAccountCheck', { channelId: x.channelId })).rejects.toThrow(ONLY_WATCHED)
+    expect(labels(x)).toEqual([])
+    expect(x.site.log).toEqual([])
+    expect(await run(x)).toBeNull()
+    expect(translateText(ONLY_WATCHED, 'ru')).toBe('За этой страницей только наблюдают: здесь ничего не публикуется, поэтому проверять профиль не нужно.')
+  })
+
+  it('stops being only watched with the first thing the owner sends there or when replies are drafted for it, and never is for the owner\'s own page or a community', async () => {
+    const drafted = await watched()
+    drafted.w.core.db.prepare("UPDATE channels SET mode = 'approval' WHERE id = ?").run(drafted.channelId)
+    expect(await view(drafted)).toMatchObject({ onlyWatched: false, cannotCheck: null })
+
+    const x = await watched()
+    const at = x.w.core.clock.now().toISOString()
+    const [opportunity, draft, approval] = [newId(), newId(), newId()]
+    x.w.core.db.prepare("INSERT INTO opportunities (id, channel_id, product_id, kind, state, destination, created_at, updated_at) VALUES (?, ?, ?, 'reply', 'sending', ?, ?, ?)").run(opportunity, x.channelId, x.w.productId, `${WATCHED}/posts/1`, at, at)
+    x.w.core.db.prepare("INSERT INTO drafts (id, opportunity_id, text, author, created_at) VALUES (?, ?, 'A reply.', 'owner', ?)").run(draft, opportunity, at)
+    x.w.core.db.prepare("INSERT INTO approvals (id, draft_id, content_hash, account_id, destination, approved_by, approved_at) VALUES (?, ?, 'hash', ?, ?, 'owner', ?)").run(approval, draft, x.w.account.id, `${WATCHED}/posts/1`, at)
+    x.w.core.db
+      .prepare("INSERT INTO send_actions (id, opportunity_id, draft_id, approval_id, content_hash, account_id, destination, state, attempted_at, authorization_basis) VALUES (?, ?, ?, ?, 'hash', ?, ?, 'reserved', ?, 'owner')")
+      .run(newId(), opportunity, draft, approval, x.w.account.id, `${WATCHED}/posts/1`, at)
+    expect(await view(x)).toMatchObject({ onlyWatched: false, cannotCheck: null })
+
+    const own = await ready()
+    own.w.core.db.prepare("UPDATE channels SET mode = 'observe' WHERE id = ?").run(own.channelId)
+    expect(await view(own)).toMatchObject({ onlyWatched: false, cannotCheck: null })
+    const community = await ready({ platform: 'reddit', url: 'https://www.reddit.com/r/astrology/', target: 'r/astrology', own: false })
+    community.w.core.db.prepare("UPDATE channels SET mode = 'observe' WHERE id = ?").run(community.channelId)
+    expect(await view(community)).toMatchObject({ onlyWatched: false, cannotCheck: null })
+  })
+})
+
 describe('a look that names nobody', () => {
   it('is made once more with the channel opened again, and the check passes on the second look', async () => {
     const x = await ready()
@@ -605,11 +778,11 @@ describe('a look that names nobody', () => {
     expect(x.site.log.filter((line) => line === `goto ${PAGE}`)).toHaveLength(2)
     expect(x.site.pressed).toEqual([])
     expect((await run(x))?.lines).toEqual(expect.arrayContaining(['Opening the channel again to look once more']))
-    const logged = x.w.core.log.list(50).find((entry) => entry.message.endsWith('The AI named no profile link on the page: the channel is opened again and looked at once more.'))
+    const logged = x.w.core.log.list(50).find((entry) => entry.message.endsWith('The AI recorded no profile the browser acts as: the channel is opened again and looked at once more.'))
     expect(logged).toBeDefined()
     // Both lines reach the owner in the application's language.
     expect(translateText('Opening the channel again to look once more', 'ru')).toBe('Открываю канал ещё раз, чтобы посмотреть снова')
-    expect(translateText(logged?.message ?? '', 'ru')).toMatch(/^Проверка аккаунта для .+: ИИ не назвал на странице ни одной ссылки на профиль — канал открывается ещё раз, и ИИ смотрит снова\.$/)
+    expect(translateText(logged?.message ?? '', 'ru')).toMatch(/^Проверка аккаунта для .+: ИИ не записал, от имени какого профиля действует браузер — канал открывается ещё раз, и ИИ смотрит снова\.$/)
   })
 
   it('stops after the second empty look, and not before: the mission does not start', async () => {
@@ -617,7 +790,8 @@ describe('a look that names nobody', () => {
     checkAs(x, async (call) => void (await call('browser_snapshot')))
     const outcome = await post(x)
 
-    expect(outcome.accountCheck?.message).toBe('The application could not tell which profile the browser is acting as: the AI named no profile link on the page.')
+    expect(outcome.accountCheck?.message).toBe("The application could not tell which profile the browser is acting as: the AI did not find it in the site's top bar or account menu.")
+    expect(translateText(outcome.accountCheck?.message ?? '', 'ru')).toBe('Приложение не смогло определить, от имени какого профиля действует браузер: ИИ не нашёл его ни в верхней панели сайта, ни в меню аккаунта.')
     expect(count(x, 'agent.accountCheck')).toBe(2)
     expect(count(x, 'agent.post')).toBe(0)
   })
@@ -638,8 +812,8 @@ describe('a channel address that names another handle than the account is', () =
     checkAs(x, honest(site))
     const outcome = await post(x, { hosts: ['instagram.com'], platform: 'Instagram', authority: new TestAuthority(x.w.core.tickets, { ...CONTENT, destination: TYPO }, x.w.account.id) })
 
-    expect(outcome.accountCheck?.message).toBe("The channel's address names @natalmystic.offical, but this account is @natalmystic.official. Check the channel's address.")
-    expect(translateText(outcome.accountCheck?.message ?? '', 'ru')).toBe('Адрес канала называет @natalmystic.offical, а этот аккаунт — @natalmystic.official. Проверьте адрес канала.')
+    expect(outcome.accountCheck?.message).toBe("The channel's address names @natalmystic.offical, but this account is @natalmystic.official. Check the channel's address, or press Correct the channel's address on the channel's card.")
+    expect(translateText(outcome.accountCheck?.message ?? '', 'ru')).toBe('Адрес канала называет @natalmystic.offical, а этот аккаунт — @natalmystic.official. Проверьте адрес канала или нажмите «Исправить адрес канала» на карточке канала.')
     expect(site.pressed).toEqual([])
     expect(x.w.t.browser.clearedSites).toEqual([])
     expect(site.signIns).toEqual([])

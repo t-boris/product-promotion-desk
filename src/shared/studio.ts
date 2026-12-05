@@ -371,12 +371,40 @@ export interface PostOriginIds {
   ideaId?: Id
   sessionId?: Id
   angleId?: Id
+  /** The AI's suggestion of a picture or a video that came with the written post. */
+  suggestionId?: Id
 }
 
-export function originIds(origin: PostOrigin | null | undefined): PostOriginIds {
+export function originIds(origin: PostOrigin | null | undefined, suggestion: Pick<MediaSuggestion, 'id'> | null = null): PostOriginIds {
   if (!origin) return {}
-  return { ...(origin.ideaId ? { ideaId: origin.ideaId } : {}), ...(origin.sessionId ? { sessionId: origin.sessionId } : {}), ...(origin.angle ? { angleId: origin.angle.id } : {}) }
+  return {
+    ...(origin.ideaId ? { ideaId: origin.ideaId } : {}),
+    ...(origin.sessionId ? { sessionId: origin.sessionId } : {}),
+    ...(origin.angle ? { angleId: origin.angle.id } : {}),
+    ...(suggestion ? { suggestionId: suggestion.id } : {})
+  }
 }
+
+// ───────────────────────────── the picture or video the AI suggests for a post ─────────────────────────────
+
+/** The longest suggestion: one plain line. */
+export const MAX_MEDIA_SUGGESTION = 300
+
+export const MEDIA_SUGGESTION_KINDS = ['picture', 'video'] as const
+export type MediaSuggestionKind = (typeof MEDIA_SUGGESTION_KINDS)[number]
+
+/**
+ * What the AI says would suit a post it wrote from an idea best: a picture or a video, in one plain line. It is said to the owner, so it is in the
+ * application's language, and it is kept (by `id`) so that it can be shown on the saved post and translated. It is never published.
+ */
+export interface MediaSuggestion {
+  id: Id
+  kind: MediaSuggestionKind
+  text: string
+}
+
+/** The application's words before the suggestion. */
+export const suggestionLabel = (kind: MediaSuggestionKind): string => (kind === 'video' ? 'Suggested video:' : 'Suggested picture:')
 
 /** The origin of a post made from an idea alone. */
 export const originOfIdea = (idea: Pick<StudioIdea, 'id' | 'title' | 'detail'>): PostOrigin => ({ ideaId: idea.id, sessionId: null, title: idea.title, detail: idea.detail, angle: null })
@@ -391,6 +419,14 @@ export function originOfSession(session: StudioSessionDetail): PostOrigin {
     detail: session.idea?.detail ?? '',
     angle: chosen ? { id: chosen.id, title: chosen.title, hook: chosen.hook, sketch: chosen.sketch, format: chosen.format } : null
   }
+}
+
+/**
+ * The origin of a post made with "Make a post" on an idea: the idea's session when it was developed in one of this product (so the post gets its
+ * material, its chosen angle and the angles kept there), the idea alone otherwise.
+ */
+export function originOfAskedIdea(idea: Pick<StudioIdea, 'id' | 'title' | 'detail' | 'productId'>, session: StudioSessionDetail | null): PostOrigin {
+  return session && session.ideaId === idea.id && session.productId === idea.productId ? originOfSession(session) : originOfIdea(idea)
 }
 
 const sentence = (text: string): string => (/[.!?…:]$/.test(text) ? text : `${text}.`)

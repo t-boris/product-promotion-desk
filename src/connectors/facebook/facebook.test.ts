@@ -184,7 +184,7 @@ describe('a newer Page, which has two numbers', () => {
     expect(publish).toMatchObject({ status: 'needs_user', detail: expect.stringMatching(/“VIVAA” \(https:\/\/www\.facebook\.com\/1463573286846963\) and cannot say whether .*profile\.php\?id=61596741765979 is the same Page.*“Use the account's address”/) })
     expect(publish?.detail).not.toMatch(/belongs to/)
     expect(assessed.status).toBe('needs_user')
-    expect(await w.call('channels.accountAddress', { channelId: w.channel.id })).toEqual({ name: 'VIVAA', url: OWN })
+    expect(await w.call('channels.accountAddress', { channelId: w.channel.id })).toEqual({ kind: 'same_place', name: 'VIVAA', url: OWN })
   })
 
   it('takes the Page\'s own address on the owner\'s press, keeps its name and drafts, and is then read as the Page', async () => {

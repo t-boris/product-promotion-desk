@@ -1,16 +1,12 @@
 import { useId, useState } from 'react'
-import type { StudioAngle, StudioMaterial, StudioSessionDetail } from '../../../../shared/studio'
+import type { StudioAngle, StudioSessionDetail } from '../../../../shared/studio'
 import {
   SERIES_PROBLEM_WORDS,
   SERIES_RHYTHM_DEFAULT,
-  needsMedia,
   planSeries,
-  seriesAttachments,
   seriesRowKey,
   seriesRowProblems,
-  sessionFiles,
   tomorrowOf,
-  usedFiles,
   type SeriesChannel,
   type SeriesRhythm,
   type SeriesRow,
@@ -219,14 +215,12 @@ const toggled = (ids: readonly string[], id: string): string[] => (ids.includes(
  */
 export function SeriesPanel({
   session,
-  materials,
   knownPlatforms,
   blocked,
   onMade,
   onCancel
 }: {
   session: StudioSessionDetail
-  materials: readonly StudioMaterial[]
   knownPlatforms: readonly { platform: string; label: string }[]
   blocked: Blocked | null
   onMade: () => void
@@ -250,12 +244,7 @@ export function SeriesPanel({
   // The angles go out in the order the session shows them, whatever order they were ticked in.
   const plan = planSeries({ angleIds: ticked.map((angle) => angle.id), channels: channels.filter((channel) => channelIds.includes(channel.id)), rhythm, firstDay, now })
   const rows = previewRows(plan, edits, removed)
-  const files = sessionFiles(materials)
-  const lacksMedia = (row: SeriesRow): boolean => {
-    const platform = channels.find((channel) => channel.id === row.channelId)?.platform ?? ''
-    return needsMedia(platform) && seriesAttachments(platform, usedFiles(angles.find((angle) => angle.id === row.angleId)?.uses ?? [], materials), files).length === 0
-  }
-  const problems = seriesRowProblems(rows, channels, now, lacksMedia)
+  const problems = seriesRowProblems(rows, channels, now)
 
   // A change of what is planned lays the posts anew: the times set by hand and the removed rows were about the plan before it.
   const replan = (): void => {

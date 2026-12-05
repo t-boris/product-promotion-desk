@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CORRECT_ADDRESS, correctAddressNote, type AccountAddressOffer } from '../../../../shared/channel-address'
 import type { Account, Channel, PlatformInfo } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Button, ErrorNote, Hint } from '../../ui'
@@ -76,32 +77,41 @@ export function ChannelAccount({ channel, account, accounts, platforms }: { chan
 }
 
 /**
- * The channel's address, and "Use the account's address" where the platform cannot tell whether the channel is the place the account's key
- * names (a newer Facebook Page has two numbers, and its API knows the Page by the one its address does not show). The server decides when it
- * is offered (`channels.accountAddress`): a different name or handle is another place and is never offered. Pressed, the channel takes that
- * address and is checked again; its history stays.
+ * The channel's address, and the account's own address where the server offers it (`channels.accountAddress`); a different place that is only
+ * watched is never offered. Pressed, the channel takes that address and is checked again; its history stays.
  */
 export function ChannelAddress({ channel }: { channel: Channel }) {
   const offer = useQuery('channels.accountAddress', { channelId: channel.id }, ['channels', 'accounts'])
   const [useOwn, using] = useAction(() => call('channels.useAccountAddress', { channelId: channel.id }))
-  const own = offer.data ?? null
   return (
     <>
       <span data-testid="channel-address">{channel.url}</span>
-      {own !== null && (
-        <span className="stack" data-testid="channel-account-address">
-          <Hint>{ADDRESS_NOTE}</Hint>
-          <span className="small muted" data-no-i18n>
-            {own.name} · {own.url}
-          </span>
-          <ErrorNote error={using.error} />
-          <span className="row">
-            <Button onClick={() => void useOwn()} disabled={using.busy} data-testid="channel-use-account-address">
-              {using.busy ? 'Checking…' : "Use the account's address"}
-            </Button>
-          </span>
+      {offer.data && <AccountAddressOffered channel={channel} offer={offer.data} busy={using.busy} error={using.error} onUse={() => void useOwn()} />}
+    </>
+  )
+}
+
+/**
+ * What is offered beside the address, in the words of its case: "Use the account's address" where the platform cannot tell whether the channel is
+ * the place of the account's key, and "Correct the channel's address" where the address names another profile than the account is (a mistyped
+ * handle), with one sentence that says both addresses and what the press does.
+ */
+export function AccountAddressOffered({ channel, offer, busy, error, onUse }: { channel: Pick<Channel, 'url'>; offer: AccountAddressOffer; busy: boolean; error: string | null; onUse: () => void }) {
+  const correcting = offer.kind === 'other_profile'
+  return (
+    <span className="stack" data-testid={correcting ? 'channel-correct-address-offer' : 'channel-account-address'}>
+      <Hint>{correcting ? correctAddressNote(channel.url, offer) : ADDRESS_NOTE}</Hint>
+      {!correcting && (
+        <span className="small muted" data-no-i18n>
+          {offer.name} · {offer.url}
         </span>
       )}
-    </>
+      <ErrorNote error={error} />
+      <span className="row">
+        <Button onClick={onUse} disabled={busy} data-testid={correcting ? 'channel-correct-address' : 'channel-use-account-address'}>
+          {busy ? 'Checking…' : correcting ? CORRECT_ADDRESS : "Use the account's address"}
+        </Button>
+      </span>
+    </span>
   )
 }

@@ -8,7 +8,9 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CHANNEL_SETTINGS, type Account, type Channel } from '../shared/types'
+import { correctAddressNote } from '../shared/channel-address'
 import type { ChannelPage as ChannelPageComponent } from '../renderer/src/pages/channels/ChannelPage'
+import type { AccountAddressOffered as AccountAddressOfferedComponent } from '../renderer/src/pages/channels/ChannelPlace'
 import type { ChannelStatusCard as ChannelStatusCardComponent } from '../renderer/src/pages/channels/ChannelStatusCard'
 import type { ModeSelector as ModeSelectorComponent } from '../renderer/src/pages/channels/ModeSelector'
 import type { SettingsForm as SettingsFormComponent } from '../renderer/src/pages/channels/SettingsForm'
@@ -47,6 +49,7 @@ let ModeSelector: typeof ModeSelectorComponent
 let SettingsForm: typeof SettingsFormComponent
 let ChannelStatusCard: typeof ChannelStatusCardComponent
 let ChannelPage: typeof ChannelPageComponent
+let AccountAddressOffered: typeof AccountAddressOfferedComponent
 
 beforeAll(async () => {
   vi.stubGlobal('window', { ppd: { invoke: () => new Promise(() => {}), onEvent: () => () => {} }, location: { search: '', hash: '' } })
@@ -54,6 +57,7 @@ beforeAll(async () => {
   ;({ SettingsForm } = await import('../renderer/src/pages/channels/SettingsForm'))
   ;({ ChannelStatusCard } = await import('../renderer/src/pages/channels/ChannelStatusCard'))
   ;({ ChannelPage } = await import('../renderer/src/pages/channels/ChannelPage'))
+  ;({ AccountAddressOffered } = await import('../renderer/src/pages/channels/ChannelPlace'))
 })
 
 describe('the mode card', () => {
@@ -127,6 +131,38 @@ describe('the status card', () => {
   it('offers no address from a static look: the server alone says when the platform cannot tell (channels.accountAddress)', () => {
     const page = [login('a1', { access: 'api', identity: 'VIVAA', identityUrl: 'https://www.facebook.com/1463573286846963' })]
     expect(status('unread', { url: 'https://www.facebook.com/profile.php?id=61596741765979' }, page)).not.toContain('data-testid="channel-use-account-address"')
+  })
+
+  describe('what the server offers beside the address', () => {
+    const MISTYPED = 'https://www.instagram.com/natalmystic.offical/'
+    const OWN = 'https://www.instagram.com/natalmystic.official/'
+    const offered = (kind: 'same_place' | 'other_profile', over: { busy?: boolean; error?: string | null } = {}): string =>
+      html(createElement(AccountAddressOffered, { channel: { url: MISTYPED }, offer: { kind, name: '@natalmystic.official', url: OWN }, busy: over.busy ?? false, error: over.error ?? null, onUse: () => undefined }))
+
+    it('is "Correct the channel\'s address" with one sentence naming both addresses, where the address names another profile than the account', () => {
+      const out = offered('other_profile')
+      expect(out).toContain('data-testid="channel-correct-address-offer"')
+      expect(out).toMatch(/data-testid="channel-correct-address"[^>]*>Correct the channel(&#x27;|')s address</)
+      // The sentence is the one the Russian layer knows; the markup escapes its apostrophe.
+      expect(out.replaceAll('&#x27;', "'")).toContain(correctAddressNote(MISTYPED, { name: '@natalmystic.official', url: OWN }))
+      expect(out).not.toContain('data-testid="channel-use-account-address"')
+      expect(out).not.toContain('two numbers')
+    })
+
+    it('is "Use the account\'s address" where the platform cannot tell whether it is the same place', () => {
+      const out = offered('same_place')
+      expect(out).toContain('data-testid="channel-use-account-address"')
+      expect(out).toContain('two numbers')
+      expect(out).toContain(`@natalmystic.official · ${OWN}`)
+      expect(out).not.toContain('data-testid="channel-correct-address"')
+    })
+
+    it('says why a press was refused, and waits while the channel is checked', () => {
+      expect(offered('other_profile', { error: 'It is already connected.' })).toContain('It is already connected.')
+      const busy = offered('other_profile', { busy: true })
+      expect(busy).toMatch(/<button disabled=""[^>]*data-testid="channel-correct-address"/)
+      expect(busy).toContain('Checking…')
+    })
   })
 
   it('has the schedule rows for a channel a connector reads, and no reading row', () => {

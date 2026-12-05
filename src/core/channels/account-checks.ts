@@ -18,7 +18,7 @@ import {
   type AccountCheckSetup,
   type AccountCheckVerdict
 } from '../browser-agent/account-check'
-import { ownPlace } from '../pipeline/own-place'
+import { onlyWatched, ownPlace } from '../pipeline/own-place'
 import { found } from './errors'
 import type { SignInService } from './sign-in'
 import { webPlaces } from './web-places'
@@ -55,6 +55,8 @@ export interface AccountCheckInput {
 /** A pass whose identity has no words of its own; also the run's summary of a check the owner asked for. */
 export const CHECK_PASSED = 'The browser acts as the profile this channel posts as.'
 const passedAs = (seen: SeenIdentity): string => `The browser acts as "${describeIdentity(seen)}", the profile this channel posts as.`
+/** What the card of a page that is only watched says instead of the check's rows, and what the owner's "Check the account now" is refused with there. */
+export const ONLY_WATCHED = 'This page is only watched: nothing is posted here, so there is no profile to check.'
 const keptAs = (seen: SeenIdentity): string => `The browser acts as "${describeIdentity(seen)}": kept as the profile this channel posts as.`
 
 export class AccountCheckService {
@@ -111,9 +113,11 @@ export class AccountCheckService {
 
   /**
    * Why the owner's "Check the account now" cannot run for the channel, in a plain sentence; null when it can. An account connected only through its key
-   * has no browser the application works in, and an address that is no web page has no page to open.
+   * has no browser the application works in, an address that is no web page has no page to open, and on somebody else's page that is only watched
+   * nobody acts, so there is no profile to check (live 2026-12-05: such a check could only end in "could not tell").
    */
   cannotCheckNow(channel: Channel, account: Account): string | null {
+    if (onlyWatched(this.core, channel)) return ONLY_WATCHED
     if (account.access === 'api') return `${account.label} is connected through its key, not through a browser, so there is no browser to check.`
     if (this.hostsOf(channel).length === 0) return `The address of ${channel.target} is not a web page, so there is no page to check.`
     return null
@@ -147,6 +151,7 @@ export class AccountCheckService {
       places: this.places(channel.id),
       postsAs: expected ? { label: describeIdentity(expected), profileUrl: expected.profileUrl, how: expected.how } : null,
       canReject: expected !== null && expected.how !== 'target',
+      onlyWatched: onlyWatched(this.core, channel),
       cannotCheck: this.cannotCheckNow(channel, account),
       lastCheck:
         row?.checked_at && row.check_result
@@ -169,6 +174,16 @@ export class AccountCheckService {
       this.core.events.changed('channels')
     }
     return this.view(channel.id)
+  }
+
+  /**
+   * The channel's address was corrected to another profile: everything a check kept was learned at the old address (the other addresses of that
+   * place, the name its page showed, who the browser acted as there, a pass of the last half hour), so none of it says anything about the new one.
+   */
+  forgetChannel(channelId: string): void {
+    this.core.db.prepare('DELETE FROM channel_places WHERE channel_id = ?').run(channelId)
+    this.core.db.prepare('DELETE FROM channel_identities WHERE channel_id = ?').run(channelId)
+    this.passes.delete(channelId)
   }
 
   // ───────────────────────── the check ─────────────────────────
@@ -200,6 +215,7 @@ export class AccountCheckService {
       task: input.task,
       platform: channel.platform,
       address: channel.url,
+      own: ownPlace(this.core, channel),
       hosts,
       expected: () => this.expected(channel, account),
       rejected,

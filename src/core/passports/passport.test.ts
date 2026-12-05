@@ -419,7 +419,7 @@ describe('changed facts go back to review (REQ-001, SRC-001 section 2)', () => {
   it('reports exactly the lineages whose text changed or that were rejected, prohibited or deleted', async () => {
     const h = makeHarness()
     const invalidate = vi.fn((_productId: Id, _lineageIds: Id[]) => 3)
-    h.core.services.pipeline = { invalidateForChangedFacts: invalidate }
+    h.core.services.pipeline = { invalidateForChangedFacts: invalidate, reviewAgainForAddress: () => 0 }
     const { productId, price, offer, lang, kept } = await approvedPassport(h)
     expect(invalidate).not.toHaveBeenCalled() // the first approval has no earlier facts to change
 
@@ -443,7 +443,7 @@ describe('changed facts go back to review (REQ-001, SRC-001 section 2)', () => {
   it('reports a deleted fact, and nothing when only unrelated claims change', async () => {
     const h = makeHarness()
     const invalidate = vi.fn((_productId: Id, _lineageIds: Id[]) => 0)
-    h.core.services.pipeline = { invalidateForChangedFacts: invalidate }
+    h.core.services.pipeline = { invalidateForChangedFacts: invalidate, reviewAgainForAddress: () => 0 }
     const { productId, offer, kept } = await approvedPassport(h)
 
     await h.call('passport.claim.save', { productId, claim: { section: 'materials', text: 'A demo video exists' } })
@@ -465,6 +465,7 @@ describe('changed facts go back to review (REQ-001, SRC-001 section 2)', () => {
     await expect(h.call('passport.approve', { productId })).resolves.toMatchObject({ version: 2 })
 
     h.core.services.pipeline = {
+      reviewAgainForAddress: () => 0,
       invalidateForChangedFacts: () => {
         throw new Error('review queue exploded')
       }

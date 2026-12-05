@@ -231,6 +231,42 @@ export class ReviewFlow implements PipelineHooks {
     })()
   }
 
+  /**
+   * PipelineHooks: the channel's address changed. An approval covers one destination, so a post approved for the old address is not waited for at
+   * the gate: it returns to review now, with words that say why. A reply is approved for its thread's address and keeps its approval. A post the
+   * platform already holds for its time was handed over and goes out from there, so its record is left as it is.
+   */
+  reviewAgainForAddress(channelId: Id, oldAddress: string, reason: string): number {
+    const channel = this.store.requireChannel(channelId)
+    const rows = this.core.db
+      .prepare(
+        `SELECT o.id FROM opportunities o
+          WHERE o.channel_id = ? AND o.state NOT IN ('sending', 'confirmed', 'unknown_result', 'cancelled')
+            AND NOT EXISTS (SELECT 1 FROM platform_schedules p WHERE p.opportunity_id = o.id)
+          ORDER BY o.rowid`
+      )
+      .all(channelId) as { id: string }[]
+    const returned = this.core.db.transaction(() => {
+      let count = 0
+      for (const { id } of rows) {
+        const opp = this.store.requireOpportunity(id)
+        // A post that is not out names where it goes: the channel's address as it is now. What was sent keeps the address it went to.
+        if (opp.kind === 'standalone' && opp.destination === oldAddress) this.store.updateOpportunity(id, { destination: channel.url })
+        const draft = this.core.repos.latestDraft(id)
+        const approval = draft ? this.core.repos.activeApproval(draft.id) : null
+        if (!approval || approval.destination === this.store.resolveDestination(opp, channel)) continue
+        this.returnToReview(id, reason)
+        count++
+      }
+      return count
+    })()
+    if (returned > 0) {
+      this.core.log.info('pipeline', `The address of ${channel.target} changed: ${returned} approved post(s) returned to review. Nothing was sent.`, channelId)
+      this.store.notify()
+    }
+    return returned
+  }
+
   /** PipelineHooks: product facts changed, so pending content built on them must be reviewed again. */
   invalidateForChangedFacts(productId: Id, changedLineageIds: Id[]): number {
     if (changedLineageIds.length === 0) return 0

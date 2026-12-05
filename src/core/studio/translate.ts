@@ -9,7 +9,7 @@
 
 import { ApiError } from '../../shared/api'
 import { readingLanguage, type ReadingLanguage } from '../../shared/reading-language'
-import { STUDIO_TRANSLATE_KINDS, angleTexts, ideaTexts, turnTexts, type StudioTranslateKind, type StudioTranslation, type TextField } from '../../shared/studio-translate'
+import { STUDIO_TRANSLATE_KINDS, angleTexts, ideaTexts, suggestionTexts, turnTexts, type StudioTranslateKind, type StudioTranslation, type TextField } from '../../shared/studio-translate'
 import type { Id } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { askWithRepair, fence, holdsCredential, isRecord, plainText, type Parsed } from '../assist/kit'
@@ -19,6 +19,7 @@ import { studioSubject } from './idea-prompt'
 import type { StudioIdeas } from './ideas'
 import { sessionSubject } from './session-prompt'
 import type { StudioSessions } from './sessions'
+import type { StudioSuggestions } from './suggestions'
 
 export const STUDIO_TRANSLATE_LABEL = 'studio.translate'
 const TIMEOUT_MS = 3 * 60_000
@@ -65,7 +66,8 @@ export class StudioTranslate {
   constructor(
     private readonly core: Core,
     private readonly ideas: StudioIdeas,
-    private readonly sessions: StudioSessions
+    private readonly sessions: StudioSessions,
+    private readonly suggestions: StudioSuggestions
   ) {}
 
   /** The texts of the card as they are kept now (never as the window sent them), and whose progress the run belongs to. */
@@ -78,13 +80,17 @@ export class StudioTranslate {
       const angle = this.sessions.angle({ id })
       return { fields: angleTexts(angle), subject: sessionSubject(angle.sessionId) }
     }
+    if (kind === 'suggestion') {
+      const suggestion = this.suggestions.get(id)
+      return { fields: suggestionTexts(suggestion), subject: studioSubject(suggestion.productId) }
+    }
     const turn = this.sessions.turn({ id })
     return { fields: turnTexts(turn), subject: sessionSubject(turn.sessionId) }
   }
 
   async translate(args: { kind: StudioTranslateKind; id: Id; language: string }): Promise<StudioTranslation> {
     const kind = STUDIO_TRANSLATE_KINDS.find((known) => known === args?.kind)
-    if (!kind) throw new ApiError('invalid_input', 'An idea, an angle or a reply of the AI can be translated.')
+    if (!kind) throw new ApiError('invalid_input', 'An idea, an angle, a reply of the AI or its suggestion for a post can be translated.')
     const language = readingLanguage(args.language)
     if (language === null) throw new ApiError('invalid_input', 'Choose one of the languages in the list.')
     const { fields, subject } = this.source(kind, args.id)
@@ -98,7 +104,7 @@ export class StudioTranslate {
       throw error
     }
     // The log says that something was translated, never what it says.
-    this.core.log.info('studio', `The AI translated ${kind === 'turn' ? 'a reply' : kind === 'idea' ? 'an idea' : 'an angle'} of the Studio into ${language}. Nothing is changed.`)
+    this.core.log.info('studio', `The AI translated ${kind === 'turn' ? 'a reply' : kind === 'idea' ? 'an idea' : kind === 'angle' ? 'an angle' : 'a suggestion'} of the Studio into ${language}. Nothing is changed.`)
     return { kind, id: args.id, language, fields: translated }
   }
 }

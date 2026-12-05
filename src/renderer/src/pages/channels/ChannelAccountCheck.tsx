@@ -17,7 +17,8 @@ export function shownPlace(address: string): string {
  * The rows of the account check (DEC-105), in the channel's Status list: the other addresses the channel's place opens as, who the channel posts as (with
  * "Not this one" when a check kept it), how the last check went, and "Check the account now", which runs the check alone (nothing is published after it).
  * The button is busy while this channel's check runs, also when the page was opened again meanwhile; it is off, with the reason as its tooltip, for an
- * account the application has no browser of.
+ * account the application has no browser of. Somebody else's page that is only watched shows one line instead of all that: nobody acts there, so there
+ * is no profile to check.
  */
 export function ChannelAccountCheck({ channelId, accountId }: { channelId: string; accountId: string }) {
   const view = useQuery('channels.accountCheck', { channelId }, ['channels', 'accounts'])
@@ -57,22 +58,35 @@ export function AccountCheckRows({
   checking: boolean
   checkError?: string | null
 }) {
-  const { places, postsAs, canReject, cannotCheck, lastCheck } = view
+  const { places, postsAs, canReject, onlyWatched, cannotCheck, lastCheck } = view
+  const alsoOpensAs = places.length > 0 && (
+    <>
+      <dt>Also opens as</dt>
+      <dd className="small" data-testid="channel-places">
+        {places.map((place, index) => (
+          <span key={place.address}>
+            {index > 0 ? ', ' : ''}
+            <span data-no-i18n>{shownPlace(place.address)}</span>
+          </span>
+        ))}
+      </dd>
+    </>
+  )
+  // Somebody else's page that is only watched: nobody acts there, so one plain line stands where the check's rows and its button would be.
+  if (onlyWatched) {
+    return (
+      <>
+        {alsoOpensAs}
+        <dt>Account check</dt>
+        <dd className="muted" data-testid="channel-only-watched">
+          {cannotCheck}
+        </dd>
+      </>
+    )
+  }
   return (
     <>
-      {places.length > 0 && (
-        <>
-          <dt>Also opens as</dt>
-          <dd className="small" data-testid="channel-places">
-            {places.map((place, index) => (
-              <span key={place.address}>
-                {index > 0 ? ', ' : ''}
-                <span data-no-i18n>{shownPlace(place.address)}</span>
-              </span>
-            ))}
-          </dd>
-        </>
-      )}
+      {alsoOpensAs}
       {postsAs && (
         <>
           <dt>Posts as</dt>

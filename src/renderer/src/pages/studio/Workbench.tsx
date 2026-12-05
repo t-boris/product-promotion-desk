@@ -324,6 +324,11 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
   const materials = session && material.data ? material.data : []
   // The series made from the session; while one is written its rows move, and each move is told as a change of the Studio.
   const series = useQuery('studio.series.list', { sessionId: session?.id ?? '' }, ['studio'], { skip: session === null })
+  // A post of a series that failed is written again alone; the others stay as they are.
+  const [retry, retrying] = useAction(async (postId: string) => {
+    await call('studio.series.retry', { postId })
+    series.reload()
+  })
   const [stop, stopping] = useAction(async (seriesId: string) => {
     await call('studio.series.stop', { id: seriesId })
     series.reload()
@@ -370,7 +375,6 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
               <SeriesPanel
                 key={session.id}
                 session={session}
-                materials={materials}
                 knownPlatforms={platforms.data ?? []}
                 blocked={blocked}
                 onMade={() => {
@@ -380,7 +384,14 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
                 onCancel={() => setPlanning(false)}
               />
             )}
-            <SeriesList series={session && series.data ? series.data : []} stopping={stopping.busy} error={series.error ?? stopping.error} postHrefOf={postHref} onStop={(seriesId) => void stop(seriesId)} />
+            <SeriesList
+              series={session && series.data ? series.data : []}
+              stopping={stopping.busy || retrying.busy}
+              error={series.error ?? stopping.error ?? retrying.error}
+              postHrefOf={postHref}
+              onStop={(seriesId) => void stop(seriesId)}
+              onRetry={(postId) => void retry(postId)}
+            />
           </>
         }
         knownPlatforms={platforms.data ?? []}

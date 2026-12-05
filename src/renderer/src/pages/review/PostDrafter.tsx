@@ -6,7 +6,8 @@ import { call, useAction } from '../../hooks'
 import { Button, ErrorNote, Hint } from '../../ui'
 import type { DraftForm } from './DraftEditor'
 import { FoundSources } from './FoundSources'
-import { postAnswerFate, postUndoable, showPostHelper, type PostText } from './post-draft'
+import { postAnswerFate, postFormEmpty, postUndoable, showPostHelper, type PostText } from './post-draft'
+import { WRITING_FROM_IDEA, startsByItself, type StudioWrite } from './quick/studio-write'
 import '../../assist/assist.css'
 
 const post = (form: DraftForm): PostText => ({ title: form.title, text: form.text })
@@ -16,8 +17,11 @@ const post = (form: DraftForm): PostText => ({ title: form.title, text: form.tex
  * the text from the approved product knowledge and the channel's rules. Both go into the form, never into storage: the owner reads
  * them, changes them and saves the draft. "Undo" empties them again while the owner has not typed over them. The AI control is never
  * the filled button (V-10). `startAbout` is what the line starts with when the form was opened for an idea of the Studio.
+ *
+ * In a form opened from the Studio (`studio`) the helper writes the post once by itself, and the same call gives the suggestion of a picture or a
+ * video. While it writes it says so, and a failure is shown with "Try again": the form is never empty without a sign.
  */
-export function PostDrafter({ productId, channelId, form, onChange, startAbout = '', sessionId = null }: { productId: Id; channelId: Id; form: DraftForm; onChange: Dispatch<SetStateAction<DraftForm>>; /** The session of the Studio the form was opened from: the AI reads the text of its material. */ sessionId?: Id | null; startAbout?: string }) {
+export function PostDrafter({ productId, channelId, form, onChange, startAbout = '', sessionId = null, studio = null }: { productId: Id; channelId: Id; form: DraftForm; onChange: Dispatch<SetStateAction<DraftForm>>; /** The session of the Studio the form was opened from: the AI reads the text of its material. */ sessionId?: Id | null; startAbout?: string; /** Set when the form was opened from the Studio. */ studio?: StudioWrite | null }) {
   const id = useId()
   const [about, setAbout] = useState(startAbout)
   const [applied, setApplied] = useState<PostText | null>(null)
@@ -26,8 +30,8 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
   const [found, setFound] = useState<DraftSource[]>([])
   const { blocked } = useAssistBlock({ productId, needsPassport: true })
   // The form as it is when the answer arrives: the owner may type while the AI works, and the form may be closed meanwhile.
-  const latest = useRef({ form, channelId })
-  latest.current = { form, channelId }
+  const latest = useRef({ form, channelId, studio })
+  latest.current = { form, channelId, studio }
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -44,7 +48,7 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setSkipped(null)
     setFound([])
-    const result = await call('drafts.refine', { field: 'post', channelId, form: asked, about: about.trim() || undefined, ...(sessionId ? { sessionId } : {}) })
+    const result = await call('drafts.refine', { field: 'post', channelId, form: asked, about: about.trim() || undefined, ...(sessionId ? { sessionId } : {}), ...(studio ? { propose: true } : {}) })
     if (!mounted.current) return
     // Typing meanwhile wins, and a post written for one channel is not put into a form that now points at another (its checks were that product's).
     const fate = postAnswerFate({ ...asked, channelId }, { ...post(latest.current.form), channelId: latest.current.channelId })
@@ -55,6 +59,7 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
     onChange((current) => ({ ...current, title: result.title as string, text: result.text as string }))
     setApplied({ title: result.title, text: result.text })
     setFound(result.sources ?? [])
+    if (result.suggestion) latest.current.studio?.onSuggestion(result.suggestion)
   })
 
   useEffect(() => {
@@ -64,6 +69,13 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
   }, [state.busy])
 
   const undoable = postUndoable(post(form), applied)
+  // The form has just come from the Studio: the post is written without a press, once.
+  const starts = startsByItself({ auto: studio?.auto === true, off: blocked !== null || state.busy || undoable, empty: postFormEmpty(post(form)) })
+  useEffect(() => {
+    if (!starts) return
+    studio?.onStarted()
+    void run()
+  }, [starts])
   if (!showPostHelper(post(form), applied)) {
     // The owner has written something of their own: the helper steps aside (its button would write over it), but it still says why its post was not used.
     return (
@@ -118,8 +130,18 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
           {blocked.text} <a href={blocked.fix.href}>{blocked.fix.label}</a>
         </Hint>
       )}
+      {studio && state.busy && (
+        <p className="hint" role="status" data-testid="post-drafter-writing">
+          {WRITING_FROM_IDEA}
+        </p>
+      )}
       {state.busy && <AiProgressPanel subject={channelId} />}
       <ErrorNote error={state.error} />
+      {studio && state.error && !state.busy && (
+        <Button variant="secondary" onClick={() => void run()} disabled={blocked !== null} data-testid="post-drafter-retry">
+          Try again
+        </Button>
+      )}
       {skipped && (
         <p className="hint" role="status" data-testid="post-drafter-skipped">
           {skipped === 'channel' ? 'You changed the channel while the AI was working, so its post was not used. Ask again to get it.' : "The AI's post was not used. Ask again to get it."}

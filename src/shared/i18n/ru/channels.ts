@@ -413,6 +413,8 @@ export const RU_CHANNELS: Record<string, string> = {
   'Use TLS / SSL (recommended, port 993)': 'Использовать TLS / SSL (рекомендуется, порт 993)',
   'Use address': 'Использовать адрес',
   "Use the account's address": 'Взять адрес аккаунта',
+  "Correct the channel's address": 'Исправить адрес канала',
+  "The channel's address was corrected; approve again.": 'Адрес канала исправлен; одобрите снова.',
   'Move channel': 'Перенести канал',
   'removed account': 'удалённый аккаунт',
   'This account already has a channel in this product:': 'У этого аккаунта уже есть канал в этом продукте:',

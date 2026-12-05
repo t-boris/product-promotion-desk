@@ -10,6 +10,8 @@ export const RU_ACCOUNT_CHECK: Record<string, string> = {
   Passed: 'Пройдена',
   'Did not pass': 'Не пройдена',
   'Check the account now': 'Проверить аккаунт сейчас',
+  'Account check': 'Проверка аккаунта',
+  'This page is only watched: nothing is posted here, so there is no profile to check.': 'За этой страницей только наблюдают: здесь ничего не публикуется, поэтому проверять профиль не нужно.',
   // The lines of the run
   'Opening the channel to check the account': 'Открываю канал, чтобы проверить аккаунт',
   'Signing in with the saved password': 'Вхожу с сохранённым паролем',
@@ -23,8 +25,8 @@ export const RU_ACCOUNT_CHECK: Record<string, string> = {
   'You have the browser. The check stops and is made again later.': 'Браузер у вас. Проверка останавливается и будет сделана позже.',
   // How a check ends
   'CAPTCHA required: the site asks for a human check before the account can be checked.': 'Нужна CAPTCHA: сайт просит подтвердить, что вы человек, прежде чем аккаунт можно проверить.',
-  'The application could not tell which profile the browser is acting as: the AI named no profile link on the page.':
-    'Приложение не смогло определить, от имени какого профиля действует браузер: ИИ не назвал на странице ни одной ссылки на профиль.',
+  "The application could not tell which profile the browser is acting as: the AI did not find it in the site's top bar or account menu.":
+    'Приложение не смогло определить, от имени какого профиля действует браузер: ИИ не нашёл его ни в верхней панели сайта, ни в меню аккаунта.',
   'The account check did not finish in time, so it is not known which profile the browser is acting as.': 'Проверка аккаунта не успела закончиться, поэтому неизвестно, от имени какого профиля действует браузер.',
   'The browser acts as the profile this channel posts as.': 'Браузер действует от имени профиля, от которого публикует этот канал.',
   // "Check the account now"
@@ -37,6 +39,8 @@ const RU_REASONS: Record<string, string> = {
   'it pressed a control that names that profile once, and the browser still acts as the other one.': 'оно один раз нажало элемент с именем этого профиля, а браузер по-прежнему действует от имени другого.',
   'the AI did not open the account menu, so nothing was switched.': 'ИИ не открыл меню аккаунта, поэтому ничего не переключено.',
   'the page shows a profile of the same name at another address, so nothing was changed.': 'на странице показан профиль с тем же именем по другому адресу, поэтому ничего не изменено.',
+  "the account menu offers no switch to it, and the site names the acting profile without a link, so the application did not sign the site out on a name alone. Open the account's browser and switch there once.":
+    'в меню аккаунта нет переключения на него, а сайт показывает действующий профиль только именем, без ссылки, поэтому приложение не стало выходить из сайта из-за одного имени. Откройте браузер аккаунта и переключитесь там один раз.',
   "it signed this site out of the account's browser and in again with the saved password, and the browser still acts as the other one.":
     'оно вышло из этого сайта в браузере аккаунта и снова вошло с сохранённым паролем, а браузер по-прежнему действует от имени другого.'
 }
@@ -90,7 +94,7 @@ const VERDICTS: readonly PatternRule[] = [
     (_, seen, detail) => `Требуется вход: приложение вышло из этого сайта в браузере аккаунта, потому что он действовал от имени «${seen}», а сохранённый пароль не выполнил вход снова.${detail ? ` ${ruDetail(detail)}` : ''}`
   ],
   [/^Sign-in required: the account is signed out on the site\.(?: (.+))?$/, (_, detail) => `Требуется вход: на сайте выполнен выход из аккаунта.${detail ? ` ${ruDetail(detail)}` : ''}`],
-  [/^The channel's address names (@\S+), but this account is (@\S+)\. Check the channel's address\.$/, (_, named, account) => `Адрес канала называет ${named}, а этот аккаунт — ${account}. Проверьте адрес канала.`],
+  [/^The channel's address names (@\S+), but this account is (@\S+)\. Check the channel's address, or press Correct the channel's address on the channel's card\.$/, (_, named, account) => `Адрес канала называет ${named}, а этот аккаунт — ${account}. Проверьте адрес канала или нажмите «Исправить адрес канала» на карточке канала.`],
   [/^The browser acts as "(.+)", the profile this channel posts as\.$/, (_, seen) => `Браузер действует от имени «${seen}» — профиля, от которого публикует этот канал.`],
   [/^The browser acts as "(.+)": kept as the profile this channel posts as\.$/, (_, seen) => `Браузер действует от имени «${seen}»: он запомнен как профиль, от которого публикует этот канал.`]
 ]
@@ -132,8 +136,8 @@ export const RU_ACCOUNT_CHECK_PATTERNS: readonly PatternRule[] = [
     (_, channel, account, address) => `Проверка аккаунта для ${channel} (${account}): адрес канала открылся как ${address} — запомнен как то же место канала.`
   ],
   [
-    /^Account check of (.+?) \((.+?)\): The AI named no profile link on the page: the channel is opened again and looked at once more\.$/,
-    (_, channel, account) => `Проверка аккаунта для ${channel} (${account}): ИИ не назвал на странице ни одной ссылки на профиль — канал открывается ещё раз, и ИИ смотрит снова.`
+    /^Account check of (.+?) \((.+?)\): The AI recorded no profile the browser acts as: the channel is opened again and looked at once more\.$/,
+    (_, channel, account) => `Проверка аккаунта для ${channel} (${account}): ИИ не записал, от имени какого профиля действует браузер — канал открывается ещё раз, и ИИ смотрит снова.`
   ],
   [
     /^Account check of (.+?) \((.+?)\): The account is signed out on the site \((.+)\): the saved password is tried\.$/,

@@ -23,7 +23,7 @@ function postOf(context: QuickSlotContext): QuickAiPost {
  */
 export const QUICK_SLOTS: QuickSlots = {
   captionExtras: (context) => (
-    <QuickCaptionAi {...postOf(context)} headline={context.cardPicture ? context.headline : ''} video={pictureSourceOf(context.form) === 'video'} onCaption={context.setCaption} />
+    <QuickCaptionAi {...postOf(context)} headline={context.cardPicture ? context.headline : ''} video={pictureSourceOf(context.form) === 'video'} onCaption={context.setCaption} studio={context.studio} onHeadline={(written) => context.setHeadline(written)} />
   ),
   pictureExtras: (context) => {
     // A video is the owner's own: there is nothing for the picture's help to propose, with a video chosen or not yet.

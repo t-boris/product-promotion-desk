@@ -10,7 +10,7 @@ describe('the words for a channel that is another place than the account\'s key'
     expect(keyPlaceRefusal({ accountLabel: 'Vivaa · Facebook', ...page })).toBe(
       'Vivaa · Facebook works with the key of the Page “VIVAA” (https://www.facebook.com/1463573286846963), and a key reads and posts only on its own Page. https://www.facebook.com/miaminewtimes is another one. To watch a Page that is not yours, use a Facebook account that works in the browser; if it is yours, save its own key on the account\'s page.'
     )
-    expect(keyPlaceMismatch(profile)).toMatch(/use an Instagram account that works in the browser; .+ “Change” beside its account\.$/)
+    expect(keyPlaceMismatch(profile)).toMatch(/use an Instagram account that works in the browser; .+ “Change” beside its account, or press Correct the channel's address on the channel's card\.$/)
   })
 
   it('are said in Russian, for a Page and for a profile', () => {
@@ -21,5 +21,6 @@ describe('the words for a channel that is another place than the account\'s key'
     }
     expect(translateText(keyPlaceMismatch(page), 'ru')).toContain('чужой Страницей')
     expect(translateText(keyPlaceMismatch(profile), 'ru')).toContain('чужим профилем')
+    expect(translateText(keyPlaceMismatch(profile), 'ru')).toMatch(/или нажмите «Исправить адрес канала» на карточке канала\.$/)
   })
 })

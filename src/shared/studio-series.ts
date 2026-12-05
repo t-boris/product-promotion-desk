@@ -101,15 +101,12 @@ export function planSeries(input: { angleIds: readonly Id[]; channels: readonly 
 
 /**
  * What stops a row: its time is not a time, has passed, is held by another unsent item of the channel, or shares a day of the channel with another
- * row; or its channel makes picture posts and the session has no picture and no video to make one with.
+ * row. A picture channel in a session with no picture and no video is no problem: its post gets the card.
  */
-export type SeriesRowProblem = 'invalid' | 'past' | 'taken' | 'same_day' | 'no_media'
+export type SeriesRowProblem = 'invalid' | 'past' | 'taken' | 'same_day'
 
-/**
- * The problem of each row, in the rows' order; null for a row that can be made as it is. `lacksMedia` says of a row that its post cannot be
- * made for want of a picture or a video (`seriesAttachments`); a time that is wrong is said first.
- */
-export function seriesRowProblems(rows: readonly SeriesRow[], channels: readonly Pick<SeriesChannel, 'id' | 'taken'>[], now: Date, lacksMedia: (row: SeriesRow) => boolean = () => false): (SeriesRowProblem | null)[] {
+/** The problem of each row, in the rows' order; null for a row that can be made as it is. */
+export function seriesRowProblems(rows: readonly SeriesRow[], channels: readonly Pick<SeriesChannel, 'id' | 'taken'>[], now: Date): (SeriesRowProblem | null)[] {
   const taken = new Map(channels.map((channel) => [channel.id, new Set(channel.taken.map((at) => Date.parse(at)))]))
   const days = new Map<string, number>()
   const dayOf = (row: SeriesRow): string => `${row.channelId}|${dayKeyOf(new Date(row.at))}`
@@ -120,7 +117,7 @@ export function seriesRowProblems(rows: readonly SeriesRow[], channels: readonly
     if (ms < now.getTime() + SLOT_LEAD_MS) return 'past'
     if (taken.get(row.channelId)?.has(ms)) return 'taken'
     if ((days.get(dayOf(row)) ?? 0) > 1) return 'same_day'
-    return lacksMedia(row) ? 'no_media' : null
+    return null
   })
 }
 
@@ -129,8 +126,7 @@ export const SERIES_PROBLEM_WORDS: Record<SeriesRowProblem, string> = {
   invalid: 'Set a date and a time.',
   past: 'This time has passed.',
   taken: 'Another post of this channel is planned for this time.',
-  same_day: 'Two posts of the series are on one day in this channel.',
-  no_media: 'A picture post needs one picture or one video, and the session has none. Add one to the material, or remove this row.'
+  same_day: 'Two posts of the series are on one day in this channel.'
 }
 
 // ───────────────────────────── the files a post of a series carries ─────────────────────────────
@@ -159,13 +155,13 @@ export function usedFiles(uses: readonly Pick<AngleUse, 'materialId'>[], materia
   return files
 }
 
-/** Whether a post on this platform cannot be saved without a picture or a video: a picture post is one of them and a caption. */
-export const needsMedia = (platform: string): boolean => postTypeOfPlatform(platform) === 'quick'
+/** Whether a post on this platform is one picture or one video and a caption (a picture post). */
+const needsMedia = (platform: string): boolean => postTypeOfPlatform(platform) === 'quick'
 
 /**
  * Which files go into the post of an angle on this platform, by the rules of the platform's form. A picture post is one picture or one video: the
- * first file the angle names, else what the post form itself starts such a post with (the session's first video, else its first picture), because
- * a picture post cannot be saved without one. An article takes only what its angle names: the pictures its platform takes, up to its limit; a
+ * first file the angle names, else what the post form itself starts such a post with (the session's first video, else its first picture); with
+ * none of them the list is empty and the post gets the card. An article takes only what its angle names: the pictures its platform takes, up to its limit; a
  * video goes alone, where the platform needs one or the angle names no picture.
  */
 export function seriesAttachments(platform: string, used: readonly SeriesFile[], session: readonly SeriesFile[]): SeriesFile[] {
