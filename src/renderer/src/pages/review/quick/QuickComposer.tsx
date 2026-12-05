@@ -67,6 +67,7 @@ export function QuickComposer({
   form,
   onChange,
   platforms,
+  channelOn,
   lookAlso = [],
   author,
   voices,
@@ -102,6 +103,8 @@ export function QuickComposer({
   sessionId?: Id | null
   /** Set when the form was opened from the Studio (`StudioWrite`). */
   studio?: StudioWrite | null
+  /** The ticked channel that is on a platform: the AI help is asked about a channel of the platform it writes for (`channelOnPlatform`). */
+  channelOn?: (platform: string | null) => Id | null
   captionExtras?: (context: QuickSlotContext) => ReactNode
   pictureExtras?: (context: QuickSlotContext) => ReactNode
   thinkItThrough?: (context: QuickSlotContext) => ReactNode
@@ -116,7 +119,7 @@ export function QuickComposer({
   const tight = tightestLimit(platforms).platform ?? platforms[0] ?? null
   const context: QuickSlotContext = {
     productId,
-    channelId,
+    channelId: channelOn?.(tight) ?? channelId,
     platforms,
     platform: tight,
     form,

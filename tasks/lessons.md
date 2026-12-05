@@ -605,3 +605,9 @@
 ## 2026-12-04: one rule decides "the owner's own place"
 - What happened: 1.2.0 ran the account check on every Facebook/Instagram channel (`addressIsProfile(platform)`), so a watched stranger's Page (@catchmyparty) was expected to be the profile the browser acts as, and its watch stopped with "needs owner".
 - Rule: whenever a step depends on whether a channel is the owner's own (account check, who it posts as, presses on own pages), ask `ownPlace(core, channel)`; never infer it from the platform or the address shape. Test a watched stranger's page for every new step of a look.
+
+## 2026-12-05: a fix of what the owner saw is proven in the window, in the owner's own steps
+- What happened: "changing the channels erases the text" was "fixed" in 1.3.0 by a rule for carrying text between the two kinds of fields, tested only as a pure function, never run on the old code or in the window. The owner's case was different: the AI was still writing when the channels changed, the answer came back to fields that were gone, and nothing was written for the fields shown. The owner hit it again at once.
+- Rule: reproduce the owner's exact steps (here: open from the Studio, change channels while the AI writes) in the running window on a copy of the data before and after the fix. A unit test of a guessed cause is not a proof.
+- Rule: an answer that arrives after the screen changed must still have a place to go, or the work is started again for what is shown; never silently dropped.
+- Found on the way: the form's AI help was asked about the first ticked channel but for the tightest platform ("That channel is not on this platform" with Facebook ticked before Instagram).

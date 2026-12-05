@@ -16,7 +16,7 @@ import { plannedTimeNote } from '../posts/planned-note'
 import { materialNote } from '../studio/material-view'
 import { SuggestionLine } from '../studio/SuggestionLine'
 import { ANGLE_FORMAT_LABEL } from '../studio/workbench-view'
-import { blockedChannels, chosenPlatforms } from './quick/kinds'
+import { blockedChannels, channelOnPlatform, chosenPlatforms } from './quick/kinds'
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
 import { previewVoices } from './quick/preview-model'
@@ -63,9 +63,14 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const kind = kindAfter(platforms, lastKind)
   // What each kind's fields were last given from the other's, so that words changed there are never written over (`carried`).
   const [given, setGiven] = useState(NOTHING_GIVEN)
+  // A post from the Studio is being written by itself right now. When the ticks swap the fields for the other kind's meanwhile, its answer has
+  // nowhere to go: the start is armed again at once, so the writer of the fields shown writes the post and the form is not left empty.
+  const flying = useRef(false)
+  const [auto, setAuto] = useState(origin !== null)
   const toggle = (id: Id): void => {
     const next = toggled(chosen, id)
     const after = afterTicks(chosenPlatforms(known, next, own), kind, { form, quick, given })
+    if (after.kind !== kind && flying.current) setAuto(true)
     setPicked(next)
     setLastKind(after.kind)
     setForm(after.pair.form)
@@ -109,11 +114,10 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   }, [first.data])
   // The writer starts by itself once, and only after the session's picture or video is in the post: it is told whether the post shows a video.
   const materialSettled = sessionId === null || offered.error !== null || (offered.data !== undefined && (!offered.data.preselect || first.error !== null || first.data === null || placedNow))
-  const [auto, setAuto] = useState(origin !== null)
   // The AI's line about the picture or the video, from the call that wrote the post; saved with the post, and kept while channels change.
   const [suggestion, setSuggestion] = useState<MediaSuggestion | null>(null)
   const starts = auto && materialSettled
-  const studio = useMemo<StudioWrite | null>(() => (origin ? { auto: starts, onStarted: () => setAuto(false), onSuggestion: setSuggestion } : null), [origin !== null, starts])
+  const studio = useMemo<StudioWrite | null>(() => (origin ? { auto: starts, onStarted: () => { flying.current = true; setAuto(false) }, onDropped: () => setAuto(true), onEnded: () => { flying.current = false }, onSuggestion: setSuggestion } : null), [origin !== null, starts])
   const fromMaterial = sessionId !== null && offered.data ? materialNote(offered.data, first.data?.name ?? null) : null
   const [create, creating] = useAction(async () => {
     // A card is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
@@ -182,7 +186,7 @@ export function PublicationForm({ productId, channelId, platform, author, planne
           </div>
         )}
         {kind === 'quick' ? (
-          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} sessionId={sessionId} studio={studio} />
+          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} channelOn={(wanted) => channelOnPlatform(known, chosen, wanted, own)} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} sessionId={sessionId} studio={studio} />
         ) : (
           <>
             <PostFromMaterial productId={productId} channelId={channelId} form={form} onChange={setForm} />

@@ -2394,3 +2394,10 @@ Plan:
 - Link readings are judged as before; the passing cases are unchanged.
 - Unproven live: Facebook's real account menu (that the acting profile's entry sits in a role=dialog/menu, carries the name as its own words, and that no entry of another profile is taken for it); nothing was opened in the owner's browsers. What Facebook shows was reasoned from the code's refusals and the live log, not seen: no transcript of the AI's looks is kept.
 - Residual: two profiles of one name cannot be told apart without a link (the name passes). An own Page whose kept name is a banner ("Manage Page") and whose site gives no link stops as "wrong" until one check passes by a link. After a switch on a linkless site the AI must open the menu again, inside the three presses of a check. A join on a channel still on observe runs its check while the card says "only watched".
+
+## 1.3.1: changing channels while the AI writes a post from an idea (2026-12-05)
+- Owner: "I removed Reddit, ticked Facebook and Instagram, and it removed the whole text again."
+- Cause: the writer of the article's fields was still running; the tick swapped the fields for the picture post's, the answer was dropped, nothing wrote for the fields shown.
+- [x] The form arms the start again when the kind changes during a by-itself write; a by-itself answer lost to a channel change in the same fields is written again; typing still wins.
+- [x] The AI help is asked about a ticked channel of the platform it writes for (`channelOnPlatform`).
+- Proven in the window on a paused copy of the data (Natal Mystic idea): Reddit off, Facebook + Instagram on while writing → "The AI is writing…" shown at once, caption + suggestion arrive, the late Reddit answer changes nothing; Vivaa: Facebook → Instagram swap rewritten for Instagram.

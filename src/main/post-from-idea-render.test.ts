@@ -22,7 +22,8 @@ import { emptyForm } from '../renderer/src/pages/review/DraftEditor'
 import { captionArgs } from '../renderer/src/pages/review/quick/ai/caption-logic'
 import { kindOfChannels } from '../renderer/src/pages/review/quick/kinds'
 import { chooseFile, drawnCard, emptyQuickForm, isCardPicture, withCaption, withHeadline } from '../renderer/src/pages/review/quick/quick-form'
-import { WRITING_FROM_IDEA, startsByItself } from '../renderer/src/pages/review/quick/studio-write'
+import { channelOnPlatform } from '../renderer/src/pages/review/quick/kinds'
+import { WRITING_FROM_IDEA, startsByItself, writtenAgain } from '../renderer/src/pages/review/quick/studio-write'
 import { NOTHING_GIVEN, afterTicks, carried, kindAfter, type FormPair } from '../renderer/src/pages/review/quick/switch-kind'
 import { postHref } from '../renderer/src/route'
 
@@ -187,7 +188,7 @@ describe('the writer of a form opened from the Studio starts by itself, once', (
 
 describe('the post form opened from an idea', () => {
   const IDEA = { id: 'i1', productId: 'p1', title: 'A proposal on a yacht', detail: 'Show the route and the sunset.' }
-  const studio = { auto: false, onStarted: () => undefined, onSuggestion: () => undefined }
+  const studio = { auto: false, onStarted: () => undefined, onDropped: () => undefined, onEnded: () => undefined, onSuggestion: () => undefined }
   const captionAi = (over: Partial<Parameters<typeof QuickCaptionAiComponent>[0]> = {}): string =>
     html(createElement(QuickCaptionAi, { productId: 'p1', channelId: 'c1', platform: 'instagram', caption: '', angle: '', headline: '', video: false, disabled: false, onCaption: () => undefined, studio, ...over } as Parameters<typeof QuickCaptionAiComponent>[0]))
   const drafter = (over: Partial<Parameters<typeof PostDrafterComponent>[0]> = {}): string =>
@@ -301,5 +302,35 @@ describe('the card of a post the core makes', () => {
       throw new Error('The card could not be drawn: this window has no canvas.')
     })
     expect(invoked.at(-1)).toEqual({ method: 'studio.cards.drawn', args: { requestId: 'q2', error: 'The card could not be drawn: this window has no canvas.' } })
+  })
+})
+
+describe('a post being written from an idea while the owner changes the channels', () => {
+  it('is written again for the fields shown now when its answer has nowhere to go, and never over the owner\'s own typing', () => {
+    // Reddit unticked, Facebook and Instagram ticked while the AI wrote: the form armed the start again at that tick, so the answer that comes
+    // back to the fields that are gone asks for nothing more.
+    expect(writtenAgain({ byItself: true, shown: false, fate: null })).toBe(false)
+    // The fields are still shown, but the channel the post was written for changed.
+    expect(writtenAgain({ byItself: true, shown: true, fate: 'channel' })).toBe(true)
+    expect(writtenAgain({ byItself: true, shown: true, fate: 'draft_changed' })).toBe(true)
+    expect(writtenAgain({ byItself: true, shown: true, fate: 'typed' })).toBe(false)
+    expect(writtenAgain({ byItself: true, shown: true, fate: 'apply' })).toBe(false)
+    // A post the owner asked for by a press is not asked for again by itself.
+    expect(writtenAgain({ byItself: false, shown: false, fate: null })).toBe(false)
+  })
+})
+
+describe('the channel the form\'s AI help is asked about', () => {
+  const rows = [
+    { channelId: 'fb', platform: 'facebook' },
+    { channelId: 'ig', platform: 'instagram' }
+  ]
+  it('is a ticked channel of the platform the help writes for, not the first one ticked', () => {
+    // Facebook was ticked first and the help writes for Instagram (the tightest limit): asked about the Facebook channel, the core refused.
+    expect(channelOnPlatform(rows, ['fb', 'ig'], 'instagram')).toBe('ig')
+    expect(channelOnPlatform(rows, ['fb', 'ig'], 'facebook')).toBe('fb')
+    expect(channelOnPlatform(rows, ['fb'], 'instagram')).toBeNull()
+    expect(channelOnPlatform(undefined, ['own'], 'threads', { channelId: 'own', platform: 'threads' })).toBe('own')
+    expect(channelOnPlatform(rows, ['fb'], null)).toBeNull()
   })
 })

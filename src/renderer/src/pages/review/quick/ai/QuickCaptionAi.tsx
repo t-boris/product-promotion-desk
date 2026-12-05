@@ -4,7 +4,7 @@ import { answerFate, canUndo, skippedNote, type AnswerFate, type AppliedText } f
 import { useAssistBlock } from '../../../../assist/useAssistBlock'
 import { call, useAction } from '../../../../hooks'
 import { Button, ErrorNote, Hint } from '../../../../ui'
-import { WRITING_FROM_IDEA, startsByItself } from '../studio-write'
+import { WRITING_FROM_IDEA, startsByItself, writtenAgain } from '../studio-write'
 import { angleLine, captionAction, captionArgs, captionAround, captionBlockedReason } from './caption-logic'
 import type { QuickCaptionAiProps } from './types'
 import '../../../../assist/assist.css'
@@ -44,18 +44,35 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
   // A button that is disabled while the AI works loses the focus to the page (lesson 138): give it back when the work ends.
   const root = useRef<HTMLDivElement>(null)
   const hadFocus = useRef(false)
+  // The run that is starting was started by the form (a post from the Studio), not by a press.
+  const byItself = useRef(false)
 
   const [run, state] = useAction(async () => {
     if (platform === null) return
     const asked = { value: caption, around }
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setSkipped(null)
-    const result = await call('quick.caption', captionArgs({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video, propose: studio !== null }, wish))
-    if (!mounted.current) return // the composer was closed: nothing is left to fill
+    const self = byItself.current
+    byItself.current = false
+    const ask = () => call('quick.caption', captionArgs({ productId, channelId, platform, caption, angle, idea, sessionId, headline, video, propose: studio !== null }, wish))
+    let result: Awaited<ReturnType<typeof ask>>
+    try {
+      result = await ask()
+    } finally {
+      // The run that started by itself has ended (with an answer or an error): the form stops counting it as being written.
+      if (self) latest.current.studio?.onEnded()
+    }
+    if (!mounted.current) {
+      // The composer was closed, or the channels now make the other kind of post: nothing is left to fill here. A post that was being written by
+      // itself is then written for the fields the form shows now.
+      if (writtenAgain({ byItself: self, shown: false, fate: null })) latest.current.studio?.onDropped()
+      return
+    }
     setWishOpen(false)
     setWish('')
     const fate = answerFate(asked, latest.current)
     if (fate !== 'apply') {
+      if (writtenAgain({ byItself: self, shown: true, fate })) latest.current.studio?.onDropped()
       setSkipped(fate) // typing meanwhile wins, and an answer written for another channel or while saving is dropped, not merged
       return
     }
@@ -82,6 +99,7 @@ export function QuickCaptionAi({ productId, channelId, platform, caption, angle,
   useEffect(() => {
     if (!starts) return
     studio?.onStarted()
+    byItself.current = true
     void run()
   }, [starts])
   const steer = angleLine(angle)

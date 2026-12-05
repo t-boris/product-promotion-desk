@@ -7,7 +7,7 @@ import { Button, ErrorNote, Hint } from '../../ui'
 import type { DraftForm } from './DraftEditor'
 import { FoundSources } from './FoundSources'
 import { postAnswerFate, postFormEmpty, postUndoable, showPostHelper, type PostText } from './post-draft'
-import { WRITING_FROM_IDEA, startsByItself, type StudioWrite } from './quick/studio-write'
+import { WRITING_FROM_IDEA, startsByItself, writtenAgain, type StudioWrite } from './quick/studio-write'
 import '../../assist/assist.css'
 
 const post = (form: DraftForm): PostText => ({ title: form.title, text: form.text })
@@ -42,18 +42,34 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
   // A button that is disabled while the AI works loses the focus to the page (lesson 138): give it back when the work ends.
   const root = useRef<HTMLDivElement>(null)
   const hadFocus = useRef(false)
+  // The run that is starting was started by the form (a post from the Studio), not by a press.
+  const byItself = useRef(false)
 
   const [run, state] = useAction(async () => {
     const asked = post(form)
     hadFocus.current = root.current?.contains(document.activeElement) ?? false
     setSkipped(null)
     setFound([])
-    const result = await call('drafts.refine', { field: 'post', channelId, form: asked, about: about.trim() || undefined, ...(sessionId ? { sessionId } : {}), ...(studio ? { propose: true } : {}) })
-    if (!mounted.current) return
+    const self = byItself.current
+    byItself.current = false
+    const ask = () => call('drafts.refine', { field: 'post', channelId, form: asked, about: about.trim() || undefined, ...(sessionId ? { sessionId } : {}), ...(studio ? { propose: true } : {}) })
+    let result: Awaited<ReturnType<typeof ask>>
+    try {
+      result = await ask()
+    } finally {
+      // The run that started by itself has ended (with an answer or an error): the form stops counting it as being written.
+      if (self) latest.current.studio?.onEnded()
+    }
+    if (!mounted.current) {
+      // The form was closed, or the channels now make the other kind of post: a post that was being written by itself is written for the fields shown now.
+      if (writtenAgain({ byItself: self, shown: false, fate: null })) latest.current.studio?.onDropped()
+      return
+    }
     // Typing meanwhile wins, and a post written for one channel is not put into a form that now points at another (its checks were that product's).
     const fate = postAnswerFate({ ...asked, channelId }, { ...post(latest.current.form), channelId: latest.current.channelId })
     if (fate !== 'apply' || result.title === undefined || result.text === undefined) {
-      setSkipped(fate === 'channel' ? 'channel' : 'typed')
+      if (writtenAgain({ byItself: self, shown: true, fate })) latest.current.studio?.onDropped()
+      else setSkipped(fate === 'channel' ? 'channel' : 'typed')
       return
     }
     onChange((current) => ({ ...current, title: result.title as string, text: result.text as string }))
@@ -74,6 +90,7 @@ export function PostDrafter({ productId, channelId, form, onChange, startAbout =
   useEffect(() => {
     if (!starts) return
     studio?.onStarted()
+    byItself.current = true
     void run()
   }, [starts])
   if (!showPostHelper(post(form), applied)) {

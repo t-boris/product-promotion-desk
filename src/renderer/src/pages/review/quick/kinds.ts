@@ -27,6 +27,16 @@ export function chosenPlatforms(rows: readonly KindRow[] | undefined, chosen: re
 }
 
 /**
+ * The first ticked channel that is on a platform. The form's AI help writes for the platform with the tightest limit, and is asked about a channel
+ * of that platform: the first ticked channel may be on another (Facebook ticked before Instagram), and the core refuses a channel that is not on
+ * the platform it is asked to write for.
+ */
+export function channelOnPlatform(rows: readonly KindRow[] | undefined, chosen: readonly Id[], platform: string | null, own?: KindRow): Id | null {
+  if (platform === null) return null
+  return chosen.find((id) => (rows?.find((r) => r.channelId === id)?.platform ?? (own && own.channelId === id ? own.platform : undefined)) === platform) ?? null
+}
+
+/**
  * The kind the ticked channels make. With nothing ticked it is the article: the form that was there before is shown again, and every channel is
  * offered. Channels of both kinds are never ticked together, so the first tick decides; a mixed set (it cannot be made by the picker) is read as
  * the kind of the first channel, the same way the picker blocks the rest.
