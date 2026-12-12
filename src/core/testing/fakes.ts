@@ -70,6 +70,13 @@ export class MemorySecretStore implements SecretStore {
   delete(key: string): void {
     this.values.delete(key)
   }
+  keys(): string[] {
+    return [...this.values.keys()]
+  }
+  fingerprint(include: (key: string) => boolean): string {
+    const chosen = [...this.values.entries()].filter(([key]) => include(key)).sort(([a], [b]) => a.localeCompare(b))
+    return JSON.stringify(chosen)
+  }
 }
 
 export class FakeClipboard implements SecretClipboard {

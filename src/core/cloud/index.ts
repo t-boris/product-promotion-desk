@@ -1,0 +1,108 @@
+// The cloud copy's module: one copy of the work in the cloud, one active computer at a time (owner's decision of 2026-12-12).
+// The main process makes the pieces before the core (setup.ts) and opens a waiting download before the database (restore.ts); here the
+// desk is attached to the core as its gate (`core.isActiveComputer()`), its save on quit, and the API the screens use.
+
+import { ApiError } from '../../shared/api'
+import type { CloudView } from '../../shared/cloud'
+import type { Core } from '../core'
+import { DeskService, asApiError } from './desk'
+import { CLOUD_WORDS } from './words'
+
+const desks = new WeakMap<Core, DeskService>()
+
+/** The core's desk; null when the application runs without the cloud copy. */
+export function deskOf(core: Core): DeskService | null {
+  return desks.get(core) ?? null
+}
+
+/** Called by the main process after the core is up and before automation starts (the holder's first look). */
+export async function startDesk(core: Core): Promise<void> {
+  await deskOf(core)?.start()
+}
+
+const UNAVAILABLE: CloudView = {
+  available: false,
+  signedIn: false,
+  email: null,
+  role: 'off',
+  active: true,
+  computerName: '',
+  holderName: null,
+  savedAt: null,
+  checkedAt: null,
+  request: null,
+  handover: null,
+  progress: null,
+  sessionEnded: false,
+  secretsNotOpened: false,
+  leftBehind: null,
+  problem: null
+}
+
+export function register(core: Core): void {
+  const desk = core.cloud ? new DeskService(core, core.cloud) : null
+  if (desk) {
+    desks.set(core, desk)
+    core.services.desk = desk
+    core.onShutdown(() => desk.onQuit())
+  }
+  const need = (): DeskService => {
+    if (!desk) throw new ApiError('unavailable', CLOUD_WORDS.notAvailable)
+    return desk
+  }
+  /** A step that may take minutes (an upload, a hand-over, a download) runs on; the screens follow it through the view and its events. */
+  const inBackground = (step: Promise<unknown>): void => void step.catch(() => undefined)
+
+  core.router.register({
+    'cloud.state': () => desk?.view() ?? UNAVAILABLE,
+    'cloud.refresh': async () => {
+      const d = need()
+      d.assertCan('refresh')
+      await d.refresh()
+      return d.view()
+    },
+    'cloud.createAccount': async ({ email, password }) => {
+      const d = need()
+      await d.createAccount(email, password).catch((error: unknown) => {
+        throw asApiError(error)
+      })
+      return d.view()
+    },
+    'cloud.signIn': async ({ email, password }) => {
+      const d = need()
+      await d.signIn(email, password).catch((error: unknown) => {
+        throw asApiError(error)
+      })
+      return d.view()
+    },
+    'cloud.signOut': () => {
+      const d = need()
+      inBackground(d.signOut())
+      return d.view()
+    },
+    'cloud.saveNow': () => {
+      const d = need()
+      d.assertCan('save')
+      inBackground(d.saveNow())
+      return d.view()
+    },
+    'cloud.leave': () => {
+      const d = need()
+      d.assertCan('leave')
+      inBackground(d.leave())
+      return d.view()
+    },
+    'cloud.moveHere': () => {
+      const d = need()
+      d.assertCan('move')
+      inBackground(d.moveHere())
+      return d.view()
+    },
+    'cloud.takeOver': () => {
+      const d = need()
+      d.assertCan('take')
+      inBackground(d.takeOver())
+      return d.view()
+    }
+  })
+}

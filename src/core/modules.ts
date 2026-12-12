@@ -7,6 +7,7 @@ import { register as registerPipeline } from './pipeline'
 import { register as registerMedia } from './media'
 import { register as registerFiles } from './files'
 import { register as registerTranscription } from './transcribe'
+import { register as registerCloud } from './cloud'
 
 /** Every module attaches its API handlers and services to the core here. Order matters only for services lookups at call time. */
 export function registerModules(core: Core): void {
@@ -18,4 +19,7 @@ export function registerModules(core: Core): void {
   registerMedia(core) // pictures of posts (DEC-030); before the pipeline: drafts read their pictures from it
   registerTranscription(core, core.speechModelFiles ? { files: core.speechModelFiles } : {}) // speech to text on the computer (DEC-103); before the pipeline: the Studio queues recordings with it
   registerPipeline(core) // I-4..I-8: monitoring, drafting, sending, scheduler, lifecycle, results
+  // The cloud copy (one active computer). Its save on quit is a shutdown hook registered here, before automation's (hooks run in reverse),
+  // so it runs after automation stopped and before the database closes.
+  registerCloud(core)
 }

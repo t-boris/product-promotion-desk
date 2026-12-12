@@ -34,6 +34,7 @@ import { SettingsStore } from './settings'
 import { TicketAuthority } from './tickets'
 import { registerModules } from './modules'
 import type { ModelFile } from './transcribe/models'
+import type { CloudSetup } from './cloud/setup'
 
 export interface CoreDeps {
   /** SQLite file path, or ':memory:'. */
@@ -70,6 +71,8 @@ export interface CoreDeps {
   /** A channel is checked a few minutes earlier or later than its interval says, so channels never start together (DEC-040). The application turns it on; tests leave it off for exact times. */
   scheduleJitter?: boolean
   echoLogs?: boolean
+  /** The cloud copy (one copy of the work in the cloud, one active computer); without it the computer works on its own, as before. */
+  cloud?: CloudSetup
 }
 
 /** The application core: no Electron imports, fully testable with fakes (DEC-005). */
@@ -104,6 +107,8 @@ export class Core {
   readonly services: CoreServices = {}
   readonly dataDir: string
   readonly appVersion: string
+  /** The cloud copy's pieces made by the main process before the core (a restore runs before the database opens); null without one. */
+  readonly cloud: CloudSetup | null
   /** Set by the main process: the state of the optional loopback web mode (DEC-006). */
   webMode: { enabled: boolean; url: string | null } = { enabled: false, url: null }
   /** Set by the main process: true while no application window is open. */
@@ -116,6 +121,7 @@ export class Core {
     this.db = openDatabase(deps.dbPath)
     this.dataDir = deps.dataDir
     this.appVersion = deps.appVersion
+    this.cloud = deps.cloud ?? null
     this.log = new Logger(this.db, this.events, this.clock, deps.echoLogs ?? false)
     this.settings = new SettingsStore(this.db)
     this.repos = new Repos(this.db, (connectorId) => this.connectors.get(connectorId)?.api !== undefined)
@@ -123,7 +129,7 @@ export class Core {
     this.aiActivity = new AiActivity(this.events, this.clock)
     this.engines = new EngineRegistry(deps.engines, this.settings, this.aiActivity)
     this.connectors = new Connectors(deps.connectors)
-    this.tickets = new TicketAuthority(this.clock, deps.secret)
+    this.tickets = new TicketAuthority(this.clock, deps.secret, () => this.isActiveComputer())
     this.secrets = deps.secrets ?? new UnavailableSecretStore()
     this.http = deps.http ?? createHttpPort()
     this.clipboard = deps.clipboard ?? null
@@ -173,6 +179,19 @@ export class Core {
       pause: (ms) => this.sleep(ms),
       publicFiles: async () => (account.access === 'api' ? ((await this.services.publicFiles?.open()) ?? null) : null)
     }
+  }
+
+  /**
+   * One active computer (the cloud copy): true when this computer may act on the outside world (signed out of the cloud copy, or the holder
+   * of the work). Every press that publishes asks it through its ticket, right before it happens.
+   */
+  isActiveComputer(): boolean {
+    return this.services.desk?.isActiveComputer() ?? true
+  }
+
+  /** True when new work may start here: the active computer, and not handing the work over. The scheduler and the send gate ask it. */
+  acceptsNewWork(): boolean {
+    return this.services.desk?.acceptsNewWork() ?? true
   }
 
   onShutdown(hook: () => void | Promise<void>): void {

@@ -11,6 +11,11 @@ import { ElectronBrowserService } from '../browser/electron-browser-service'
 import { RoutingBrowserService } from '../browser/routing-browser-service'
 import { createConnectors } from '../connectors'
 import { createCore } from '../core/core'
+import { startDesk } from '../core/cloud'
+import { createCloudSetup, restoreBeforeStart } from '../core/cloud/setup'
+import { deskStartFailed } from '../core/cloud/words'
+import { realTimers } from '../core/pipeline/scheduler-timing'
+import { systemClock } from '../core/ports'
 import { MEDIA_FOLDER } from '../core/media/store'
 import { getAutomation, startAutomation } from '../core/pipeline'
 import { appMenuTemplate } from './app-menu'
@@ -25,6 +30,7 @@ import { WindowSoundDecoder } from './sound-decoder'
 import { whisperBinary } from './whisper-binary'
 import { createNotificationSink } from './notifications'
 import { createTray } from './tray'
+import { cloudConfig, computerName } from './cloud-host'
 import { FileVault, TimedClipboard } from './vault'
 import { WebModeController } from './web-mode'
 
@@ -66,6 +72,28 @@ async function start(): Promise<void> {
   let readLanguage: () => 'en' | 'ru' = () => 'en'
   let electronBrowser: ElectronBrowserService | null = null
 
+  // Passwords: encrypted by the system keychain, in a file of their own next to the database (DEC-014).
+  const vault = new FileVault(join(dataDir, 'vault.bin'), safeStorage)
+  // The cloud copy (one copy of the work in the cloud, one active computer). A download of the work taken from another computer is opened
+  // here, before the database is: the downloaded database takes the place of this computer's, made right for this computer.
+  const earlyLines: string[] = []
+  const cloud = createCloudSetup({
+    dataDir,
+    config: cloudConfig((message) => earlyLines.push(message)),
+    fetch: (url, init) => fetch(url, init),
+    secrets: vault,
+    computerName: computerName(),
+    host: {
+      relaunch: () => {
+        app.relaunch()
+        app.quit()
+      }
+    },
+    clock: systemClock,
+    timers: realTimers
+  })
+  const restore = await restoreBeforeStart(cloud, systemClock)
+
   const core = createCore({
     dbPath: join(dataDir, 'ppd.sqlite'),
     dataDir,
@@ -91,8 +119,8 @@ async function start(): Promise<void> {
     mail: new ImapMailClient(),
     // Speech to text on the computer (Studio, DEC-103): the program shipped with the application, where there is one for this computer.
     transcription: { binary: whisperBinary({ platform: process.platform, arch: process.arch, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }), run: runProcess, decoder: new WindowSoundDecoder(join(import.meta.dirname, '../preload/sound.cjs')) },
-    // Passwords: encrypted by the system keychain, in a file of their own next to the database (DEC-014).
-    secrets: new FileVault(join(dataDir, 'vault.bin'), safeStorage),
+    secrets: vault,
+    cloud,
     clipboard: new TimedClipboard({ writeText: (text) => clipboard.writeText(text), readText: () => clipboard.readText() }),
     // Channels are checked a few minutes earlier or later than their interval says, so they never start together (DEC-040).
     scheduleJitter: true,
@@ -234,7 +262,21 @@ async function start(): Promise<void> {
       core.events.changed('settings')
     })
     .catch((error: unknown) => core.log.warn('engines', `No AI engine was selected automatically: ${error instanceof Error ? error.message : String(error)}`))
-  startAutomation(core, { notifier: createNotificationSink(showWindow) }).catch((error: unknown) => {
-    core.log.error('lifecycle', `Automation could not start: ${error instanceof Error ? error.message : String(error)}`)
+  for (const message of earlyLines) core.log.warn('cloud', message)
+  for (const line of restore.lines) core.log[line.level]('cloud', line.message)
+  // One active computer: the holder looks at the cloud before anything is started (bounded), and automation starts only on the computer that
+  // holds the work (or on one not signed in to the cloud copy). A computer that becomes the active one later starts it then.
+  const notifier = createNotificationSink(showWindow)
+  const startWork = (): void => {
+    if (automation.started() || !core.acceptsNewWork()) return
+    startAutomation(core, { notifier }).catch((error: unknown) => {
+      core.log.error('lifecycle', `Automation could not start: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+  const unsubscribeCloud = core.events.subscribe((event) => {
+    if (event.type === 'changed' && event.scope === 'cloud') startWork()
   })
+  core.onShutdown(unsubscribeCloud)
+  await startDesk(core).catch((error: unknown) => core.log.error('cloud', deskStartFailed(error instanceof Error ? error.message : String(error))))
+  startWork()
 }

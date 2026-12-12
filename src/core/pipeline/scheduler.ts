@@ -182,6 +182,8 @@ export class Scheduler {
 
   async tick(): Promise<void> {
     if (!this.running || this.osSuspended) return
+    // One active computer (the cloud copy): nothing is started on a computer that lost the work or is handing it over.
+    if (!this.core.acceptsNewWork()) return
     const now = this.nowMs()
     const gap = this.lastTickMs === null ? 0 : now - this.lastTickMs
     this.lastTickMs = now

@@ -283,6 +283,13 @@ export interface SecretStore {
   /** Throws if the vault is unavailable; nothing is ever stored in plain text. */
   set(key: string, value: string): Promise<void>
   delete(key: string): void
+  /** The keys of every stored value. Reads the vault file only, never the keychain. */
+  keys(): string[]
+  /**
+   * A short text that changes whenever a value under one of the chosen keys is stored, changed or removed. Reads the vault file only, never
+   * the keychain: the cloud copy compares it with the one of its last copy of the secrets.
+   */
+  fingerprint(include: (key: string) => boolean): string
 }
 
 /**

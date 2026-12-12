@@ -5,3 +5,4 @@ out/
 dist/
 coverage/
 *.log
+cloud/dist/

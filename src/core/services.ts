@@ -150,7 +150,20 @@ export interface AgentQuestions {
   working(accountId: Id): boolean
 }
 
+/**
+ * One active computer (the cloud copy, 2026-12-12): only the computer that holds the work acts on the outside world. Without the cloud copy
+ * (signed out) every computer is its own active one, as before.
+ */
+export interface DeskGate {
+  /** True when this computer may act on the outside world: not signed in to the cloud copy, or the holder of the work. Asked right before a press. */
+  isActiveComputer(): boolean
+  /** True when new work may start: the active computer, and not handing the work over to another one. Asked before anything starts. */
+  acceptsNewWork(): boolean
+}
+
 export interface CoreServices {
+  /** The cloud copy's one active computer; absent means this computer is the active one. */
+  desk?: DeskGate
   /** The picture library (DEC-030); the draft input adds the pictures of a draft to it and reads them from it. */
   media?: MediaService
   agent?: AgentQuestions

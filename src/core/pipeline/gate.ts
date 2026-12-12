@@ -18,6 +18,7 @@ import { autoCategoryOf, autoRuleId } from './modes'
 import { buildPublishRequest, publishCapability } from './request'
 import { OTHER_LOGIN_SPEAKS_REASON, type FlowStore } from './store'
 import { errorMessage, normalizeIdentity } from './util'
+import { CLOUD_WORDS } from '../cloud/words'
 
 /**
  * hold   - not allowed now; nothing changes (limits, pause, account trouble). The item stays where it is.
@@ -83,6 +84,8 @@ const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
 
 const block = (effect: GateEffect, code: string, ...reasons: string[]): GateBlock => ({ allowed: false, effect, code, reasons })
+/** The block of a computer that does not hold the work (the cloud copy's one active computer). */
+export const NOT_ACTIVE_COMPUTER_CODE = 'not_active_computer'
 
 const FINDING_NEEDS_AI_BROWSER_CODE = 'no_ai_browser'
 /** Why a capability that cannot be used stops a send, in words: which ability, what state, and what the channel's own record says about it. */
@@ -97,6 +100,8 @@ export class SendGate {
   ) {}
 
   async authorize(req: GateRequest): Promise<GateDecision> {
+    // One active computer (the cloud copy): nothing is sent from a computer that does not hold the work, nor while it hands the work over.
+    if (!this.core.acceptsNewWork()) return block('hold', NOT_ACTIVE_COMPUTER_CODE, this.core.isActiveComputer() ? CLOUD_WORDS.handingOver : CLOUD_WORDS.notActive)
     const first = this.load(req.opportunityId)
 
     let pair: { connector: Connector; ctx: ConnectorContext }
@@ -180,6 +185,8 @@ export class SendGate {
    * again: that navigates away from the form the mission has filled. Fails closed on anything it cannot confirm.
    */
   renewTicket(grant: GateGrant, automatic: boolean): TicketRenewal {
+    // The attempt in progress may finish during a hand-over (the hand-over waits for it), but not after another computer took the work.
+    if (!this.core.isActiveComputer()) return block('hold', NOT_ACTIVE_COMPUTER_CODE, CLOUD_WORDS.notActive)
     const oppId = grant.opportunity.id
     const open = this.store.openAction(oppId)
     if (!open || open.id !== grant.actionId || open.state !== 'sending') {

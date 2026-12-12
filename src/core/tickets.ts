@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { TicketError, type Clock, type SendTicket, type TicketVerifier } from './ports'
+import { CLOUD_WORDS } from './cloud/words'
 
 const DEFAULT_TTL_MS = 3 * 60 * 1000
 
@@ -20,12 +21,15 @@ export class TicketAuthority implements TicketVerifier {
 
   constructor(
     private readonly clock: Clock,
-    secret: Buffer = randomBytes(32)
+    secret: Buffer = randomBytes(32),
+    /** One active computer (the cloud copy): no ticket is issued or honoured on a computer that does not hold the work. */
+    private readonly activeComputer: () => boolean = () => true
   ) {
     this.secret = secret
   }
 
   issue(params: Pick<SendTicket, 'actionId' | 'contentHash' | 'accountId' | 'destination'>, ttlMs = DEFAULT_TTL_MS): SendTicket {
+    if (!this.activeComputer()) throw new TicketError(CLOUD_WORDS.notActive)
     const unsigned = { id: randomUUID(), ...params, expiresAt: this.clock.now().getTime() + ttlMs }
     return { ...unsigned, signature: sign(this.secret, unsigned) }
   }
@@ -36,6 +40,8 @@ export class TicketAuthority implements TicketVerifier {
 
   assertValid(ticket: SendTicket, expect: Partial<Pick<SendTicket, 'accountId' | 'destination' | 'contentHash'>> = {}): void {
     if (!ticket || typeof ticket.signature !== 'string') throw new TicketError('Missing send ticket')
+    // Asked right before every press that publishes: another computer may have taken the work over since the ticket was issued.
+    if (!this.activeComputer()) throw new TicketError(CLOUD_WORDS.notActive)
     const { signature, ...unsigned } = ticket
     const expected = Buffer.from(sign(this.secret, unsigned), 'hex')
     const given = Buffer.from(signature, 'hex')

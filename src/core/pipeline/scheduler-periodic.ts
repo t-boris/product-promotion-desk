@@ -124,6 +124,9 @@ export class PeriodicTasks {
   /** Called on every scheduler tick. Starts whatever is due and returns immediately. */
   tick(nowMs: number, paused: boolean): void {
     if (this.halted) return
+    // One active computer (the cloud copy): the tasks that run even while paused (a platform's own schedule, key renewal) act on the outside
+    // world too, so none of them runs on a computer that does not hold the work or is handing it over.
+    if (!this.core.acceptsNewWork()) return
     this.pausedAtTick = paused
     if (!this.reconciled) {
       // Closed gate: only the retry may run; nothing else is scheduled until uncertain sends are reconciled.

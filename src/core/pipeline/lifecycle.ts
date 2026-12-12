@@ -71,8 +71,16 @@ export class Automation {
   }
 
   start(options: AutomationOptions = {}): Promise<void> {
+    // One active computer (the cloud copy): a computer that does not hold the work starts nothing. Not remembered as started, so the start
+    // runs when this computer becomes the active one.
+    if (!this.startPromise && !this.core.acceptsNewWork()) return Promise.resolve()
     this.startPromise ??= this.run(options)
     return this.startPromise
+  }
+
+  /** Whether automation was started in this run of the application. */
+  started(): boolean {
+    return this.startPromise !== null
   }
 
   private async run(options: AutomationOptions): Promise<void> {

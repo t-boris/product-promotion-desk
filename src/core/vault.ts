@@ -35,4 +35,10 @@ export class UnavailableSecretStore implements SecretStore {
   delete(): void {
     // nothing is stored, nothing to delete
   }
+  keys(): string[] {
+    return []
+  }
+  fingerprint(): string {
+    return ''
+  }
 }

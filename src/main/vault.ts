@@ -8,6 +8,7 @@
 // answer and never call the encryptor. Everything that does ask is asynchronous, because macOS may show a prompt for it and the
 // application must go on answering while that prompt is open.
 
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { SecretOpenError, type SecretClipboard, type SecretStore } from '../core/ports'
@@ -109,6 +110,20 @@ export class FileVault implements SecretStore {
     if (!Object.hasOwn(file.values, key)) return
     const { [key]: _removed, ...rest } = file.values
     this.write({ version: 1, values: rest })
+  }
+
+  keys(): string[] {
+    return Object.keys(this.load().values)
+  }
+
+  /** The stored (encrypted) forms of the chosen values, hashed: a value set again or removed changes it. The keychain is not asked. */
+  fingerprint(include: (key: string) => boolean): string {
+    const values = this.load().values
+    const chosen = Object.keys(values)
+      .filter(include)
+      .sort()
+      .map((key) => [key, values[key]])
+    return createHash('sha256').update(JSON.stringify(chosen)).digest('hex')
   }
 }
 
