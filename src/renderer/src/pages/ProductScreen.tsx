@@ -3,6 +3,7 @@ import type { Product } from '../../../shared/types'
 import { useCurrentProduct } from '../product-context'
 import { NEW_PRODUCT_HREF, type ProductTab } from '../route'
 import { EmptyState, ErrorNote, Loading, OpenFormsScope, Page } from '../ui'
+import { CloudFirstRun } from './cloud/CloudFirstRun'
 import { NextStage } from './products/LaunchPath'
 import { websiteHost } from './products/product-status'
 import { ProductScope } from './products/ProductScope'
@@ -17,9 +18,13 @@ export function NoProduct({ loading, error }: { loading: boolean; error: string 
       art="product"
       title="No products yet"
       action={
-        <a className="btn btn-primary" href={NEW_PRODUCT_HREF} data-testid="add-first-product">
-          Add your first product
-        </a>
+        <>
+          <a className="btn btn-primary" href={NEW_PRODUCT_HREF} data-testid="add-first-product">
+            Add your first product
+          </a>
+          {/* A fresh computer of an owner who already works on another one: the way to the work in the cloud copy. */}
+          <CloudFirstRun />
+        </>
       }
     >
       A name plus a website address or a short description is enough to start. The app builds a passport from it for you to approve. Nothing is sent anywhere until you approve it.

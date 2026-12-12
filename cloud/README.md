@@ -14,6 +14,11 @@ stays the working store; the cloud holds snapshots, files and the record of whic
 The application carries these three public addresses and no key. Everything in the bucket lives under `u/<user id>/`:
 `snapshots/…`, `files/<sha256>`, `vault/…`.
 
+Production project `promotion-desk-cloud` (`fancy-morning-01499805`, branch `br-old-dust-beb3pwio`, AWS Ohio, Postgres 18):
+- Auth `https://ep-ancient-shape-belcsaem.neonauth.c-9.us-east-2.aws.neon.tech/neondb/auth`
+- Data API `https://ep-ancient-shape-belcsaem.apirest.c-9.us-east-2.aws.neon.tech/neondb/rest/v1`
+- Function `https://br-old-dust-beb3pwio-sync.compute.c-9.us-east-2.aws.neon.tech/`
+
 ## Auth over plain HTTP (no SDK)
 
 - `POST {auth}/sign-up/email` or `/sign-in/email` with `{"email","password"[,"name"]}` and header `Origin: http://localhost`

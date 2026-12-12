@@ -45,7 +45,46 @@ export const RU_CLOUD: Record<string, string> = {
   'The last changes could not be saved before quitting; they are saved at the next start.': 'Последние изменения не удалось сохранить до выхода; они сохранятся при следующем запуске.',
   'The session with the cloud ended; the work is not saved until you sign in again.': 'Сеанс с облаком закончился; работа не сохраняется, пока вы снова не войдёте.',
   [ANOTHER]: 'другой компьютер',
-  'The work moved from another computer: sign in again on this one.': 'Работа перенесена с другого компьютера: войдите снова на этом.'
+  'The work moved from another computer: sign in again on this one': 'Работа перенесена с другого компьютера: войдите снова на этом',
+
+  // The screens (src/renderer/src/pages/cloud): the card in the Settings, the window of a computer that does not hold the work, a fresh computer's line.
+  'Cloud copy': 'Облачная копия',
+  'Keep a copy of all your work in the cloud, so you can continue on another computer. One computer works at a time.':
+    'Храните копию всей своей работы в облаке, чтобы продолжить на другом компьютере. Одновременно работает только один компьютер.',
+  Email: 'Эл. почта',
+  'Create the cloud copy': 'Создать облачную копию',
+  'Working on this computer': 'Работает на этом компьютере',
+  'The work is on another computer.': 'Работа на другом компьютере.',
+  'Signed in as': 'Вход выполнен как',
+  'Not saved to the cloud yet · next check within 15 minutes': 'В облако ещё не сохранялось · следующая проверка в течение 15 минут',
+  'asked for the work; finishing and saving…': 'попросил работу; завершаю и сохраняю…',
+  'You can keep working; the copy finishes in the background.': 'Можно продолжать работать; копия завершится в фоне.',
+  'Sign in again to keep saving to the cloud': 'Войдите снова, чтобы работа продолжала сохраняться в облако',
+  'Save now': 'Сохранить сейчас',
+  'Leave this computer': 'Уйти с этого компьютера',
+  'Sign out': 'Выйти',
+  'Preparing the copy…': 'Готовлю копию…',
+  'Getting ready to download…': 'Готовлюсь к загрузке…',
+  'Uploading your work': 'Отправка работы в облако',
+  'Downloading your work': 'Загрузка работы из облака',
+  'Promotion Desk is working on': 'Promotion Desk работает на компьютере',
+  'No computer holds the work now': 'Сейчас работу не держит ни один компьютер',
+  'Nothing is saved in the cloud yet': 'В облаке пока ничего не сохранено',
+  'Move the work here': 'Перенести работу сюда',
+  'It checks every 15 minutes; if it is in the middle of publishing, it finishes first.':
+    'Он проверяет облако каждые 15 минут; если в это время идёт публикация, сначала он её закончит.',
+  'Take over now': 'Забрать работу сейчас',
+  'Take the work over without waiting? What was changed there after its last save stays there and is not merged.':
+    'Забрать работу, не дожидаясь? То, что изменено там после его последнего сохранения, останется там и не будет объединено.',
+  'Changes made there after its last save will not come over.': 'Изменения, сделанные там после его последнего сохранения, сюда не перейдут.',
+  'What was changed here after its last save is kept aside in a file and was not moved.':
+    'То, что изменено здесь после последнего сохранения, отложено в отдельный файл и не перенесено.',
+  'Moving the work to this computer': 'Работа переносится на этот компьютер',
+  'Promotion Desk starts again by itself when the work is here.': 'Promotion Desk перезапустится сам, когда работа будет здесь.',
+  'Sign out? This computer will then work on its own older copy, without what was done on the other computer, and what is scheduled in that copy can go out from here.':
+    'Выйти? Тогда этот компьютер будет работать со своей более старой копией, без того, что сделано на другом компьютере, и запланированное в этой копии может отправиться отсюда.',
+  'Already use Promotion Desk on another computer?': 'Уже пользуетесь Promotion Desk на другом компьютере?',
+  'Sign in to your cloud copy': 'Войти в свою облачную копию'
 }
 
 const UNITS: Record<string, string> = { GB: 'ГБ', MB: 'МБ', KB: 'КБ', B: 'Б' }
@@ -79,8 +118,29 @@ function ruReason(reason: string): string {
 /** "компьютер «MacBook Air»" in the case the sentence needs, or "другой компьютер" in it. */
 const computer = (name: string, named: (quoted: string) => string, other: string): string => (name === ANOTHER ? other : named(`«${name}»`))
 
+/** "212.5" → "212,5". */
+const ruNumber = (value: string): string => value.replace('.', ',')
+
+/** The lines of the screens that hold a time, a size or a computer's name (src/renderer/src/pages/cloud/cloud-view.ts). */
+const SCREENS: readonly PatternRule[] = [
+  [/^Last saved: (.+) · next check within 15 minutes$/, (_, time) => `Последнее сохранение: ${time} · следующая проверка в течение 15 минут`],
+  [/^Last saved there: (.+)$/, (_, time) => `Последнее сохранение там: ${time}`],
+  [/^Last saved: (.+)$/, (_, time) => `Последнее сохранение: ${time}`],
+  [/^Uploading your work: ([\d.]+) of ([\d.]+) MB$/, (_, done, total) => `Отправляю работу в облако: ${ruNumber(done)} из ${ruNumber(total)} МБ`],
+  [/^Downloading your work: ([\d.]+) of ([\d.]+) MB$/, (_, done, total) => `Загружаю работу из облака: ${ruNumber(done)} из ${ruNumber(total)} МБ`],
+  [/^\(asked (.+)\)$/, (_, time) => `(запрошено ${time})`],
+  [/^Waiting for (.+) to hand over the work…$/, (_, name) => `Жду, пока ${computer(name, (q) => `компьютер ${q}`, 'другой компьютер')} передаст работу…`],
+  [/^Is (.+) switched off\?$/, (_, name) => `${computer(name, (q) => `Компьютер ${q}`, 'Другой компьютер')} выключен?`],
+  [/^Changes made there after (.+) will not come over\.$/, (_, time) => `Изменения, сделанные там после ${time}, сюда не перейдут.`],
+  // A name may hold " at "; the time always holds a digit.
+  [/^The work was taken over by (.+) at (.*\d.*)\.$/, (_, name, time) => `Работу забрал ${computer(name, (q) => `компьютер ${q}`, 'другой компьютер')} (${time}).`],
+  [/^The work was taken over by (.+)\.$/, (_, name) => `Работу забрал ${computer(name, (q) => `компьютер ${q}`, 'другой компьютер')}.`],
+  [/^What was changed here after (.+) is kept aside in a file and was not moved\.$/, (_, time) => `То, что изменено здесь после ${time}, отложено в отдельный файл и не перенесено.`]
+]
+
 export const RU_CLOUD_PATTERNS: readonly PatternRule[] = [
   ...INNER,
+  ...SCREENS,
   [
     /^Saved to the cloud: database (\S+ \S+), (?:no new files|(\d+) new files? \((\S+ \S+)\)), in (.+)\.$/,
     (_, database, count, size, time) =>

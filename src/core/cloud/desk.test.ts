@@ -242,7 +242,9 @@ describe('moving the work', () => {
     const b = computer('MacBook Air')
     await b.desk.signIn(EMAIL, PASSWORD)
     await b.desk.moveHere()
-    expect(b.desk.view().role).toBe('waiting')
+    expect(b.desk.view()).toMatchObject({ role: 'waiting', holderName: 'Mac Studio', askedAt: expect.any(String) as unknown as string })
+    // Only the waiting computer says when it asked.
+    expect(a.desk.view().askedAt).toBeNull()
 
     await a.desk.tick()
     expect(during.length).toBe(3)
@@ -273,8 +275,11 @@ describe('moving the work', () => {
   })
 
   it('"Take over now" takes the work without waiting; the old holder learns it at its next look and stops', async () => {
-    const { cloud, computer } = world()
+    const { cloud, clock, computer } = world()
     const a = await holder(computer)
+    const ownSave = a.desk.view().savedAt
+    expect(ownSave).not.toBeNull()
+    expect(a.desk.view()).toMatchObject({ lostAt: null, lostSavedAt: null })
     const b = computer('MacBook Air')
     await b.secrets.set('apikey:9', 'b-only')
     await b.desk.signIn(EMAIL, PASSWORD)
@@ -282,8 +287,13 @@ describe('moving the work', () => {
     expect(b.relaunches).toBe(1)
     expect(cloud.deskOf(EMAIL)?.holderName).toBe('MacBook Air')
 
+    clock.advance(60 * 60_000)
     await a.desk.tick()
-    expect(a.desk.view()).toMatchObject({ role: 'lost', active: false })
+    // The screen of "lost" says when this computer found out, and its own last save: what changed here after it was not moved.
+    expect(a.desk.view()).toMatchObject({ role: 'lost', active: false, holderName: 'MacBook Air', lostAt: clock.now().toISOString(), lostSavedAt: ownSave })
+    // A look at the cloud from the screen keeps both.
+    await a.desk.refresh()
+    expect(a.desk.view()).toMatchObject({ role: 'lost', lostAt: clock.now().toISOString(), lostSavedAt: ownSave })
     expect(a.logs().some((line) => line.startsWith('This computer no longer holds the work: MacBook Air took it over.'))).toBe(true)
 
     await b.restart()
@@ -296,6 +306,15 @@ describe('moving the work', () => {
     // B's own database, never saved to the cloud, was kept aside.
     expect(readdirSync(join(b.dir, 'left-behind')).some((name) => name.endsWith('-before-cloud'))).toBe(true)
     expect(b.logs().some((line) => line.startsWith('Restored the work saved by Mac Studio: database'))).toBe(true)
+
+    // The new holder saves; the old one's screen then shows that save as the last one there, and still its own last save as the line of what was not moved.
+    clock.advance(60 * 60_000)
+    b.core.settings.setRaw('notifications.seen', { at: 'b' })
+    await b.desk.tick()
+    await a.desk.refresh()
+    expect(a.desk.view().savedAt).toBe(cloud.deskOf(EMAIL)?.savedAt)
+    expect(a.desk.view().savedAt).not.toBe(ownSave)
+    expect(a.desk.view().lostSavedAt).toBe(ownSave)
   })
 
   it('a computer taken over while it was off learns it at its start, before automation could act', async () => {

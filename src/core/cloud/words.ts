@@ -62,7 +62,7 @@ export const CLOUD_WORDS = {
 } as const
 
 /** What an account that works in a browser says after the work moved to this computer (its sign-in stays on the other one). */
-export const SIGN_IN_HERE_SIGNAL = 'The work moved from another computer: sign in again on this one.'
+export const SIGN_IN_HERE_SIGNAL = 'The work moved from another computer: sign in again on this one'
 
 export const ownDatabaseKept = (folder: string): string => `This computer's own database was kept in ${folder}.`
 export const deskStartFailed = (reason: string): string => `The cloud copy could not start: ${reason}`

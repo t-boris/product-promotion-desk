@@ -11,7 +11,7 @@ import { ElectronBrowserService } from '../browser/electron-browser-service'
 import { RoutingBrowserService } from '../browser/routing-browser-service'
 import { createConnectors } from '../connectors'
 import { createCore } from '../core/core'
-import { startDesk } from '../core/cloud'
+import { deskOf, startDesk } from '../core/cloud'
 import { createCloudSetup, restoreBeforeStart } from '../core/cloud/setup'
 import { deskStartFailed } from '../core/cloud/words'
 import { realTimers } from '../core/pipeline/scheduler-timing'
@@ -216,28 +216,45 @@ async function start(): Promise<void> {
 
   readLanguage = () => core.settings.app().language
 
+  // "Leave this computer…" (the cloud copy): in the app menu and the menu-bar menu only while this computer is signed in and holds the work. It
+  // shows the window, which shows where the work is once it is let go (the Settings card says what the hand-over is doing until then).
+  const holdsTheWork = (): boolean => {
+    const view = deskOf(core)?.view()
+    return view?.signedIn === true && view.role === 'holder'
+  }
+  const leaveComputer = (): void => {
+    showWindow()
+    core.router.call('cloud.leave', undefined).catch((error: unknown) => core.log.warn('cloud', error instanceof Error ? error.message : String(error)))
+  }
+
   // The application menu written for this app (BUG-048). It is installed here, not right after whenReady(), because "Settings…" opens a window and
   // that needs the core and the window code above; the window itself only appears at the end of this function, so the default menu is never in use.
-  const installAppMenu = (language: 'en' | 'ru'): void => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ appName: APP_NAME, isPackaged: app.isPackaged, openSettings: () => openWindow(SETTINGS_HASH), language })))
+  const installAppMenu = (language: 'en' | 'ru', holding: boolean): void => {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(appMenuTemplate({ appName: APP_NAME, isPackaged: app.isPackaged, openSettings: () => openWindow(SETTINGS_HASH), language, ...(holding ? { leaveComputer } : {}) }))
+    )
   }
   let activeLanguage = core.settings.app().language
-  installAppMenu(activeLanguage)
-  const unsubscribeLanguage = core.events.subscribe((event) => {
-    if (event.type !== 'changed' || event.scope !== 'settings') return
+  let activeHolding = holdsTheWork()
+  installAppMenu(activeLanguage, activeHolding)
+  const unsubscribeMenu = core.events.subscribe((event) => {
+    if (event.type !== 'changed' || (event.scope !== 'settings' && event.scope !== 'cloud')) return
     const next = core.settings.app().language
-    if (next === activeLanguage) return
+    const holding = holdsTheWork()
+    if (next === activeLanguage && holding === activeHolding) return
+    const languageChanged = next !== activeLanguage
     activeLanguage = next
-    installAppMenu(next)
-    electronBrowser?.refreshLanguage()
+    activeHolding = holding
+    installAppMenu(next, holding)
+    if (languageChanged) electronBrowser?.refreshLanguage()
   })
-  core.onShutdown(unsubscribeLanguage)
+  core.onShutdown(unsubscribeMenu)
 
   // Background operation (DEC-003): menu-bar status/pause/Quit, sleep and wake, notifications. Automation itself
   // starts only after the window is up, because its startup recovery may take a while.
   const automation = getAutomation(core)
   const lifecycle = installLifecycle({ app, core, showWindow, windowCount: () => BrowserWindow.getAllWindows().length, automation, powerMonitor })
-  createTray({ core, automation, showWindow, quit: lifecycle.quit })
+  createTray({ core, automation, showWindow, quit: lifecycle.quit, leaveComputer: { shown: holdsTheWork, leave: leaveComputer } })
   app.on('second-instance', showWindow)
   // Start at login and keeping the Mac awake for the schedule (DEC-054) follow the settings: applied now, on every change of them, and once a minute.
   const background = installBackground({ app, core, powerMonitor, powerSaveBlocker })

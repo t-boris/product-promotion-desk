@@ -7,6 +7,7 @@ import { call, useAction, useQuery } from '../hooks'
 import { Icon } from '../icons'
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, Hint, Loading, More, Page, Switch } from '../ui'
 import { AppearanceCard } from './AppearanceCard'
+import { CloudCard } from './cloud/CloudCard'
 import { LanguageCard } from './LanguageCard'
 import { MailboxesCard } from './channels/MailboxesCard'
 import { engineChoiceVariant, recommendedEngineId, splitEngineDetail } from './engine-detail'
@@ -22,6 +23,8 @@ export function SettingsPage() {
   // The base mailbox of the account library (DEC-037, phase C5): the Accounts screen lists logins only, the address they are made from is a setting.
   const mailboxes = useQuery('mailboxes.list', undefined, ['accounts'])
   const filePlace = useQuery('filePlace.get', undefined, ['settings'])
+  // The cloud copy (one copy of the work in the cloud, one active computer): followed through its own events, a save's progress included.
+  const cloud = useQuery('cloud.state', undefined, ['cloud'])
   // The port field: what the owner typed and has not applied yet (null shows the port in use), and why it was refused.
   const [draft, setDraft] = useState<string | null>(null)
   const [portError, setPortError] = useState<string | null>(null)
@@ -218,6 +221,8 @@ A post or a reply you gave a time goes out the same way when its time comes, wit
       <MailboxesCard mailboxes={mailboxes.data ?? []} />
 
       <FilePlaceCard state={filePlace.data} />
+
+      <CloudCard view={cloud.data} />
 
       <Card title="Local web access">
         <Hint>Serves this interface on 127.0.0.1 so it can be opened in a browser tab on this Mac, for example to check the app.</Hint>

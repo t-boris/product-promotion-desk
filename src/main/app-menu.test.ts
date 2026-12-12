@@ -1,6 +1,6 @@
 import type { MenuItemConstructorOptions } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { appMenuTemplate } from './app-menu'
+import { appMenuTemplate, leaveComputerLabel } from './app-menu'
 
 const build = (isPackaged: boolean, openSettings: () => void = () => undefined): MenuItemConstructorOptions[] =>
   appMenuTemplate({ appName: 'Product Promotion Desk', isPackaged, openSettings })
@@ -59,6 +59,20 @@ describe('the native menu written for the app (BUG-048)', () => {
     const window = submenuOf(build(true), 'Window')
     expect(window.find((item) => item.role === 'close')?.accelerator).toBe('Command+W')
     for (const role of ['minimize', 'zoom', 'front'] as const) expect(window.some((item) => item.role === role)).toBe(true)
+  })
+
+  it('offers "Leave this computer…" after Settings… only while this computer holds the work of the cloud copy, and leaves when clicked', () => {
+    expect(submenuOf(build(true), 'Product Promotion Desk').some((item) => item.label === 'Leave this computer…')).toBe(false)
+    const leaveComputer = vi.fn()
+    const appMenu = submenuOf(appMenuTemplate({ appName: 'Product Promotion Desk', isPackaged: true, openSettings: () => undefined, leaveComputer }), 'Product Promotion Desk')
+    const labels = appMenu.map((item) => item.label).filter(Boolean)
+    expect(labels).toEqual(['Settings…', 'Leave this computer…'])
+    appMenu.find((item) => item.label === 'Leave this computer…')?.click?.(undefined as never, undefined, undefined as never)
+    expect(leaveComputer).toHaveBeenCalledTimes(1)
+    const russian = submenuOf(appMenuTemplate({ appName: 'Product Promotion Desk', isPackaged: true, openSettings: () => undefined, language: 'ru', leaveComputer }), 'Product Promotion Desk')
+    expect(russian.map((item) => item.label).filter(Boolean)).toContain('Уйти с этого компьютера…')
+    expect(leaveComputerLabel('ru')).toBe('Уйти с этого компьютера…')
+    expect(leaveComputerLabel()).toBe('Leave this computer…')
   })
 
   it('localizes menu headings and items into Russian while preserving roles and shortcuts', () => {

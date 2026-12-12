@@ -334,3 +334,11 @@ describe('DomTranslationSession & slot distribution', () => {
     expect(textareaText.nodeValue).toBe('Settings')
   })
 })
+
+describe('the account line after the work moved to this computer', () => {
+  it('reads in Russian with one period', () => {
+    expect(translateText('Last checked 15:10 · The work moved from another computer: sign in again on this one.', 'ru')).toBe(
+      'Последняя проверка: 15:10 · работа перенесена с другого компьютера: войдите снова на этом.'
+    )
+  })
+})

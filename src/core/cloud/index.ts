@@ -35,6 +35,9 @@ const UNAVAILABLE: CloudView = {
   progress: null,
   sessionEnded: false,
   secretsNotOpened: false,
+  askedAt: null,
+  lostAt: null,
+  lostSavedAt: null,
   leftBehind: null,
   problem: null
 }

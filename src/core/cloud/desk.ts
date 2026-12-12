@@ -109,6 +109,9 @@ export class DeskService implements DeskGate {
       progress: this.progress ? { ...this.progress } : null,
       sessionEnded: state.email !== null && state.sessionEnded,
       secretsNotOpened: state.secretsNotOpened,
+      askedAt: role === 'waiting' ? state.requestedAt : null,
+      lostAt: role === 'lost' ? state.lostAt : null,
+      lostSavedAt: role === 'lost' ? state.lostSavedAt : null,
       leftBehind: role === 'lost' ? state.leftBehind : null,
       problem: this.problem
     }
@@ -441,6 +444,9 @@ export class DeskService implements DeskGate {
       role: 'lost',
       holderName: desk?.holderName ?? null,
       leftBehind,
+      // This computer's own last save, before the desk's time (the other computer's) takes its place below.
+      lostAt: this.nowIso(),
+      lostSavedAt: state.savedAt,
       request: null,
       generation: desk?.generation ?? state.generation,
       savedAt: desk?.savedAt ?? state.savedAt,

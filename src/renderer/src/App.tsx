@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { AgentQuestionDialog } from './AgentQuestionDialog'
 import { AiPill } from './AiProgress'
 import { FeedCount } from './FeedCount'
 import { useDomI18n, useLanguage } from './i18n'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { attentionCountTone } from './pages/attention-tone'
+import { CloudAwayScreen } from './pages/cloud/CloudAwayScreen'
+import { windowChoice } from './pages/cloud/cloud-view'
 import { useAutomation, useEvents, useQuery } from './hooks'
 import { answerCardRequest } from './pages/review/quick/store-card'
 import { Icon, type IconName } from './icons'
@@ -51,9 +53,23 @@ function browserStorage(): MenuStorage | undefined {
   }
 }
 
+/**
+ * The window. One active computer (the cloud copy, 2026-12-12): while another computer holds the work, the whole window is the cloud copy's
+ * screen instead of the application, so the older copy on this computer is never edited (a download would replace what was changed). The
+ * choice is `windowChoice`.
+ */
 export function App() {
+  useDomI18n(useLanguage())
+  const cloud = useQuery('cloud.state', undefined, ['cloud'])
+  const choice = windowChoice(cloud.data, cloud.error)
+  if (choice === 'wait') return null
+  if (choice !== 'application' && cloud.data) return <CloudAwayScreen view={cloud.data} role={choice} />
+  return <Shell />
+}
+
+/** The application: menu, toolbar and the open screen. Memoized: the cloud copy's progress events re-render only the window's choice above. */
+const Shell = memo(function Shell() {
   const lang = useLanguage()
-  useDomI18n(lang)
   const route = useHashRoute()
   const [menuOpen, setMenuOpen] = useState(() => readMenuOpen(browserStorage()))
   const showMenu = (open: boolean): void => {
@@ -206,4 +222,4 @@ export function App() {
       <AgentQuestionDialog />
     </div>
   )
-}
+})

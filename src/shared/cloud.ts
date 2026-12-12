@@ -55,6 +55,12 @@ export interface CloudView {
   sessionEnded: boolean
   /** The passwords and keys copied in the cloud could not be opened at the last download (another password): they are entered again here. */
   secretsNotOpened: boolean
+  /** Waiting: when this computer asked the holder for the work. */
+  askedAt: string | null
+  /** Lost: when this computer found that another one had taken the work over. */
+  lostAt: string | null
+  /** Lost: this computer's own last save before that; what was changed here after it is only in `leftBehind`. */
+  lostSavedAt: string | null
   /** Lost: the folder where this computer's own copy of its work was kept. */
   leftBehind: string | null
   /** The last problem with the cloud, in words; null when the last step worked. */

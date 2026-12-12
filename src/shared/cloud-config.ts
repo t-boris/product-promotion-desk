@@ -1,8 +1,8 @@
 // The three public addresses of the cloud copy (cloud/README.md): Neon Auth, the Data API with the desk functions, and the `sync` function
 // that signs addresses in the owner's folder. The application carries no key, only these addresses.
 //
-// For now they are the test project's (`ppd-cloud-test`); the production project is made later and its addresses go here. A live check
-// points the application at another project with the environment variable PPD_CLOUD_CONFIG: the path of a JSON file {auth, rest, sync}.
+// These are the production project's (`promotion-desk-cloud`). A live check points the application at another project (the test project
+// `ppd-cloud-test`, addresses in cloud/README.md) with the environment variable PPD_CLOUD_CONFIG: the path of a JSON file {auth, rest, sync}.
 
 export interface CloudConfig {
   /** Neon Auth (Managed Better Auth): sign-up, sign-in, get-session, sign-out. */
@@ -14,9 +14,9 @@ export interface CloudConfig {
 }
 
 export const CLOUD_CONFIG: CloudConfig = {
-  auth: 'https://ep-delicate-haze-bdsqrcij.neonauth.c-8.us-east-2.aws.neon.tech/neondb/auth',
-  rest: 'https://ep-delicate-haze-bdsqrcij.apirest.c-8.us-east-2.aws.neon.tech/neondb/rest/v1',
-  sync: 'https://br-cool-resonance-bd8qir9a-sync.compute.c-8.us-east-2.aws.neon.tech/'
+  auth: 'https://ep-ancient-shape-belcsaem.neonauth.c-9.us-east-2.aws.neon.tech/neondb/auth',
+  rest: 'https://ep-ancient-shape-belcsaem.apirest.c-9.us-east-2.aws.neon.tech/neondb/rest/v1',
+  sync: 'https://br-old-dust-beb3pwio-sync.compute.c-9.us-east-2.aws.neon.tech/'
 }
 
 /** The environment variable naming a JSON file of other addresses (a live check against a test project). */

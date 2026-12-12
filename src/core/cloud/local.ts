@@ -40,6 +40,9 @@ export interface CloudLocalState {
   sessionEnded: boolean
   secretsNotOpened: boolean
   leftBehind: string | null
+  /** When this computer found that another one had taken the work over, and its own last save before that (the screen of "lost" says both). */
+  lostAt: string | null
+  lostSavedAt: string | null
   request: { computerName: string; at: string } | null
   requestedAt: string | null
 }
@@ -58,6 +61,8 @@ export const EMPTY_STATE: CloudLocalState = {
   sessionEnded: false,
   secretsNotOpened: false,
   leftBehind: null,
+  lostAt: null,
+  lostSavedAt: null,
   request: null,
   requestedAt: null
 }

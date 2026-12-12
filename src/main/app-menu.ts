@@ -10,6 +10,16 @@ export interface AppMenuOptions {
   openSettings: () => void
   /** Active UI language (defaults to English). */
   language?: UiLanguage
+  /**
+   * "Leave this computer…" (the cloud copy, 2026-12-12): given only while this computer is signed in and holds the work. It saves, lets go of the
+   * work so another computer can take it at once, and the window then shows where the work is.
+   */
+  leaveComputer?: () => void
+}
+
+/** The words of "Leave this computer…" in the app menu and the menu-bar menu. */
+export function leaveComputerLabel(language: UiLanguage = 'en'): string {
+  return language === 'ru' ? 'Уйти с этого компьютера…' : 'Leave this computer…'
 }
 
 /**
@@ -17,7 +27,8 @@ export interface AppMenuOptions {
  * tested without it; src/main/index.ts builds and installs it. There is no File menu (Close is under Window, Command+W, because closing the
  * last window keeps the app running) and no Help menu (there is nothing to link to).
  */
-export function appMenuTemplate({ appName, isPackaged, openSettings, language = 'en' }: AppMenuOptions): MenuItemConstructorOptions[] {
+export function appMenuTemplate({ appName, isPackaged, openSettings, language = 'en', leaveComputer }: AppMenuOptions): MenuItemConstructorOptions[] {
+  const leaveItems: MenuItemConstructorOptions[] = leaveComputer ? [{ label: leaveComputerLabel(language), click: () => leaveComputer() }] : []
   if (language === 'ru') {
     const developerItems: MenuItemConstructorOptions[] = isPackaged
       ? []
@@ -34,6 +45,7 @@ export function appMenuTemplate({ appName, isPackaged, openSettings, language = 
           { role: 'about', label: `О ${appName}` },
           { type: 'separator' },
           { label: 'Настройки…', accelerator: 'Command+,', click: openSettings },
+          ...leaveItems,
           { type: 'separator' },
           { role: 'services', label: 'Службы' },
           { type: 'separator' },
@@ -92,6 +104,7 @@ export function appMenuTemplate({ appName, isPackaged, openSettings, language = 
         { role: 'about' },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'Command+,', click: openSettings },
+        ...leaveItems,
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },

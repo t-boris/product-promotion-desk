@@ -1,0 +1,94 @@
+/* The cloud copy (2026-12-12): the window of a computer that does not hold the work, the progress of a save or a download, and the sign-in
+   forms. Colours, sizes and spacing come from the shared tokens in styles.css; the bar is the shared `.progress` of the Analysis tab. */
+
+/* The whole window: a band as high as the toolbar under the window buttons (it drags the window), then the panel in the middle. */
+.cloud-away {
+  height: 100%;
+  display: grid;
+  grid-template-rows: var(--toolbar-h) minmax(0, 1fr);
+  background: var(--surface-0);
+}
+.cloud-away-band {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.cloud-away-body {
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  padding: var(--space-5) var(--gutter) var(--gutter);
+}
+.cloud-away-panel {
+  width: min(560px, 100%);
+  /* Centred in the free height when it fits, and from the top when the window is too low for it. */
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.cloud-away-panel .brand.cloud-away-brand {
+  padding: 0;
+  margin: 0;
+}
+.cloud-away-take {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.cloud-away-take .hint {
+  margin: 0;
+}
+.cloud-away-foot {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.cloud-away-panel code {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+/* A save or a download: the words and the percent on one line, the bar under them. */
+.cloud-progress {
+  display: flex;
+  flex-direction: column;
+}
+.cloud-progress-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.cloud-progress .progress {
+  margin: var(--space-2) 0 0;
+}
+.cloud-progress .hint {
+  margin: var(--space-2) 0 0;
+}
+
+/* The sign-in form: two fields side by side when the width allows, then the buttons. */
+.cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.cloud-form .field {
+  margin: 0;
+}
+
+/* A fresh computer's way to its work in the cloud: under "Add your first product", on a line of its own, the form left-aligned. */
+.cloud-first-run {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.cloud-first-run-line {
+  justify-content: center;
+}
+.cloud-first-run .cloud-form {
+  width: min(480px, 100%);
+  text-align: left;
+}

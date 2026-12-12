@@ -326,6 +326,8 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^Attempted (.+)$/, (_, t) => `Попытка ${t}`],
   [/^Synced (.+)$/, (_, t) => `Синхронизировано ${t}`],
   [/^As of (.+)$/, (_, t) => `По состоянию на ${t}`],
+  // The account a restore marked (the cloud copy): the signal is the application's own words, so it is translated here with the line.
+  [/^Last checked (.+) · The work moved from another computer: sign in again on this one\.$/, (_, t) => `Последняя проверка: ${t} · работа перенесена с другого компьютера: войдите снова на этом.`],
   [/^Last checked (.+)\.$/, (_, t) => `Последняя проверка: ${t}.`],
   [/^Last check: (.+)$/, (_, t) => `Последняя проверка: ${t}`],
   [/^Last check failed(.*) · retrying (.+)$/, (_, err, next) => `Последняя проверка не удалась${err} · повтор ${next}`],

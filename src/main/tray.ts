@@ -2,6 +2,7 @@ import { Menu, Tray, nativeImage, type MenuItemConstructorOptions } from 'electr
 import type { Core } from '../core/core'
 import { describeTray } from '../core/pipeline/lifecycle-status'
 import type { AutomationState } from '../shared/types'
+import { leaveComputerLabel } from './app-menu'
 import { TRAY_ICON_1X, TRAY_ICON_2X } from './tray-icon'
 
 export interface TrayAutomation {
@@ -16,6 +17,8 @@ export interface TrayOptions {
   showWindow: () => void
   /** Explicit Quit: stops all automation until the user launches the application again (DEC-003). */
   quit: () => void
+  /** "Leave this computer…" (the cloud copy): offered only while `shown()` says this computer is signed in and holds the work. */
+  leaveComputer?: { shown: () => boolean; leave: () => void }
 }
 
 /**
@@ -32,7 +35,7 @@ export function trayIcon(): Electron.NativeImage {
   return image
 }
 
-export function createTray({ core, automation, showWindow, quit }: TrayOptions): { destroy: () => void } {
+export function createTray({ core, automation, showWindow, quit, leaveComputer }: TrayOptions): { destroy: () => void } {
   let tray: Tray
   const icon = trayIcon()
   const hasIcon = !icon.isEmpty()
@@ -44,14 +47,20 @@ export function createTray({ core, automation, showWindow, quit }: TrayOptions):
     return { destroy: () => undefined }
   }
 
+  // Whether "Leave this computer…" was in the menu when it was last built: the cloud copy's events (several a second during a save) rebuild
+  // the menu only when that changes.
+  let leaveShown = false
   const render = (): void => {
-    const model = describeTray(automation.state(), automation.attentionCount(), hasIcon, core.settings.app().language)
+    const language = core.settings.app().language
+    const model = describeTray(automation.state(), automation.attentionCount(), hasIcon, language)
+    leaveShown = leaveComputer?.shown() ?? false
     const template: MenuItemConstructorOptions[] = [
       { label: model.statusLine, enabled: false },
       ...(model.attentionLine ? [{ label: model.attentionLine, enabled: false }] : []),
       { type: 'separator' },
       { label: model.openLabel, click: showWindow },
       { label: model.pauseLabel, click: () => automation.setPaused(!automation.state().paused) },
+      ...(leaveComputer && leaveShown ? [{ label: leaveComputerLabel(language), click: () => leaveComputer.leave() }] : []),
       { type: 'separator' },
       { label: model.quitLabel, click: quit }
     ]
@@ -63,6 +72,7 @@ export function createTray({ core, automation, showWindow, quit }: TrayOptions):
   render()
   const unsubscribe = core.events.subscribe((event) => {
     if (event.type === 'automation' || (event.type === 'changed' && (event.scope === 'attention' || event.scope === 'settings'))) render()
+    else if (event.type === 'changed' && event.scope === 'cloud' && (leaveComputer?.shown() ?? false) !== leaveShown) render()
   })
 
   const destroy = (): void => {
