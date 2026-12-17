@@ -102,7 +102,7 @@ describe('opening the work on another computer', () => {
 
   it('a changed password leaves the secrets unopened, says so, and the next save copies this Mac’s secrets', async () => {
     const { cloud, computer } = world()
-    const a = computer('Mac Studio')
+    const a = computer('Mac Studio').withWork()
     await a.secrets.set('apikey:1', 'sk-secret')
     await a.desk.createAccount(EMAIL, PASSWORD)
     await a.desk.idle()
@@ -127,7 +127,7 @@ describe('opening the work on another computer', () => {
 
   it('a copy saved by a newer application is refused before anything is replaced', async () => {
     const { cloud, computer } = world()
-    const a = computer('Mac Studio')
+    const a = computer('Mac Studio').withWork()
     await a.desk.createAccount(EMAIL, PASSWORD)
     await a.desk.idle()
     const key = cloud.deskOf(EMAIL)?.snapshotKey as string
@@ -146,7 +146,7 @@ describe('opening the work on another computer', () => {
 
   it('a file that arrives damaged stops the download and nothing is replaced', async () => {
     const { cloud, computer } = world()
-    const a = computer('Mac Studio')
+    const a = computer('Mac Studio').withWork()
     a.file('media/a.png', 'picture a')
     await a.desk.createAccount(EMAIL, PASSWORD)
     await a.desk.idle()

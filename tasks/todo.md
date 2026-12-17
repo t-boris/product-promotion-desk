@@ -2506,3 +2506,10 @@ Plan:
 - Settings → Cloud copy card on A in Russian: working on this computer, masked address, last saved, Save now / Leave this computer / Sign out.
 - Fixed after the screens: the account line "The work moved from another computer…" had two periods and stayed English in Russian.
 - Released as 1.5.0 with the production project's addresses (promotion-desk-cloud).
+- 1.5.0 installed on the owner's Mac 2026-12-12 16:29 (no send in progress) and released on GitHub (v1.5.0, zipped arm64 app, ad-hoc signed, steps in the notes). The switch-on stopped at the macOS Keychain prompt for the vault (owner away at the airport); the sign-up call waits for it. The test project's copy of the data was deleted (249 objects) and the local test folders removed. Owner told by Gmail (thread 1a26c283cf7033e7).
+
+### 1.5.1: two errors of 1.5.0 found by the owner's real switch-on (2026-12-16)
+- What happened: the home Mac's switch-on stopped at the Keychain prompt with the account made and nothing uploaded; the owner's fresh MacBook Air signed in, claimed the empty desk and uploaded its empty database; back home, Take over downloaded that empty copy (the home database was kept in left-behind/). Restored by hand: home app quit, the kept database put back (byte-identical), app started, it saved 16.8 MB + 194 files; the cloud copy compared table by table with home (only rows added after the save differed) and all 255 files present.
+- [x] A computer without a product never makes the first copy: when the cloud has no copy, sign-in/create says "There is no cloud copy yet: switch it on on the computer where your work is." and leaves the computer signed out (test + live in the window on the test project, EN and RU).
+- [x] After a restore, the secrets copy is recorded only when this Mac's vault holds exactly what the copy holds; a Mac with secrets of its own puts them into the next copy (test).
+- [ ] Owner's Mac: install 1.5.1, clear the wrong vaultCopy record once (cloud/state.json, app quit), prove the tokens reach the cloud copy.

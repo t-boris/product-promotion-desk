@@ -46,6 +46,7 @@ export const CLOUD_WORDS = {
   handingOver: 'This computer is handing the work over to another one, so nothing new is started on it.',
   switchedOn: 'Signed in to the cloud copy: this computer holds the work.',
   nobodyHolds: 'Signed in to the cloud copy: no computer holds the work now.',
+  noCopyYet: 'There is no cloud copy yet: switch it on on the computer where your work is.',
   signedOut: 'Signed out of the cloud copy: this computer works on its own.',
   leaving: 'Leaving this computer: finishing what is running, then saving and letting go.',
   stillBusy: 'Something was still running after 10 minutes of waiting; the work was saved and handed over without waiting longer.',

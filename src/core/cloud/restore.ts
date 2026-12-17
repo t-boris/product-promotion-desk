@@ -18,7 +18,7 @@ import type { SecretStore } from '../ports'
 import { CloudError, type CloudClient } from './client'
 import { eachLimited, hashFile, placeOf } from './files'
 import { LEFT_BEHIND_FOLDER, type CloudFolder, type ComputerIdentity, type PendingRestore } from './local'
-import { openSecrets, secretsKey, travellingFingerprint, writeTravelling } from './secrets-copy'
+import { openSecrets, secretsKey, thisMacOnly, travellingFingerprint, writeTravelling } from './secrets-copy'
 import { MANIFEST_FORMAT, type Manifest } from './snapshot'
 import { CLOUD_WORDS, SIGN_IN_HERE_SIGNAL, downloadFailed, newerCopy, ownDatabaseKept, pathsRewritten, restoreFailed, restoredLine, secretsCopied, signInAgain } from './words'
 
@@ -341,12 +341,17 @@ export async function applyPendingRestore(deps: ApplyDeps): Promise<RestoreOutco
     // The secrets: written into this Mac's vault when this Mac's key opens them.
     let secretsNotOpened = false
     let copied = 0
+    // Whether this Mac's vault now holds exactly what the copy holds; when it had secrets of its own that the copy lacks, the copy in the
+    // cloud is not this Mac's secrets and the next save makes a new one.
+    let vaultIsTheCopy = false
     const vaultFile = join(incoming, 'vault.bin')
     if (existsSync(vaultFile)) {
       const key = await secretsKey(deps.secrets)
       try {
         if (!key) throw new Error('no key')
-        copied = await writeTravelling(deps.secrets, openSecrets(key, readFileSync(vaultFile)))
+        const entries = openSecrets(key, readFileSync(vaultFile))
+        copied = await writeTravelling(deps.secrets, entries)
+        vaultIsTheCopy = deps.secrets.keys().every((name) => thisMacOnly(name) || Object.hasOwn(entries, name))
       } catch {
         secretsNotOpened = true
       }
@@ -364,8 +369,8 @@ export async function applyPendingRestore(deps: ApplyDeps): Promise<RestoreOutco
       leftBehind: null,
       pendingSave: false,
       secretsNotOpened,
-      // An unopened copy is not this Mac's: the next save makes a copy of what this Mac has.
-      vaultCopy: manifest.vault && !secretsNotOpened ? { key: manifest.vault.key, fingerprint: travellingFingerprint(deps.secrets) } : null
+      // An unopened copy, or one with fewer secrets than this Mac has, is not this Mac's: the next save makes a copy of what this Mac has.
+      vaultCopy: manifest.vault && vaultIsTheCopy ? { key: manifest.vault.key, fingerprint: travellingFingerprint(deps.secrets) } : null
     })
     folder.clearPendingRestore()
 

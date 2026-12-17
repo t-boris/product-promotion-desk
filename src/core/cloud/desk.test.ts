@@ -7,6 +7,7 @@ import { FakeCloud } from '../testing/fake-cloud'
 import { FakeClock, makeTestCore } from '../testing/fakes'
 import { CLOUD_SECRETS_KEY, CLOUD_SESSION_KEY, deriveSecretsKey, openSecrets } from './secrets-copy'
 import type { Manifest } from './snapshot'
+import { CLOUD_WORDS } from './words'
 
 const computers: Computer[] = []
 afterEach(async () => {
@@ -37,7 +38,7 @@ const ticket = (core: Computer['core']) => core.tickets.issue({ actionId: 'a1', 
 
 /** A computer that holds the work, with some of it: files that travel and files that never do, a secret. */
 async function holder(make: ReturnType<typeof world>['computer'], name = 'Mac Studio'): Promise<Computer> {
-  const a = make(name)
+  const a = make(name).withWork()
   a.file('media/a.png', 'picture a')
   a.file('post-pictures/p.jpg', 'post picture')
   a.file('profiles/p1/pic.png', 'profile picture')
@@ -74,6 +75,30 @@ describe('switching the cloud copy on', () => {
     const everything = [...a.logs(), ...(a.core.db.prepare('SELECT value FROM settings').all() as { value: string }[]).map((row) => row.value)].join('\n')
     expect(a.logs().some((line) => /^Saved to the cloud: database .+, 3 new files \(.+\), in .+\.$/.test(line))).toBe(true)
     for (const secret of [EMAIL, PASSWORD, cookie, cookie.split('=')[1] as string, 'sk-secret']) expect(everything).not.toContain(secret)
+  })
+
+  it('a computer without a product never makes the first copy: it is told there is none yet and stays signed out', async () => {
+    const { cloud, computer } = world()
+    const empty = computer('MacBook Air')
+    await expect(empty.desk.createAccount(EMAIL, PASSWORD)).rejects.toThrow(CLOUD_WORDS.noCopyYet)
+    expect(cloud.deskOf(EMAIL)?.snapshotKey ?? null).toBeNull()
+    expect(cloud.keysOf(EMAIL, 'snapshots/')).toHaveLength(0)
+    expect(empty.desk.view()).toMatchObject({ signedIn: false, role: 'off', active: true })
+    expect(empty.secrets.has(CLOUD_SESSION_KEY)).toBe(false)
+
+    // The account exists now; signing in from another computer without work is refused the same way.
+    const another = computer('iMac')
+    await expect(another.desk.signIn(EMAIL, PASSWORD)).rejects.toThrow(CLOUD_WORDS.noCopyYet)
+    expect(cloud.keysOf(EMAIL, 'snapshots/')).toHaveLength(0)
+
+    // The computer with the work makes the copy; the empty one then finds it there.
+    const studio = computer('Mac Studio').withWork()
+    await studio.desk.signIn(EMAIL, PASSWORD)
+    await studio.desk.idle()
+    expect(studio.desk.view()).toMatchObject({ role: 'holder' })
+    expect(cloud.deskOf(EMAIL)?.snapshotKey).not.toBeNull()
+    await empty.desk.signIn(EMAIL, PASSWORD)
+    expect(empty.desk.view()).toMatchObject({ signedIn: true, role: 'elsewhere', holderName: 'Mac Studio' })
   })
 
   it('a computer that signs in while another holds the work does not act', async () => {
@@ -199,7 +224,7 @@ describe('saving', () => {
 
   it('keeps the last snapshots and the copies of the secrets they name', async () => {
     const { cloud, computer } = world()
-    const a = computer('Mac Studio', { desk: { keepSnapshots: 2 } })
+    const a = computer('Mac Studio', { desk: { keepSnapshots: 2 } }).withWork()
     await a.secrets.set('apikey:1', 'sk-secret')
     await a.desk.createAccount(EMAIL, PASSWORD)
     await a.desk.idle()
@@ -232,7 +257,7 @@ describe('moving the work', () => {
         busy = false
       }
     }
-    const a = computer('Mac Studio', { extra: { sleep } })
+    const a = computer('Mac Studio', { extra: { sleep } }).withWork()
     box.a = a
     await a.desk.createAccount(EMAIL, PASSWORD)
     await a.desk.idle()
@@ -315,6 +340,27 @@ describe('moving the work', () => {
     expect(a.desk.view().savedAt).toBe(cloud.deskOf(EMAIL)?.savedAt)
     expect(a.desk.view().savedAt).not.toBe(ownSave)
     expect(a.desk.view().lostSavedAt).toBe(ownSave)
+  })
+
+  it('a computer that takes the work with secrets of its own puts them into the next copy', async () => {
+    const { cloud, clock, computer } = world()
+    await holder(computer)
+    const b = computer('MacBook Air')
+    await b.secrets.set('apikey:9', 'b-only')
+    await b.desk.signIn(EMAIL, PASSWORD)
+    await b.desk.takeOver()
+    await b.restart()
+    expect(b.desk.view().role).toBe('holder')
+
+    // Nothing changed in the database: the next look saves because this Mac's secrets are more than the copy it came with.
+    clock.advance(60 * 60_000)
+    await b.desk.tick()
+    const desk = cloud.deskOf(EMAIL)
+    expect(desk?.holderName).toBe('MacBook Air')
+    const manifest = manifestOf(cloud)
+    expect(manifest.computerName).toBe('MacBook Air')
+    const key = await deriveSecretsKey(PASSWORD, desk?.vaultSalt as string)
+    expect(openSecrets(key, cloud.objectOf(EMAIL, manifest.vault?.key as string) as Buffer)).toEqual({ 'apikey:1': 'sk-secret', 'apikey:9': 'b-only' })
   })
 
   it('a computer taken over while it was off learns it at its start, before automation could act', async () => {

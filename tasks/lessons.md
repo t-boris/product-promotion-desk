@@ -617,3 +617,13 @@
 - Rule: a wait that the result depends on belongs to the application, with a bound and a visible line, never to the AI's patience or its brief.
 - Rule: before closing or reusing a page after an action, ask what the site still does in it (upload, processing), and look at the page for it; "the AI ended" is not "the site finished".
 - Rule: when a bound is hit while work is visibly going on, leave the work alone, say so in plain words, and say what was left open.
+
+## 2026-12-12: never install a new build when the owner cannot answer the Keychain prompt
+- Pattern: every install of an ad-hoc signed build makes macOS ask for the owner's Mac password before the app can open its vault ("Product Promotion Desk Safe Storage"). I installed 1.5.0 after the owner had left for the airport; the app then could not read any password or token (cloud copy sign-up, API publishing) until the owner comes back.
+- Rule: before installing while the owner is away, ask whether they can answer the Keychain prompt; if not, do not install. Plan installs that need the vault (cloud copy switch-on) while the owner is at the Mac, or sign builds with one stable identity (PPD_SIGN_IDENTITY) so the prompt does not come back with each build.
+
+## 2026-12-16: the cloud copy's empty-cloud case was never tried; a fresh computer uploaded an empty database as the copy
+- Pattern: my live check of 1.5.0 always started from a cloud that already held a copy. The owner's real switch-on stopped at the Keychain prompt, the cloud stayed empty, and the owner's fresh MacBook Air signed in: `decide()` claimed the empty desk and uploaded its empty database. Then the home Mac pressed Take over and downloaded it (its own database was kept in left-behind/ and was put back by hand).
+- Second miss found while restoring: after a restore, the secrets copy is recorded with the fingerprint of the MERGED vault, so a computer with more secrets than the copy never uploads them.
+- Rule: for any hand-over feature, list the starting states (no copy, copy held, copy released, copy from another computer, computer with and without its own data, vault locked) and prove each one live, not only the happy path. After a restore, compare what the cloud holds (tables, files, secrets) with the source, not only the table counts.
+- Rule: while the vault is locked (Keychain prompt unanswered), API sends hang in 'sending' for days; tell the owner before leaving a build waiting for the prompt.

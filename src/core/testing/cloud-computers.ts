@@ -10,6 +10,7 @@ import type { DeskService } from '../cloud/desk'
 import type { RestoreOutcome } from '../cloud/restore'
 import { createCloudSetup, restoreBeforeStart, type CloudSetup, type DeskOptions } from '../cloud/setup'
 import type { FakeCloud } from './fake-cloud'
+import { seedProduct } from '../pipeline/scheduler-seed'
 import { MemorySecretStore, makeTestCore, type FakeClock } from './fakes'
 
 export const EMAIL = 'owner@example.com'
@@ -60,6 +61,12 @@ export class Computer {
     for (const line of outcome.lines) this.core.log[line.level]('cloud', line.message)
     await startDesk(this.core)
     return outcome
+  }
+
+  /** Gives this computer work of its own (a product): only a computer with work makes the first copy in the cloud. */
+  withWork(name = 'Vivaa'): this {
+    seedProduct(this.core, { name })
+    return this
   }
 
   /** Writes a file inside the data folder. */

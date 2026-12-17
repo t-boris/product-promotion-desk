@@ -30,6 +30,7 @@ export const RU_CLOUD: Record<string, string> = {
   'This computer is handing the work over to another one, so nothing new is started on it.': 'Этот компьютер передаёт работу другому, поэтому на нём ничего нового не запускается.',
   'Signed in to the cloud copy: this computer holds the work.': 'Вход в облачную копию выполнен: работу держит этот компьютер.',
   'Signed in to the cloud copy: no computer holds the work now.': 'Вход в облачную копию выполнен: сейчас работу не держит ни один компьютер.',
+  'There is no cloud copy yet: switch it on on the computer where your work is.': 'Облачной копии ещё нет: включите её на компьютере, где ваша работа.',
   'Signed out of the cloud copy: this computer works on its own.': 'Выход из облачной копии выполнен: этот компьютер работает сам по себе.',
   'Leaving this computer: finishing what is running, then saving and letting go.': 'Ухожу с этого компьютера: завершаю то, что выполняется, затем сохраняю и отпускаю работу.',
   'Something was still running after 10 minutes of waiting; the work was saved and handed over without waiting longer.':

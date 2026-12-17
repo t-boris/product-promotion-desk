@@ -144,6 +144,11 @@ export class DeskService implements DeskGate {
     return this.core.clock.now().toISOString()
   }
 
+  /** Whether this computer has work of its own: a product (everything else hangs on one). */
+  private hasWork(): boolean {
+    return this.core.db.prepare('SELECT 1 FROM products LIMIT 1').get() !== undefined
+  }
+
   private changes(): number {
     try {
       return (this.core.db.prepare('SELECT total_changes() AS n').get() as { n: number }).n
@@ -527,6 +532,9 @@ export class DeskService implements DeskGate {
         return
       }
     }
+    // No copy in the cloud yet: the first one is made only from a computer with work. An empty computer (a fresh install signing in to
+    // reach its work) would otherwise become the copy, and the computer with the work would then download nothing.
+    if (!desk?.holderId && !desk?.snapshotKey && !wasHolder && !this.hasWork()) throw new CloudError('failed', CLOUD_WORDS.noCopyYet)
     const claimed = await this.setup.client.rpc('desk_claim', { computer_id: me.id, computer_name: me.name, force: false })
     if (!claimed || claimed.holderId !== me.id) {
       this.update({ email, role: 'elsewhere', holderName: claimed?.holderName ?? null, sessionEnded: false, ...(claimed ? known(claimed) : {}) })
