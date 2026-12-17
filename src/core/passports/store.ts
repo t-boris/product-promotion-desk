@@ -71,16 +71,17 @@ export class ProductStore {
     return this.product(id)
   }
 
-  update(id: Id, patch: { name?: string; websiteUrl?: string | null; description?: string | null; addSiteLink?: boolean; tagSiteLink?: boolean }): Product {
+  update(id: Id, patch: { name?: string; websiteUrl?: string | null; description?: string | null; addSiteLink?: boolean; tagSiteLink?: boolean; location?: string | null }): Product {
     const current = this.product(id)
     this.db
-      .prepare('UPDATE products SET name = ?, website_url = ?, description = ?, add_site_link = ?, tag_site_link = ?, updated_at = ? WHERE id = ?')
+      .prepare('UPDATE products SET name = ?, website_url = ?, description = ?, add_site_link = ?, tag_site_link = ?, location = ?, updated_at = ? WHERE id = ?')
       .run(
         patch.name ?? current.name,
         patch.websiteUrl === undefined ? current.websiteUrl : patch.websiteUrl,
         patch.description === undefined ? current.description : patch.description,
         (patch.addSiteLink === undefined ? current.addSiteLink : patch.addSiteLink) ? 1 : 0,
         (patch.tagSiteLink === undefined ? current.tagSiteLink : patch.tagSiteLink) ? 1 : 0,
+        patch.location === undefined ? current.location : patch.location,
         this.now(),
         id
       )

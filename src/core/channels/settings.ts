@@ -2,6 +2,7 @@
 // the person can act on.
 
 import { ApiError } from '../../shared/api'
+import { MAX_LOCATION_LENGTH, cleanLocation } from '../../shared/post-location'
 import { MAX_POSTING_SLOTS, isPostingSlot, normalizeSlots } from '../../shared/schedule'
 import type { AutoCategory, ChannelLimits, ChannelSettings, MixKind, MixSetting } from '../../shared/types'
 
@@ -18,7 +19,7 @@ export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'sho
 export const MIN_MIX_DAYS = 1
 export const MAX_MIX_DAYS = 90
 
-const KNOWN = ['languages', 'style', 'topics', 'queries', 'checkIntervalMin', 'lookBackDays', 'limits', 'autoCategories', 'digestTime', 'notifications', 'mix', 'postingSlots']
+const KNOWN = ['languages', 'style', 'topics', 'queries', 'checkIntervalMin', 'lookBackDays', 'limits', 'autoCategories', 'digestTime', 'notifications', 'mix', 'postingSlots', 'location']
 
 const invalid = (message: string): ApiError => new ApiError('invalid_input', message)
 
@@ -100,6 +101,13 @@ export function applySettingsPatch(current: ChannelSettings, patch: unknown): Ch
     if (typeof given.style !== 'string') throw invalid('The style must be text.')
     if (given.style.length > MAX_STYLE) throw invalid(`The style is too long (limit ${MAX_STYLE} characters).`)
     next.style = given.style.trim()
+  }
+  // The channel's own place of posts (DEC-002): a few words, or nothing (null), which means the product's, else the application's.
+  if (given.location !== undefined) {
+    if (given.location !== null && typeof given.location !== 'string') throw invalid('The place of posts must be text.')
+    const place = cleanLocation(given.location)
+    if (place && place.length > MAX_LOCATION_LENGTH) throw invalid(`A place is at most ${MAX_LOCATION_LENGTH} characters.`)
+    next.location = place
   }
   if (given.topics !== undefined) next.topics = textList(given.topics, 'topics')
   if (given.queries !== undefined) next.queries = textList(given.queries, 'queries')

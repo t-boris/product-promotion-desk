@@ -1,6 +1,7 @@
 // API handlers: products.*, sources.*, analysis.*, passport.* (src/shared/api.ts).
 
 import { ApiError } from '../../shared/api'
+import { MAX_LOCATION_LENGTH, cleanLocation } from '../../shared/post-location'
 import type { Product, PromotionGoalInput } from '../../shared/types'
 import { tx } from '../db/database'
 import type { Core } from '../core'
@@ -39,6 +40,15 @@ function parseOptionalDescription(value: unknown): string | null | undefined {
   const text = value.trim()
   if (text.length > MAX_DESCRIPTION) throw new ApiError('invalid_input', `The description is too long (limit ${MAX_DESCRIPTION} characters).`)
   return text || null
+}
+
+/** The product's own place of posts (DEC-002): a few words, or nothing (null), which means the application's. */
+function parseOptionalLocation(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined
+  if (value !== null && typeof value !== 'string') throw new ApiError('invalid_input', 'The place of posts must be text.')
+  const place = cleanLocation(value)
+  if (place && place.length > MAX_LOCATION_LENGTH) throw new ApiError('invalid_input', `A place is at most ${MAX_LOCATION_LENGTH} characters.`)
+  return place
 }
 
 /** A product can have several goals, but not an unbounded number: the Results tab shows them all. */
@@ -106,9 +116,10 @@ export function registerHandlers(core: Core, mod: PassportModule): void {
       const description = parseOptionalDescription(args.description)
       if (args.addSiteLink !== undefined && typeof args.addSiteLink !== 'boolean') throw new ApiError('invalid_input', 'The setting for the site\'s address must be on or off.')
       if (args.tagSiteLink !== undefined && typeof args.tagSiteLink !== 'boolean') throw new ApiError('invalid_input', 'The setting for the tags of the site\'s address must be on or off.')
+      const location = parseOptionalLocation(args.location)
       const product = tx(core.db, () => {
         syncPrimary(current, { websiteUrl, description })
-        const updated = store.update(id, { name, websiteUrl, description, addSiteLink: args.addSiteLink, tagSiteLink: args.tagSiteLink })
+        const updated = store.update(id, { name, websiteUrl, description, addSiteLink: args.addSiteLink, tagSiteLink: args.tagSiteLink, location })
         if (!updated.websiteUrl && !updated.description && store.sources(id).length === 0) {
           throw new ApiError('invalid_input', 'A product needs at least a website address or a description.')
         }

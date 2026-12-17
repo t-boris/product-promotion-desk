@@ -12,6 +12,7 @@
 import { sha256OfFile } from '../pipeline/util'
 import { acceptsFile, takesLine } from './snapshot'
 import type { SendTicket } from '../ports'
+import type { LocationOutcome } from '../../shared/post-location'
 
 /** A picture the owner approved, as the mission may put it into a file input: by its name, never by a path the AI gives. */
 export interface ApprovedFile {
@@ -37,6 +38,13 @@ export interface ApprovedContent {
   flair?: string | null
   /** The approved topic of the post (Threads). The application types it into the field the AI names (browser_submit's topic_ref) and reads it back; the AI never gives or changes it. Null or left out: none. */
   topicTag?: string | null
+  /**
+   * The place the post is published with (DEC-002), resolved by the application when the post is sent; only on a post, and only on a platform where
+   * the application sets one (`takesLocation`). The application itself puts it into the form's location field before the text is typed, chooses
+   * only the site's entry of exactly that place and reads it back; a place that cannot be set is left out and the post is published without one
+   * (DEC-001). The AI never gives or changes it. Null or left out: none.
+   */
+  location?: string | null
 }
 
 /** One submission: a ticket held only for the length of `PostAuthority.lease`, and the point of no return. */
@@ -141,6 +149,11 @@ export interface PostMissionOutcome {
   required?: string | null
   /** Why the approved topic could not be put into the form (no topic field, a field that is not one, a site that changed what was typed), when that stopped the last attempt; null otherwise. */
   topic?: string | null
+  /**
+   * What became of the approved place (`ApprovedContent.location`): set and read back, or not and why. Absent when the post has no place, or the
+   * mission never came to the step that sets it (nothing was pressed then).
+   */
+  location?: LocationOutcome | null
   /** Why the run ended in an error, when it did. */
   error: string | null
   /**

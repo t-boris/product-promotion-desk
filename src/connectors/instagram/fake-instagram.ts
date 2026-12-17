@@ -17,6 +17,13 @@ export interface FakeUnifiedIgAccount {
 
 const DAY = 24 * 3_600_000
 
+/** A Facebook Page Pages Search can find (on graph.facebook.com); a place is one with a location. */
+export interface FakePlace {
+  id: string
+  name: string
+  location?: { city?: string; state?: string; country?: string; latitude?: number; longitude?: number }
+}
+
 interface FakeComment {
   id: string
   text: string
@@ -37,6 +44,8 @@ interface FakeMedia {
   altText?: string | null
   /** Tagged people passed on creation, if any. */
   userTags?: { username: string; x: number; y: number }[]
+  /** The place of the post (`location_id` of the container that was published), if any. */
+  locationId?: string
   created: number
   likes: number
   views: number
@@ -80,6 +89,12 @@ export class FakeInstagram implements HttpPort {
   givesInsights = true
   quotaUsage = 4
   quotaTotal = 100
+  /** The Pages Pages Search finds on graph.facebook.com: each one that shares a word with what is asked. */
+  places: FakePlace[] = []
+  /** Pages Search refused in Meta's words, as it is without "Page Public Metadata Access". */
+  searchRefusal: { code: number; message: string } | null = null
+  /** Every container made with a place (`location_id`) is refused this way: Instagram does not take that place. */
+  refusesLocation: { code: number; message: string; userMessage?: string } | null = null
   readonly calls: { method: string; path: string; params: Record<string, unknown>; auth: string | null }[] = []
   readonly media: FakeMedia[] = []
   readonly containers: FakeContainer[] = []
@@ -213,6 +228,12 @@ export class FakeInstagram implements HttpPort {
           data: list.map((item) => Object.fromEntries(Object.entries(item).filter(([name]) => fields.includes(name))))
         })
       }
+      if (this.host === 'graph.facebook.com' && first === 'pages' && second === 'search') {
+        if (this.searchRefusal) return this.error(400, this.searchRefusal.code, this.searchRefusal.message)
+        const words = String(query.q ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+        const found = this.places.filter((p) => words.some((word) => p.name.toLowerCase().includes(word)))
+        return this.ok({ data: found.map((p) => Object.fromEntries(Object.entries(p).filter(([name]) => fields.includes(name)))) })
+      }
       if (this.host === 'graph.facebook.com' && first === 'me' && second === 'accounts') {
         return this.ok({
           data: this.pageLinkedAccounts.map((item, idx) => ({ id: `page-${idx + 1}`, instagram_business_account: item }))
@@ -267,6 +288,11 @@ export class FakeInstagram implements HttpPort {
         const refused = fails()
         if (refused) return refused
         const kind = body.media_type
+        // Meta's page names location_id for a picture, a reel and a carousel, "not supported on images or videos in carousels", and not for a Story.
+        if (body.location_id !== undefined) {
+          if (body.is_carousel_item === true || kind === 'STORIES') return this.error(400, 100, 'location_id is not supported on carousel items or Stories')
+          if (this.refusesLocation) return this.error(400, this.refusesLocation.code, this.refusesLocation.message, this.refusesLocation.userMessage)
+        }
         const fileUrl = typeof body.image_url === 'string' ? body.image_url : typeof body.video_url === 'string' ? body.video_url : null
         if (kind === 'CAROUSEL') {
           const children = String(body.children ?? '').split(',').filter(Boolean)
@@ -317,6 +343,7 @@ export class FakeInstagram implements HttpPort {
           ...(story ? { story: true } : {}),
           ...(typeof altSource === 'string' ? { altText: altSource } : {}),
           ...(Array.isArray(tagsSource) ? { userTags: tagsSource as { username: string; x: number; y: number }[] } : {}),
+          ...(typeof container.body.location_id === 'string' ? { locationId: container.body.location_id } : {}),
           created: this.nowMs,
           likes: 0,
           views: 0,

@@ -23,6 +23,7 @@ import type {
 import type { InstagramPostForm, InstagramUserTag, VideoAs, VideoCover } from '../shared/types'
 import type { McpLaunch } from './mcp/protocol'
 import type { PostNumbers } from '../shared/post-numbers'
+import type { LocationOutcome, PostLocation } from '../shared/post-location'
 
 /** Read-only IMAP client port (REQ-013, DEC-100). Real implementation lives in src/main/mail-client.ts using imapflow + mailparser; tests use a fake. */
 export interface ImapConfig {
@@ -682,16 +683,22 @@ export interface PublishRequest {
    * answer is then `scheduled`, never `confirmed`: nothing is published yet.
    */
   publishAt?: IsoTime
+  /**
+   * The place the post is published with (DEC-002, DEC-004), resolved when it is sent: only on a post, and only on a platform that takes one
+   * (`takesLocation`). A connector that can put a place on a post sends `facebookId` and says in its answer whether the place went on
+   * (`location`); one that cannot leaves it out. Null or left out: no place.
+   */
+  location?: PostLocation | null
 }
 
 export type PublishOutcome =
-  | { status: 'confirmed'; url: string; externalId: string }
+  | { status: 'confirmed'; url: string; externalId: string; location?: LocationOutcome }
   /** Definitely not published (e.g. rejected before submission): safe to try again later. */
   | { status: 'failed'; error: string }
   /** Submitted but not confirmed: blocks any further attempt until reconciled. */
-  | { status: 'unknown'; error: string }
+  | { status: 'unknown'; error: string; location?: LocationOutcome }
   /** The platform took the post to publish at `publishAt` by itself (only in answer to a request with `publishAt`). */
-  | { status: 'scheduled'; externalId: string }
+  | { status: 'scheduled'; externalId: string; location?: LocationOutcome }
 
 /** What became of a post a platform was given to publish at a time: it went out, it is still kept, or the platform no longer has it. */
 export type ScheduledReading = { state: 'published'; url: string; externalId: string } | { state: 'waiting' } | { state: 'gone' }
@@ -890,6 +897,12 @@ export interface Connector {
    * Null when the platform gave no usable quota data; throws on refusal so the UI can explain without hiding the row.
    */
   readPublishingQuota?(ctx: ConnectorContext): Promise<PublishingQuota | null>
+  /**
+   * The Facebook place of a name, for a post's `location` (DEC-004): the id of the Facebook Page of the place whose name is the same place
+   * (`samePlace`) and that Facebook gives a location, or why there is none (Meta refused the search, no such place). Reads only; only a
+   * connector whose key may ask Meta's Graph API has it.
+   */
+  findPlace?(ctx: ConnectorContext, name: string): Promise<{ id: string; name: string } | { problem: string }>
 }
 
 /** What a community asks of a new post besides its words, read from the community itself: the labels it offers and whether one is required. */

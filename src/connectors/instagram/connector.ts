@@ -4,6 +4,7 @@ import { hasInstagramMediaOptions, instagramMediaFitProblems, normalizeAltText, 
 import type { Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
 import { isVideoMime } from '../../shared/types'
 import type { PostNumbers } from '../../shared/post-numbers'
+import { asSent, located, placeNamed, placePlan, PLACE_FIELDS, sentence } from '../place'
 import { HttpNoAnswerError } from '../../core/net/http'
 import type {
   ActivityBatch,
@@ -36,6 +37,7 @@ import {
   type InstagramInsights,
   type InstagramList,
   type InstagramMedia,
+  type InstagramPlace,
   type InstagramProfile,
   type InstagramPublishingLimit
 } from './api'
@@ -122,6 +124,12 @@ function unreadable(answer: Refusal): Error {
 }
 
 const failed = (error: string): PublishOutcome => ({ status: 'failed', error })
+
+/** Meta's page for the container names `location_id` for a picture, a reel and a carousel, and not for a Story. */
+const STORY_TAKES_NO_PLACE = 'Instagram takes no place on a Story through its API.'
+
+/** A refusal of a container the place may have caused: not one that would refuse anything (the token, a request to wait), nor an error of Instagram's own side. */
+const mayBeThePlace = (answer: Refusal): boolean => answer.status < 500 && answer.status !== 429 && !tokenRefused(answer)
 
 const DEVELOPERS = 'https://developers.facebook.com'
 
@@ -471,6 +479,27 @@ export class InstagramApiConnector implements Connector {
     return { used: Math.max(0, entry.quota_usage), limit, windowHours: Math.max(1, Math.round(duration / 3600)), readAt: ctx.clock.now().toISOString() }
   }
 
+  /**
+   * The Facebook place of a name (DEC-004), by Pages Search on graph.facebook.com: the Page of the same place that Facebook gives a location. Reads
+   * only. Only a token of Facebook Login (EAA…) talks to that host; an Instagram Login token talks to Instagram alone. Meta may refuse the search (it
+   * needs its "Page Public Metadata Access", given after App Review): then its own words say why.
+   */
+  async findPlace(ctx: ConnectorContext, name: string): Promise<{ id: string; name: string } | { problem: string }> {
+    const api = await this.client(ctx)
+    if (!api) return { problem: 'No Instagram access token is saved for this account, so Facebook was not asked.' }
+    if (!api.unified) return { problem: 'The access token of this account is an Instagram Login token, which talks to Instagram only and cannot look up Facebook places.' }
+    let found: InstagramAnswer<InstagramList<InstagramPlace>>
+    try {
+      found = await api.get<InstagramList<InstagramPlace>>('pages/search', { q: name, fields: PLACE_FIELDS })
+    } catch (error) {
+      if (error instanceof HttpNoAnswerError) return { problem: `Facebook did not answer (${error.message}), so the place was not looked up.` }
+      throw error
+    }
+    if (!found.ok) return { problem: tokenRefused(found) ? refusal(found) : `Facebook refused to look the place up: ${sentence(found.message)}` }
+    const place = placeNamed(found.result.data ?? [], name)
+    return place ? { id: place.id, name: place.name as string } : { problem: `Facebook has no place named "${name}".` }
+  }
+
   async readPostNumbers(ctx: ConnectorContext, posts: { externalId: string; url: string | null }[]): Promise<Record<string, PostNumbers>> {
     const api = await this.requireClient(ctx)
     const whole = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null)
@@ -513,22 +542,33 @@ export class InstagramApiConnector implements Connector {
       const tags = words.match(/#[\p{L}\p{N}_]+/gu)?.length ?? 0
       if (tags > MOST_HASHTAGS) return failed(`Instagram takes at most ${MOST_HASHTAGS} hashtags in a caption; this one has ${tags}. Nothing was sent.`)
     }
-    const place = await ctx.publicFiles()
-    if (!place) return failed(NO_PLACE)
+    const store = await ctx.publicFiles()
+    if (!store) return failed(NO_PLACE)
+    // The post's place (DEC-004) goes on the container that is published: a picture's, a reel's, a carousel's own; never on a carousel's items.
+    const plan = placePlan(request, postForm === 'story' ? STORY_TAKES_NO_PLACE : undefined)
+    let location = asSent(plan)
     // Every file put on its public address for this send; each is deleted when the send ends, whatever its end.
     const put: PublicFile[] = []
     try {
       const profile = await this.profile(ctx, api)
       // Instagram takes a picture only as JPEG: one of another kind is put as a JPEG copy, the original untouched.
-      for (const file of files) put.push(await place.put({ path: file.path, name: file.name, mime: file.mime }, isVideoMime(file.mime) ? undefined : { jpegUnder: MOST_PICTURE_BYTES }))
+      for (const file of files) put.push(await store.put({ path: file.path, name: file.name, mime: file.mime }, isVideoMime(file.mime) ? undefined : { jpegUnder: MOST_PICTURE_BYTES }))
       const isVideo = (index: number): boolean => isVideoMime((files[index] as (typeof files)[number]).mime)
       const urlOf = (index: number): string => (put[index] as PublicFile).url
       const caption: Record<string, unknown> = words ? { caption: words } : {}
       const altField: Record<string, unknown> = altText ? { alt_text: altText } : {}
       const tagsField: Record<string, unknown> = userTags.length > 0 ? { user_tags: userTags } : {}
-      // Instagram makes a post in two requests: a container that holds it, then the request that publishes the container.
-      const make = async (body: Record<string, unknown>, video: boolean): Promise<{ id: string } | { error: string }> => {
-        const container = await api.post<{ id?: string }>(`${profile.accountId}/media`, body)
+      // Instagram makes a post in two requests: a container that holds it, then the request that publishes the container. `placed`: the container
+      // that is published, which carries the post's place when its id is known.
+      const make = async (body: Record<string, unknown>, video: boolean, placed = false): Promise<{ id: string } | { error: string }> => {
+        const placeId = placed && plan !== null && plan.id !== null ? plan.id : null
+        let container = await api.post<{ id?: string }>(`${profile.accountId}/media`, placeId ? { ...body, location_id: placeId } : body)
+        // Refused with the place: the same container is made once more without it, and the place is said not attached in Instagram's words
+        // (DEC-001). Nothing goes out twice: a container is published only by the request that publishes it.
+        if (placeId && plan && !container.ok && mayBeThePlace(container)) {
+          location = { attached: false, place: plan.place, reason: `Instagram refused the post with this place: ${sentence(container.message)}` }
+          container = await api.post<{ id?: string }>(`${profile.accountId}/media`, body)
+        }
         if (!container.ok) return { error: `${refusal(container)} Nothing was sent.` }
         if (!container.result.id) return { error: 'Instagram took the post and returned no id for it. Nothing was published.' }
         const ready = await this.whenReady(ctx, api, container.result.id, video)
@@ -542,8 +582,8 @@ export class InstagramApiConnector implements Connector {
         // moment the owner chose (`thumb_offset`, in milliseconds); with none, Instagram takes the first frame.
         const cover: Record<string, unknown> = request.videoCover ? { thumb_offset: request.videoCover.atMs } : {}
         whole = isVideo(0)
-          ? await make({ media_type: 'REELS', video_url: urlOf(0), share_to_feed: true, ...cover, ...caption }, true)
-          : await make({ image_url: urlOf(0), ...caption, ...altField, ...tagsField }, false)
+          ? await make({ media_type: 'REELS', video_url: urlOf(0), share_to_feed: true, ...cover, ...caption }, true, true)
+          : await make({ image_url: urlOf(0), ...caption, ...altField, ...tagsField }, false, true)
       } else {
         // Several: each is a container of its own, and one more container names them all. One that fails leaves nothing published.
         const children: string[] = []
@@ -556,11 +596,11 @@ export class InstagramApiConnector implements Connector {
           if ('error' in item) return failed(item.error)
           children.push(item.id)
         }
-        whole = await make({ media_type: 'CAROUSEL', children: children.join(','), ...caption }, files.some((_, index) => isVideo(index)))
+        whole = await make({ media_type: 'CAROUSEL', children: children.join(','), ...caption }, files.some((_, index) => isVideo(index)), true)
       }
       if ('error' in whole) return failed(whole.error)
       const containerId = whole.id
-      return await this.lastStep(api, () => api.post<Published>(`${profile.accountId}/media_publish`, { creation_id: containerId }), postIdOf, this.address(profile))
+      return located(await this.lastStep(api, () => api.post<Published>(`${profile.accountId}/media_publish`, { creation_id: containerId }), postIdOf, this.address(profile)), location)
     } catch (error) {
       // Only the request that publishes can leave a doubt, and it is asked through `lastStep`: anything that fails here failed before it.
       if (error instanceof HttpNoAnswerError) return failed(`No answer came (${error.message}) before anything was published. Nothing was sent.`)
@@ -570,7 +610,7 @@ export class InstagramApiConnector implements Connector {
     }
   }
 
-  /** A reply under a comment, or a comment under the account's own post: words only. */
+  /** A reply under a comment, or a comment under the account's own post: words only, and never a place, whatever the request says. */
   private async reply(api: InstagramApi, request: PublishRequest, words: string): Promise<PublishOutcome> {
     if (!words) return failed('The reply is empty. Nothing was sent.')
     if (request.attachments.length > 0) return failed('A comment on Instagram is words only: take the picture off the reply. Nothing was sent.')

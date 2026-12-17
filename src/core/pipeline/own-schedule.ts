@@ -7,6 +7,8 @@
 // A kept post is not a send attempt: `send_actions` gets its row when the platform has published it.
 
 import { platformLabel } from '../../shared/post-format'
+import { PLACE_LOST, PostPlaces } from './post-places'
+import { samePlace, type LocationOutcome } from '../../shared/post-location'
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
 import type { PublishOutcome, PublishRequest } from '../ports'
@@ -196,12 +198,15 @@ export class OwnSchedule {
       if (decision.opportunity.scheduledAt !== at || !this.deps.byConnector(decision)) return false
       const pair = this.connector(decision.channel.id)
       if (!pair.connector.ownSchedule) return false
-      const request: PublishRequest = { ...decision.request, publishAt: at }
+      const asked: PublishRequest = { ...decision.request, publishAt: at }
       // A post the platform is not given to keep goes out from this application at its time: it is not asked about again.
-      if (pair.connector.ownSchedule.takes?.(request) === false) {
+      if (pair.connector.ownSchedule.takes?.(asked) === false) {
         this.askAgainAt.set(opportunityId, Date.parse(at))
         return false
       }
+      // The place goes with the post the platform keeps, as the id of its Facebook place (DEC-004), found now when it is not known yet.
+      const place = asked.location && pair.connector.api ? await new PostPlaces(core).complete(asked.location, decision.channel.id) : null
+      const request: PublishRequest = place ? { ...asked, location: place } : asked
       // Written before anything leaves the machine: from here on no send of this item can start without asking the platform first.
       this.db
         .prepare(
@@ -210,12 +215,20 @@ export class OwnSchedule {
         )
         .run(opportunityId, decision.channel.id, decision.account.id, decision.draft.id, decision.approval.id, decision.contentHash, request.destination, decision.authorizationBasis, decision.draft.knowledgeVersionId, JSON.stringify(request), at, store.now())
       let outcome: PublishOutcome
+      let threw = false
       try {
         outcome = await pair.connector.publish(pair.ctx, decision.ticket, request)
       } catch (error) {
+        threw = true
         outcome = { status: 'unknown', error: errorMessage(error) }
       }
       const label = platformLabel(decision.channel.platform)
+      // What became of the place is known at the hand-over: kept with the request, and written on the send when the platform has published the post.
+      if (request.location && outcome.status !== 'failed') {
+        const reason = outcome.location ? null : threw ? PLACE_LOST : 'this way of publishing puts no place on a post.'
+        const placed: LocationOutcome = outcome.location ?? { attached: false, place: request.location.name, reason: reason as string }
+        this.db.prepare('UPDATE platform_schedules SET request_json = ? WHERE opportunity_id = ?').run(JSON.stringify({ ...request, placed }), opportunityId)
+      }
       if (outcome.status === 'scheduled' && outcome.externalId) {
         this.db.prepare('UPDATE platform_schedules SET external_id = ? WHERE opportunity_id = ?').run(outcome.externalId, opportunityId)
         store.updateOpportunity(opportunityId, { reason: keptNote(decision.channel.platform) })
@@ -257,7 +270,13 @@ export class OwnSchedule {
     }
     if (opp.state !== 'ready' || opp.scheduledAt !== kept.publishAt) return false
     // A channel the owner paused sends nothing, by whichever way.
-    if (store.requireChannel(kept.channelId).status === 'paused') return false
+    const channel = store.requireChannel(kept.channelId)
+    if (channel.status === 'paused') return false
+    // The place of the post is the one in effect when it is published (REQ-002): a place changed since the hand-over takes the post back, and it is
+    // handed over again with the new one.
+    const handed = kept.request.location?.name ?? null
+    const now = new PostPlaces(core).forSend(channel, kept.request.kind === 'post' ? 'post' : 'reply')?.name ?? null
+    if (handed === null ? now !== null : now === null || !samePlace(handed, now)) return false
     const draft = core.repos.latestDraft(kept.opportunityId)
     return draft !== null && draft.id === kept.draftId && core.repos.activeApproval(draft.id)?.id === kept.approvalId
   }
@@ -410,14 +429,32 @@ export class OwnSchedule {
     const { core, store } = this.deps
     const label = this.label(kept.channelId)
     let recorded = false
+    const placed = (kept.request as PublishRequest & { placed?: LocationOutcome }).placed
     try {
       core.db.transaction(() => {
         core.db
           .prepare(
-            `INSERT INTO send_actions (id, opportunity_id, draft_id, approval_id, content_hash, account_id, destination, state, attempted_at, completed_at, result_url, result_external_id, authorization_basis, knowledge_version_id, error)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, NULL)`
+            `INSERT INTO send_actions (id, opportunity_id, draft_id, approval_id, content_hash, account_id, destination, state, attempted_at, completed_at, result_url, result_external_id, authorization_basis, knowledge_version_id, error, location_state, location_place, location_note)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
           )
-          .run(newId(), kept.opportunityId, kept.draftId, kept.approvalId, kept.contentHash, kept.accountId, kept.destination, kept.publishAt, store.now(), url || null, externalId || null, `${kept.authorizationBasis}; published by ${label} at the time it was given`, kept.knowledgeVersionId)
+          .run(
+            newId(),
+            kept.opportunityId,
+            kept.draftId,
+            kept.approvalId,
+            kept.contentHash,
+            kept.accountId,
+            kept.destination,
+            kept.publishAt,
+            store.now(),
+            url || null,
+            externalId || null,
+            `${kept.authorizationBasis}; published by ${label} at the time it was given`,
+            kept.knowledgeVersionId,
+            placed ? (placed.attached ? 'attached' : 'not_attached') : null,
+            placed?.place ?? null,
+            placed && !placed.attached ? placed.reason : null
+          )
         store.updateOpportunity(kept.opportunityId, { state: 'confirmed', reason })
         this.forget(kept.opportunityId)
       })()

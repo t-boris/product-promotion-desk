@@ -794,7 +794,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
 
     const committed = request.authority.committed
     const reported = live.reported ? { status: live.reported.status, reason: live.reported.reason } : null
-    const observed = toolbox?.observed ?? { humanCheck: null, warning: null, required: null, topic: null }
+    const observed: BrowserToolbox['observed'] = toolbox?.observed ?? { humanCheck: null, warning: null, required: null, topic: null }
     if (live.run.status === 'running') {
       if (checkStop) this.finish(live, 'needs_owner', checkStop.message)
       else if (sending?.state === 'still_sending') this.finish(live, 'needs_owner', stillSendingWords(sending.boundMs))
@@ -808,7 +808,7 @@ export class AgentRunService implements PostMissionService, WatchMissionService,
     if (toolbox?.submitDiag) {
       this.core.log.info('send', `Submit diagnostics (${account.label}): ${toolbox.submitDiag}`)
     }
-    return { ended, committed, reported, humanCheck: observed.humanCheck, warning: observed.warning, required: observed.required, topic: observed.topic, error, steps: toolbox?.steps ?? null, ...(checkStop ? { accountCheck: checkStop } : {}), ...(sending ? { sending: { state: sending.state, waitedMs: sending.waitedMs, boundMs: sending.boundMs } } : {}) }
+    return { ended, committed, reported, humanCheck: observed.humanCheck, warning: observed.warning, required: observed.required, topic: observed.topic, ...(observed.location ? { location: observed.location } : {}), error, steps: toolbox?.steps ?? null, ...(checkStop ? { accountCheck: checkStop } : {}), ...(sending ? { sending: { state: sending.state, waitedMs: sending.waitedMs, boundMs: sending.boundMs } } : {}) }
   }
 
   /**

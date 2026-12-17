@@ -65,6 +65,16 @@ export interface InstagramContainer {
   status?: string
 }
 
+/**
+ * A Facebook Page as Pages Search gives it (`GET pages/search?fields=id,name,location`, on graph.facebook.com only). A post's place (`location_id`)
+ * must be a Page with location data: Meta's page for the container says one without it fails.
+ */
+export interface InstagramPlace {
+  id: string
+  name?: string
+  location?: { city?: string; state?: string; country?: string; latitude?: number; longitude?: number }
+}
+
 export interface InstagramInsights {
   data?: { name?: string; values?: { value?: unknown }[] }[]
 }

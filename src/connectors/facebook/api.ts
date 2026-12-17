@@ -67,6 +67,16 @@ export interface GraphCounts {
   comments?: { summary?: { total_count?: number } }
 }
 
+/**
+ * A Page as Pages Search gives it (`GET pages/search?fields=id,name,location`). A place is a Page with a location: Meta's pages say a post's place
+ * must be a Page that has location data, its latitude and longitude.
+ */
+export interface GraphPlace {
+  id: string
+  name?: string
+  location?: { city?: string; state?: string; country?: string; latitude?: number; longitude?: number }
+}
+
 /** What `/{post-id}/insights` answers: one entry per metric, the number in `values[0].value`. */
 export interface GraphInsights {
   data?: { name?: string; period?: string; values?: { value?: unknown }[] }[]

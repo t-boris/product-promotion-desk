@@ -24,7 +24,9 @@ import { SendBlockedError, type GateBlock, type GateGrant, type SendGate } from 
 import type { Ingestor } from './ingest'
 import { isLoginError, type LoginWatch } from './login-watch'
 import { AI_BROWSER_BASIS, MissionPublisher, type Executor, type MissionResult } from './mission-publisher'
+import { PLACE_LOST, PostPlaces } from './post-places'
 import { buildPublishRequest } from './request'
+import type { LocationOutcome, PostLocation } from '../../shared/post-location'
 import type { ReviewFlow } from './review'
 import { StandingChecks } from './standing'
 import { SEND_LOCKED_STATES, type FlowStore } from './store'
@@ -44,12 +46,25 @@ export interface SendOptions {
 
 /** `loginLike`: the failure is worded like "not signed in", which makes the session worth checking. */
 type AttemptOutcome =
-  | { kind: 'confirmed'; url: string; externalId: string }
+  | { kind: 'confirmed'; url: string; externalId: string; location?: LocationOutcome }
   /** `hold`: nothing was submitted and the AI browser could not be used; the approval stays and the owner may press Send again. */
   | { kind: 'failed'; error: string; note?: string; loginLike?: boolean; hold?: boolean }
-  | { kind: 'unknown'; error: string; note?: string; loginLike?: boolean }
+  | { kind: 'unknown'; error: string; note?: string; loginLike?: boolean; location?: LocationOutcome }
 
 type LoginProblem = 'login' | 'captcha'
+
+/**
+ * What became of the place of a send, as the connector or the mission said (`said`), checked for shape. A send that was given a place and says
+ * nothing of it put none on: it is marked, with the reason, so a post that went out without its place is never shown as if it had one (DEC-001).
+ */
+function placeOf(said: unknown, asked: PostLocation | null): { location?: LocationOutcome } {
+  if (!asked) return {}
+  const o = said as { attached?: unknown; place?: unknown; reason?: unknown } | null | undefined
+  const place = typeof o?.place === 'string' && o.place.trim() !== '' ? o.place : asked.name
+  if (o?.attached === true) return { location: { attached: true, place } }
+  if (o?.attached === false) return { location: { attached: false, place, reason: typeof o.reason === 'string' && o.reason.trim() !== '' ? o.reason : 'the place could not be put on the post.' } }
+  return { location: { attached: false, place, reason: 'this way of publishing puts no place on a post.' } }
+}
 
 function isHttpUrl(value: string): boolean {
   try {
@@ -72,6 +87,7 @@ export class SendingFlow implements SendingService {
   private readonly results: PostResults
   private readonly ownSchedule: OwnSchedule
 
+  private readonly places: PostPlaces
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
@@ -81,6 +97,7 @@ export class SendingFlow implements SendingService {
     private readonly watch: LoginWatch
   ) {
     this.missions = new MissionPublisher(core, gate, store)
+    this.places = new PostPlaces(core)
     this.standings = new StandingChecks(core, store)
     this.results = new PostResults(core, store)
     this.ownSchedule = new OwnSchedule({
@@ -193,9 +210,12 @@ export class SendingFlow implements SendingService {
       return { kind: 'failed', error: errorMessage(error) } // nothing was submitted
     }
     if (executor === 'ai_browser') return this.publishWithAi(pair, grant, action, automatic)
+    // Through a platform's API the place goes as the id of its Facebook place (DEC-004), found now when it is not known yet; never stops the send (DEC-001).
+    // A connector that works in a browser page is given the name only, and says what it did with it (nothing, so far: the send is marked).
+    const request = grant.request.location && pair.connector.api ? { ...grant.request, location: await this.places.complete(grant.request.location, grant.channel.id) } : grant.request
     try {
-      const outcome: PublishOutcome = await pair.connector.publish(pair.ctx, grant.ticket, grant.request)
-      return this.normalize(outcome)
+      const outcome: PublishOutcome = await pair.connector.publish(pair.ctx, grant.ticket, request)
+      return this.normalize(outcome, request.location ?? null)
     } catch (error) {
       // A rejected ticket stops the connector before any write action: definitely not sent.
       if (error instanceof TicketError) return { kind: 'failed', error: `The send authorization was rejected: ${error.message}` }
@@ -204,7 +224,9 @@ export class SendingFlow implements SendingService {
       return {
         kind: 'unknown',
         error: `The connector stopped with an error, so it is not known whether the content was published: ${errorMessage(error)}.${takeover}`,
-        loginLike: isLoginError(error)
+        loginLike: isLoginError(error),
+        // A connector of a page in a browser puts no place on; one of an API may have sent it, and nobody can say (DEC-001: marked, never hidden).
+        ...placeOf(pair.connector.api ? { attached: false, reason: PLACE_LOST } : undefined, request.location ?? null)
       }
     }
   }
@@ -225,11 +247,11 @@ export class SendingFlow implements SendingService {
     }
     switch (result.status) {
       case 'confirmed':
-        return this.normalize({ status: 'confirmed', url: result.url, externalId: result.externalId })
+        return this.normalize({ status: 'confirmed', url: result.url, externalId: result.externalId, ...(result.location ? { location: result.location } : {}) }, grant.request.location ?? null)
       case 'failed':
         return { kind: 'failed', error: result.error, note: result.note, loginLike: result.auth !== undefined }
       case 'unknown':
-        return { kind: 'unknown', error: result.error, note: result.note }
+        return { kind: 'unknown', error: result.error, note: result.note, ...placeOf(result.location, grant.request.location ?? null) }
       case 'not_started':
         return { kind: 'failed', error: result.error, hold: true }
     }
@@ -256,14 +278,15 @@ export class SendingFlow implements SendingService {
     return null
   }
 
-  private normalize(outcome: PublishOutcome): AttemptOutcome {
-    const o = outcome as { status?: unknown; url?: unknown; externalId?: unknown; error?: unknown }
+  /** `asked`: the place the send was given; what the connector says became of it is kept, and a connector that says nothing put none on. */
+  private normalize(outcome: PublishOutcome, asked: PostLocation | null = null): AttemptOutcome {
+    const o = outcome as { status?: unknown; url?: unknown; externalId?: unknown; error?: unknown; location?: unknown }
     const text = (value: unknown): string => (typeof value === 'string' ? value : '')
     if (o?.status === 'confirmed') {
       const url = text(o.url)
       const externalId = text(o.externalId)
-      if (url || externalId) return { kind: 'confirmed', url, externalId }
-      return { kind: 'unknown', error: 'The connector reported success without a link or an id, so the result cannot be trusted.' }
+      if (url || externalId) return { kind: 'confirmed', url, externalId, ...placeOf(o.location, asked) }
+      return { kind: 'unknown', error: 'The connector reported success without a link or an id, so the result cannot be trusted.', ...placeOf(o.location, asked) }
     }
     if (o?.status === 'failed') {
       const error = text(o.error) || 'The platform rejected the publication.'
@@ -271,7 +294,7 @@ export class SendingFlow implements SendingService {
     }
     if (o?.status === 'unknown') {
       const error = text(o.error) || 'The result could not be confirmed.'
-      return { kind: 'unknown', error, loginLike: isLoginError(error) }
+      return { kind: 'unknown', error, loginLike: isLoginError(error), ...placeOf(o.location, asked) }
     }
     return { kind: 'unknown', error: 'The connector returned an unrecognised result.' }
   }
@@ -286,6 +309,7 @@ export class SendingFlow implements SendingService {
         this.core.db
           .prepare("UPDATE send_actions SET state = 'confirmed', completed_at = ?, result_url = ?, result_external_id = ?, error = NULL WHERE id = ?")
           .run(now, outcome.url || null, outcome.externalId || null, grant.actionId)
+        this.keepPlace(grant.actionId, outcome.location)
         this.store.updateOpportunity(oppId, { state: 'confirmed', reason: '' })
       } else if (outcome.kind === 'failed') {
         this.core.db.prepare("UPDATE send_actions SET state = 'failed', completed_at = ?, error = ? WHERE id = ?").run(now, shown, grant.actionId)
@@ -301,6 +325,7 @@ export class SendingFlow implements SendingService {
         }
       } else {
         this.core.db.prepare("UPDATE send_actions SET state = 'unknown', completed_at = NULL, error = ? WHERE id = ?").run(shown, grant.actionId)
+        this.keepPlace(grant.actionId, outcome.location)
         this.store.updateOpportunity(oppId, { state: 'unknown_result', reason: `${shown} No new attempt is possible until this is reconciled with the platform.` })
       }
     })()
@@ -309,6 +334,14 @@ export class SendingFlow implements SendingService {
     const level = outcome.kind === 'confirmed' ? 'info' : 'warn'
     this.core.log.log(level, 'send', this.describe(grant, outcome), grant.channel.id)
     return this.core.repos.action(grant.actionId)
+  }
+
+  /** What became of the place of a send that may be out (REQ-003): kept on the send, so its result shows it. Nothing when no place applied. */
+  private keepPlace(actionId: string, location: LocationOutcome | undefined): void {
+    if (!location) return
+    this.core.db
+      .prepare('UPDATE send_actions SET location_state = ?, location_place = ?, location_note = ? WHERE id = ?')
+      .run(location.attached ? 'attached' : 'not_attached', location.place, location.attached ? null : location.reason, actionId)
   }
 
   /** The line for the log and the run list: the application's wording only, never the free text of `note`. */

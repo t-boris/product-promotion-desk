@@ -43,6 +43,7 @@ function action(over: Partial<SendAction> = {}): SendAction {
     standingCheckedAt: SENT,
     standingNotice: { by: 'AutoModerator', text: AUTOMOD },
     numbers: null,
+    location: null,
     ...over
   }
 }

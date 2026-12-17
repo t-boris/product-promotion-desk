@@ -3,6 +3,7 @@ import { DEFAULT_LANGUAGE, languageFromSettings } from '../shared/language'
 import { DEFAULT_SCHEDULE_GRACE_HOURS } from '../shared/schedule'
 import { DEFAULT_THEME, appearanceOf } from '../shared/themes'
 import { DEFAULT_WEB_PORT } from '../shared/web-port'
+import { DEFAULT_POST_LOCATION } from '../shared/post-location'
 import { parseJson, toJson, type Db } from './db/database'
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -17,7 +18,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: DEFAULT_THEME,
   animatedBackground: false,
   language: DEFAULT_LANGUAGE,
-  audienceReads: true
+  audienceReads: true,
+  postLocation: DEFAULT_POST_LOCATION,
+  postPlaces: {}
 }
 
 /** Key/value settings persisted in SQLite. Also used for small pieces of runtime state (e.g. pause flag). */

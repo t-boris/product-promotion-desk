@@ -4,6 +4,8 @@ import { isVideoMime } from '../../shared/types'
 import { reelProblem } from '../../shared/video-as'
 import { statSync } from 'node:fs'
 import type { PostNumbers } from '../../shared/post-numbers'
+import type { LocationOutcome } from '../../shared/post-location'
+import { asSent, located, placeNamed, placePlan, PLACE_FIELDS, sentence, type PlacePlan } from '../place'
 import { HttpNoAnswerError } from '../../core/net/http'
 import type {
   ActivityBatch,
@@ -24,7 +26,20 @@ import type {
 } from '../../core/ports'
 import { earliestCreation } from '../reconcile'
 import { sameText, wordsWithLink } from '../text'
-import { GraphApi, looksLikeAccessToken, type GraphAnswer, type GraphComment, type GraphCounts, type GraphFrom, type GraphInsights, type GraphList, type GraphPage, type GraphPost, type GraphVideoStatus } from './api'
+import {
+  GraphApi,
+  looksLikeAccessToken,
+  type GraphAnswer,
+  type GraphComment,
+  type GraphCounts,
+  type GraphFrom,
+  type GraphInsights,
+  type GraphList,
+  type GraphPage,
+  type GraphPlace,
+  type GraphPost,
+  type GraphVideoStatus
+} from './api'
 
 export const FACEBOOK_PAGE_CONNECTOR_ID = 'facebook-page'
 
@@ -112,6 +127,38 @@ function unreadable(answer: Refusal): Error {
 }
 
 const failed = (error: string): PublishOutcome => ({ status: 'failed', error })
+
+/** Meta's page for a video on a Page (`POST /{page-id}/videos`) names no place among its parameters; its Reels guide does name one. */
+const VIDEO_TAKES_NO_PLACE = 'Facebook takes no place with a video through its API.'
+
+/**
+ * A refusal the place may have caused: an error answer that made nothing. Not one that would refuse anything (the token, a request to wait), and
+ * not one that may follow a made post (an error of Facebook's own side).
+ */
+const mayBeThePlace = (answer: Refusal): boolean => answer.status < 500 && !ON_THEIR_SIDE.includes(answer.code) && answer.code !== TOKEN_REFUSED && !WAIT.includes(answer.code)
+
+/** What came back from the request that publishes: Facebook's answer, or none at all, and then nobody knows whether Facebook acted. */
+type Sent<T> = { answer: GraphAnswer<T> } | { lost: string }
+
+/**
+ * The request that publishes, with the post's place when its id is known (`place`, DEC-004). Refused with the place, the same request goes once
+ * more without it, and the place is said not attached in Facebook's words (DEC-001): a post is never held back by its place. Nothing is sent again
+ * after an answer that may follow a made post.
+ */
+async function withPlace<T>(send: (place: Record<string, string>) => Promise<GraphAnswer<T>>, plan: PlacePlan | null): Promise<{ sent: Sent<T>; location: LocationOutcome | undefined }> {
+  const once = async (place: Record<string, string>): Promise<Sent<T>> => {
+    try {
+      return { answer: await send(place) }
+    } catch (error) {
+      if (error instanceof HttpNoAnswerError) return { lost: error.message }
+      throw error
+    }
+  }
+  if (plan === null || plan.id === null) return { sent: await once({}), location: asSent(plan) }
+  const first = await once({ place: plan.id })
+  if ('lost' in first || first.answer.ok || !mayBeThePlace(first.answer)) return { sent: first, location: asSent(plan) }
+  return { sent: await once({}), location: { attached: false, place: plan.place, reason: `Facebook refused the post with this place: ${sentence(first.answer.message)}` } }
+}
 
 const DEVELOPERS = 'https://developers.facebook.com'
 
@@ -443,17 +490,17 @@ export class FacebookPageConnector implements Connector {
   }
 
   /**
-   * The request that publishes, or that gives the post to Facebook's schedule (`kept`). No answer to it, or an error of Facebook's own side,
-   * leaves it unknown whether Facebook made it.
+   * The request that publishes, or that gives the post to Facebook's schedule (`kept`), with the post's place (`plan`) when it has one. No answer
+   * to it, or an error of Facebook's own side, leaves it unknown whether Facebook made it.
    */
-  private async lastStep(api: GraphApi, call: () => Promise<GraphAnswer<{ id?: string; post_id?: string }>>, kept = false): Promise<PublishOutcome> {
-    let answer: GraphAnswer<{ id?: string; post_id?: string }>
-    try {
-      answer = await call()
-    } catch (error) {
-      if (error instanceof HttpNoAnswerError) return { status: 'unknown', error: `Facebook did not answer (${error.message}), so it is not known whether it was published.` }
-      throw error
-    }
+  private async lastStep(api: GraphApi, send: (place: Record<string, string>) => Promise<GraphAnswer<{ id?: string; post_id?: string }>>, kept = false, plan: PlacePlan | null = null): Promise<PublishOutcome> {
+    const { sent, location } = await withPlace(send, plan)
+    return located(await this.answered(api, sent, kept), location)
+  }
+
+  private async answered(api: GraphApi, sent: Sent<{ id?: string; post_id?: string }>, kept: boolean): Promise<PublishOutcome> {
+    if ('lost' in sent) return { status: 'unknown', error: `Facebook did not answer (${sent.lost}), so it is not known whether it was published.` }
+    const answer = sent.answer
     if (!answer.ok) {
       if (answer.status >= 500 || ON_THEIR_SIDE.includes(answer.code)) return { status: 'unknown', error: `Facebook answered with an error of its own (${answer.message}), so it is not known whether it was published.` }
       return failed(`${refusal(answer)} Nothing was sent.`)
@@ -484,17 +531,22 @@ export class FacebookPageConnector implements Connector {
     const kept = request.publishAt !== undefined
     const later: Record<string, string> = kept ? { published: 'false', scheduled_publish_time: String(Math.floor(Date.parse(request.publishAt as string) / 1000)) } : {}
     if ((video || request.videoAs === 'reel') && kept) return failed('A post with a video is not given to Facebook\'s own schedule. Nothing was sent.')
+    // The post's place (DEC-004) goes on the request that publishes: the post itself, the one photo, the Reel's last step.
+    const plan = placePlan(request)
     if (request.videoAs === 'reel') {
       const notReel = reelProblem(files)
       if (notReel || !video) return failed(`${notReel ?? 'A Reel is one video.'} Nothing was sent.`)
-      return this.reel(ctx, api, page, video, words, request.videoCover?.picture ?? null)
+      return this.reel(ctx, api, page, video, words, request.videoCover?.picture ?? null, plan)
     }
     if (video && files.length > 1) return failed('A post to a Page through its API holds photos or one video, not both and not two videos. Nothing was sent.')
     if (files.length === 0 && !words) return failed('The post is empty. Nothing was sent.')
-    // The cover the owner chose goes with the video as its picture (`thumb`); with none, Facebook chooses a frame itself.
-    if (video) return this.video(ctx, api, page, request, { source: part(video), ...(request.videoCover ? { thumb: part(request.videoCover.picture) } : {}), ...(words ? { description: words } : {}) })
-    if (files.length === 0) return this.lastStep(api, () => api.post(`${page.id}/feed`, { message: words, ...(request.link ? { link: request.link } : {}), ...later }), kept)
-    if (files.length === 1 && !kept) return this.lastStep(api, () => api.post(`${page.id}/photos`, { source: part(files[0] as (typeof files)[number]), ...(words ? { caption: words } : {}) }))
+    // The cover the owner chose goes with the video as its picture (`thumb`); with none, Facebook chooses a frame itself. A video goes without a place.
+    if (video) {
+      const sent = await this.video(ctx, api, page, request, { source: part(video), ...(request.videoCover ? { thumb: part(request.videoCover.picture) } : {}), ...(words ? { description: words } : {}) })
+      return located(sent, asSent(placePlan(request, VIDEO_TAKES_NO_PLACE)))
+    }
+    if (files.length === 0) return this.lastStep(api, (place) => api.post(`${page.id}/feed`, { message: words, ...(request.link ? { link: request.link } : {}), ...later, ...place }), kept, plan)
+    if (files.length === 1 && !kept) return this.lastStep(api, (place) => api.post(`${page.id}/photos`, { source: part(files[0] as (typeof files)[number]), ...(words ? { caption: words } : {}), ...place }), false, plan)
     // Several photos, or any photo of a kept post: each is uploaded unpublished, then one post names them all. A photo that fails leaves nothing published.
     const form: Record<string, string> = { ...(words ? { message: words } : {}), ...later }
     for (const [index, file] of files.entries()) {
@@ -505,7 +557,7 @@ export class FacebookPageConnector implements Connector {
       form[`attached_media[${index}]`] = JSON.stringify({ media_fbid: photo.result.id })
     }
     if (kept) form.unpublished_content_type = 'SCHEDULED'
-    return this.lastStep(api, () => api.post(`${page.id}/feed`, form), kept)
+    return this.lastStep(api, (place) => api.post(`${page.id}/feed`, { ...form, ...place }), kept, plan)
   }
 
   /**
@@ -544,9 +596,17 @@ export class FacebookPageConnector implements Connector {
    * One video as a Reel, by Facebook's guide "Reels Publishing API": the upload is started on the Page, the file goes whole to Facebook's upload
    * host under the number Facebook gave, and the last request tells Facebook to publish it with the post's words as its description. Facebook
    * publishes a Reel once it has processed it, so its state is asked until it is published or Facebook names what is wrong with the video.
-   * Whatever stops before the last request publishes nothing.
+   * Whatever stops before the last request publishes nothing. The post's place goes with the last request, as the guide's "Tag a location" says.
    */
-  private async reel(ctx: ConnectorContext, api: GraphApi, page: GraphPage, video: { name: string; path: string; mime: string }, words: string, cover: { name: string; path: string; mime: string } | null): Promise<PublishOutcome> {
+  private async reel(
+    ctx: ConnectorContext,
+    api: GraphApi,
+    page: GraphPage,
+    video: { name: string; path: string; mime: string },
+    words: string,
+    cover: { name: string; path: string; mime: string } | null,
+    plan: PlacePlan | null
+  ): Promise<PublishOutcome> {
     let bytes: number
     try {
       bytes = statSync(video.path).size
@@ -567,15 +627,14 @@ export class FacebookPageConnector implements Connector {
       if (error instanceof HttpNoAnswerError) return failed(`No answer came from Facebook (${error.message}) before the Reel was published. Nothing was sent.`)
       throw error
     }
-    let done: GraphAnswer<{ success?: boolean }>
-    try {
-      done = await api.post<{ success?: boolean }>(`${page.id}/video_reels`, { upload_phase: 'finish', video_id: videoId, video_state: 'PUBLISHED', ...(words ? { description: words } : {}) })
-    } catch (error) {
-      if (error instanceof HttpNoAnswerError) return { status: 'unknown', error: `Facebook did not answer (${error.message}), so it is not known whether the Reel is published.` }
-      throw error
-    }
+    const { sent, location } = await withPlace(
+      (place) => api.post<{ success?: boolean }>(`${page.id}/video_reels`, { upload_phase: 'finish', video_id: videoId, video_state: 'PUBLISHED', ...(words ? { description: words } : {}), ...place }),
+      plan
+    )
+    if ('lost' in sent) return located({ status: 'unknown', error: `Facebook did not answer (${sent.lost}), so it is not known whether the Reel is published.` }, location)
+    const done = sent.answer
     if (!done.ok) {
-      if (done.status >= 500 || ON_THEIR_SIDE.includes(done.code)) return { status: 'unknown', error: `Facebook answered with an error of its own (${done.message}), so it is not known whether the Reel is published.` }
+      if (done.status >= 500 || ON_THEIR_SIDE.includes(done.code)) return located({ status: 'unknown', error: `Facebook answered with an error of its own (${done.message}), so it is not known whether the Reel is published.` }, location)
       return failed(`${refusal(done)} Nothing was sent.`)
     }
     if (done.result.success === false) return failed('Facebook did not accept the Reel for publishing. Nothing was sent.')
@@ -595,13 +654,16 @@ export class FacebookPageConnector implements Connector {
         }
         if (publishing?.publish_status === 'published' || ((publishing?.status === 'complete' || publishing?.status === 'completed') && publishing.publish_status !== 'draft')) {
           await this.coverOfReel(api, videoId, cover)
-          return { status: 'confirmed', url: await this.addressOf(api, videoId), externalId: externalIdOf(videoId) }
+          return located({ status: 'confirmed', url: await this.addressOf(api, videoId), externalId: externalIdOf(videoId) }, location)
         }
       } catch {
         // A look that failed is followed by the next one: the video is with Facebook either way.
       }
     }
-    return { status: 'unknown', error: 'Facebook took the Reel and has not published it yet: it publishes a Reel once it has processed it. The application looks for it again; you can also look at the Page and say whether it is there.' }
+    return located(
+      { status: 'unknown', error: 'Facebook took the Reel and has not published it yet: it publishes a Reel once it has processed it. The application looks for it again; you can also look at the Page and say whether it is there.' },
+      location
+    )
   }
 
   /**
@@ -661,7 +723,27 @@ export class FacebookPageConnector implements Connector {
     if (!words) return failed('The reply is empty. Nothing was sent.')
     const parent = parseExternalId(request.parentExternalId)
     if (!parent) return failed('The comment or the post this reply answers was not read through the Page\'s API, so it cannot be answered there. Nothing was sent.')
+    // A reply never carries a place, whatever the request says.
     return this.lastStep(api, () => api.post(`${parent}/comments`, { message: words }))
+  }
+
+  /**
+   * The Facebook place of a name (DEC-004), by Pages Search with the Page's token: the Page of the same place that Facebook gives a location.
+   * Reads only. Meta may refuse the search (it needs its "Page Public Metadata Access", given after App Review): then its own words say why.
+   */
+  async findPlace(ctx: ConnectorContext, name: string): Promise<{ id: string; name: string } | { problem: string }> {
+    const api = await this.client(ctx)
+    if (!api) return { problem: 'No Page access token is saved for this account, so Facebook was not asked.' }
+    let found: GraphAnswer<GraphList<GraphPlace>>
+    try {
+      found = await api.get<GraphList<GraphPlace>>('pages/search', { q: name, fields: PLACE_FIELDS })
+    } catch (error) {
+      if (error instanceof HttpNoAnswerError) return { problem: `Facebook did not answer (${error.message}), so the place was not looked up.` }
+      throw error
+    }
+    if (!found.ok) return { problem: found.code === TOKEN_REFUSED ? refusal(found) : `Facebook refused to look the place up: ${sentence(found.message)}` }
+    const place = placeNamed(found.result.data ?? [], name)
+    return place ? { id: place.id, name: place.name as string } : { problem: `Facebook has no place named "${name}".` }
   }
 
   /** Hides a comment under a Page post from other readers, or shows it again (DEC-096). */

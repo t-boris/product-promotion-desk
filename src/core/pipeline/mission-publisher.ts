@@ -18,6 +18,7 @@
 //    writes, and when it ends without a press the application reads the sign-in again and says what is true. Nothing is submitted.
 
 import { renderForPlatform } from '../../shared/post-format'
+import type { LocationOutcome } from '../../shared/post-location'
 import { isVideoMime, type Comment, type Discussion } from '../../shared/types'
 import type { Core } from '../core'
 import { TakeoverError, type Connector, type ConnectorContext, type LoginState, type PublishedRef, type PublishRequest } from '../ports'
@@ -53,15 +54,25 @@ export type { Executor }
  *  - `not_started`: the AI browser could not be used and nothing was submitted; the approval stays, the item waits.
  */
 export type MissionResult =
-  | { status: 'confirmed'; url: string; externalId: string }
+  | { status: 'confirmed'; url: string; externalId: string; location?: LocationOutcome }
   /**
    * `error` is the application's own wording. `note` is what the AI or the site said (a reason, a warning, a description of a human
    * check), bounded: it is for the owner to read next to the error and is never written to the log, because it is free text.
    * `auth`: the application itself saw a signed-out account or a human check, which makes the flow check the session and suspend the account.
    */
   | { status: 'failed'; error: string; note?: string; auth?: 'login' | 'captcha' }
-  | { status: 'unknown'; error: string; note?: string }
+  | { status: 'unknown'; error: string; note?: string; location?: LocationOutcome }
   | { status: 'not_started'; error: string }
+
+/**
+ * What became of the place of a post that was pressed (REQ-003): the mission's own finding, read back by the application. A post with a place that the
+ * mission says nothing about got none (it ended before the step, or crashed): it is marked so, never shown as placed.
+ */
+function withPlace(result: MissionResult, content: ApprovedContent, outcome: PostMissionOutcome | null): MissionResult {
+  if (!content.location || (result.status !== 'confirmed' && result.status !== 'unknown')) return result
+  const location: LocationOutcome = outcome?.location ?? { attached: false, place: content.location, reason: 'the AI browser stopped before it came to the place.' }
+  return { ...result, location }
+}
 
 /** What the authority says when the owner used a sign-in or sign-out page of the session after the sign-in was checked. */
 const SESSION_DOUBT = 'A sign-in or sign-out page was used in the account\'s browser after the sign-in was checked, so it is not known who is signed in.'
@@ -266,7 +277,18 @@ export class MissionPublisher {
     }
 
     const request = grant.request
-    const content: ApprovedContent = { kind: request.kind, title: request.title, text: request.text, link: request.link, destination: request.destination, attachments: approvedFilesOf(request.attachments), flair: request.flair ?? null, topicTag: request.topicTag ?? null }
+    // The place is not part of what was approved (it is read from the settings at the send, DEC-002), so the authority does not compare it with the draft.
+    const content: ApprovedContent = {
+      kind: request.kind,
+      title: request.title,
+      text: request.text,
+      link: request.link,
+      destination: request.destination,
+      attachments: approvedFilesOf(request.attachments),
+      flair: request.flair ?? null,
+      topicTag: request.topicTag ?? null,
+      location: request.kind === 'post' ? (request.location?.name ?? null) : null
+    }
     let authority: MissionAuthority
     try {
       authority = new MissionAuthority(this.core, this.gate, grant, content, { attachments: request.attachments }, automatic, { moved: () => session.identityEpoch() !== checkedAt })
@@ -288,7 +310,7 @@ export class MissionPublisher {
     // The account check stopped the mission before the AI was given the post (DEC-105): nothing was pressed, and its words say why.
     if (!authority.committed && outcome?.accountCheck) return checkStopped(outcome.accountCheck)
     // The authority's word decides whether the control was pressed. The AI's report is a note and is only ever shown.
-    const result = !authority.committed ? (authority.sessionMoved ? await this.afterSessionChange(pair, grant) : this.notSubmitted(outcome, crash)) : await this.readBack(pair, grant, attemptedAt, outcome, crash)
+    const result = !authority.committed ? (authority.sessionMoved ? await this.afterSessionChange(pair, grant) : this.notSubmitted(outcome, crash)) : withPlace(await this.readBack(pair, grant, attemptedAt, outcome, crash), content, outcome)
     // A publication that did not go through (it failed, was stopped, or is not known) leaves what the AI did in the log, in one event: the run keeps one line, and
     // a refusal without the steps before it does not say what the AI tried. Labels, addresses and the application's own sentences only (see `StepTrace`).
     if ((result.status === 'failed' || result.status === 'unknown') && outcome?.steps) this.core.log.warn('send', outcome.steps, grant.channel.id)

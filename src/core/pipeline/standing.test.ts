@@ -29,6 +29,7 @@ function action(overrides: Partial<SendAction> = {}): SendAction {
     standingCheckedAt: null,
     standingNotice: null,
     numbers: null,
+    location: null,
     ...overrides
   }
 }

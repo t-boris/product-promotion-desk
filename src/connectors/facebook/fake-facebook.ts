@@ -21,6 +21,15 @@ interface FakePost {
   scheduledFor: number | null
   /** What Facebook counts as views of the post. */
   views: number
+  /** The id of the place the post was published with (`place`), or null. */
+  place: string | null
+}
+
+/** A Page Pages Search can find; a place is one with a location. */
+export interface FakePlace {
+  id: string
+  name: string
+  location?: { city?: string; state?: string; country?: string; latitude?: number; longitude?: number }
 }
 
 interface FakeComment {
@@ -46,6 +55,8 @@ interface FakeReel {
   looksLeft: number
   error: string | null
   published: boolean
+  /** The place its last step named (`place`), or null. */
+  place: string | null
 }
 
 export class FakeFacebook implements HttpPort {
@@ -79,6 +90,12 @@ export class FakeFacebook implements HttpPort {
   private readonly processing = new Map<string, number>()
   /** Facebook's pages disagree on whether every app may delete a post: true makes it refuse. */
   refusesDelete = false
+  /** The Pages Pages Search finds: each one that shares a word with what is asked. */
+  places: FakePlace[] = []
+  /** Pages Search refused in Meta's words, as it is without "Page Public Metadata Access". */
+  searchRefusal: { code: number; message: string } | null = null
+  /** Every request that makes something with a place (`place`) is refused this way: Facebook does not take that place. */
+  refusesPlace: { code: number; message: string } | null = null
   private readonly unpublishedPhotos = new Map<string, { temporary: boolean }>()
   private next = 5000
   nowMs = Date.parse('2026-12-01T10:00:00.000Z')
@@ -87,8 +104,21 @@ export class FakeFacebook implements HttpPort {
     return new Date(ms).toISOString().replace(/\.\d{3}Z$/, '+0000')
   }
 
-  private newPost(message: string, from: { id: string; name: string }, extra: { photos?: number; link?: string | null } = {}): FakePost {
-    const post: FakePost = { id: `${this.page.id}_${this.next++}`, message, created: this.nowMs, fromId: from.id, fromName: from.name, photos: extra.photos ?? 0, link: extra.link ?? null, published: true, scheduledFor: null, views: 0, reactions: 0 }
+  private newPost(message: string, from: { id: string; name: string }, extra: { photos?: number; link?: string | null; place?: string | null } = {}): FakePost {
+    const post: FakePost = {
+      id: `${this.page.id}_${this.next++}`,
+      message,
+      created: this.nowMs,
+      fromId: from.id,
+      fromName: from.name,
+      photos: extra.photos ?? 0,
+      link: extra.link ?? null,
+      published: true,
+      scheduledFor: null,
+      views: 0,
+      reactions: 0,
+      place: extra.place ?? null
+    }
     this.posts.unshift(post)
     return post
   }
@@ -240,6 +270,13 @@ export class FakeFacebook implements HttpPort {
       return ok({ data: shown.slice(0, limit).map((p) => this.postJson(p)) })
     }
     if (path === `${this.page.id}/scheduled_posts`) return ok({ data: this.kept.slice(0, limit).map((p) => this.postJson(p)) })
+    if (path === 'pages/search') {
+      if (this.searchRefusal) return no(this.searchRefusal.code, this.searchRefusal.message)
+      const words = (params.q ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+      const fields = (params.fields ?? 'id,name').split(',')
+      const found = this.places.filter((p) => words.some((word) => p.name.toLowerCase().includes(word)))
+      return ok({ data: found.map((p) => Object.fromEntries(Object.entries(p).filter(([name]) => fields.includes(name)))) })
+    }
     if (path === `${this.page.id}/video_reels`) {
       const shown = [...this.reels.values()].filter((r) => r.finished && !r.error && (r.published || r.looksLeft <= 1)).reverse()
       return ok({ data: shown.slice(0, limit).map((r) => ({ id: r.id, description: r.description, updated_time: r.updatedTime })) })
@@ -286,6 +323,7 @@ export class FakeFacebook implements HttpPort {
   }
 
   private make(path: string, params: Record<string, string>, files: string[], ok: (r: unknown) => HttpResponse, no: (c: number, m: string) => HttpResponse): HttpResponse {
+    if (this.refusesPlace && params.place !== undefined) return no(this.refusesPlace.code, this.refusesPlace.message)
     if (path === `${this.page.id}/feed`) {
       const attached = Object.keys(params).filter((k) => k.startsWith('attached_media['))
       // A post for later: unpublished, with its time between 10 minutes and 30 days ahead; its photos must have been uploaded as temporary.
@@ -304,7 +342,7 @@ export class FakeFacebook implements HttpPort {
         this.unpublishedPhotos.delete(id)
       }
       if (!params.message && !params.link && attached.length === 0) return no(100, '(#100) Either link or message must be supplied')
-      const post = this.newPost(params.message ?? '', this.page, { photos: attached.length, link: params.link ?? null })
+      const post = this.newPost(params.message ?? '', this.page, { photos: attached.length, link: params.link ?? null, place: params.place ?? null })
       if (later) {
         post.published = false
         post.scheduledFor = at
@@ -314,7 +352,7 @@ export class FakeFacebook implements HttpPort {
     if (path === `${this.page.id}/video_reels`) {
       if (params.upload_phase === 'start') {
         const videoId = String(this.next++)
-        this.reels.set(videoId, { id: videoId, uploaded: false, fileName: null, fileSize: null, finished: false, description: '', updatedTime: Math.floor(this.nowMs / 1000), looksLeft: this.reelLooks, error: this.reelError, published: false })
+        this.reels.set(videoId, { id: videoId, uploaded: false, fileName: null, fileSize: null, finished: false, description: '', updatedTime: Math.floor(this.nowMs / 1000), looksLeft: this.reelLooks, error: this.reelError, published: false, place: null })
         return ok({ video_id: videoId, upload_url: `https://rupload.facebook.com/video-upload/v27.0/${videoId}` })
       }
       if (params.upload_phase === 'finish') {
@@ -324,6 +362,7 @@ export class FakeFacebook implements HttpPort {
         if (params.video_state !== 'PUBLISHED') return no(100, '(#100) Expected video_state=PUBLISHED')
         reel.finished = true
         reel.description = params.description ?? ''
+        reel.place = params.place ?? null
         reel.updatedTime = Math.floor(this.nowMs / 1000)
         return ok({ success: true })
       }
@@ -347,7 +386,7 @@ export class FakeFacebook implements HttpPort {
         this.unpublishedPhotos.set(photoId, { temporary: params.temporary === 'true' })
         return ok({ id: photoId })
       }
-      return ok({ id: photoId, post_id: this.newPost(params.caption ?? '', this.page, { photos: 1 }).id })
+      return ok({ id: photoId, post_id: this.newPost(params.caption ?? '', this.page, { photos: 1, place: params.place ?? null }).id })
     }
     const thumbnails = /^(\d+)\/thumbnails$/.exec(path)
     if (thumbnails) {

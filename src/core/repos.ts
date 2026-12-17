@@ -20,6 +20,7 @@ import type {
   Run,
   SendAction
 } from '../shared/types'
+import type { LocationOutcome } from '../shared/post-location'
 import { parseInstagramUserTags } from '../shared/instagram-media'
 import { parseQuickCard } from '../shared/quick-post'
 import { parseVideoCover } from '../shared/video-cover'
@@ -34,6 +35,7 @@ export const mapProduct = (r: Row): Product => ({
   websiteUrl: (r.website_url as string | null) ?? null,
   addSiteLink: r.add_site_link !== 0,
   tagSiteLink: r.tag_site_link === 1,
+  location: (r.location as string | null) ?? null,
   description: (r.description as string | null) ?? null,
   goals: parseJson(r.goals_json as string | null, []),
   activePassportVersionId: (r.active_passport_version_id as string | null) ?? null,
@@ -308,8 +310,17 @@ export const mapAction = (r: Row): SendAction => ({
   standingNote: (r.standing_note as string | null) ?? null,
   standingCheckedAt: (r.standing_checked_at as string | null) ?? null,
   numbers: typeof r.numbers_read_at === 'string' ? { likes: (r.likes as number | null) ?? null, comments: (r.comments as number | null) ?? null, views: (r.views as number | null) ?? null, readAt: r.numbers_read_at } : null,
-  standingNotice: typeof r.standing_notice === 'string' ? { by: (r.standing_notice_by as string | null) ?? '', text: r.standing_notice } : null
+  standingNotice: typeof r.standing_notice === 'string' ? { by: (r.standing_notice_by as string | null) ?? '', text: r.standing_notice } : null,
+  location: locationOf(r)
 })
+
+/** The place of a send as kept (migration 416): on the post, or not and why; null when none applied. */
+function locationOf(r: Row): LocationOutcome | null {
+  const place = (r.location_place as string | null) ?? ''
+  if (r.location_state === 'attached') return { attached: true, place }
+  if (r.location_state === 'not_attached') return { attached: false, place, reason: (r.location_note as string | null) ?? '' }
+  return null
+}
 
 export const mapRun = (r: Row): Run => ({
   id: r.id as string,

@@ -3,6 +3,7 @@
 // Electron IPC or over the loopback HTTP server is invisible to it.
 
 import type { PositioningAnswers } from './positioning'
+import type { PlaceStatus } from './post-location'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
 import type { TrialMetric } from './channel-trial'
@@ -263,6 +264,10 @@ export interface ApiMethods {
   'app.info': [void, AppInfo]
   'app.settings.get': [void, AppSettings]
   'app.settings.update': [Partial<AppSettings>, AppSettings]
+  // The places of posts in use and their Facebook places (DEC-004): `find` asks Meta for one now, `setLink` keeps the one of a page address the owner gave.
+  'places.list': [void, PlaceStatus[]]
+  'places.find': [{ name: string }, PlaceStatus]
+  'places.setLink': [{ name: string; link: string }, PlaceStatus]
   'automation.get': [void, AutomationState]
   'automation.setPaused': [{ paused: boolean }, AutomationState]
 
@@ -299,7 +304,7 @@ export interface ApiMethods {
   // products and passports (REQ-001)
   'products.list': [void, Product[]]
   'products.create': [{ name: string; websiteUrl?: string; description?: string }, Product]
-  'products.update': [{ id: Id; name?: string; websiteUrl?: string | null; description?: string | null; addSiteLink?: boolean; tagSiteLink?: boolean }, Product]
+  'products.update': [{ id: Id; name?: string; websiteUrl?: string | null; description?: string | null; addSiteLink?: boolean; tagSiteLink?: boolean; location?: string | null }, Product]
   'products.delete': [{ id: Id }, void]
   'products.saveGoal': [{ id: Id; goal: PromotionGoalInput }, Product]
   'products.removeGoal': [{ id: Id; goalId: Id }, Product]

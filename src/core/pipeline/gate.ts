@@ -15,6 +15,7 @@ import { scheduledByOwner, sendFitProblems, sendWays } from './send-ways'
 import { commentBodyHash, contentHash, hashedIdentity } from './hash'
 import { isPostTarget, NEW_POST_NEVER_AUTO_REASON, parentOf, postHash } from './reply-target'
 import { autoCategoryOf, autoRuleId } from './modes'
+import { PostPlaces } from './post-places'
 import { buildPublishRequest, publishCapability } from './request'
 import { OTHER_LOGIN_SPEAKS_REASON, type FlowStore } from './store'
 import { errorMessage, normalizeIdentity } from './util'
@@ -169,7 +170,8 @@ export class SendGate {
       account,
       draft: draftNow,
       approval,
-      request: buildPublishRequest(opp, draftNow, parentOf(now), destination, channel.platform),
+      // The place is read now, at the send, from the channel, the product and Settings (DEC-002): never from the approval, and never a part of the hash.
+      request: { ...buildPublishRequest(opp, draftNow, parentOf(now), destination, channel.platform), location: new PostPlaces(this.core).forSend(channel, opp.kind === 'standalone' ? 'post' : 'reply') },
       contentHash: hash,
       authorizationBasis: approval.approvedBy === 'user' ? `user approval ${approval.id}` : `auto rule ${approval.ruleId}`
     }

@@ -200,7 +200,13 @@ class ComposerMissions implements PostMissionService {
       for (const step of this.shape.steps) await did('browser_click', { ref: step })
       await did('browser_snapshot', {})
     }
-    await did('browser_submit', content.text.trim() === '' ? { submit_ref: 'e5' } : { text_ref: 'e4', submit_ref: 'e5' })
+    const submit = content.text.trim() === '' ? { submit_ref: 'e5' } : { text_ref: 'e4', submit_ref: 'e5' }
+    await did('browser_submit', submit)
+    // A post with a place (Instagram, Facebook): the first submit only puts the place on, and asks to look again and submit again.
+    if (!request.authority.committed && /call browser_submit again/.test(this.told.at(-1) ?? '')) {
+      await did('browser_snapshot', {})
+      await did('browser_submit', submit)
+    }
     return { ended: 'finished', committed: request.authority.committed, reported: null, humanCheck: null, warning: null, error: null }
   }
 }
@@ -271,6 +277,15 @@ describe.each(PLATFORMS.map((p) => p.platform))('%s: an approved quick post is s
     // The app cannot read this platform back, so the result is the owner's to confirm (DEC-034).
     expect(action.state).toBe('unknown')
     expect(world.connector.published).toHaveLength(0)
+    // The place of posts (REQ-001, DEC-001): Instagram and Facebook are given Miami, Florida; this stand-in form has no location field, so the post
+    // still goes out, and its result says the place was not put on. Other platforms get no place and no mark.
+    if (name === 'instagram' || name === 'facebook') {
+      expect(content.location).toBe('Miami, Florida')
+      expect(world.core.repos.action(action.id).location).toMatchObject({ attached: false, place: 'Miami, Florida' })
+    } else {
+      expect(content.location ?? null).toBeNull()
+      expect(world.core.repos.action(action.id).location).toBeNull()
+    }
   })
 
   it('a picture alone (no caption) is a post too: nothing is typed, the control is pressed under a ticket', async () => {

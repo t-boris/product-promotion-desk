@@ -12,8 +12,10 @@ import { stat } from 'node:fs/promises'
 import { handleKey } from '../../shared/people'
 import { SessionChangedError, TakeoverError, type BrowserPage, type PageStep } from '../ports'
 import type { McpTool, McpToolHost, McpToolResult } from '../mcp/protocol'
-import { DECLINE_OFFER_RULE, DOCUMENT_TOKEN_SCRIPT, approvedFileProblem, blurFieldScript, captionCounterScript, closesForm, declinesOffer, describeHeld, changesPostSettings, changesProfile, communitiesShown, communityOf, destinationMatches, fieldValueScript, filesHeldScript, fileInputProblem, formTextScript, isAttachControl, looksLikeProgress, looksLikeSubmit, neverClicked, nextControlProblem, opensFileChooser, onComposePage, composePageOf, parseHeldFiles, parseHeldText, replyTarget, platformWarning, sameContent, usesComposerDialog, type HeldText, type PostSetup, type SubmitLease } from './post-submit'
+import { DECLINE_OFFER_RULE, DOCUMENT_TOKEN_SCRIPT, approvedFileProblem, blurFieldScript, captionCounterScript, closesForm, declinesOffer, describeHeld, changesPostSettings, changesProfile, communitiesShown, communityOf, destinationMatches, fieldValueScript, filesHeldScript, fileInputProblem, formTextScript, isAttachControl, looksLikeProgress, looksLikeSubmit, neverClicked, nextControlProblem, opensFileChooser, onComposePage, composePageOf, parseHeldFiles, parseHeldText, replyTarget, platformWarning, sameContent, usesComposerDialog, type ApprovedContent, type HeldText, type PostSetup, type SubmitLease } from './post-submit'
 import { choosesFromList, findConfirm, findExpander, findFlairOption, flairShown, offeredFlairs, openerProblem, requiredUnmet } from './flair'
+import { cleanLocation, type LocationOutcome } from '../../shared/post-location'
+import { composerTextScript, findLocationControl, findPanelBack, findPlaceSearch, firstLinesScript, isLocationControl, isLocationEntry, parseFirstLines, pickSuggestion, placeQuery, placeShownIn, samePlace, suggestionCandidates } from './place'
 import { isJoinControl, joinNamesCommunity, JOIN_AMBIGUOUS, JOIN_CHANGED, JOIN_CLICK_ONLY, JOIN_INSTRUCTIONS, JOIN_PRESSED, JOIN_WRONG_PAGE, type JoinSetup } from './join'
 import { describeBox, describeScroll, parseSnapshot, renderElements, renderPictures, snapshotScript, snapshotSignature, type PageSnapshot, type SnapshotElement } from './snapshot'
 import { markComposerScript } from './post-sending'
@@ -264,7 +266,19 @@ const POST_PICTURES =
 const POST_TOPIC =
   'The owner approved a topic for this post. The form has a field for it, named like "Add a topic": pass its label as topic_ref in browser_submit, and the application types the approved topic itself, before the text. When the field shows only after a click on a control of that name, click it once while the form is empty. You never type a topic and never choose a suggested one. If the form has no topic field, call report_result with needs_owner and say so.'
 
-const postTools = (pictures: string[], flair: string | null, topic = false): McpTool[] => [
+/**
+ * The place the owner's settings give a post (feature default-location-on-published-posts-miami-fl) is put on it by the application, like the flair and
+ * the topic, and with no tool of the AI's: the first browser_submit of a form does it (see `setPlace`), and a place that cannot be added never stops the post.
+ */
+const POST_LOCATION =
+  'The owner\'s settings give this post a place, and the application puts it on the post itself: the FIRST browser_submit on a form does only that (it finds the form\'s location field, such as "Add location", or its "Check in" itself, types the place, chooses the site\'s entry of exactly that place and checks that the form shows it) and types and presses nothing of the post. Then look at the page again with browser_snapshot and call browser_submit again with the same kind of labels. A place that cannot be added is no reason to stop or to report needs_owner: the post goes on without it. You never click, type or choose anything in a location field yourself.'
+const SUBMIT_PLACE =
+  " When the owner's settings give the post a place, the first call on a form only puts the place on it (its answer says so, and that nothing of the post was typed or pressed): look at the page again and call browser_submit again."
+
+/** The place a post goes out with (`ApprovedContent.location`), cleaned; null for a reply and for a post that has none. */
+const placeOf = (content: ApprovedContent): string | null => (content.kind === 'post' ? cleanLocation(content.location) : null)
+
+const postTools = (pictures: string[], flair: string | null, topic = false, place = false): McpTool[] => [
   TOOLS[0] as McpTool,
   TOOLS[1] as McpTool,
   tool('browser_click', `Click an element, like a person with the mouse, to get to the form (open the thread, the comment box, the reply field: the "Reply" control under a comment, a "Create post" button). A control named like one that publishes is clicked only while every field of the page is empty, to open a form; with text in any field nothing is clicked. The control that publishes the form is pressed by browser_submit alone. ${DECLINE_OFFER_RULE} Waits for the page to react.`, { ref }, ['ref']),
@@ -275,7 +289,7 @@ const postTools = (pictures: string[], flair: string | null, topic = false): Mcp
   TOOLS.find((t) => t.name === 'browser_wait_for') as McpTool,
   tool(
     'browser_submit',
-    `Publish the approved content: the application itself types it into the fields you name (you never give it any text), reads every field back, looks at the page once more and then presses the control you name. Call it once, when the form is open and empty (with the approved pictures in it, when there are any) and you can see its fields and its button in browser_snapshot. text_ref is the field for the text (a text box: the comment box, the body); title_ref and link_ref only when the approved content has a title or a link, and the form has fields for them; topic_ref only when the approved content has a topic (the field named like "Add a topic"); submit_ref is the button of the form, named like Post, Reply, Comment, Submit, Publish or Save. ${TWO_STEP_FORM} The labels must be the ones of your last browser_snapshot: look again after the page changed. If the answer says nothing was submitted, you may look again and call it again; if it says the control was pressed, do not call it again.`,
+    `Publish the approved content: the application itself types it into the fields you name (you never give it any text), reads every field back, looks at the page once more and then presses the control you name. Call it once, when the form is open and empty (with the approved pictures in it, when there are any) and you can see its fields and its button in browser_snapshot. text_ref is the field for the text (a text box: the comment box, the body); title_ref and link_ref only when the approved content has a title or a link, and the form has fields for them; topic_ref only when the approved content has a topic (the field named like "Add a topic"); submit_ref is the button of the form, named like Post, Reply, Comment, Submit, Publish or Save. ${TWO_STEP_FORM}${place ? SUBMIT_PLACE : ''} The labels must be the ones of your last browser_snapshot: look again after the page changed. If the answer says nothing was submitted, you may look again and call it again; if it says the control was pressed, do not call it again.`,
     {
       text_ref: { type: 'string', description: 'The label of the field the text goes into, like e12' },
       title_ref: { type: 'string', description: 'The label of the title field, only when the approved content has a title' },
@@ -558,6 +572,26 @@ const NOT_PUBLISHED_HERE =
   'This control joins, follows, votes, blocks, deletes, reports, signs out or grants access, and nothing of the kind is done in this mission: only the approved content is published, and only by browser_submit. If the page insists on it, call report_result with needs_owner and say what it asks.'
 const POST_SETTING_CONTROL =
   'This control sets the community, the flair, the tags, NSFW, spoiler, a schedule, a crosspost or the profile of a post, and in this mission nothing of the kind is chosen: the form is published as the owner approved it. If the page insists on it (a community that requires a flair), call report_result with needs_owner and say what it asks.'
+const PLACE_BY_SUBMIT =
+  'The place of this post is put on it by the application, in browser_submit: you never click, type or choose anything in a location field or "Check in". Nothing was clicked. Call browser_submit with the fields and the control as usual; a place that cannot be added is no reason to stop or to report needs_owner.'
+const PLACE_SET = (place: string): string =>
+  `The application put the place "${place}" on the post: it chose the site's own entry of exactly that place, and the form shows it. Nothing of the post was typed and nothing that publishes was pressed. Look at the page again with browser_snapshot (the labels may have changed) and call browser_submit again with the same kind of labels: the fields, and next_ref or submit_ref.`
+const PLACE_NOT_SET = (place: string, reason: string): string =>
+  `The application could not put the place "${place}" on the post: ${reason} The post goes on without it, and that is no reason to stop or to report needs_owner. Nothing of the post was typed and nothing that publishes was pressed. Look at the page again with browser_snapshot and call browser_submit again with the same kind of labels: the fields, and next_ref or submit_ref.`
+/** Why a post went out without its place, in the words the post's result shows (DEC-001): lower case, one sentence each, never the words of a page. */
+const PLACE_NOT_RUN = 'the location step did not run before the post was published.'
+const NO_LOCATION_CONTROL = 'the form shows no place to add a location.'
+const PLACE_OPENER_FAILED = 'the control that adds a location could not be pressed.'
+const NO_PLACE_SEARCH = 'the control that adds a location showed no field to search for a place.'
+const PLACE_NOT_TYPED = 'the location field did not take the place.'
+const PLACE_NOT_OFFERED = (place: string): string => `the site offered no place named "${place}".`
+const PLACE_NOT_PRESSED = "the site's entry of the place could not be pressed."
+const PLACE_NOT_SHOWN = 'the site did not show the place as chosen.'
+/** How long the site is given to list places for what was typed: its list comes from a search over the network, so it is given longer than a picker. */
+const SUGGESTIONS_WAIT_MS = 8000
+/** What the application answers instead of a step, when the owner's Stop or the end of the mission came while the place was being put on the post. */
+type PlaceStop = { stop: string }
+
 /** What the approved content can be typed into: a text box (the snapshot calls an editable element a text box). Nothing else is a field. */
 const TEXT_ENTRY_ROLE = /^(?:textarea|textbox|input:(?:text|search|url|email|tel))$/
 /** The fields that hold several lines: a line break in any other field is never typed. */
@@ -658,6 +692,13 @@ export class BrowserToolbox implements McpToolHost {
   private beforePress: { token: string; refs: ReadonlySet<string> } | null = null
   /** Post missions: the one press after the press that published was made (`declineOffer`). Every click after it is refused. */
   private offerDeclined = false
+  /**
+   * Post missions with a place (`ApprovedContent.location`): what became of it in each document the first browser_submit ran in (`setPlace`), by the
+   * document's token. A page that was loaded again has an empty form, so the place is put on it again; the outcome of the document the post was
+   * pressed in is the one the post's result shows. `lastPlace` is the latest, for a mission that pressed nothing.
+   */
+  private readonly placesByDocument = new Map<string, LocationOutcome>()
+  private lastPlace: LocationOutcome | null = null
   /** Watch missions: the list the AI opened the post it is on from (`watch_back` goes there), and whether it is on a post now. */
   private listUrl: string | null = null
   private onPost = false
@@ -686,8 +727,8 @@ export class BrowserToolbox implements McpToolHost {
     const withUpload = names.length > 0 ? [...TOOLS.slice(0, 4), uploadTool(names), ...TOOLS.slice(4)] : TOOLS
     if (deps.watch?.numbers && deps.watch.people) throw new Error('A look reads numbers or people, never both.')
     if ([deps.post, deps.join, deps.watch, deps.research, deps.check].filter((mode) => mode !== undefined).length > 1) throw new Error('A mission is a post, a join, a watch, a research or an account check, never more than one of them.')
-    this.tools = deps.check ? checkTools() : deps.watch ? (deps.watch.people ? peopleTools(deps.watch) : deps.watch.numbers ? numbersTools(deps.watch) : watchTools(deps.watch)) : deps.research ? researchTools(deps.research) : deps.join ? joinTools(deps.join) : deps.post ? postTools((deps.post.authority.content.attachments ?? []).map((f) => f.name), deps.post.authority.content.flair ?? null, Boolean(deps.post.authority.content.topicTag)) : deps.remember ? withUpload : withUpload.filter((t) => t.name !== 'remember_lesson')
-    this.instructions = deps.check ? ACCOUNT_CHECK_INSTRUCTIONS : deps.watch ? (deps.watch.people ? PEOPLE_INSTRUCTIONS : deps.watch.numbers ? NUMBERS_INSTRUCTIONS : WATCH_INSTRUCTIONS) : deps.research ? RESEARCH_INSTRUCTIONS : deps.join ? JOIN_INSTRUCTIONS : deps.post ? [POST_INSTRUCTIONS, (deps.post.authority.content.attachments ?? []).length > 0 ? POST_PICTURES : '', deps.post.authority.content.flair ? POST_FLAIR : '', deps.post.authority.content.topicTag ? POST_TOPIC : ''].filter((part) => part !== '').join(' ') : INSTRUCTIONS
+    this.tools = deps.check ? checkTools() : deps.watch ? (deps.watch.people ? peopleTools(deps.watch) : deps.watch.numbers ? numbersTools(deps.watch) : watchTools(deps.watch)) : deps.research ? researchTools(deps.research) : deps.join ? joinTools(deps.join) : deps.post ? postTools((deps.post.authority.content.attachments ?? []).map((f) => f.name), deps.post.authority.content.flair ?? null, Boolean(deps.post.authority.content.topicTag), placeOf(deps.post.authority.content) !== null) : deps.remember ? withUpload : withUpload.filter((t) => t.name !== 'remember_lesson')
+    this.instructions = deps.check ? ACCOUNT_CHECK_INSTRUCTIONS : deps.watch ? (deps.watch.people ? PEOPLE_INSTRUCTIONS : deps.watch.numbers ? NUMBERS_INSTRUCTIONS : WATCH_INSTRUCTIONS) : deps.research ? RESEARCH_INSTRUCTIONS : deps.join ? JOIN_INSTRUCTIONS : deps.post ? [POST_INSTRUCTIONS, (deps.post.authority.content.attachments ?? []).length > 0 ? POST_PICTURES : '', deps.post.authority.content.flair ? POST_FLAIR : '', deps.post.authority.content.topicTag ? POST_TOPIC : '', placeOf(deps.post.authority.content) !== null ? POST_LOCATION : ''].filter((part) => part !== '').join(' ') : INSTRUCTIONS
     this.maxCalls = deps.maxCalls ?? DEFAULT_MAX_CALLS
     this.trace = deps.post ? new StepTrace() : null
     this.rhythm = deps.rhythm ?? { at: null, reserved: null }
@@ -1095,6 +1136,9 @@ export class BrowserToolbox implements McpToolHost {
     // option with that text, so the option is a click too and is judged by what it says, as a button is (an item of a menu is one).
     const clicked = option === undefined ? named : [...named, { role: 'button', name: option, submits: false }]
     if (clicked.some((e) => opensFileChooser(e))) return fail(FILE_CHOOSER)
+    // The place of a post is the application's to put on it (in browser_submit), as the flair and the topic are: the AI's own click in a location field
+    // or on "Check in" could choose another place, and a refusal that says "a person must continue" would stop a post a place never stops.
+    if (this.approvedPlace !== null && named.some((e) => isLocationControl(e))) return fail(PLACE_BY_SUBMIT)
     // A click on a text box only puts the cursor in it: what the site calls the box says nothing about what a click does. Reddit's comment box is
     // named "Join the conversation", and the words of the two guards below (join, follow, vote, report, bio...) are for the controls that DO those things.
     const focusOnly = option === undefined && named.every((e) => TEXT_ENTRY_ROLE.test(e.role))
@@ -1172,8 +1216,10 @@ export class BrowserToolbox implements McpToolHost {
     const read = await this.heldText(page)
     if (read === null) return fail(FIELDS_UNREADABLE)
     // `own`: the approved content the application typed before the form's Next, which is held by its own fields until that Next is pressed. It is not
-    // text a click could publish unseen: while it is in the form `postClickProblem` lets through nothing but a Next or a Continue.
-    const held = read.filter((h) => !own.some((part) => sameContent(h.text, part.value)))
+    // text a click could publish unseen: while it is in the form `postClickProblem` lets through nothing but a Next or a Continue. The place the
+    // application put on this form is its own too: a location field holds it, and nothing else of the post.
+    const place = await this.placeHeld(page)
+    const held = read.filter((h) => !own.some((part) => sameContent(h.text, part.value)) && !(place !== null && samePlace(h.text, place)))
     if (held.length > 0) return fail(FORM_HOLDS_TEXT.replace('A field on this page holds text,', `A field on this page holds text (${describeHeld(held)}),`))
     return null
   }
@@ -1614,9 +1660,26 @@ export class BrowserToolbox implements McpToolHost {
     return this.joined
   }
 
-  /** What the page showed that matters to the send flow after the mission: a human check, a warning of the site. */
-  get observed(): { humanCheck: string | null; warning: string | null; required: string | null; topic: string | null } {
-    return { humanCheck: this.humanCheckSeen, warning: this.warningSeen, required: this.requiredSeen, topic: this.topicProblemSeen }
+  /**
+   * What the page showed that matters to the send flow after the mission: a human check, a warning of the site, and what became of the post's place
+   * (`location`: absent when the post has none, or nothing was pressed and the step that sets it never ran).
+   */
+  get observed(): { humanCheck: string | null; warning: string | null; required: string | null; topic: string | null; location?: LocationOutcome } {
+    return { humanCheck: this.humanCheckSeen, warning: this.warningSeen, required: this.requiredSeen, topic: this.topicProblemSeen, location: this.placeOutcome() }
+  }
+
+  /**
+   * What became of the place: once the control that publishes was pressed, the outcome in the document it was pressed in (`beforePress`), and when the
+   * place was never tried there, that it did not run (the post went out without it); before a press, the latest outcome, if the step ran at all.
+   */
+  private placeOutcome(): LocationOutcome | undefined {
+    const place = this.approvedPlace
+    if (place === null) return undefined
+    if (this.deps.post?.authority.committed) {
+      const atPress = this.beforePress ? this.placesByDocument.get(this.beforePress.token) : undefined
+      return atPress ?? { attached: false, place, reason: PLACE_NOT_RUN }
+    }
+    return this.lastPlace ?? undefined
   }
 
   /**
@@ -1749,6 +1812,10 @@ export class BrowserToolbox implements McpToolHost {
     // Before the press after a Next: the fields this step shows hold the approved content or nothing (Facebook's step shows none), never anything else.
     const foreign = await this.foreignText(page, step.typed ?? parts)
     if (foreign) return fail(`Nothing was submitted: ${foreign}`)
+    // The place the owner's settings give a post goes on first, by the application, in the first browser_submit of each document that would type now:
+    // everything above holds for it too (the right page, the AI's labels, the pictures in, no foreign text). That call does only this and asks for no
+    // ticket; the next one types and presses as always. A call after a Next has nothing left to type, and the place went on before that Next.
+    if (this.approvedPlace !== null && step.typed === null && !(await this.placeTried(page))) return this.setPlace(page, new Set(refs), before)
 
     const label = before.elements.find((e) => e.ref === control)?.name || control
     const leased = await post.authority.lease((lease) => this.typeAndPress(page, parts, control, label, lease, step))
@@ -1891,7 +1958,10 @@ export class BrowserToolbox implements McpToolHost {
   private async foreignText(page: BrowserPage, parts: readonly ExpectedText[]): Promise<string | null> {
     const held = await this.heldText(page)
     if (held === null) return FIELDS_UNREADABLE
-    const foreign = held.filter((h) => !(h.ref !== null && parts.some((p) => p.ref === h.ref)) && !parts.some((p) => sameContent(h.text, p.value)))
+    // The place the application put on this form (`setPlace`) is held by its location field: it is the application's own text, as the typed parts are.
+    // Only exactly that place, and only once it was set and read back in this document: anything else in a field stays foreign.
+    const place = await this.placeHeld(page)
+    const foreign = held.filter((h) => !(h.ref !== null && parts.some((p) => p.ref === h.ref)) && !parts.some((p) => sameContent(h.text, p.value)) && !(place !== null && samePlace(h.text, place)))
     if (foreign.length === 0) return null
     return `a field of the form holds text (${describeHeld(foreign)}) that is not part of the approved content (the address, the site or someone else filled it in). Nothing was typed or pressed. Open the page again with browser_navigate to start with an empty form; if the text comes back, call report_result with needs_owner.`
   }
@@ -2045,6 +2115,178 @@ export class BrowserToolbox implements McpToolHost {
     if (pressed.status !== 'done') return { refused: `the page did not confirm the press of "${label}" (${pressed.detail}). ${after}` }
     this.deps.say(`Pressed "${label}"`)
     return {}
+  }
+
+  // ───────────────────────── the place of a post (default-location-on-published-posts-miami-fl) ─────────────────────────
+
+  /** The place the owner's settings give this post (`ApprovedContent.location`); null for a reply, a post without one, and every other mission. */
+  private get approvedPlace(): string | null {
+    return this.deps.post ? placeOf(this.deps.post.authority.content) : null
+  }
+
+  /** Whether the place was tried on the form of this document already: it is tried once in each (a page loaded again has an empty form). */
+  private async placeTried(page: BrowserPage): Promise<boolean> {
+    return this.placesByDocument.has(await this.documentToken(page))
+  }
+
+  /** The place, when the application put it on the form of this document and read it back: then a location field that holds it holds the application's own text. */
+  private async placeHeld(page: BrowserPage): Promise<string | null> {
+    if (![...this.placesByDocument.values()].some((outcome) => outcome.attached)) return null
+    const outcome = this.placesByDocument.get(await this.documentToken(page))
+    return outcome?.attached ? outcome.place : null
+  }
+
+  /** A read-only script whose answer is only a hint: a page that cannot answer it now answers nothing, and the caller judges that as "not seen". */
+  private async readQuietly(page: BrowserPage, script: string): Promise<unknown> {
+    try {
+      return await page.read<unknown>(script)
+    } catch (error) {
+      if (error instanceof TakeoverError) throw error
+      return null
+    }
+  }
+
+  private async composerText(page: BrowserPage, anchors: readonly string[]): Promise<string | null> {
+    const text = await this.readQuietly(page, composerTextScript([...anchors]))
+    return typeof text === 'string' ? text : null
+  }
+
+  /**
+   * Puts the place the owner's settings give the post on the form, in the first browser_submit of a document, instead of typing (REQ-003). The AI named
+   * the fields and the control of the form, and that is all it does: the application finds the location control itself, types the place, chooses only
+   * the site's entry of exactly that place and reads back that the composer shows it. Whatever happens, the answer is no error: a place that cannot be
+   * set is left out (what was typed is cleared), the reason is kept for the post's result, and the post goes on without it (DEC-001). Nothing of the
+   * post is typed here and nothing that publishes is pressed, so no ticket is asked for; the AI looks again and calls browser_submit again.
+   */
+  private async setPlace(page: BrowserPage, named: ReadonlySet<string>, before: PageSnapshot): Promise<McpToolResult> {
+    const place = this.approvedPlace as string
+    const token = await this.documentToken(page)
+    const outcome = await this.placeOn(page, place, named, before)
+    // The owner's Stop or the end of the mission came while the place was being set: the mission is over, and nothing is kept of a half-done step.
+    if ('stop' in outcome) return fail(outcome.stop)
+    this.placesByDocument.set(token, outcome)
+    this.lastPlace = outcome
+    const shown = oneLine(place, 100)
+    this.deps.say(outcome.attached ? `Put the place "${shown}" on the post` : `The place "${shown}" was not put on the post: ${outcome.reason}`)
+    return this.afterStep(page, outcome.attached ? PLACE_SET(shown) : PLACE_NOT_SET(shown, outcome.reason))
+  }
+
+  /**
+   * The steps of `setPlace`. A field named like a location field ("Add location") is typed into; a control that opens a search for a place ("Check in")
+   * is pressed, and the new search field it shows is typed into. Then the site's list is waited for and the entry whose own first line is the place is
+   * pressed, and nothing else; the read-back asks that the list is gone and the composer shows the place. Every step is one a person makes in the form,
+   * through `pageStep`, paced like any other: never Escape, never the composer's Close or Discard, never a control that publishes, never a link that leads
+   * away. `named`: the fields and the control the AI named, which are never the place's, and whose form the location control is looked for in first.
+   */
+  private async placeOn(page: BrowserPage, place: string, named: ReadonlySet<string>, before: PageSnapshot): Promise<LocationOutcome | PlaceStop> {
+    const not = (reason: string): LocationOutcome => ({ attached: false, place, reason })
+    const forms = new Set(before.elements.filter((e) => named.has(e.ref) && e.form !== undefined).map((e) => e.form as number))
+    const control = findLocationControl(before.elements, named, forms)
+    if (!control) return not(NO_LOCATION_CONTROL)
+    // What the form looked like before anything was done: an entry of the site's list, a panel's search field and its Back are new since.
+    const first = new Set(before.elements.map((e) => e.ref))
+    const anchors = [control.ref, ...named]
+    // A composer that showed the place before anything was done proves nothing by showing it afterwards.
+    const baseline = await this.composerText(page, anchors)
+    const shown = oneLine(place, 100)
+    let entry: { ref: string; name: string } = control
+    let panel: ReadonlySet<string> | null = null
+    if (!isLocationEntry(control)) {
+      const opened = await this.placeStep(page, { do: 'click', ref: control.ref }, `Opened "${oneLine(control.name, 60)}" to add the place`)
+      if ('stop' in opened) return opened
+      // From here a panel may be open over the composer: whatever goes wrong, it is left by its own Back or Cancel.
+      panel = first
+      if (opened.isError) return this.undoPlace(page, null, panel, not(PLACE_OPENER_FAILED))
+      const look = await this.lookUntil(page, (snapshot) => findPlaceSearch(snapshot.elements, first) !== null)
+      const search = look ? findPlaceSearch(look.elements, first) : null
+      if (!search) return this.undoPlace(page, null, panel, not(NO_PLACE_SEARCH))
+      entry = search
+    }
+    const query = placeQuery(place)
+    const typed = await this.placeStep(page, { do: 'type', ref: entry.ref, text: query }, `Typed "${oneLine(query, 100)}" into "${oneLine(entry.name, 60)}" to find the place "${shown}"`)
+    if ('stop' in typed) return typed
+    if (typed.isError) return this.undoPlace(page, entry.ref, panel, not(PLACE_NOT_TYPED))
+    const offered = await this.awaitPlace(page, place, first, new Set([entry.ref, control.ref, ...named]))
+    if (!offered) return this.undoPlace(page, entry.ref, panel, not(PLACE_NOT_OFFERED(shown)))
+    const chose = await this.placeStep(page, { do: 'click', ref: offered.ref }, `Chose the place "${shown}"`)
+    if ('stop' in chose) return chose
+    if (chose.isError) return this.undoPlace(page, entry.ref, panel, not(PLACE_NOT_PRESSED))
+    if (!(await this.placeChosen(page, place, { entry: entry.ref, panel: panel !== null, offered: offered.all, anchors, baseline, typed: query }))) return this.undoPlace(page, entry.ref, panel, not(PLACE_NOT_SHOWN))
+    return { attached: true, place }
+  }
+
+  /** One step of the place, paced like every action of a post mission; the owner's Stop or the end of the mission is looked at first. */
+  private async placeStep(page: BrowserPage, step: PageStep, verb: string): Promise<McpToolResult | PlaceStop> {
+    await this.pace()
+    const over = this.overNow() ?? this.sessionProblem()
+    if (over) return { stop: over }
+    const result = await this.stepOn(page, step, verb, false)
+    this.touched()
+    return result
+  }
+
+  /**
+   * Looks at the page until the site lists its entry of exactly the place, for `SUGGESTIONS_WAIT_MS`: an entry new since the first look, named with the
+   * place's words, whose own first line (read from the page, not the name the snapshot runs its lines into) is the place. A list that is still loading
+   * ("Miami Beach, Florida" first, the city a moment later) is looked at again. `all`: every entry of the place's words the list showed then, which the
+   * read-back expects to be gone. Null when none is the place.
+   */
+  private async awaitPlace(page: BrowserPage, place: string, first: ReadonlySet<string>, exclude: ReadonlySet<string>): Promise<{ ref: string; all: ReadonlySet<string> } | null> {
+    for (let waited = 0; ; waited += 500) {
+      const look = await this.observe(page)
+      const candidates = look ? suggestionCandidates(look.elements, place, first, exclude) : []
+      if (candidates.length > 0) {
+        const refs = candidates.map((c) => c.ref)
+        const lines = parseFirstLines(await this.readQuietly(page, firstLinesScript(refs)), refs)
+        const match = lines ? pickSuggestion(candidates, lines, place) : null
+        if (match) return { ref: match.ref, all: new Set(refs) }
+      }
+      if (waited >= SUGGESTIONS_WAIT_MS) return null
+      await this.deps.sleep(500)
+    }
+  }
+
+  /**
+   * The read-back after the entry was pressed: the entries the list showed are gone (a list that ignored the press keeps them), the search field of a panel
+   * is gone with its panel, and the composer shows the place: the location field holds exactly it, or a line of the composer's text ends with it where it
+   * did not before. LIVE ACCEPTANCE: how Instagram and Facebook show the chosen place is the shape these sites are known to have, not one seen live.
+   */
+  private async placeChosen(
+    page: BrowserPage,
+    place: string,
+    how: { entry: string; panel: boolean; offered: ReadonlySet<string>; anchors: readonly string[]; baseline: string | null; typed: string }
+  ): Promise<boolean> {
+    const gone = (snapshot: PageSnapshot): boolean => !snapshot.elements.some((e) => how.offered.has(e.ref) || (how.panel && e.ref === how.entry))
+    const look = await this.lookUntil(page, gone)
+    if (!look || !gone(look)) return false
+    // The field holding the place proves the choice only when it is not what the application typed (`placeQuery`): then the site wrote it.
+    if (!how.panel && !samePlace(how.typed, place) && look.elements.some((e) => e.ref === how.entry)) {
+      const held = await this.readQuietly(page, fieldValueScript(how.entry))
+      if (typeof held === 'string' && samePlace(held, place)) return true
+    }
+    const text = await this.composerText(page, how.anchors)
+    return text !== null && placeShownIn(text, place) && !(how.baseline !== null && placeShownIn(how.baseline, place))
+  }
+
+  /**
+   * Leaves the form as it was before the place was tried, as far as a person can: what was typed is cleared (an empty text into the same field, while it is
+   * on the page), and a panel the application opened is left by its own Back or Cancel (one that was not on the page before it was opened). Never Escape,
+   * never the composer's Close or Discard, never anything that publishes. Answers `outcome`, whatever this did: the post goes on without the place.
+   */
+  private async undoPlace(page: BrowserPage, typedRef: string | null, panel: ReadonlySet<string> | null, outcome: LocationOutcome): Promise<LocationOutcome> {
+    if (typedRef !== null) {
+      const now = await this.observe(page)
+      if (now?.elements.some((e) => e.ref === typedRef)) {
+        const cleared = await this.placeStep(page, { do: 'type', ref: typedRef, text: '' }, 'Cleared the place that was typed')
+        if ('stop' in cleared) return outcome
+      }
+    }
+    if (panel !== null) {
+      const look = await this.observe(page)
+      const back = look ? findPanelBack(look.elements, panel) : null
+      if (back) await this.placeStep(page, { do: 'click', ref: back.ref }, `Pressed "${oneLine(back.name, 60)}" to leave the search for a place`)
+    }
+    return outcome
   }
 
   // ───────────────────────── the account check (DEC-105) ─────────────────────────

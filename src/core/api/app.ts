@@ -7,7 +7,9 @@ import { isUiLanguage } from '../../shared/language'
 import { MAX_SCHEDULE_GRACE_HOURS, MIN_SCHEDULE_GRACE_HOURS, isScheduleGraceHours } from '../../shared/schedule'
 import { isThemeChoice } from '../../shared/themes'
 import { parseWebPort } from '../../shared/web-port'
+import { MAX_LOCATION_LENGTH, cleanLocation } from '../../shared/post-location'
 import type { Core } from '../core'
+import { PostPlaces } from '../pipeline/post-places'
 
 /** A web port the server cannot listen on is refused, so no screen, link or script can store one (BUG-044). Nothing of the request is stored then. */
 function checkedPatch(patch: Partial<AppSettings>): Partial<AppSettings> {
@@ -30,6 +32,15 @@ function checkedPatch(patch: Partial<AppSettings>): Partial<AppSettings> {
   }
   if (patch.language !== undefined && !isUiLanguage(patch.language)) {
     throw new ApiError('invalid_input', 'Choose English or Russian for the interface language.')
+  }
+  // The place of posts is one the owner wrote, never nothing (DEC-005): the most general level always names a place, so every post has one to try.
+  // The Facebook places known for the names are the place finder's to keep: no patch writes them.
+  if (patch.postPlaces !== undefined) throw new ApiError('invalid_input', 'The Facebook places are found by the application, or given in the "Location of posts" card.')
+  if (patch.postLocation !== undefined) {
+    const place = cleanLocation(patch.postLocation)
+    if (!place) throw new ApiError('invalid_input', 'Write the place posts are published with, like "Miami, Florida".')
+    if (place.length > MAX_LOCATION_LENGTH) throw new ApiError('invalid_input', `A place is at most ${MAX_LOCATION_LENGTH} characters.`)
+    patch = { ...patch, postLocation: place }
   }
   // A model is kept only when it is one the engine offers: it goes through `engines.setModel`, never through the settings as a whole.
   if (patch.models !== undefined) throw new ApiError('invalid_input', 'Choose the model in the engine\'s own card, from the list the engine offers.')
@@ -54,6 +65,18 @@ export function register(core: Core): void {
       const next = core.settings.updateApp(checkedPatch(patch))
       core.events.changed('settings')
       return next
+    },
+    'places.list': () => new PostPlaces(core).list(),
+    'places.find': async (args) => {
+      const name = cleanLocation(args?.name)
+      if (!name || name.length > MAX_LOCATION_LENGTH) throw new ApiError('invalid_input', 'Name the place to look for.')
+      return new PostPlaces(core).find(name)
+    },
+    'places.setLink': (args) => {
+      const name = cleanLocation(args?.name)
+      if (!name || name.length > MAX_LOCATION_LENGTH) throw new ApiError('invalid_input', 'Name the place first.')
+      if (typeof args.link !== 'string' || args.link.length > 500) throw new ApiError('invalid_input', 'Paste the address of the place\'s Facebook page.')
+      return new PostPlaces(core).setLink(name, args.link)
     },
     'engines.list': () => core.engines.checkAll(),
     'engines.check': async ({ id }) => {

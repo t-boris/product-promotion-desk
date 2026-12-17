@@ -361,3 +361,49 @@ describe('what is not handed over', () => {
     expect([...world.connector.kept.values()].map((k) => k.request.title)).toEqual(['one'])
   })
 })
+
+describe('the place of a post the platform keeps (feature default-location-on-published-posts-miami-fl, DEC-004)', () => {
+  /** The world's platform as a Facebook Page API that knows Miami, Florida and says the place went on the post it keeps. */
+  function placedWorld(): void {
+    scheduleWorld()
+    world.core.db.prepare("UPDATE channels SET platform = 'facebook' WHERE id = ?").run(world.channel.id)
+    const publish = world.connector.publish.bind(world.connector)
+    Object.assign(world.connector, {
+      api: { accountKind: 'Page', keyLabel: 'Page access token', steps: [] },
+      findPlace: async (_ctx: unknown, name: string) => ({ id: name === 'Miami, Florida' ? '108233792538196' : `id-${name}`, name }),
+      publish: async (...args: Parameters<typeof publish>) => {
+        const outcome = await publish(...args)
+        const place = args[2].location
+        return place?.facebookId && outcome.status !== 'failed' ? { ...outcome, location: { attached: true, place: place.name } } : outcome
+      }
+    })
+  }
+
+  it('is handed over with the post as its Facebook place, and recorded on the send when the platform puts the post out', async () => {
+    placedWorld()
+    const post = await approvedFor('later', 120)
+    await sending().keepOwnSchedules()
+    const [held] = [...world.connector.kept.values()]
+    expect(held?.request.location).toEqual({ name: 'Miami, Florida', facebookId: '108233792538196', missing: null })
+
+    world.connector.publishKept(keptIds()[0] as string, post.scheduledAt as string)
+    world.clock.advance(122 * MIN)
+    await sending().keepOwnSchedules()
+    expect(world.opportunity(post.id).state).toBe('confirmed')
+    expect(world.core.repos.lastAction(post.id)?.location).toEqual({ attached: true, place: 'Miami, Florida' })
+  })
+
+  it('is taken back when the place in effect changes after the hand-over, and handed over again with the new place (REQ-002)', async () => {
+    placedWorld()
+    await approvedFor('later', 120)
+    await sending().keepOwnSchedules()
+    await world.core.router.call('app.settings.update', { postLocation: 'Austin, Texas' })
+
+    expect(await sending().keepOwnSchedules()).toBe(1)
+    expect(world.connector.calls.filter((call) => call === 'withdrawScheduled')).toHaveLength(1)
+    expect([...world.connector.kept.values()].map((k) => k.request.location)).toEqual([{ name: 'Austin, Texas', facebookId: 'id-Austin, Texas', missing: null }])
+    // The same place again changes nothing.
+    expect(await sending().keepOwnSchedules()).toBe(0)
+    expect(world.connector.calls.filter((call) => call === 'withdrawScheduled')).toHaveLength(1)
+  })
+})

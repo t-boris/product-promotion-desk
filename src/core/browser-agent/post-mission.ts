@@ -2,6 +2,7 @@
 // (mission.ts) and it is not touched: a post mission is told the opposite on one point (it does publish), and has no values, no files
 // and no typing of its own. The brief is a courtesy to the model, not the barrier: the barrier is the toolbox and the send ticket.
 
+import { cleanLocation } from '../../shared/post-location'
 import { DECLINE_OFFER_RULE, type PostMissionRequest } from './post-submit'
 
 const oneLine = (text: string, max: number): string => {
@@ -22,22 +23,35 @@ const PLATFORM_RECIPES: Record<string, string> = {
   threads: 'On Threads the post is made in the composer ("What\'s new?" or the "+" entry): open it, reach the file input through its attach-media entry, put the pictures in, and call browser_submit with the text field and the "Post" button.'
 }
 
+/**
+ * Where the place of a post is on each platform's form, said only when the owner's settings give the post one (feature
+ * default-location-on-published-posts-miami-fl): the application puts it there in browser_submit, and the AI is told so, never to leave it alone.
+ */
+const PLATFORM_PLACE: Record<string, string> = {
+  instagram: ' The place of the post goes into "Add location": the application puts it there itself, in browser_submit; you never click or type in it.',
+  facebook: ' The place of the post is added through the composer\'s "Check in" by the application itself, in browser_submit; you never click it.'
+}
+
 /** "picture", "pictures" or "video": the approved files are named by the application (picture-1.png, video-1.mp4), and a video is a post of its own. */
 function filesNoun(names: string[], count: number): string {
   if (names.some((n) => /^video-/.test(n))) return count === 1 ? 'video' : 'files'
   return count === 1 ? 'picture' : 'pictures'
 }
 
-function picturesBrief(platform: string, names: string[]): string[] {
+function picturesBrief(platform: string, names: string[], place: string | null): string[] {
   const recipe = PLATFORM_RECIPES[platform]
+  // The place is not one of the things the page "needs" after the pictures: the application puts it on the post, and it never stops one (DEC-001).
+  const placeRule = place
+    ? ' The place of the post is not such a thing: browser_submit puts it in (a location field such as "Add location", or "Check in"), it is never a reason for needs_owner, and you never click or type in the location field.'
+    : ''
   return [
-    `- The approved pictures (${names.join(', ')}) go into the form with ONE call of browser_attach, all together, before browser_submit. browser_attach takes the label of an element listed as input:file; a site often hides that input behind a button such as "Select from computer" or "Photo/video": never click a button that opens a file chooser (nobody can answer it), look in browser_snapshot for the file input itself. A page often has several file inputs and none has a label: each one is listed with what it takes (pictures, videos, several files at once) and where it sits (the names of the parts of the page around it), so choose by that: the one that takes pictures, and several files at once when several are approved, in the part that belongs to the picture button of the form. browser_attach refuses an input that cannot take them, and refuses to count the pictures as attached when the page shows no sign that it took them: then try another input that takes pictures; report needs_owner only when none works. After the pictures are in, you may click only controls named Next or Continue: if the page needs anything else to go on (a crop, a filter, a choice, a tag), call report_result with needs_owner and say what it asks. browser_submit refuses until the pictures are in.`,
+    `- The approved pictures (${names.join(', ')}) go into the form with ONE call of browser_attach, all together, before browser_submit. browser_attach takes the label of an element listed as input:file; a site often hides that input behind a button such as "Select from computer" or "Photo/video": never click a button that opens a file chooser (nobody can answer it), look in browser_snapshot for the file input itself. A page often has several file inputs and none has a label: each one is listed with what it takes (pictures, videos, several files at once) and where it sits (the names of the parts of the page around it), so choose by that: the one that takes pictures, and several files at once when several are approved, in the part that belongs to the picture button of the form. browser_attach refuses an input that cannot take them, and refuses to count the pictures as attached when the page shows no sign that it took them: then try another input that takes pictures; report needs_owner only when none works. After the pictures are in, you may click only controls named Next or Continue: if the page needs anything else to go on (a crop, a filter, a choice, a tag), call report_result with needs_owner and say what it asks.${placeRule} browser_submit refuses until the pictures are in.`,
     ...(names.some((n) => /^video-/.test(n))
       ? [
           '- The approved file is a VIDEO (the one named video-N): it is the whole post, so use the site\'s way of posting a video (a "Video", "Reel" or "Images & Video" entry; on Instagram the dialog\'s file input takes it as it takes a picture). A site takes a while to read a video after it is attached: after browser_attach, wait with browser_wait_for until the page shows the video ready (a preview, or the control that goes on is enabled) before going on. shrink_to_kb is only for pictures and is never used on a video.'
         ]
       : []),
-    ...(recipe ? [`- ${recipe}`] : [])
+    ...(recipe ? [`- ${recipe}${place ? (PLATFORM_PLACE[platform] ?? '') : ''}`] : [])
   ]
 }
 
@@ -49,6 +63,8 @@ export function postMissionPrompt(request: PostMissionRequest, today: string, ch
   const { content } = request.authority
   const what = content.kind === 'reply' ? 'reply' : 'post'
   const pictures = content.attachments ?? []
+  // The place the owner's settings give a post (never a reply): the application puts it on the post, and the brief says so instead of leaving it alone.
+  const place = content.kind === 'post' ? cleanLocation(content.location) : null
   const lines = [
     `GOAL: Publish the ${what} the owner approved on ${request.platform}, once, in the account "${request.accountLabel}", and make sure the page shows it.`,
     '',
@@ -85,7 +101,11 @@ export function postMissionPrompt(request: PostMissionRequest, today: string, ch
     ...(content.topicTag
       ? ['- The owner approved a topic for this post. The form has a field for it, named like "Add a topic" (on Threads it is at the top of the composer, beside the account\'s name; when it shows only after a click on a control of that name, click it once while the form is empty). Pass the label of that field as topic_ref in browser_submit: the application types the approved topic itself, before the text. You never type a topic and never choose one of the topics the site suggests. If the form has no topic field, call report_result with needs_owner and say so: the post is never published without it.']
       : []),
-    ...(pictures.length > 0 ? picturesBrief(request.platform, pictures.map((f) => f.name)) : []),
+    // The place is put on the post by the application, in the first browser_submit of the form, and a place that cannot be added never stops the post.
+    ...(place
+      ? [`- The owner's settings give this post the place "${oneLine(place, 100).replace(/"/g, "'")}", and the application puts it on the post itself. The FIRST browser_submit on the form does only that (it finds the form's location field or its "Check in" itself, types the place, chooses the site's entry of exactly that place and checks that the form shows it) and types and presses nothing of the post: then look at the page again with browser_snapshot and call browser_submit again with the same kind of labels. A place that cannot be added is no reason to stop or to report needs_owner: the post is published without it. You never click, type or choose anything in the location field.`]
+      : []),
+    ...(pictures.length > 0 ? picturesBrief(request.platform, pictures.map((f) => f.name), place) : []),
     // A post that is only a picture (Instagram takes one): there is nothing to type, so no field is named, only the control that publishes.
     ...(pictures.length > 0 && !content.text.trim() && !content.title && !content.link && !content.topicTag
       ? ['- The approved post has no caption, so nothing is typed: call browser_submit with submit_ref only (the label of the control that publishes), and name no text, title or link field.']

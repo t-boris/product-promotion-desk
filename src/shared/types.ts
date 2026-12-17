@@ -2,6 +2,7 @@
 // Everything here is plain serializable data (it crosses IPC / HTTP boundaries).
 
 import type { PlanStep } from './mix-plan'
+import type { LocationOutcome, PlaceSource } from './post-location'
 import type { CalendarKind, OwnDate } from './seasonal'
 import type { FindKind } from './listening'
 import type { LinkShare, Reach, WarmUp } from './account-health'
@@ -199,6 +200,8 @@ export interface Product {
   addSiteLink: boolean
   /** The site's address in a post names the platform and the channel (utm tags), so the site's analytics can tell where a visit came from. Off unless the owner turned it on. */
   tagSiteLink: boolean
+  /** The place the product's posts are published with when a channel has none of its own (DEC-002); null: the application's (Settings). */
+  location: string | null
   description: string | null
   goals: PromotionGoal[]
   /** Currently approved passport version (null until the first approval). */
@@ -812,6 +815,11 @@ export interface ChannelSettings {
   mix: MixSetting[]
   /** The channel's posting times (DEC-053): "Next free time" puts an item on the first one nothing else of the channel holds. Empty = none. */
   postingSlots: PostingSlot[]
+  /**
+   * The place this channel's posts are published with, over the product's and the application's (DEC-002); null or left out: the product's, else
+   * the application's. Only a channel of a platform the application puts a place on shows it (`takesLocation`, DEC-005).
+   */
+  location?: string | null
 }
 
 /** What kind of own post a draft of the content mix is. Replies are what the monitor does and are not part of the mix. */
@@ -1169,6 +1177,8 @@ export interface SendAction {
   /** What the site shows under the post, as the application last read it (likes or points, comments, views; null where the site shows none), and when. Null until the first reading. */
   numbers: (PostNumbers & { readAt: IsoTime }) | null
   standingNotice: CommunityNotice | null
+  /** What became of the place of this post (REQ-003): on the post, or not and why. Null where no place applied (a reply, a platform that takes none). */
+  location: LocationOutcome | null
 }
 
 /** A confirmed post as the platform shows it now. */
@@ -1287,6 +1297,23 @@ export interface AppSettings {
    * (Instagram, Facebook, Threads). On unless the owner turns it off; a list a platform's API gives is read either way.
    */
   audienceReads: boolean
+  /** The place every post is published with unless its product or its channel has one of its own (DEC-002). Never empty: "Miami, Florida" by default. */
+  postLocation: string
+  /**
+   * The Facebook places the application knows for the names of places (DEC-004), by `placeKey` of the name: the id the Instagram and Facebook APIs
+   * take, found by the name or read from the address of its page the owner gave, or why none is known. Kept by the place finder, never by a patch.
+   */
+  postPlaces: Record<string, KnownPlace>
+}
+
+/** What the application knows about the Facebook place of one name (DEC-004). */
+export interface KnownPlace {
+  name: string
+  facebookId: string | null
+  facebookName: string | null
+  source: PlaceSource | null
+  problem: string | null
+  checkedAt: IsoTime
 }
 
 /** Supported temporary file hosting providers for platforms whose API fetches media from a public URL (Instagram, Threads). */

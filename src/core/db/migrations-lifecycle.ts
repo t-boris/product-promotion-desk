@@ -263,5 +263,18 @@ ALTER TABLE channels ADD COLUMN name TEXT;
 -- The frame the owner chose as the cover of the post's one video: {"atMs": moment, "picture": the frame as a picture of the library}. NULL: none.
 ALTER TABLE drafts ADD COLUMN video_cover_json TEXT;
 `
+  },
+  {
+    id: 416,
+    name: 'the place of published posts: a product\'s own, and what became of a post\'s place',
+    sql: `
+-- The place the product's posts are published with when a channel has none of its own; NULL: the application's (Settings).
+ALTER TABLE products ADD COLUMN location TEXT;
+-- What became of the place of a published post: 'attached' (location_note is the place) or 'not_attached' (location_note says the place and
+-- why). NULL: no place applied to this send (a reply, a platform that takes none, a send from before this column).
+ALTER TABLE send_actions ADD COLUMN location_state TEXT;
+ALTER TABLE send_actions ADD COLUMN location_place TEXT;
+ALTER TABLE send_actions ADD COLUMN location_note TEXT;
+`
   }
 ]
