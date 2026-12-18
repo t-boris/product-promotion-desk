@@ -71,6 +71,12 @@ describe('contacts, addresses and dates', () => {
     ['родилась 15 марта 2019 года', `родилась ${DATE}`]
   ])('%s', (text, expected) => expect(clean(text)).toBe(expected))
 
+  it('retains a package price range but still removes an eight-digit local telephone number', () => {
+    expect(clean('Offer Liam a package for 1500-2000 and ask if kids enjoy parties.', ['Liam']))
+      .toBe(`Offer ${NAME} a package for 1500-2000 and ask if kids enjoy parties.`)
+    expect(clean('Call 5555-1234 for a quote.')).toBe(`Call ${CONTACT} for a quote.`)
+  })
+
   it('keeps what is not personal: money, counts, spans of years, a month with a year, a community', () => {
     const kept = 'We paid $1,200 for 25 kids in March 2024, 3 hours each way, between 2019-2024, 5 stars on r/Miami; it cost 1500 and took 2.5 hours; Paid 1500-2000'
     expect(clean(kept)).toBe(kept)

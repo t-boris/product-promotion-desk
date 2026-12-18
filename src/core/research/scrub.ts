@@ -149,7 +149,7 @@ function withoutPhones(text: string): string {
     const digits = match.replace(/\D/g, '').length
     // Local numbers can have seven or eight digits without separators. Retain explicit year ranges.
     const monetaryRange = /^\d{4,6}\s*[-–]\s*\d{4,6}$/.test(match) &&
-      /(?:paid|price|spend|spent|cost|budget|pay|pago|pag[oó]|precio|cost[oó]|presupuesto)\s*[:=]?\s*$/iu.test(original.slice(Math.max(0, offset - 24), offset))
+      /(?:paid|price|spend|spent|cost|budget|pay|pago|pag[oó]|precio|cost[oó]|presupuesto|(?:package|service|venue|party|rental|booking|quote|plan)\s+for)\s*[:=]?\s*$/iu.test(original.slice(Math.max(0, offset - 32), offset))
     if (digits < 7 || digits > 15 || monetaryRange || /^(?:19|20)\d{2}\s*-\s*(?:19|20)\d{2}$/.test(match)) return match
     // A bracket that only opens belongs to the sentence, not to the number.
     return match.startsWith('(') && !match.includes(')') ? `(${CONTACT}` : CONTACT

@@ -104,7 +104,7 @@ export class Ingestor {
 
   /** Every login of the product writes as the product, and so does every confirmed send of it: what they wrote is our own, whichever login wrote it (DEC-010). */
   private ownMarks(channel: Channel, account: Account): { identities: Set<string>; resultIds: Set<string> } {
-    const identities = new Set(this.store.productAccounts(channel.productId, account.id).filter((a) => a.platform === channel.platform).map((a) => normalizeIdentity(a.identity)))
+    const identities = new Set(this.store.productAccounts(channel.productId, account.id).filter((a) => a.id === account.id || a.platform === channel.platform).map((a) => normalizeIdentity(a.identity)))
     identities.delete('')
     return { identities, resultIds: new Set([...this.store.confirmedExternalIds(account.id), ...this.store.productConfirmedExternalIds(channel)]) }
   }

@@ -170,10 +170,18 @@ describe('the fixes of a restored database', () => {
     const db = openDatabase(':memory:')
     const old = '/Users/a/Library/Application Support/Product Promotion Desk'
     db.prepare('INSERT INTO products (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('p', old, `${old}/media/x.png and ${old}x/y`, NOW, NOW)
+    // The offline restore connection has no research service. The persistent trigger must still
+    // compile for every UPDATE and continue to reject any actual historical edit.
+    db.prepare("INSERT INTO research_studies (id, product_id, created_at, updated_at) VALUES ('s','p',?,?)").run(NOW, NOW)
+    db.prepare("INSERT INTO research_questions (study_id, version, question, created_at) VALUES ('s',1,'What did people buy?',?)").run(NOW)
+    db.prepare("INSERT INTO research_conclusions (id, study_id, question_version, text, evidence, created_at) VALUES ('snapshot','s',1,'A family rented a venue.','[]',?)").run(NOW)
+    const frozen = db.prepare("SELECT * FROM research_conclusions WHERE id = 'snapshot'").get()
     const fresh = '/Users/b/Library/Application Support/Product Promotion Desk'
     expect(rewritePaths(db, old, fresh)).toBeGreaterThan(0)
     fixUpRestored(db, { oldDir: old, newDir: fresh, own: null, fromAnotherComputer: false })
     expect(db.prepare('SELECT name, description FROM products').get()).toEqual({ name: fresh, description: `${fresh}/media/x.png and ${old}x/y` })
+    expect(db.prepare("SELECT * FROM research_conclusions WHERE id = 'snapshot'").get()).toEqual(frozen)
+    expect(() => db.prepare("UPDATE research_conclusions SET text = 'changed' WHERE id = 'snapshot'").run()).toThrow(/never rewritten/)
     db.close()
   })
 })
