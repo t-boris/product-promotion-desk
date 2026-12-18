@@ -37,3 +37,7 @@ DEC-063, DEC-064, DEC-065, DEC-066 written into REQ-019, the overview.
 ### AI updated the requirements · 2026-12-18
 
 The HTML preview was updated to match.
+
+### Cockpit implementation · 2026-12-18
+
+Run scope for #47, starting with I-1 (REQ-018) in progress. Q-001–005 and DEC-063–066 remain binding. Full v1 still requires the approved Reddit publication, its test post and linked replies. This run covers the read-only path, owner decisions, independently reviewable drafts and version contracts, and monitoring of existing verifiable threads. Conflicting publishing work is deferred, including sending research posts and clarifications and verifying their outcomes. Draft review and read-only monitoring cannot satisfy the outstanding publishing criteria. I-1 only exposes existing linked schedules for standard cancellation.
