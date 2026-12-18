@@ -156,7 +156,7 @@ export class RedditConnector implements Connector {
    * the window: a caller that took it for the whole window would move its "last look" past them and they would never be judged. This is the same
    * rule as `fetchActivity` (a partial read is never passed on as a whole one); the cost of a failed read is a repeat of at most 10 cheap requests.
    */
-  async listPosts(ctx: ConnectorContext, options: { since: IsoTime; max: number }): Promise<RemoteDiscussion[]> {
+  async listPosts(ctx: ConnectorContext, options: { since: IsoTime; max: number; onRemoved?: (externalId: string) => void }): Promise<RemoteDiscussion[]> {
     const sub = this.subreddit(ctx)
     if (!(options.max >= 1)) return []
     const sinceMs = Date.parse(options.since)
@@ -172,7 +172,11 @@ export class RedditConnector implements Connector {
         if (!read.ok) throw await refusalError(page, api, read, `Could not read page ${number} of the posts of r/${sub}: ${read.reason}`)
         for (const post of read.value.posts) {
           if (post.createdAt !== null && Date.parse(post.createdAt) < sinceMs) return posts
-          if (post.removed || seen.has(post.fullname)) continue
+          if (post.removed || (options.onRemoved && post.body === '[deleted]')) {
+            options.onRemoved?.(post.fullname)
+            continue
+          }
+          if (seen.has(post.fullname)) continue
           seen.add(post.fullname)
           posts.push(toDiscussion(post, [], false))
           if (posts.length >= options.max) return posts
@@ -203,7 +207,7 @@ export class RedditConnector implements Connector {
     return { comments, incomplete }
   }
 
-  async fetchThread(ctx: ConnectorContext, discussionExternalId: string): Promise<RemoteDiscussion | null> {
+  async fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void): Promise<RemoteDiscussion | null> {
     const sub = this.subreddit(ctx)
     return ctx.session.withAgentControl(`thread:${ctx.channel.id}`, async (page) => {
       await ensureRedditOrigin(page, ctx.channel.url)
@@ -214,7 +218,10 @@ export class RedditConnector implements Connector {
         throw await refusalError(page, api, thread, `Could not read the thread ${discussionExternalId}: ${thread.reason}`)
       }
       const { post } = thread.value
-      if (post.removed) return null
+      if (post.removed || (onRemoved && post.body === '[deleted]')) {
+        if (post.fullname === discussionExternalId) onRemoved?.(post.fullname)
+        return null
+      }
       const read = await this.readComments(page, api, sub, post, false)
       return toDiscussion(post, read.comments, read.incomplete)
     })

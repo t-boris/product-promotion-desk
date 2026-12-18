@@ -124,9 +124,16 @@ describe('Reddit activity collection', () => {
     const { ctx, page } = setup()
     expect((await connector.fetchThread(ctx, 't3_p1'))?.comments).toHaveLength(2)
     page.route('/r/test/comments/gone.json', {}, 404)
-    expect(await connector.fetchThread(ctx, 't3_gone')).toBeNull()
+    const removed: string[] = []
+    const observe = (id: string) => { removed.push(id) }
+    expect(await connector.fetchThread(ctx, 't3_gone', observe)).toBeNull()
+    expect(removed).toEqual([])
     page.route('/r/test/comments/rm.json', threadJson({ id: 'rm', removedByCategory: 'moderator' }, []))
-    expect(await connector.fetchThread(ctx, 't3_rm')).toBeNull()
+    expect(await connector.fetchThread(ctx, 't3_rm', observe)).toBeNull()
+    page.route('/r/test/new.json', listing([postThing({ id: 'deleted', selftext: '[deleted]' }), postThing({ id: 'live' })]))
+    const posts = await connector.listPosts(ctx, { since: new Date(0).toISOString(), max: 10, onRemoved: observe })
+    expect(posts.map((post) => post.externalId)).toEqual(['t3_live'])
+    expect(removed).toEqual(['t3_rm', 't3_deleted'])
   })
 
   describe('refusals caused by the session', () => {
