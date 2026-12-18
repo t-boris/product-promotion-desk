@@ -2515,3 +2515,41 @@ Plan:
 - [x] Owner's Mac: 1.5.1 installed 2026-12-16 23:20 (nothing sending), the wrong vaultCopy record cleared once with the app quit; after the owner answered the Keychain prompt the next save put a secrets copy in the cloud that opens with the owner's password and holds 30 entries, the same as the home vault (values never printed).
 - [x] Released v1.5.1 on GitHub (zipped arm64 app, ad-hoc signed). Neon Auth sign-up turned off on production; the setup Keychain item deleted; scratch copies of the data deleted.
 - Left for the owner: the Threads Vivaa and Insta Vivaa versions of the 2026-12-13 post were returned to review (3.5 days late); the Facebook one was found published. The MacBook Air shows "taken over": install 1.5.1 there before moving the work.
+
+## Plan: a place on every published post, Miami, Florida by default (feature `default-location-on-published-posts-miami-fl`, MarkView hand-off 2026-12-17)
+
+Records checked (binding, not re-asked): overview, discussion.md, REQ-001..REQ-003 (approved), DEC-001..DEC-003 (accepted), Q-001..Q-003 (answered), SRC-001, implementation/plan.md (I-1..I-7).
+Asked the owner on 2026-12-17 and written back: the API sends too (DEC-004, REQ-001 widened), and the layout of the fields and of the mark (DEC-005).
+
+- [x] Shared rules: `src/shared/post-location.ts` (default, channel > product > app, `takesLocation`, `samePlace`, place id from a Facebook address).
+- [x] I-1 Settings: app `postLocation` (required), product `location` column, channel `settings.location` (Instagram/Facebook channels only); API validation; screens as in DEC-005.
+- [x] I-2 Resolved at send time in the gate onto `PublishRequest.location`, posts only; `ApprovedContent.location` for the AI browser.
+- [ ] I-3/I-5/I-6 Browser: the first browser_submit puts the place into the form (Instagram "Add location", Facebook "Check in"), picks only the entry of exactly that place, reads it back; on failure clears it and goes on without a place; brief no longer says to ignore the field (subagent A).
+- [x] DEC-004 API: Instagram `location_id`, Facebook `place`; Facebook place found by name (`findPlace`), or from the address the owner gives in Settings; refused with a place → sent again without it and marked (subagent B).
+- [x] I-4 Outcome kept on `send_actions` and shown as "Location" / "Not attached" on the post's result and in Logs → History.
+- [x] I-7 Registry: Instagram and Facebook on, Threads and Reddit off; Threads: its app and API (`threads_location_tagging`) have a place, its web composer is not known to: recorded in MarkView as SRC-002 (MarkView has no tool for a finding).
+- [ ] Tests, `npm run verify`, version 1.6.0, commit to main, CI green, `deploy:local` while the owner is at the Mac, walk the screens, MarkView statuses.
+
+### Review (2026-12-17)
+
+What was built, by requirement:
+- REQ-002 / DEC-002 / DEC-005: Settings card "Location of posts" (required, Miami, Florida by default), the product's optional field in Edit details, the channel's optional field on Instagram and Facebook channels only. Resolved in the gate at send time (`PostPlaces.forSend`), channel > product > Settings; replies and other platforms get none.
+- REQ-001 / REQ-003 browser: the first `browser_submit` of a form puts the place on (`toolbox.ts` place step, `browser-agent/place.ts`). It types the place without its last letter, so a field that afterwards holds the whole place proves the site's choice. It chooses only an entry whose own first line is exactly the place, reads it back, and on failure clears what it typed and leaves a panel by its own Back. Never needs_owner.
+- DEC-004 API: Facebook `place` on /feed, /photos and the Reel's finish step; Instagram `location_id` on picture, REELS and the CAROUSEL parent. A video on /videos and a Story take none, and say why. The Facebook place is found by Pages Search once and kept by name, retried after a day, or given by the owner as the address of its page. A request refused with the place is sent again once without it (`connectors/place.ts` holds what both connectors share).
+- I-4: `send_actions.location_*` (migration 416), shown as "Location" or the "Not attached" badge with the reason in the post's result and in Logs → History. A post kept by Facebook's own schedule records it when it goes out, and is taken back and handed over again when its place changes.
+- I-7: Threads stays off. Its API has `threads_location_tagging`; its web composer is not known to have a location control. Recorded as SRC-002.
+
+Independent review (code-reviewer agent) found 2 real defects, both fixed with tests:
+1. The Instagram read-back passed on the application's own typed text.
+2. `PostPlaces.complete` could throw out of a send.
+Its other findings were also fixed: the kept post's place, the reason when a connector throws, and bounded place names, only for places in use. One was left as a known limit: a picture-only Facebook post in the browser reaches its place step on the second step of the composer, so it is marked "Not attached" (safe, never stops the post).
+
+Unproven live: the real Instagram and Facebook composers (LIVE ACCEPTANCE in `toolbox.ts`/`place.ts`). Also unproven: whether a Page or EAA token may call Pages Search (Meta documents a User or App token with Page Public Metadata Access, so expect the refusal shown in Settings and the owner's pasted page address), and Meta's exact error for a bad place.
+
+Walk through the installed 1.6.0 in a MarkView tab (own data folder, example product "Northwind Notes", Instagram and Reddit channels, one example sent post):
+- Settings → "Location of posts": Miami, Florida in the field; each place in use listed with "Used by …" and "No Facebook place" with its reason; "Look for it" with no API channel gave "Posts through the API go without a place: no channel sends through the Facebook or Instagram API with a key that may ask Facebook for places."
+- Setup → Edit details: "Location of posts" empty, placeholder Miami, Florida, hint "Empty: Miami, Florida (Settings)…"; Boston, Massachusetts saved and shown in the details.
+- Instagram channel → Settings: the field is there with the product's place as fallback; Miami Beach, Florida saved; emptied again falls back to the product's. The Reddit channel has no such field.
+- Logs → Action history and the post's result: "Location: Not attached Miami, Florida: the site offered no place named "Miami, Florida"."
+- All of it in Russian too, the place names untranslated.
+- Found and fixed (commit "Lay the place card out like the other Settings cards"): Save beside the field sat lower than it, and the badge stretched across the row in Russian.
