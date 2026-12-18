@@ -34,8 +34,36 @@ describe('children\'s names', () => {
     ['my son liam wanted to play with Liam', `my son ${NAME} wanted to play with ${NAME}`],
     ['our triplets, zoe, Ava, and BEN, joined in', `our triplets, ${NAME}, ${NAME}, and ${NAME}, joined in`],
     ['Сына зовут Миша, ему пять', `Сына зовут ${NAME}, ему пять`],
-    ['наша дочка Аня плакала', `наша дочка ${NAME} плакала`]
+    ['наша дочка Аня плакала', `наша дочка ${NAME} плакала`],
+    // R110: a lower-case name the closed list knows, directly after a possessive and a word for a child, in a line whose capitals mean something
+    ['My son liam loved it', `My son ${NAME} loved it`],
+    ['Our daughter emma loves the pool', `Our daughter ${NAME} loves the pool`],
+    ['I paid for it. My 5yo son noah wanted a bounce house', `I paid for it. My 5yo son ${NAME} wanted a bounce house`],
+    ['Mi hijo mateo eligió el salón', `Mi hijo ${NAME} eligió el salón`],
+    ['Мой сын миша выбрал клоуна', `Мой сын ${NAME} выбрал клоуна`],
+    ['Нашей дочке маше понравилось', `Нашей дочке ${NAME} понравилось`],
+    ['My twins liam and noah had fun', `My twins ${NAME} and ${NAME} had fun`],
+    ["We booked it. My son don't mind, my daughter drew a picture", "We booked it. My son don't mind, my daughter drew a picture"],
+    // R148: a given name that is also a month, directly after a word for a child or a naming word, with no day or year after it
+    ['My daughter June turned 5', `My daughter ${NAME} turned 5`],
+    ['my son (August) paid for a package', `my son (${NAME}) paid for a package`],
+    ['We named her April', `We named her ${NAME}`],
+    ['We booked it and named her april', `We booked it and named her ${NAME}`],
+    ['Our daughter May loved the clown', `Our daughter ${NAME} loved the clown`],
+    ['my daughter June and my son Liam', `my daughter ${NAME} and my son ${NAME}`],
+    ['My daughter June turned 5. We booked it in June, and June was hot.', `My daughter ${NAME} turned 5. We booked it in June, and ${NAME} was hot.`]
   ])('%s', (text, expected) => expect(clean(text)).toBe(expected))
+
+  it('keeps a month where it is a month, and what only looks like a name beside a word for a child (R148, R110)', () => {
+    // A month with a day or a year after it is a date, not a name: the date goes, the sentence is not given a name.
+    expect(clean('Our daughter June 5th birthday is booked')).toBe(`Our daughter ${DATE} birthday is booked`)
+    expect(clean('My daughter, May 12 was her day')).toBe(`My daughter, ${DATE} was her day`)
+    for (const kept of [
+      'Our kids June through August camp', 'my son June to September', 'We had it in June, my daughter loved it', 'My son will go to the party', 'My son may come late',
+      'My son loved it', 'My daughter really wanted a castle', 'my son max out the card', 'My son mark the date', 'My daughter drew a picture', 'My son rose to the occasion',
+      'Our daughter turned 5 in March 2024 and we paid $300'
+    ]) expect(clean(kept)).toBe(kept)
+  })
 
   it('removes a name everywhere once the text gives it away, and the names the reader noticed', () => {
     expect(clean('My son Liam is shy. Liam hid, and LIAM cried.')).toBe(`My son ${NAME} is shy. ${NAME} hid, and ${NAME} cried.`)
@@ -57,6 +85,11 @@ describe('contacts, addresses and dates', () => {
     ['call 305-555-1234 or (305) 555 1234 or +1 305.555.1234', `call ${CONTACT} or ${CONTACT} or ${CONTACT}`],
     ['local number 555-1234', `local number ${CONTACT}`],
     ['phones 5551234, 9123 4567 and 123-45-67', `phones ${CONTACT}, ${CONTACT} and ${CONTACT}`],
+    ['call 5555-1234 5555-5678', `call ${CONTACT} ${CONTACT}`],
+    ['my numbers: 5555-1234 5555-5678 5555-9012', `my numbers: ${CONTACT} ${CONTACT} ${CONTACT}`],
+    ['text 9123 4567 9123 4568 after 6', `text ${CONTACT} ${CONTACT} after 6`],
+    ['9123 4567 9123 4568', `${CONTACT} ${CONTACT}`],
+    ['reach me on +44 20 7946 0958 5555-1234', `reach me on ${CONTACT} ${CONTACT}`],
     ['DM @party_mom or u/miami-dad on r/Miami', `DM ${CONTACT} or ${CONTACT} on r/Miami`],
     ['DM @jane-doe, IG: jane_doe or Discord jane#1234', `DM ${CONTACT}, ${CONTACT} or ${CONTACT}`],
     ['my Instagram is jane_doe, Telegram username party_jane, or my handle: jane_mom', `my ${CONTACT}, ${CONTACT}, or ${CONTACT}`],
@@ -88,6 +121,20 @@ describe('contacts, addresses and dates', () => {
     expect(clean('It cost 9123 4567 in total')).toBe(`It cost ${CONTACT} in total`)
     expect(clean('Reach the planner on 9123 4567 after 6')).toBe(`Reach the planner on ${CONTACT} after 6`)
     for (const kept of ['Paid 1500 2000 for the venue', 'budget 1500 2000', 'between 2019 2024', 'Paid 1500-2000', 'cost about 1500000']) expect(clean(kept)).toBe(kept)
+  })
+
+  it('reads numbers written one after another one by one (R149)', () => {
+    // No telephone number has more than fifteen digits: a longer run is cut between its numbers and each number judged alone.
+    expect(clean('call 5555-1234 5555-5678')).toBe(`call ${CONTACT} ${CONTACT}`)
+    expect(clean('call 305-555-1212 305-555-1111')).toBe(`call ${CONTACT} ${CONTACT}`)
+    expect(clean('9123 4567 9123 4568')).toBe(`${CONTACT} ${CONTACT}`)
+    // Two ranges or two spans of years in a row are still not telephone numbers.
+    for (const kept of ['between 2019 2024 2020 2021', 'paid 1500-2000 and then 2500-3000', 'Paid 1500-2000 2500-3000']) expect(clean(kept)).toBe(kept)
+    expect(scrubText('reach 5555-1234 5555-5678', 500)).not.toMatch(/\d{4}/)
+    expect(clean(`${'9'.repeat(30)}`)).toBe('9'.repeat(30))
+    // A list of prices after one word for money stays a list.
+    expect(clean('It cost 1500 2000 2500 3000')).toBe('It cost 1500 2000 2500 3000')
+    expect(clean('Reach us at 5555 1234 or 5555 5678')).toBe(`Reach us at ${CONTACT} or ${CONTACT}`)
   })
 
   it('does not take the sibling of an adult, or a brother-in-law, for a child', () => {
@@ -218,6 +265,29 @@ describe('what the rules cannot decide is reported, not guessed', () => {
     ['my insta is the same as my name', 'field'], ['my number is five five five', 'field'], ['my email is jane at gmail', 'field'],
     ['my son liam loved it', 'quote'], ['MY SON LIAM LOVED IT', 'quote'], ['My Son Liam Turned Five', 'title'], ['her name is ava', 'quote'], ['liam (5) came too', 'quote']
   ] as const)('%s', (text, part) => expect(unresolvedCue(clean(text), part)).toBe(true))
+
+  it('reports a lower-case word where a child\'s name stands after "my son" in a stranger\'s own words, when no list knows it and it is no ordinary word (R110)', () => {
+    for (const text of ['My son kaedyn loved it', 'Our daughter zuzanna had fun', 'We loved it. My son jaxxon asked for more', 'My eldest kaedyn hated the clown', 'my DD zaylee cried']) {
+      expect(clean(text)).toBe(text)
+      expect(unresolvedCue(clean(text), 'quote')).toBe(true)
+      expect(unresolvedCue(clean(text), 'title')).toBe(true)
+      // The reader's own words are not judged by this rule: a summary or a field keeps what the reader wrote.
+      expect(unresolvedCue(clean(text), 'field')).toBe(false)
+    }
+  })
+
+  it('does not report the ordinary words of a sentence about a child, or a name that was removed (R110)', () => {
+    for (const text of [
+      'My son loved it', 'My daughter really wanted a castle', 'My son will go to the party', 'My son goes to school and my daughter enjoys it', "My son didn't like the clown",
+      'The venue was great. My daughter attends dance class', 'My son and I booked it', 'My son is 5 and my daughter turned 3', 'My daughter said yes', 'My son who is shy hid',
+      'My son liam loved it', 'My daughter June turned 5'
+    ]) {
+      expect(unresolvedCue(clean(text), 'quote')).toBe(false)
+      expect(unresolvedCue(clean(text), 'title')).toBe(false)
+    }
+    // A line in lower case only keeps the rule it already had: any word in a name's place is a suspicion.
+    expect(unresolvedCue(clean('my son loved it'), 'quote')).toBe(true)
+  })
 
   it('leaves a value from which the personal data was removed, and an ordinary lower-case quote', () => {
     for (const text of ['my insta is mia_mom22', 'find me on Instagram as jane.doe', 'my son Liam loved it', 'born 3/14', 'kids menu was needed', 'my kids love pizza', 'we booked a small venue']) {

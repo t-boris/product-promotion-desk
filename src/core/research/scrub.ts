@@ -91,6 +91,68 @@ const ALSO_A_WORD = new Set((
   'destiny precious harmony melody charity patience honor trinity genesis journey justice legend royal sage river rain ocean misty crystal jade pearl opal iris holly heather ginger rusty buddy sonny junior'
 ).split(' '))
 
+/** Months that are also given names ("my daughter June"). */
+const MONTH_NAMES = new Set('january february march april may june july august september october november december'.split(' '))
+
+/**
+ * Given names the rules know by their spelling alone, in lower case. One closed, local list: a lower-case word is taken for a child's name only
+ * directly after a possessive and a word for a child ("my son liam"), never anywhere else, and only when it is on this list. A name that is not
+ * on it is not recognised by spelling (a known limit): in a stranger's quote or title it makes `unresolvedCue` report the value, so the caller
+ * blanks it; in a reader's summary it is removed only when the reader flagged it.
+ */
+const GIVEN_NAMES = new Set((
+  // English, boys
+  'liam noah oliver elijah james william benjamin lucas henry theodore theo jack levi alexander jackson mateo daniel michael mason sebastian ethan logan owen samuel jacob asher aiden john joseph wyatt david leo luke julian hudson ' +
+  'grayson matthew ezra gabriel carter isaac jayden luca anthony dylan lincoln thomas maverick elias josiah eli connor landon hunter ryan cameron dominic austin ian adrian ayden nathan jonathan nolan jameson caleb jaxon jax ' +
+  'zayden zane zach zachary tyler brandon justin kevin brian jason eric kyle evan adam alex andrew nicholas christopher joshua jordan jaden xavier miles max finn felix oscar leon dominic ivan jesse jake sam tom tim jim joe ben dan ' +
+  'ray roy kai nico seth jude blake brody bennett beau bryce cole dax gage knox colin damian declan dante diego emmett everett gavin harrison jasper jonah kayden kingston maddox milo myles nash orion otto quinn reid rowan ruben ' +
+  'silas simon spencer tristan tucker victor vincent walker weston zion amir ahmed ali omar hassan yusuf ibrahim mohammed muhammad carlos juan jose miguel luis pedro pablo javier alejandro andres santiago matias nicolas ' +
+  'sebastián matías nicolás andrés josé mateo thiago bruno enzo lorenzo rafael ricardo fernando manuel marco mario tony anthony charlie freddie fred ted ned jed teddy archie arthur albert alfie harry george edward ' +
+  // English, girls
+  'emma olivia ava sophia isabella mia charlotte amelia harper evelyn abigail emily ella elizabeth camila luna sofia avery mila aria scarlett penelope layla chloe victoria madison eleanor nora riley zoey hannah hazel ellie ' +
+  'lillian zoe stella aurora natalie emilia everly leah aubrey willow addison lucy audrey bella nova brooklyn paisley savannah claire skylar isla naomi elena caroline eliana anna maya valentina kennedy ariana aaliyah cora ' +
+  'madelyn alice kinsley hailey gabriella allison gianna serenity samantha sarah eva piper sophie sadie delilah josephine nevaeh adeline arya emery lydia clara vivian madeline peyton julia rylee brielle reagan natalia athena ' +
+  'maria leilani everleigh liliana melanie mackenzie hadley raelynn kaylee arianna isabelle eliza lyla katherine jasmine amy rachel katie megan lauren taylor sofie lola maddie millie annabelle abby ada alina alexa alexis ' +
+  'alison amanda andrea angela ashley bailey bianca brianna britney brooke cassidy cecilia charlie daniela diana ebony elise ellen erin esme fiona freya gemma georgia gracie imogen isabel jessica jenna jessie jocelyn kayla ' +
+  'kiara kylie laila lana lara laura leila lexi lila lina lucia lucille mabel maeve maggie malia marley mary maisie miranda molly monica nadia nancy nina noelle paige paula phoebe rebecca renata rosa ruth sabrina sasha selena ' +
+  'sienna sierra talia tessa tiana vanessa veronica vera wendy whitney yasmin zara zelda zuri martina carmen lucía camilla ximena mariana juliana catalina antonella ' +
+  // Spanish and Russian
+  'sofía valentín emiliano ' +
+  'миша саша маша даша ваня петя коля леша паша дима женя катя оля аня настя света лена таня наташа вика юля соня лиза полина алиса ева мария анна анастасия елена ольга екатерина софия софья виктория ксения ксюша алина диана кира арина ' +
+  'ярослав максим артём артем иван александр дмитрий михаил никита андрей егор илья матвей тимофей роман владимир кирилл глеб денис данил даниил лев марк степан фёдор федор тимур руслан артур'
+).split(' ').filter((name) => name !== ''))
+/**
+ * Words that are also on the list of given names that are ordinary words (`ALSO_A_WORD`) or above, and that can be a verb, a modal or a common noun directly
+ * after "my son": never taken for a name by spelling alone.
+ */
+const NEVER_LOWER_NAME = new Set('will may mark rose chase grant drew pat bill hope art guy pierce wade lance max rich frank'.split(' '))
+const RU_NAME_STEMS = new Set([...GIVEN_NAMES].filter((name) => /^[а-яё]+[аяиею]$/u.test(name)).map((name) => name.slice(0, -1)))
+
+/** Whether a lower-case word is a given name by its spelling: on the closed list, or a Russian name in the case a sentence needs. */
+function listedGivenName(word: string): boolean {
+  const lower = word.toLocaleLowerCase()
+  if (lower.length < 2 || NEVER_LOWER_NAME.has(lower)) return false
+  if (GIVEN_NAMES.has(lower) || ALSO_A_WORD.has(lower)) return true
+  if (!/^[а-яё]{4,}$/u.test(lower)) return false
+  const stem = lower.slice(0, -1)
+  return GIVEN_NAMES.has(stem) || RU_NAME_STEMS.has(stem)
+}
+
+/**
+ * Words that stand directly after "my son" and are not a name: the verbs, adjectives and adverbs of a sentence about a child. A short, narrow
+ * list on purpose and a known limit: a word that is neither here, nor a closed-class word, nor ends in -ed or -ing, and is not a listed name,
+ * is reported by `unresolvedCue` in a stranger's quote or title, which then loses that one value (never the summary or a field).
+ */
+const ORDINARY_AFTER_KIN = new Set((
+  'loves love likes like wants want needs need hates hate goes go went comes come came says say tells tell told asks ask thinks think thought got gets get made makes make took takes take saw sees see ate eats eat plays play ran runs run ' +
+  'sat sits sit slept sleeps sleep fell falls fall won wins win lost loses lose knew knows know felt feels feel left leaves leave kept keeps keep gave gives give found finds find began begins begin chose chooses choose wore wears wear ' +
+  'brought brings bring bought buys buy paid pays pay spent spends spend turns turn attends attend uses use helps help joins join invites invite tries try starts start stays stay plans plan picks pick prefers prefer requests request ' +
+  'celebrates celebrate enjoys enjoy visits visit remembers remember forgets forget grew grows grow became becomes become looks look seems seem sounds sound waits wait works work lives live ' +
+  'said sang sings swam wrote writes write read reads heard hears hear held holds hold met meets meet sent sends send put puts let lets set sets cut cuts hit hits drew draws draw rose rises rise stood stands stand understood understands ' +
+  'happy sad excited bored tired hungry sick scared shy smart funny sweet quiet loud little big first only own ' +
+  'will would won wasn isn doesn didn hadn hasn haven aren weren couldn shouldn wouldn'
+).split(' '))
+
 const isCapital = (word: string): boolean => word[0] !== word[0]!.toLocaleLowerCase()
 const words = (text: string): string[] => text.match(new RegExp(`${BEFORE}${L}{2,}`, 'gu')) ?? []
 
@@ -147,10 +209,12 @@ const SIBLING_LINK = new RegExp(
   `^\\s*,?\\s+(?:and|и|y|e|&)\\s+(?:her|his|their|su|его|е[её]|их)\\s+(?:${DESCRIBING}\\s+){0,2}(?:brother|sister|twin|sibling|hermano|hermana|брат|сестр[аыуе])(?![-\\p{L}\\p{N}_])\\s*,?\\s+(?:(?:named|called)\\s+)?`, 'iu')
 
 /**
- * Names a line gives away. `strict` trusts capital letters: only a capitalised word is a name, except directly after a naming word. Otherwise
- * (a line whose capitals mean nothing) every word in a name's place is reported, which is a suspicion and not a finding.
+ * Names a line gives away. `strict` trusts capital letters: only a capitalised word is a name, except directly after a naming word and except a
+ * listed lower-case name directly after a possessive and a word for a child. Otherwise (a line whose capitals mean nothing) every word in a
+ * name's place is reported, which is a suspicion and not a finding. With `doubtful`, a strict reading also collects the lower-case words that
+ * stand where a child's name stands after "my son", are on no list and are not ordinary words: the caller cannot remove them and must not keep them.
  */
-function namesIn(line: string, strict: boolean): string[] {
+function namesIn(line: string, strict: boolean, doubtful?: string[]): string[] {
   const found: string[] = []
   const capitalElsewhere = (word: string): boolean => {
     const title = word[0]!.toLocaleUpperCase() + word.slice(1).toLocaleLowerCase()
@@ -160,13 +224,26 @@ function namesIn(line: string, strict: boolean): string[] {
   const ordinary = (word: string): boolean => word.length < 2 || NOT_A_NAME.has(word.toLocaleLowerCase()) || KIN_WORD.test(word)
   const takes = (word: string, anyCase = false): boolean => !ordinary(word) && (!strict || anyCase || isCapital(word))
 
+  /** A month is a name directly after "my daughter" unless a day, a year or a span of months follows ("June 5", "June through August"). */
+  const monthName = (token: Hit, mode: number, many: boolean): boolean =>
+    mode >= 1 && !many && isCapital(token.name) && MONTH_NAMES.has(token.name.toLocaleLowerCase()) &&
+    !new RegExp(`^\\s*(?:the\\s+)?(?:\\d|${DAY_WORD}${AFTER})|^\\s+(?:through|thru|to|until|till)\\s`, 'iu').test(line.slice(token.end))
+  const contraction = (token: Hit): boolean => /^['’](?:t|s|re|ve|ll|d|m)(?![\p{L}])/u.test(line.slice(token.end))
+  const ordinaryAfterKin = (token: Hit): boolean => {
+    const lower = token.name.toLocaleLowerCase()
+    return ordinary(token.name) || ORDINARY_AFTER_KIN.has(lower) || /(?:ed|ing)$/u.test(lower) || contraction(token)
+  }
+
   // A name, an optional second name, and for several children the rest of the list.
-  const list = (at: number, many: boolean, anyCase: boolean): void => {
+  // `mode` 0: only capitals count; 1: also a listed lower-case name (after a possessive and a word for a child); 2: also report an unlisted one.
+  const list = (at: number, many: boolean, anyCase: boolean, mode = 0): void => {
     const names: Hit[] = []
     let next = at
     for (;;) {
       const token = tokenAt(line, next)
-      if (!token || ordinary(token.name)) break
+      if (!token) break
+      const known = mode >= 1 && !isCapital(token.name) && listedGivenName(token.name) && !contraction(token)
+      if (ordinary(token.name) && !known && !monthName(token, mode, many)) break
       names.push(token)
       const second = strict && isCapital(token.name) ? tokenAt(line, token.end + 1) : null
       if (second && line[token.end] === ' ' && isCapital(second.name) && !ordinary(second.name)) names.push(second)
@@ -178,8 +255,19 @@ function namesIn(line: string, strict: boolean): string[] {
     if (!strict || anyCase) return void found.push(...names.map((hit) => hit.name))
     // In a list beside capitalised names, a lower-case member is a name too; alone, it is one only when the line also writes it with a capital.
     const lastCapital = names.findLastIndex((hit) => isCapital(hit.name))
-    if (lastCapital >= 0) found.push(...names.slice(0, lastCapital + 1).map((hit) => hit.name))
-    else if (names[0] && capitalElsewhere(names[0].name)) found.push(names[0].name)
+    const taken = new Set<Hit>()
+    if (lastCapital >= 0) names.slice(0, lastCapital + 1).forEach((hit) => taken.add(hit))
+    else if (names[0] && capitalElsewhere(names[0].name)) taken.add(names[0])
+    // What follows a possessive and a word for a child in lower case is a name when the closed list knows it; when nothing knows it and it is not an
+    // ordinary word of such a sentence, it is reported and never guessed.
+    if (mode >= 1) {
+      for (const hit of names) {
+        if (taken.has(hit) || isCapital(hit.name)) continue
+        if (listedGivenName(hit.name) && !contraction(hit)) taken.add(hit)
+        else if (mode >= 2 && doubtful && !ordinaryAfterKin(hit)) doubtful.push(hit.name)
+      }
+    }
+    found.push(...names.filter((hit) => taken.has(hit)).map((hit) => hit.name))
   }
 
   for (const match of line.matchAll(KIN_HEAD)) {
@@ -187,12 +275,13 @@ function namesIn(line: string, strict: boolean): string[] {
     if (byOrder && !owner) continue
     const explicit = new RegExp(`${NAMING}\\s+(?:\\(\\s*)?$`, 'iu').test(tail ?? '')
     // Without trusted capitals only a single child after a possessive, or a naming word, is strong enough to suspect.
-    if (!strict && !explicit && !(owner && (byOrder || new RegExp(`^(?:.*\\s)?${KIN_ONE}$`, 'iu').test(kin ?? '')))) continue
-    list(match.index + whole.length, MANY.test(kin ?? ''), explicit)
+    const single = Boolean(owner && (byOrder || new RegExp(`^(?:.*\\s)?${KIN_ONE}$`, 'iu').test(kin ?? '')))
+    if (!strict && !explicit && !single) continue
+    list(match.index + whole.length, MANY.test(kin ?? ''), explicit, explicit || single ? 2 : owner ? 1 : 0)
   }
-  for (const match of line.matchAll(NAMED_LATER)) list(match.index + match[0].length, MANY.test(match[0]), match[1]!.toLowerCase() !== 'called')
-  for (const match of line.matchAll(NAMED_DIRECT)) list(match.index + match[0].length, false, true)
-  for (const match of line.matchAll(SHORTHAND)) list(match.index + match[0].length, false, false)
+  for (const match of line.matchAll(NAMED_LATER)) list(match.index + match[0].length, MANY.test(match[0]), match[1]!.toLowerCase() !== 'called', 2)
+  for (const match of line.matchAll(NAMED_DIRECT)) list(match.index + match[0].length, false, true, 2)
+  for (const match of line.matchAll(SHORTHAND)) list(match.index + match[0].length, false, false, 2)
   for (const match of line.matchAll(APPOSITION)) {
     // "Honestly, my son hated it" opens a sentence the same way: there the apposition must close.
     if (takes(match[1]!) && (match[3] !== undefined || !sentenceStart(line, match.index))) found.push(match[1]!)
@@ -212,7 +301,9 @@ export function childNames(text: string): string[] {
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const NAME_PLACE = new RegExp(`${BEFORE}(?:${KIN}|${KIN_BY_ORDER}|${NAMING}|called)[,:]?\\s+(?:\\(\\s*)?$`, 'iu')
+/** The words of time that stand before a month: "in June", "last June", "until June". */
+const MONTH_CONTEXT = new RegExp(`${BEFORE}(?:in|of|since|until|till|during|from|by|last|next|this|every|early|late|mid|before|after|around|through|throughout)\\s+$`, 'iu')
+const NAME_PLACE = new RegExp(`${BEFORE}(?:(?:${KIN}|${KIN_BY_ORDER}|${NAMING}|called)[,:]?\\s+(?:\\(\\s*)?|(?:named|called|nombramos|назвали)\\s+(?:her|him|them|it|a|la|lo|le|его|е[её]|их)\\s+)$`, 'iu')
 
 function withoutNames(text: string, names: readonly string[]): string {
   let out = text
@@ -222,7 +313,11 @@ function withoutNames(text: string, names: readonly string[]): string {
     const title = lower[0]!.toLocaleUpperCase() + lower.slice(1)
     if (ALSO_A_WORD.has(lower) || NOT_A_NAME.has(lower)) {
       // A name with the spelling of an ordinary word, such as Will: the ordinary lower-case word stays, except where it stands as a name.
-      for (const form of new Set([title, lower.toLocaleUpperCase()])) out = out.replace(new RegExp(`${BEFORE}${escape(form)}${AFTER}`, 'gu'), NAME)
+      // A month that is the child's name stays a month where a word of time stands before it: "in June".
+      const month = MONTH_NAMES.has(lower)
+      for (const form of new Set([title, lower.toLocaleUpperCase()])) {
+        out = out.replace(new RegExp(`${BEFORE}${escape(form)}${AFTER}`, 'gu'), (match: string, at: number, whole: string) => (month && MONTH_CONTEXT.test(whole.slice(0, at)) ? match : NAME))
+      }
       out = out.replace(new RegExp(`${BEFORE}${escape(lower)}${AFTER}`, 'gu'), (match, at: number, whole: string) => NAME_PLACE.test(whole.slice(0, at)) ? NAME : match)
     } else {
       out = out.replace(new RegExp(`${BEFORE}${escape(raw)}${AFTER}`, 'giu'), NAME)
@@ -306,25 +401,81 @@ const PRICE_BEFORE =
   /(?:[$€£₽~≈]|(?:paid|pay|pays|cost|costs|price|priced|prices|spent|spend|budget|for|about|around|approx|approximately|total|fee|fees|charged?|quoted?|over|under|pagu[eé]|pagamos|pag[oó]|cost[oó]|precio|presupuesto|за|стоил[а-яё]*|заплат[а-яё]*|цена|бюджет)(?:\s+(?:of|was|is|about|around|de|в))?\s*[:=]?)\s*$/iu
 const PRICE_AFTER = /^\s*(?:[$€£₽]|usd|eur|gbp|cad|aud|rub|mxn|dollars?|bucks|pesos|euros?|pounds|руб[а-яё.]*|р\.|тыс[а-яё.]*|k\b|per\b|each\b|total\b|a\s+(?:kid|child|head|person|party)\b)/iu
 
+/**
+ * Several numbers written one after another ("5555-1234 5555-5678", "9123 4567 9123 4568") are matched as one run. No telephone number has more than
+ * fifteen digits, so a longer run is cut at the gaps between its numbers, as evenly as the gaps allow, and each number is judged alone.
+ */
+function separateNumbers(run: string): string[] {
+  const total = run.replace(/\D/g, '').length
+  const wanted = Math.ceil(total / 15)
+  const tokens = run.match(/\S+|\s+/g) ?? [run]
+  if (wanted < 2 || tokens.length < 3) return [run]
+  let seen = 0
+  const digitsThrough = tokens.map((token) => (seen += token.replace(/\D/g, '').length))
+  const cuts: number[] = []
+  // The run starts and ends with a number, so the gaps are the tokens at odd places.
+  for (let part = 1; part < wanted; part++) {
+    const target = (total * part) / wanted
+    let best = -1
+    for (let at = 1; at < tokens.length - 1; at += 2) {
+      if (at <= (cuts.at(-1) ?? 0)) continue
+      if (best < 0 || Math.abs(digitsThrough[at - 1]! - target) < Math.abs(digitsThrough[best - 1]! - target)) best = at
+    }
+    if (best < 0) return [run]
+    cuts.push(best)
+  }
+  const pieces: string[] = []
+  let from = 0
+  for (const cut of cuts) {
+    pieces.push(tokens.slice(from, cut).join(''), tokens[cut]!)
+    from = cut + 1
+  }
+  pieces.push(tokens.slice(from).join(''))
+  return pieces
+}
+
+/** What one number is: a telephone number (the contact marker) or something that only looks like one (the number as it was). */
+function numberOrContact(match: string, before: string, after: string, priceBefore = before): string {
+  const digits = match.replace(/\D/g, '').length
+  if (digits < 7 || digits > 15) return match
+  const said = PHONE_SAID.test(before) || PHONE_SAID_AFTER.test(after)
+  // Two groups of digits are as often a range ("1500-2000", "2019-2024") as a local number, and a long figure beside a word for money is a
+  // price: either is a telephone number only when the text says so.
+  const groups = match.match(/\d+/g) ?? []
+  // Eight digits in two groups of four ("9123 4567") are a local number: nobody writes a price or a range that way, except as an ascending
+  // range beside a word for money ("paid 1500 2000") or as two years.
+  const pair = /^(\d{4})[ .](\d{4})$/.exec(match)
+  const years = pair !== null && /^(?:19|20)\d{2}$/.test(pair[1]!) && /^(?:19|20)\d{2}$/.test(pair[2]!)
+  const shaped = match.startsWith('+') || /\(\d+\)/.test(match) || groups.length >= 3 || groups.length === 1 || (pair !== null && !years)
+  const priced = (PRICE_BEFORE.test(priceBefore) || PRICE_AFTER.test(after)) && (pair === null || Number(pair[1]) < Number(pair[2]))
+  if (!said && (!shaped || priced)) return match
+  // A bracket that only opens belongs to the sentence, not to the number.
+  return match.startsWith('(') && !match.includes(')') ? `(${CONTACT}` : CONTACT
+}
+
 function withoutPhones(text: string): string {
   return text.replace(GROUPED_PHONE, CONTACT).replace(PHONE, (match, offset: number, original: string) => {
-    const digits = match.replace(/\D/g, '').length
-    if (digits < 7 || digits > 15) return match
-    const before = original.slice(Math.max(0, offset - 80), offset)
-    const after = original.slice(offset + match.length, offset + match.length + 32)
-    const said = PHONE_SAID.test(before) || PHONE_SAID_AFTER.test(after)
-    // Two groups of digits are as often a range ("1500-2000", "2019-2024") as a local number, and a long figure beside a word for money is a
-    // price: either is a telephone number only when the text says so.
-    const groups = match.match(/\d+/g) ?? []
-    // Eight digits in two groups of four ("9123 4567") are a local number: nobody writes a price or a range that way, except as an ascending
-    // range beside a word for money ("paid 1500 2000") or as two years.
-    const pair = /^(\d{4})[ .](\d{4})$/.exec(match)
-    const years = pair !== null && /^(?:19|20)\d{2}$/.test(pair[1]!) && /^(?:19|20)\d{2}$/.test(pair[2]!)
-    const shaped = match.startsWith('+') || /\(\d+\)/.test(match) || groups.length >= 3 || groups.length === 1 || (pair !== null && !years)
-    const priced = (PRICE_BEFORE.test(before) || PRICE_AFTER.test(after)) && (pair === null || Number(pair[1]) < Number(pair[2]))
-    if (!said && (!shaped || priced)) return match
-    // A bracket that only opens belongs to the sentence, not to the number.
-    return match.startsWith('(') && !match.includes(')') ? `(${CONTACT}` : CONTACT
+    // A piece that is still longer than a telephone number is cut again.
+    const cut = (run: string): string[] => {
+      const parts = separateNumbers(run)
+      return parts.length === 1 ? parts : parts.flatMap((part) => (/^\s+$/.test(part) ? [part] : cut(part)))
+    }
+    const pieces = cut(match)
+    const tail = original.slice(offset + match.length, offset + match.length + 32)
+    const runBefore = original.slice(Math.max(0, offset - 80), offset)
+    let before = runBefore
+    let priceBefore = runBefore
+    let out = ''
+    pieces.forEach((piece, index) => {
+      // A gap between two numbers is kept as it was; the numbers before a number are part of what stands before it. A list of prices beside one word
+      // for money ("cost 1500 2000 2500 3000") stays a list: the word still counts for the next number while the numbers before it were kept.
+      const gap = /^\s+$/.test(piece)
+      const kept = gap ? piece : numberOrContact(piece, before, pieces.slice(index + 1).join('') + tail, priceBefore)
+      out += kept
+      before += kept
+      if (!gap && kept !== piece) priceBefore = before
+    })
+    return out
   })
 }
 
@@ -473,7 +624,14 @@ export function unresolvedCue(scrubbed: string, part: KeptPart): boolean {
   if (LABEL_CUE.test(scrubbed)) return true
   // What was removed is not a word of the sentence.
   const lines = scrubbed.replace(/\[(?:name|contact|link|address|date)\]/g, '§').split('\n')
-  return lines.some((line) => !capitalsMean(line) && namesIn(line, false).length > 0)
+  return lines.some((line) => {
+    if (!capitalsMean(line)) return namesIn(line, false).length > 0
+    // Capitals mean something here, and a lower-case word still stands where a child's name stands after "my son": no list knows it and it is not
+    // an ordinary word of such a sentence ("my son zayden had fun"). Nothing can be removed with confidence, so the value is reported.
+    const doubtful: string[] = []
+    namesIn(line, true, doubtful)
+    return doubtful.length > 0
+  })
 }
 
 /** Keep only a marker in the generic reader. The research story already carries its one bounded quote. */

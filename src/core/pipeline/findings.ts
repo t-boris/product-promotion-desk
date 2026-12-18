@@ -583,18 +583,25 @@ export class FindingStore {
     return map
   }
 
-  /** The counts of a product, or of one of its channels (the screen counts what it shows). */
+  /**
+   * The counts of a product, or of one of its channels (the screen counts what it shows). "Waiting for the AI" counts only what the AI will actually
+   * be given: a post of a thread that a research study guards is never judged, so it is not waiting (`waiting`, `unlabelled` and `byStage` skip it too).
+   */
   counts(productId: Id, channelId?: Id): FindingCounts {
+    const scope = [productId, channelId ?? null, channelId ?? null]
     const row = this.db
       .prepare(
         `SELECT COALESCE(SUM(label = 'notice' AND seen_at IS NULL), 0) AS unseen,
                 COALESCE(SUM(label = 'notice'), 0) AS notices,
-                COALESCE(SUM(label = 'skip'), 0) AS skipped,
-                COALESCE(SUM(label IS NULL), 0) AS pending
+                COALESCE(SUM(label = 'skip'), 0) AS skipped
            FROM findings WHERE product_id = ? AND (? IS NULL OR channel_id = ?)`
       )
-      .get(productId, channelId ?? null, channelId ?? null) as { unseen: number; notices: number; skipped: number; pending: number }
-    return { unseenNotices: row.unseen, notices: row.notices, skipped: row.skipped, pending: row.pending }
+      .get(...scope) as { unseen: number; notices: number; skipped: number }
+    const unlabelled = this.db
+      .prepare('SELECT channel_id AS channelId, external_id AS externalId FROM findings WHERE product_id = ? AND (? IS NULL OR channel_id = ?) AND label IS NULL')
+      .all(...scope) as { channelId: Id; externalId: string }[]
+    const pending = unlabelled.filter((post) => !this.core.services.researchEvidence?.guardsThread(post.channelId, post.externalId)).length
+    return { unseenNotices: row.unseen, notices: row.notices, skipped: row.skipped, pending }
   }
 
   /** Stars a post or takes the star off. Refused when there is no such post. `updated_at` stays: a star is the owner's mark, not the AI's judgment. */

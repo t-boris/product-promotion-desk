@@ -103,6 +103,29 @@ describe('a verdict is final', () => {
     expect(store.unlabelled(world.channel.id)).toBe(1)
   })
 
+  it('does not count a guarded post as waiting for the AI, in the product or in its channel (R173)', async () => {
+    world = makeWorld()
+    const store = new FindingStore(world.core)
+    const other = world.addChannel({ target: 'r/other' })
+    const { id } = await world.core.router.call('research.create', { productId: world.product.id, question: 'What did families buy?' })
+    const ref = { productId: world.product.id, studyId: id }
+    seed({ externalId: 'ordinary', label: null, stage: 'title' })
+    seed({ externalId: 'also-ordinary', label: null, stage: 'pending', channelId: other.id })
+    seed({ externalId: 'judged', label: 'skip' })
+    for (let i = 0; i < 30; i++) {
+      const externalId = `protected-${i}`
+      seed({ externalId, label: null, stage: i % 2 === 0 ? 'title' : 'pending' })
+      world.core.services.researchEvidence!.registerThread(ref, { channelId: world.channel.id, externalId })
+    }
+    // What the Feed shows as "N waiting for the AI" is what the AI will be given: the 2 ordinary posts, not the 30 it is never shown.
+    expect(await world.core.router.call('findings.counts', { productId: world.product.id })).toMatchObject({ pending: 2, skipped: 1 })
+    expect(await world.core.router.call('findings.counts', { productId: world.product.id, channelId: world.channel.id })).toMatchObject({ pending: 1 })
+    expect(await world.core.router.call('findings.counts', { productId: world.product.id, channelId: other.id })).toMatchObject({ pending: 1 })
+    expect(store.unlabelled(world.channel.id)).toBe(1)
+    // The same post stays a post of the study's thread: the other channels' counts and the judged posts are untouched.
+    expect(store.waiting(world.channel.id, 30)).toHaveLength(1)
+  })
+
   it('counts an unusable answer once per post, settles a post as a notice at the third, and keeps the count to itself', () => {
     world = makeWorld()
     const store = new FindingStore(world.core)
