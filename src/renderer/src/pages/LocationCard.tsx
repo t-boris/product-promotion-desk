@@ -25,7 +25,7 @@ export function LocationCard() {
   return (
     <Card title="Location of posts">
       <Hint>Posts on Instagram and Facebook are published with this place. A product or a channel can have its own.</Hint>
-      <form className="group-row location-form" onSubmit={submit}>
+      <form className="location-form" onSubmit={submit}>
         <Field label="Place">
           <input className="input" value={draft} maxLength={MAX_LOCATION_LENGTH} onChange={(e) => setDraft(e.target.value)} disabled={!settings.data || saving.busy} data-testid="post-location" />
         </Field>
@@ -56,12 +56,12 @@ function PlaceRow({ place }: { place: PlaceStatus }) {
 
   return (
     <div className="place-row" data-testid="place-row">
-      <div className="group-row">
+      <div className="place-head">
         <strong>{place.name}</strong>
         <span className="muted">Used by {place.usedBy.join(', ')}</span>
       </div>
       {known ? (
-        <div className="group-row">
+        <div className="place-status">
           <Badge tone="good">Facebook place</Badge>
           <span>{place.facebookName ?? place.facebookId}</span>
           {place.source === 'owner' && (
@@ -72,15 +72,17 @@ function PlaceRow({ place }: { place: PlaceStatus }) {
         </div>
       ) : (
         <>
-          <div className="group-row">
+          <div className="place-status">
             <Badge tone="warn">No Facebook place</Badge>
             <span className="muted">{place.problem ? `Posts through the API go without a place: ${place.problem}` : 'Not looked for yet: posts through the API look for it when they are sent.'}</span>
+          </div>
+          <div>
             <Button variant="ghost" disabled={finding.busy} onClick={() => void find()} data-testid="place-find">
               Look for it
             </Button>
           </div>
           <form
-            className="group-row location-form"
+            className="location-form"
             onSubmit={(event) => {
               event.preventDefault()
               if (link.trim() !== '') void keep(link).then((done) => done && setLink(''))

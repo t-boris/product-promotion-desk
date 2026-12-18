@@ -99,7 +99,7 @@ export function SettingsForm({ channel }: { channel: Channel }) {
         {placed && (
           <div className="wide">
             <Field label="Location of posts" hint={`Empty: ${fallbackLocation}. Posts on this channel are published with this place.`}>
-              <input className="input" value={draft.location} maxLength={MAX_LOCATION_LENGTH} placeholder={fallbackLocation} onChange={(e) => set('location', e.target.value)} data-testid="settings-location" />
+              <input className="input" value={draft.location} maxLength={MAX_LOCATION_LENGTH} placeholder={productLocation ?? appLocation} onChange={(e) => set('location', e.target.value)} data-testid="settings-location" />
             </Field>
           </div>
         )}
