@@ -2573,3 +2573,17 @@ The owner's report on the installed 1.7.0: a search for stories started Claude C
 - Not changed: Feed triage and the website reader still refuse an engine that is not tool-free; only research follows the owner's decision of 2026-12-18.
 - Unproven: the Research screen of the installed 1.8.0 on the owner's data (the progress line and the failure reason were checked in render tests and in the stored results, not by eye in the installed window); a connected Reddit community read with Codex.
 - Known limit: the region of a story is recorded only when the page states it, so a search for Miami-Dade mostly returns stories with no region; the place is a preference for the search, not a filter.
+
+# Research: delete a study (1.9.0, 2026-12-18)
+
+The owner: "I cannot delete a study". There was no deletion at all.
+
+- [x] `research.delete`: the study and everything collected in it go (the tables' own cascade); refused while the AI or a search works in it, and while a post of the study is scheduled.
+- [x] "Delete study" beside "Edit study", with a confirmation that names what is deleted; after it the list of studies opens.
+- [x] Tests: everything of the study is gone, the other study, its guarded thread and the product's memory of sources stay; refusals; another product cannot delete it. `npm run verify` green (8569).
+- [x] On a copy of the owner's database: both studies deleted, 11 stories with labels gone, posts, drafts, sends, channels, accounts and products unchanged, `foreign_key_check` empty.
+
+## Review
+
+- Unproven: the button pressed by eye in the installed window (the owner's press).
+- Not built: deletion from the list of studies without opening the study; deleting several at once.

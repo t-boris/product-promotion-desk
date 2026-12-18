@@ -202,6 +202,10 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
     await call('research.setPaused', { ...ref, paused })
     reloadAll()
   })
+  const [remove, removing] = useAction(async () => {
+    await call('research.delete', ref)
+    window.location.hash = researchHref()
+  })
   const [cancel, cancelling] = useAction(async (post: StudyPost) => {
     await call('research.cancelScheduled', { ...ref, opportunityId: post.opportunityId, scheduledAt: post.scheduledAt })
     reloadAll()
@@ -264,7 +268,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
     )
   }
 
-  const busy = pausing.busy || cancelling.busy || refreshingReplies.busy
+  const busy = pausing.busy || cancelling.busy || refreshingReplies.busy || removing.busy
   const stopped = studyStoppedReason(study)
   const audienceLine = [study.audience, study.geography, study.language, study.period].filter(Boolean).join(' · ')
   const stageIndex = PROGRESS_STAGES.indexOf(study.stage)
@@ -351,6 +355,17 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
               <Button disabled={busy} onClick={() => { setSaved(false); setEditing(study) }} data-testid="research-edit">
                 Edit study
               </Button>
+              <ConfirmAction
+                label="Delete study"
+                question="Delete this study for good? Its question, search plan, found stories with their labels, conclusions, decisions and drafts are deleted and cannot be brought back. Nothing on any site is touched."
+                confirmLabel="Delete study"
+                busyLabel="Deleting"
+                variant="quiet"
+                disabled={busy}
+                onConfirm={() => remove()}
+                testId="research-delete"
+                confirmTestId="research-delete-confirm"
+              />
             </>
           }
         />
@@ -402,7 +417,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
 
       {saved && <Hint role="status">Study changes saved.</Hint>}
       {refreshingReplies.busy && <><Hint>Refreshing replies…</Hint><AiProgressPanel subject={studyId} /></>}
-      <ErrorNote error={pausing.error ?? cancelling.error ?? refreshingReplies.error ?? analysis.error ?? evidence.error ?? replies.error} />
+      <ErrorNote error={removing.error ?? pausing.error ?? cancelling.error ?? refreshingReplies.error ?? analysis.error ?? evidence.error ?? replies.error} />
 
       {analysisView?.labelIssue && <Hint tone="warn">{analysisView.labelIssue}</Hint>}
 

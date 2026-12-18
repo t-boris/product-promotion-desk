@@ -7,6 +7,13 @@ export const RU_RESEARCH: Record<string, string> = {
   'New study': 'Новое исследование',
   'Create study': 'Создать исследование',
   'Edit study': 'Изменить исследование',
+  'Delete study': 'Удалить исследование',
+  'Deleting': 'Удаляю',
+  'Delete this study for good? Its question, search plan, found stories with their labels, conclusions, decisions and drafts are deleted and cannot be brought back. Nothing on any site is touched.':
+    'Удалить это исследование навсегда? Его вопрос, план поиска, найденные истории с метками, выводы, решения и черновики будут удалены, вернуть их нельзя. На сайтах ничего не меняется.',
+  'The AI is still working on this study. Stop it or wait until it finishes, then delete the study.': 'ИИ ещё работает над этим исследованием. Остановите его или дождитесь окончания, затем удалите исследование.',
+  'A search is running in this study. Wait until it finishes, then delete the study.': 'В этом исследовании идёт поиск. Дождитесь его окончания, затем удалите исследование.',
+  'Cancel the scheduled posts of this study first, then delete it.': 'Сначала отмените запланированные публикации этого исследования, затем удалите его.',
   'Loading study…': 'Загружаю исследование…',
   'Loading studies…': 'Загружаю исследования…',
   'No studies yet': 'Исследований пока нет',

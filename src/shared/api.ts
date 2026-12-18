@@ -971,6 +971,8 @@ export interface ApiMethods {
   'research.create': [NewStudy, StudyDetail]
   'research.update': [StudyRef & { changes: StudyChanges; version: number }, StudyDetail]
   'research.setPaused': [StudyRef & { paused: boolean }, StudyDetail]
+  /** Deletes the study with everything collected in it. Nothing on any site is touched. */
+  'research.delete': [StudyRef, void]
   'research.cancelScheduled': [StudyRef & { opportunityId: Id; scheduledAt: IsoTime }, StudyDetail]
   'research.search': [StudyRef, SearchView]
   'research.search.save': [StudyRef & { version: number; plan: SearchPlan }, SearchView]

@@ -536,6 +536,56 @@ describe('read-only story collection (I-2)', () => {
     expect((await run({ period: 'last two years' })).results).toEqual([{ status: 'found', found: 1 }])
   })
 
+  it('deletes a study with everything collected in it, leaves the other study and the product\'s memory of sources, and refuses while a search runs', async () => {
+    const tables = () => (app.core.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'research_%'").all() as { name: string }[]).map((t) => t.name)
+    const rows = (studyId: string) => Object.fromEntries(tables().flatMap((table) => {
+      const columns = (app.core.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name)
+      const key = table === 'research_studies' ? 'id' : columns.includes('study_id') ? 'study_id' : null
+      return key ? [[table, (app.core.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${key} = ?`).get(studyId) as { n: number }).n]] : []
+    }))
+    // Two studies of one product, each with a community story, a web story, labels and a saved conclusion.
+    page.route('/r/test/new.json', listing([postThing({ id: 'abc', selftext: 'We paid a cleaning service after the party at home and it saved the weekend.' })]))
+    app.engine.on(extract, answer({ ...story, index: 0 }))
+    webFinds(app.engine, [pageStory])
+    app.engine.on('research.analysis.label', JSON.stringify({
+      situation: 'Celebration', difficulty: '', action: 'Hired help', outcome: '', spending: '', payment: 'no_data', price: '', scenario: 'other', theme: '', stances: []
+    }))
+    expect((await run({ channelIds: [channelId] })).results.map((s) => s.status)).toEqual(['found', 'found'])
+    await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
+    const other = await app.core.router.call('research.create', { productId: ref.productId, question: 'What else did families do?' })
+    const otherRef = { productId: ref.productId, studyId: other.id }
+    await app.core.router.call('research.search.run', { ...otherRef, version: 1, plan: { ...plan, channelIds: [channelId] } })
+    const kept = rows(other.id)
+    const observations = app.core.db.prepare('SELECT count(*) AS n FROM research_source_observations').get()
+    expect(rows(ref.studyId)).toMatchObject({ research_studies: 1, research_questions: 1, research_searches: 1, research_evidence: 2, research_conclusions: 1, research_threads: 1 })
+    expect(app.core.services.researchEvidence!.guardsThread(channelId, 't3_abc')).toBe(true)
+
+    // Not from another product, and not while a search of the study is under way.
+    const foreign = seedChannel(app)
+    await expect(app.core.router.call('research.delete', { ...ref, productId: foreign.productId })).rejects.toMatchObject({ code: 'not_found' })
+    let release!: (text: string) => void
+    app.engine.on(web, () => new Promise<string>((resolve) => { release = resolve }))
+    const running = run()
+    await vi.waitFor(() => expect(release).toBeDefined())
+    await expect(app.core.router.call('research.delete', ref)).rejects.toMatchObject({ code: 'invalid_state' })
+    release(JSON.stringify({ issue: null, links: [] }))
+    await running
+    expect(rows(ref.studyId).research_evidence).toBe(2)
+
+    await app.core.router.call('research.delete', ref)
+    expect(Object.values(rows(ref.studyId))).toEqual(Object.values(rows(ref.studyId)).map(() => 0))
+    expect(app.core.db.pragma('foreign_key_check')).toEqual([])
+    await expect(app.core.router.call('research.get', ref)).rejects.toMatchObject({ code: 'not_found' })
+    expect((await app.core.router.call('research.list', { productId: ref.productId })).map((study) => study.id)).toEqual([other.id])
+    // The other study keeps everything, its thread stays guarded, and what the product knows about sources is not forgotten.
+    expect(rows(other.id)).toEqual(kept)
+    expect(app.core.services.researchEvidence!.guardsThread(channelId, 't3_abc')).toBe(true)
+    expect(app.core.db.prepare('SELECT count(*) AS n FROM research_source_observations').get()).toEqual(observations)
+    expect(page.writes).toEqual([])
+    await app.core.router.call('research.delete', otherRef)
+    expect(app.core.services.researchEvidence!.guardsThread(channelId, 't3_abc')).toBe(false)
+  })
+
   it('gates every source and the final intake on the live study, and prevents overlapping runs', async () => {
     let release!: (text: string) => void
     const wait = new Promise<string>((resolve) => { release = resolve })

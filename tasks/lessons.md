@@ -635,3 +635,8 @@
 - Rule: a failed AI step always says why in the application's own words (time limit, unusable answer, no engine); a bare "failed" is a defect.
 - Rule: before a release, run the feature once with EACH engine the owner can choose and with a question in the owner's own language and length; "works with Claude Code in English" proves neither Codex nor the owner's case.
 - Found on the way: Reddit refuses Codex's page reader, so a list of Reddit threads gives nothing; the search now looks for other sites once when most pages would not open.
+
+## 2026-12-18: a study could be made but never deleted
+- What happened: hours after 1.7.0 the owner wrote "I cannot delete a study": a first try and a duplicate in the wrong product stayed in the list for good. Research had Pause and End study, and no deletion; the same gap was reported for unsent posts on 2026-11-15.
+- Rule: whatever the owner can create, the owner can delete, from the first release of it: a Delete with a confirmation that says what goes and that nothing on a site is touched. Check it in the requirements review of every new kind of thing.
+- Rule: a deletion is refused only for a reason the screen names (work under way, a post still scheduled), and is proven on a copy of the owner's data: counts of the thing's own tables go to zero, every other table keeps its count, `foreign_key_check` is empty.

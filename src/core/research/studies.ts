@@ -178,6 +178,23 @@ export class ResearchStudies {
     return this.changed(ref)
   }
 
+  /**
+   * Deletes a study for good, with everything that hangs on it: its question versions, search plan, stories with their labels and
+   * corrections, conclusions, decisions, drafts, linked threads and their messages (all by the tables' own cascade). Nothing on any site
+   * is touched. What the product remembers about sources apart from any study (removed originals, own messages) stays.
+   * Refused while work is under way in the study, so that nothing is written for a study that is gone, and while a post of the study
+   * is scheduled, so that no post is left to go out without its study.
+   */
+  remove(ref: StudyRef): void {
+    const study = this.get(ref)
+    if (this.core.aiActivity.list().some((task) => task.subject === study.id && task.status === 'running')) {
+      throw new ApiError('invalid_state', 'The AI is still working on this study. Stop it or wait until it finishes, then delete the study.')
+    }
+    if (study.scheduledPosts.length) throw new ApiError('invalid_state', 'Cancel the scheduled posts of this study first, then delete it.')
+    this.core.db.prepare('DELETE FROM research_studies WHERE id = ? AND product_id = ?').run(study.id, study.productId)
+    this.core.events.changed('research')
+  }
+
   /** Only the summariser may mark a summary current, and only for the question it actually used. */
   summaryReady(ref: StudyRef, version: number): void {
     const study = this.require(ref)

@@ -50,6 +50,11 @@ export class ResearchSearch {
     }
   }
 
+  /** A search of this study is under way (also between two AI calls, while a community is read). */
+  isRunning(studyId: Id): boolean {
+    return this.running.has(studyId)
+  }
+
   private editable(ref: StudyRef, version: number): ResearchStudy {
     const study = this.studies.require(ref)
     if (this.running.has(study.id)) throw new ApiError('invalid_state', 'A search is already running.')
