@@ -9,6 +9,9 @@ import {
   filterAnswerStories,
   filterCountedStories,
   suggestAssumptionState,
+  storyVersions,
+  drilldownSize,
+  unitDrilldown,
   type ResearchFilters
 } from './research-filters'
 
@@ -227,5 +230,55 @@ describe('research shared filters and consistent counts (REQ-023)', () => {
     expect(emptySetReason([s1, s2, s3], none, { ...DEFAULT_RESEARCH_FILTERS, region: 'Miami', origin: 'found' })).toBe('filtered_out')
     expect(emptySetReason([s1, s2, s3], [], { ...DEFAULT_RESEARCH_FILTERS, inclusion: 'excluded' })).toBe('excluded_only_filter')
     expect(emptySetReason([], [], DEFAULT_RESEARCH_FILTERS)).toBe('no_stories')
+  })
+
+  it('uses effective origin consistently without discarding initial discovery', () => {
+    const linked = mkStory('e1', { effectiveOrigin: 'reply' }, { origin: 'web_search' })
+    const replies = filterCountedStories([linked], { ...DEFAULT_RESEARCH_FILTERS, origin: 'reply' })
+    const found = filterCountedStories([linked], { ...DEFAULT_RESEARCH_FILTERS, origin: 'found' })
+    expect(replies).toEqual([linked])
+    expect(found).toEqual([])
+    expect(linked.evidence.origin).toBe('web_search')
+    expect(computeFilteredSample(baseResult.sample, replies).replies.evidenceIds).toEqual(['e1'])
+    expect(computeFilteredSample(baseResult.sample, replies).found.evidenceIds).toEqual([])
+  })
+
+  it('counts one story under earlier and later question versions without mixing stances', () => {
+    const story = mkStory('e1', {
+      questionVersions: [1, 2, 3],
+      stances: [
+        { id: 'a1', statement: 'Cleanup matters', questionVersion: 1, stance: 'for', review: 'confirmed' },
+        { id: 'a1', statement: 'Cleanup matters', questionVersion: 2, stance: 'against', review: 'unconfirmed' }
+      ]
+    })
+    expect(storyVersions(story)).toEqual([1, 2, 3])
+    const first = filterCountedStories([story], { ...DEFAULT_RESEARCH_FILTERS, questionVersion: 1 })
+    const second = filterCountedStories([story], { ...DEFAULT_RESEARCH_FILTERS, questionVersion: 2 })
+    const third = filterCountedStories([story], { ...DEFAULT_RESEARCH_FILTERS, questionVersion: 3 })
+    const firstAssumption = computeFilteredAssumptions(baseResult.assumptions, first)[0]!
+    const secondAssumption = computeFilteredAssumptions(baseResult.assumptions, second)[0]!
+    expect(firstAssumption.support).toEqual({ evidenceIds: ['e1'], unconfirmed: 0, unconfirmedLabels: 0 })
+    expect(firstAssumption.counter.evidenceIds).toEqual([])
+    expect(secondAssumption.support.evidenceIds).toEqual([])
+    expect(secondAssumption.counter).toEqual({ evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 1 })
+    expect(third.map((story) => story.evidence.id)).toEqual(['e1'])
+    expect(computeFilteredSample(baseResult.sample, filterCountedStories([story], DEFAULT_RESEARCH_FILTERS)).stories.evidenceIds).toEqual(['e1'])
+  })
+
+  it('omits empty historic assumption themes and preserves exact thread and message drilldown units', () => {
+    const obsolete = { ...baseResult.assumptions[0]!, id: 'old', inCurrentQuestion: false }
+    const result = { ...baseResult, assumptions: [obsolete, ...baseResult.assumptions] }
+    expect(computeFilteredThemes(result, [s1]).some((theme) => theme.title === obsolete.statement && theme.kind === 'assumption')).toBe(true)
+    const onlyHistoric = { ...result, assumptions: [{ ...obsolete, statement: 'Earlier assumption' }] }
+    expect(computeFilteredThemes(onlyHistoric, [s1]).filter((theme) => theme.kind === 'assumption')).toEqual([])
+
+    const messages = unitDrilldown('messages', baseResult.sample.messages)
+    expect(drilldownSize(messages)).toBe(2)
+    expect(messages.evidenceIds).toEqual(['e1'])
+    expect(messages.units?.records.map((unit) => unit.id)).toEqual(['m1', 'm2'])
+    const threads = unitDrilldown('threads', baseResult.sample.threads)
+    expect(drilldownSize(threads)).toBe(2)
+    expect(threads.evidenceIds).toEqual(['e1', 'e2', 'e3'])
+    expect(threads.units?.records.map((unit) => unit.id)).toEqual(['t1', 't2'])
   })
 })

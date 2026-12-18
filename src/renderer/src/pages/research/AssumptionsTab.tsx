@@ -5,8 +5,9 @@ import {
   type AssumptionSummary,
   type StudyDetail
 } from '../../../../shared/research'
-import { hasActiveFilters, type ResearchFilters } from '../../../../shared/research-filters'
+import { hasActiveFilters, type ResearchDrilldownOptions, type ResearchFilters } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
+import { useT } from '../../i18n'
 import { call, useAction } from '../../hooks'
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, Hint, formatTime } from '../../ui'
 import { ASSUMPTION_STATE_LABELS, ASSUMPTION_STATE_TONE } from './labels'
@@ -25,9 +26,10 @@ export function AssumptionsTab({
   filters: ResearchFilters
   totalIncluded: number
   filteredIncludedCount: number
-  onDrilldown: (label: string, evidenceIds: Id[]) => void
+  onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
   onReload: () => void
 }) {
+  const t = useT()
   const ref = { productId: study.productId, studyId: study.id }
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState('')
@@ -84,7 +86,6 @@ export function AssumptionsTab({
         <div className="stack">
           {assumptions.map((assumption, index) => {
             const code = `A${index + 1}`
-            const linkedCount = assumption.linked.evidenceIds.length
             const confirmed = assumption.ownerState !== null
             return (
               <Card key={assumption.id} className="research-assumption-card">
@@ -101,55 +102,25 @@ export function AssumptionsTab({
                       )}
                     </div>
                     <div className="row muted small research-assumption-counts">
-                      {linkedCount === 0 ? (
-                        <span>No linked stories yet</span>
-                      ) : (
-                        <>
+                      {[
+                        { label: 'Linked stories', count: assumption.linked, id: 'linked' },
+                        { label: 'For', count: assumption.support, id: 'for' },
+                        { label: 'Against', count: assumption.counter, id: 'against' },
+                        { label: 'Unclear', count: assumption.unclear, id: 'unclear' }
+                      ].map(({ label, count, id }) => (
+                        <div className="research-count-pair" key={id}>
                           <button
                             type="button"
                             className="link-btn"
-                            onClick={() => onDrilldown(`${code}: ${assumption.statement}`, assumption.linked.evidenceIds)}
-                            data-testid="research-assumption-linked"
+                            disabled={!count.evidenceIds.length}
+                            onClick={() => onDrilldown(label, count.evidenceIds, { detail: assumption.statement, detailLiteral: true })}
+                            data-testid={`research-assumption-${id}`}
                           >
-                            {linkedCount} <span>linked stories</span>
+                            {count.evidenceIds.length} <span>{label}</span>
                           </button>
-                          <span>·</span>
-                          <button
-                            type="button"
-                            className="link-btn"
-                            disabled={!assumption.support.evidenceIds.length}
-                            onClick={() => onDrilldown(`${code} — For`, assumption.support.evidenceIds)}
-                            data-testid="research-assumption-for"
-                          >
-                            {assumption.support.evidenceIds.length} <span>for</span>
-                          </button>
-                          <span>·</span>
-                          <button
-                            type="button"
-                            className="link-btn"
-                            disabled={!assumption.counter.evidenceIds.length}
-                            onClick={() => onDrilldown(`${code} — Against`, assumption.counter.evidenceIds)}
-                            data-testid="research-assumption-against"
-                          >
-                            {assumption.counter.evidenceIds.length} <span>against</span>
-                          </button>
-                          <span>·</span>
-                          <button
-                            type="button"
-                            className="link-btn"
-                            disabled={!assumption.unclear.evidenceIds.length}
-                            onClick={() => onDrilldown(`${code} — Unclear`, assumption.unclear.evidenceIds)}
-                            data-testid="research-assumption-unclear"
-                          >
-                            {assumption.unclear.evidenceIds.length} <span>unclear</span>
-                          </button>
-                          {assumption.linked.unconfirmedLabels > 0 && (
-                            <Badge tone="warn">
-                              {assumption.linked.unconfirmedLabels} <span>unconfirmed labels</span>
-                            </Badge>
-                          )}
-                        </>
-                      )}
+                          <span className="muted small">{count.unconfirmedLabels} <span>unconfirmed labels</span></span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                   <div className="row research-assumption-state">
@@ -172,7 +143,7 @@ export function AssumptionsTab({
                       </Button>
                     )}
                     <select
-                      aria-label={`Evidence state for ${assumption.statement}`}
+                      aria-label={t('Evidence state for {assumption}').replace('{assumption}', assumption.statement)}
                       className="input research-state-select"
                       value={assumption.ownerState ?? ''}
                       disabled={busy}

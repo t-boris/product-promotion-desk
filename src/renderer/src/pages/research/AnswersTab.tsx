@@ -11,6 +11,7 @@ import {
   type LabelReview,
   type LabelReviewInput,
   type ResearchLinkedThreadStatus,
+  type ResearchSample,
   type ResearchRepliesView,
   type ResearchReplyStory,
   type Stance,
@@ -18,6 +19,11 @@ import {
   type StudyDetail
 } from '../../../../shared/research'
 import {
+  countStories,
+  drilldownSize,
+  effectiveStoryOrigin,
+  storyVersions,
+  versionScopedStory,
   emptySetReason,
   hasActiveFilters,
   matchesNonInclusionFilters,
@@ -26,6 +32,7 @@ import {
   type ResearchFilters
 } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
+import { useT } from '../../i18n'
 import { call, useAction } from '../../hooks'
 import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Hint, formatTime } from '../../ui'
 import { AddressLink } from '../AddressLink'
@@ -37,11 +44,14 @@ import {
   REVIEW_LABELS,
   SCENARIO_LABELS,
   STANCE_LABELS,
-  publicationDate
+  publicationDate,
+  EvidenceSummary,
+  evidenceDisplayText
 } from './labels'
-import { ClarificationEditor } from './RepliesPanel'
+import { ClarificationEditor, clarificationEditorKey } from './RepliesPanel'
 import { SearchPanel } from './SearchPanel'
 import { CorrectionForm } from './Sources'
+import { DrilldownLabel } from './SharedFilterBar'
 
 const VALUE_NAMES: Record<string, string> = {
   ...PAYMENT_LABELS,
@@ -55,6 +65,7 @@ export function AnswersTab({
   visibleStories,
   assumptions,
   repliesView,
+  sample,
   filters,
   drilldown,
   searchOpen,
@@ -69,6 +80,7 @@ export function AnswersTab({
   visibleStories: AnalysisStory[]
   assumptions: AssumptionSummary[]
   repliesView: ResearchRepliesView | undefined
+  sample: ResearchSample
   filters: ResearchFilters
   drilldown: ResearchDrilldown | null
   searchOpen: boolean
@@ -125,15 +137,15 @@ export function AnswersTab({
     hiddenExcluded[0] ??
     null
 
-  const repliesGroup = visibleStories.filter((story) => story.evidence.origin === 'reply')
+  const repliesGroup = visibleStories.filter((story) => effectiveStoryOrigin(story) === 'reply')
   const foundGroup = visibleStories.filter(
-    (story) => story.evidence.origin === 'web_search' || story.evidence.origin === 'community'
+    (story) => effectiveStoryOrigin(story) === 'web_search' || effectiveStoryOrigin(story) === 'community'
   )
-  const manualGroup = visibleStories.filter((story) => story.evidence.origin === 'owner_link')
-  const replyMessageCount = repliesGroup.reduce(
-    (sum, story) => sum + (replyLookup.get(story.evidence.id)?.story.messages.length ?? 1),
-    0
-  )
+  const manualGroup = visibleStories.filter((story) => effectiveStoryOrigin(story) === 'owner_link')
+  const replyIds = new Set(repliesGroup.map((story) => story.evidence.id))
+  const replyMessageCount = sample.messages.filter((unit) => unit.evidenceIds.some((id) => replyIds.has(id))).length
+  const countLabels = (stories: AnalysisStory[]) => countStories(stories.map((story) => versionScopedStory(story, filters.questionVersion))).unconfirmedLabels
+  const replyLabels = countLabels(repliesGroup)
 
   const emptyReason = emptySetReason(allStories, visibleStories.filter((s) => s.evidence.counts), filters)
 
@@ -141,9 +153,10 @@ export function AnswersTab({
     const { evidence } = story
     const gone = evidence.source === 'unverifiable'
     const isSelected = selected?.evidence.id === evidence.id
-    const unconfCount = storyUnconfirmedLabelCount(story)
-    const replyEntry = replyLookup.get(evidence.id)
-    const msgCount = replyEntry?.story.messages.length ?? 0
+    const unconfCount = storyUnconfirmedLabelCount(versionScopedStory(story, filters.questionVersion))
+    const msgCount = sample.messages.filter((unit) => unit.evidenceIds.includes(evidence.id)).length
+    const origin = effectiveStoryOrigin(story)
+    const versions = storyVersions(story)
 
     return (
       <div
@@ -153,9 +166,9 @@ export function AnswersTab({
         data-evidence-id={evidence.id}
       >
         <div className="row source-top">
-          <Badge tone={evidence.origin === 'reply' ? 'info' : 'neutral'}>
-            {ORIGIN_LABELS[evidence.origin]}
-            {story.questionVersion !== null ? ` · v${story.questionVersion}` : ''}
+          <Badge tone={origin === 'reply' ? 'info' : 'neutral'}>
+            <span>{ORIGIN_LABELS[origin]}</span>
+            {versions.length ? ` · ${versions.map((version) => 'v' + version).join(', ')}` : ''}
           </Badge>
           <button
             type="button"
@@ -167,7 +180,7 @@ export function AnswersTab({
             }}
             data-testid="research-answer-select"
           >
-            <span translate="no">{evidence.title || evidence.summary}</span>
+            <EvidenceSummary text={evidence.title || evidence.summary} />
           </button>
           <span className="source-actions">
             {evidence.included ? (
@@ -202,9 +215,7 @@ export function AnswersTab({
               <span>{msgCount} <span>messages in one story</span></span>
             </>
           )}
-          {unconfCount > 0 && (
-            <Badge tone="warn">{unconfCount} <span>unconfirmed labels</span></Badge>
-          )}
+          <Badge tone={unconfCount ? 'warn' : 'neutral'}>{unconfCount} <span>unconfirmed labels</span></Badge>
           {!story.labelled && <Badge tone="warn">Labels awaiting extraction</Badge>}
           {gone && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
           {!evidence.included && <Badge>Excluded by you</Badge>}
@@ -227,14 +238,28 @@ export function AnswersTab({
         {drilldown && (
           <div className="row research-drilldown-banner" data-testid="research-drilldown-banner">
             <Badge tone="info">Exact record selection</Badge>
-            <strong translate="no">{drilldown.label}</strong>
-            <span className="muted small">({drilldown.evidenceIds.length})</span>
+            <strong><DrilldownLabel drilldown={drilldown} /></strong>
+            <span className="muted small">({drilldownSize(drilldown)})</span>
             <Button variant="quiet" onClick={onClearDrilldown} data-testid="research-drilldown-clear">
               Clear selection
             </Button>
           </div>
         )}
       </div>
+
+      {drilldown?.units && (
+        <Card title={drilldown.units.kind === 'threads' ? 'Selected source threads' : 'Selected buyer messages'}>
+          <Hint>These are the exact records behind the count. The story list below provides their context.</Hint>
+          <ol className="study-history" data-testid="research-drilldown-units">
+            {drilldown.units.records.map((record) => (
+              <li key={record.id} data-unit-id={record.id}>
+                <AddressLink url={record.url}>{record.url}</AddressLink>
+                {' · '}{record.evidenceIds.length} <span>linked stories</span>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
 
       {searchOpen && (
         <SearchPanel
@@ -287,7 +312,7 @@ export function AnswersTab({
                 title="Replies to your question"
                 actions={
                   <span className="muted small">
-                    {repliesGroup.length} <span>stories</span> · {replyMessageCount} <span>Unique messages</span>
+                    {repliesGroup.length} <span>stories</span> · {replyMessageCount} <span>Unique messages</span> · {replyLabels} <span>unconfirmed labels</span>
                   </span>
                 }
               >
@@ -308,7 +333,7 @@ export function AnswersTab({
                 title="Found discussions"
                 actions={
                   <span className="muted small">
-                    {foundGroup.filter((s) => s.evidence.counts).length} <span>included</span>
+                    {foundGroup.filter((s) => s.evidence.counts).length} <span>included</span> · {countLabels(foundGroup.filter((s) => s.evidence.counts))} <span>unconfirmed labels</span>
                     {foundGroup.some((s) => !s.evidence.counts) && (
                       <> · {foundGroup.filter((s) => !s.evidence.counts).length} <span>excluded or unverifiable</span></>
                     )}
@@ -322,7 +347,7 @@ export function AnswersTab({
             {manualGroup.length > 0 && (
               <Card
                 title="Manually added links"
-                actions={<span className="muted small">{manualGroup.length} <span>stories</span></span>}
+                actions={<span className="muted small">{manualGroup.length} <span>stories</span> · {countLabels(manualGroup)} <span>unconfirmed labels</span></span>}
               >
                 <div className="stack">{manualGroup.map(renderRow)}</div>
               </Card>
@@ -465,6 +490,7 @@ function StoryDetailPane({
   onReviewLabel: (input: LabelReviewInput) => Promise<unknown>
   onReload: () => void
 }) {
+  const t = useT()
   const { evidence } = story
   const gone = evidence.source === 'unverifiable'
   const values: Record<StoryLabel, string> = {
@@ -483,7 +509,7 @@ function StoryDetailPane({
 
   return (
     <Card
-      title={evidence.title || evidence.summary}
+      title={evidenceDisplayText(evidence.title || evidence.summary, t)}
       actions={
         <div className="row">
           <Badge tone={evidence.counts ? 'good' : 'warn'}>
@@ -503,9 +529,10 @@ function StoryDetailPane({
     >
       <div className="stack">
         <div className="row muted small">
-          <Badge tone="info">{ORIGIN_LABELS[evidence.origin]}</Badge>
-          {story.questionVersion !== null ? (
-            <span><span>Question version</span> v{story.questionVersion}</span>
+          <Badge tone="info">{ORIGIN_LABELS[effectiveStoryOrigin(story)]}</Badge>
+          {effectiveStoryOrigin(story) !== evidence.origin && <span><span>Originally found through</span> <span>{ORIGIN_LABELS[evidence.origin]}</span></span>}
+          {storyVersions(story).length ? (
+            <span><span>Question version</span> {storyVersions(story).map((version) => 'v' + version).join(', ')}</span>
           ) : (
             <span>Version unknown</span>
           )}
@@ -526,10 +553,10 @@ function StoryDetailPane({
           </Hint>
         )}
 
-        <p translate="no">{evidence.summary}</p>
+        <p><EvidenceSummary text={evidence.summary} /></p>
         {evidence.relevance && (
           <p className="small">
-            <strong>Why included</strong>: <span translate="no">{evidence.relevance}</span>
+            <strong>Why included</strong>: <EvidenceSummary text={evidence.relevance} />
           </p>
         )}
         {evidence.quote && (
@@ -712,17 +739,17 @@ function StoryDetailPane({
                     {msg.excerpt ? (
                       <p translate="no">{msg.excerpt}</p>
                     ) : (
-                      <p className="muted small">Original text is no longer available.</p>
+                      <p className="muted small">{msg.state === 'active' ? 'Open the original for the full reply.' : 'Original text is no longer available.'}</p>
                     )}
                   </li>
                 ))}
               </ol>
               <ClarificationEditor
-                key={`${replyEntry.story.evidenceId}:${replyEntry.story.clarifications[0]?.id ?? ''}:${replyEntry.story.clarifications[0]?.rejectedAt ?? ''}`}
+                key={clarificationEditorKey(replyEntry.story)}
                 study={study}
                 thread={replyEntry.thread}
                 story={replyEntry.story}
-                suggestion={clarificationSuggestion}
+                suggestion={replyEntry.thread.clarificationSuggestion ?? clarificationSuggestion}
                 reload={onReload}
               />
             </div>

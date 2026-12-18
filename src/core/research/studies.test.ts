@@ -33,6 +33,7 @@ it('upgrades the previous database, persists a paused card and its versions, and
     expect(study).toMatchObject({ question, stage: 'question', paused: false, newReplies: 0, version: 1, summaryVersion: null, summaryStale: false })
     for (const field of Object.keys(context)) expect(study).toHaveProperty(field, '')
     core.services.research!.repliesAdded(ref, 3)
+    expect((await core.router.call('research.get', ref)).newReplies).toBe(3)
     core.services.research!.summaryReady(ref, 1)
     await core.router.call('research.update', { ...ref, version: 1, changes: { ...context, question: 'How did parents handle cleanup?', stage: 'summary' } })
     const paused = await core.router.call('research.setPaused', { ...ref, paused: true })
@@ -42,7 +43,7 @@ it('upgrades the previous database, persists a paused card and its versions, and
     expect(core.db.pragma('foreign_key_check')).toEqual([])
     expect(await core.router.call('research.get', ref)).toEqual(paused)
     expect(await core.router.call('research.list', { productId })).toEqual([expect.objectContaining({
-      ...context, question: 'How did parents handle cleanup?', stage: 'summary', newReplies: 3,
+      ...context, question: 'How did parents handle cleanup?', stage: 'summary', newReplies: 0,
       updatedAt: paused.updatedAt, paused: true, summaryVersion: 1, summaryStale: true, version: 2
     })])
     expect(paused.history.map((q) => q.question)).toEqual(['How did parents handle cleanup?', question])

@@ -54,6 +54,13 @@ function childrenOf(listing: unknown): unknown[] {
   return Array.isArray(data?.children) ? data.children : []
 }
 
+function commentChildren(listing: unknown): unknown[] | null {
+  const root = asRecord(listing)
+  if (root?.kind !== 'Listing') return null
+  const data = asRecord(root.data)
+  return Array.isArray(data?.children) ? data.children : null
+}
+
 export function mapPost(thing: unknown): RedditPost | null {
   const node = asRecord(thing)
   const data = asRecord(node?.data)
@@ -77,7 +84,7 @@ export function mapPost(thing: unknown): RedditPost | null {
     upvoteRatio: num(data.upvote_ratio),
     locked: data.locked === true,
     archived: data.archived === true,
-    removed: (typeof removedCategory === 'string' && removedCategory !== '') || selftext === '[removed]',
+    removed: (typeof removedCategory === 'string' && removedCategory !== '') || DELETED_BODIES.has(selftext.trim()),
     removedBy: typeof removedCategory === 'string' && removedCategory !== '' ? removedCategory : null,
     subreddit: str(data.subreddit)
   }
@@ -120,6 +127,7 @@ function mapComment(data: Record<string, unknown>, fallbackBase: string): Remote
   const author = str(data.author)
   const body = str(data.body)
   if (DELETED_NAMES.has(author) || DELETED_BODIES.has(body.trim()) || data.removal_reason || data.banned_by) return { skipped: fullname }
+  if (typeof data.author !== 'string' || typeof data.body !== 'string') return null
   const permalink = str(data.permalink)
   return {
     externalId: fullname,
@@ -148,15 +156,21 @@ export function flattenComments(listing: unknown, postPermalink: string): Mapped
     for (const node of nodes) {
       const thing = asRecord(node)
       const data = asRecord(thing?.data)
-      if (!thing || !data) continue
+      if (!thing || !data) {
+        out.incomplete = true
+        continue
+      }
       if (thing.kind === 'more') {
         const ids = (Array.isArray(data.children) ? data.children : []).filter((id): id is string => typeof id === 'string' && id !== '' && id !== '_')
         out.moreIds.push(...ids)
         // A stub without expandable ids ("continue this thread") hides comments that only a deeper page load would show.
-        if (ids.length === 0) out.incomplete = true
+        if (ids.length === 0 || !Array.isArray(data.children) || ids.length !== data.children.length) out.incomplete = true
         continue
       }
-      if (thing.kind !== 't1') continue
+      if (thing.kind !== 't1') {
+        out.incomplete = true
+        continue
+      }
       const mapped = mapComment(data, postPermalink)
       if (mapped && 'skipped' in mapped) {
         out.skipped += 1
@@ -168,11 +182,18 @@ export function flattenComments(listing: unknown, postPermalink: string): Mapped
         seen.add(mapped.externalId)
         out.comments.push(mapped)
       }
+      if (!mapped) out.incomplete = true
       // Replies of a skipped comment are still real discussion content.
-      if (data.replies) visit(childrenOf(data.replies), depth + 1)
+      if (data.replies) {
+        const replies = commentChildren(data.replies)
+        if (replies) visit(replies, depth + 1)
+        else out.incomplete = true
+      }
     }
   }
-  visit(childrenOf(listing), 0)
+  const children = commentChildren(listing)
+  if (children) visit(children, 0)
+  else out.incomplete = true
   return out
 }
 
@@ -192,11 +213,12 @@ export function mapThread(json: unknown): MappedThread | null {
 
 /** Items of /api/morechildren.json (a flat list of things). */
 export function mapMoreChildren(json: unknown, postPermalink: string): MappedComments {
-  const things = asRecord(asRecord(asRecord(json)?.json)?.data)?.things
-  const wrapped = { data: { children: Array.isArray(things) ? things : [] } }
+  const payload = asRecord(asRecord(json)?.json)
+  const things = asRecord(payload?.data)?.things
+  const wrapped = { kind: 'Listing', data: { children: Array.isArray(things) ? things : [] } }
   const mapped = flattenComments(wrapped, postPermalink)
   // An error answer or an unexpected shape means the requested ids were not delivered.
-  if (!Array.isArray(things)) mapped.incomplete = true
+  if (!Array.isArray(things) || (Array.isArray(payload?.errors) && payload.errors.length > 0)) mapped.incomplete = true
   return mapped
 }
 

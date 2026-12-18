@@ -162,8 +162,11 @@ export class ResearchStudies {
   summaryReady(ref: StudyRef, version: number): void {
     const study = this.require(ref)
     if (version !== study.version) throw new ApiError('invalid_state', 'The summary belongs to an earlier question.')
-    this.core.db.prepare('UPDATE research_studies SET summary_version = ?, summary_stale = 0, updated_at = ? WHERE id = ? AND product_id = ?')
-      .run(version, this.core.clock.now().toISOString(), study.id, study.productId)
+    tx(this.core.db, () => {
+      this.core.db.prepare('UPDATE research_studies SET summary_version = ?, summary_stale = 0, new_replies = 0, updated_at = ? WHERE id = ? AND product_id = ?')
+        .run(version, this.core.clock.now().toISOString(), study.id, study.productId)
+      this.core.db.prepare('UPDATE research_linked_threads SET new_replies = 0 WHERE study_id = ?').run(study.id)
+    })
     this.core.events.changed('research')
   }
 

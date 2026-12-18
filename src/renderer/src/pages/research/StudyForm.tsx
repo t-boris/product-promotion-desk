@@ -66,7 +66,7 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
           </>
         )}
         <Disclosure title="Optional details" defaultOpen>
-          <div className="study-fields">
+          <div className="form-row study-fields">
             {CONTEXT_FIELDS.map(([key, label]) => (
               <Field key={key} label={label}>
                 {key === 'hypothesis'

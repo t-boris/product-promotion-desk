@@ -9,13 +9,14 @@ import {
 import {
   emptySetReason,
   hasActiveFilters,
-  storyHasUnconfirmed,
-  storyUnconfirmedLabelCount,
+  countUnits,
+  unitDrilldown,
+  type ResearchDrilldownOptions,
   type ResearchFilters
 } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
 import { Badge, Button, Card, EmptyState, Hint } from '../../ui'
-import { PAYMENT_LABELS, PAYMENT_TONE, SCENARIO_LABELS, formatRegionLabel } from './labels'
+import { PAYMENT_LABELS, PAYMENT_TONE, SCENARIO_LABELS } from './labels'
 
 export function StatisticsTab({
   study,
@@ -35,7 +36,7 @@ export function StatisticsTab({
   sample: ResearchSample
   metrics: AnalysisView['metrics']
   filters: ResearchFilters
-  onDrilldown: (label: string, evidenceIds: Id[]) => void
+  onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
   onClearFilters: () => void
   onShowIncluded: () => void
   onFindStories: () => void
@@ -95,22 +96,10 @@ export function StatisticsTab({
     )
   }
 
-  const uniqueUnitEvidenceIds = (units: ResearchSample['threads']): Id[] => [
-    ...new Set(units.flatMap((unit) => unit.evidenceIds))
-  ]
-  const unitUnconfirmed = (units: ResearchSample['threads']): { stories: number; labels: number } => {
-    const ids = new Set(units.flatMap((unit) => unit.evidenceIds))
-    const matched = filteredCounted.filter((story) => ids.has(story.evidence.id))
-    return {
-      stories: matched.filter(storyHasUnconfirmed).length,
-      labels: matched.reduce((sum, story) => sum + storyUnconfirmedLabelCount(story), 0)
-    }
-  }
-
-  const threadIds = uniqueUnitEvidenceIds(sample.threads)
-  const messageIds = uniqueUnitEvidenceIds(sample.messages)
-  const threadUnconf = unitUnconfirmed(sample.threads)
-  const messageUnconf = unitUnconfirmed(sample.messages)
+  const threadSelection = unitDrilldown('threads', sample.threads)
+  const messageSelection = unitDrilldown('messages', sample.messages)
+  const threadUnconf = countUnits(sample.threads, filteredCounted)
+  const messageUnconf = countUnits(sample.messages, filteredCounted)
 
   const sharePct = (count: number): string =>
     totalStories > 0 ? `${Math.round((count / totalStories) * 100)}%` : '0%'
@@ -128,28 +117,28 @@ export function StatisticsTab({
         <button
           type="button"
           className="research-stat-card"
-          disabled={threadIds.length === 0}
-          onClick={() => onDrilldown('Source threads', threadIds)}
+          disabled={!threadSelection.evidenceIds.length}
+          onClick={() => onDrilldown(threadSelection.label, threadSelection.evidenceIds, { units: threadSelection.units })}
           data-testid="research-stat-threads"
         >
           <strong>{sample.threads.length}</strong>
           <span>Source threads</span>
           <small>
-            {threadUnconf.stories} <span>unconfirmed</span> · {threadUnconf.labels} <span>unconfirmed labels</span>
+            {threadUnconf.unconfirmed} <span>unconfirmed</span> · {threadUnconf.unconfirmedLabels} <span>unconfirmed labels</span>
           </small>
         </button>
 
         <button
           type="button"
           className="research-stat-card"
-          disabled={messageIds.length === 0}
-          onClick={() => onDrilldown('Unique messages', messageIds)}
+          disabled={!messageSelection.evidenceIds.length}
+          onClick={() => onDrilldown(messageSelection.label, messageSelection.evidenceIds, { units: messageSelection.units })}
           data-testid="research-stat-messages"
         >
           <strong>{sample.messages.length}</strong>
           <span>Unique messages</span>
           <small>
-            {messageUnconf.stories} <span>unconfirmed</span> · {messageUnconf.labels} <span>unconfirmed labels</span>
+            {messageUnconf.unconfirmed} <span>unconfirmed</span> · {messageUnconf.unconfirmedLabels} <span>unconfirmed labels</span>
           </small>
         </button>
 
@@ -198,7 +187,7 @@ export function StatisticsTab({
                         <button
                           type="button"
                           className="link-btn"
-                          onClick={() => onDrilldown(`Payment: ${PAYMENT_LABELS[state]}`, bucket.evidenceIds)}
+                          onClick={() => onDrilldown('Payment status', bucket.evidenceIds, { detail: PAYMENT_LABELS[state] })}
                           data-testid={`research-stats-payment-${state}`}
                         >
                           {count}
@@ -244,7 +233,7 @@ export function StatisticsTab({
                         <button
                           type="button"
                           className="link-btn"
-                          onClick={() => onDrilldown(`Scenario: ${SCENARIO_LABELS[scenario]}`, bucket.evidenceIds)}
+                          onClick={() => onDrilldown('Scenario', bucket.evidenceIds, { detail: SCENARIO_LABELS[scenario] })}
                           data-testid={`research-stats-scenario-${scenario}`}
                         >
                           {count}
@@ -275,7 +264,6 @@ export function StatisticsTab({
             <tbody>
               {sortedRegions.map(({ region, count }) => {
                 const unknown = region.trim() === ''
-                const label = formatRegionLabel(region, study.geography)
                 return (
                   <tr key={region || '__unknown'} className={unknown ? 'research-row-unknown' : undefined}>
                     <td>
@@ -294,7 +282,7 @@ export function StatisticsTab({
                       <button
                         type="button"
                         className="link-btn"
-                        onClick={() => onDrilldown(`Region: ${label}`, count.evidenceIds)}
+                        onClick={() => onDrilldown(unknown ? 'Region unknown' : 'Region', count.evidenceIds, unknown ? undefined : { detail: region, detailLiteral: true })}
                         data-testid={unknown ? 'research-stats-region-unknown' : `research-stats-region-${region}`}
                       >
                         {count.evidenceIds.length}
@@ -328,6 +316,7 @@ export function StatisticsTab({
               <tr>
                 <th>Unknown or gap</th>
                 <th className="study-count">Stories</th>
+                <th className="study-count">Unconfirmed labels</th>
               </tr>
             </thead>
             <tbody>
@@ -353,6 +342,7 @@ export function StatisticsTab({
                       <span className="muted">0</span>
                     )}
                   </td>
+                  <td className="study-count">{row.count.unconfirmedLabels}</td>
                 </tr>
               ))}
             </tbody>
@@ -379,7 +369,7 @@ export function StatisticsTab({
                   <button
                     type="button"
                     className="link-btn"
-                    onClick={() => onDrilldown(`Origin: ${row.label}`, row.count.evidenceIds)}
+                    onClick={() => onDrilldown(row.label, row.count.evidenceIds)}
                     data-testid={`research-stats-origin-${row.key}`}
                   >
                     {row.count.evidenceIds.length}
@@ -387,6 +377,7 @@ export function StatisticsTab({
                 ) : (
                   <span className="muted">0</span>
                 )}
+                <span className="small muted">{row.count.unconfirmedLabels} <span>unconfirmed labels</span></span>
               </div>
             ))}
           </div>

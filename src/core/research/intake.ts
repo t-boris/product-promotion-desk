@@ -137,6 +137,36 @@ export type Minimized = { ok: true; record: MinimalEvidence } | { ok: false; rea
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 const flat = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ').trim()
+const words = (value: string): string => flat(value.replace(/[^\p{L}\p{N}]+/gu, ' '))
+
+/** Detect source passages in a field, including a longer copied passage hidden in an otherwise new sentence. */
+export function copiesSourceText(value: string, original: string): boolean {
+  const passage = flat(value).replace(/…$/, '')
+  if (!passage) return false
+  const source = flat(original)
+  const complete = original.split('\n').map(flat).filter(Boolean)
+  if (complete.some((part) => part === passage || (part.length >= 32 && passage.includes(part)))) return true
+  if (passage.length >= 32 && source.includes(passage)) return true
+
+  // Comparison by words also detects copying with changed punctuation or whitespace. Brief factual labels such as
+  // "Paid $250" may still use the source's terms, but extended passages belong exclusively in the single quote field.
+  const sourceWords = ` ${words(source)} `
+  const tokens = words(passage).split(' ')
+  for (let index = 0; index < tokens.length; index++) {
+    let chunk = tokens[index]!
+    for (let next = index + 1; chunk.length < 32 && next < tokens.length; next++) chunk += ` ${tokens[next]}`
+    if (chunk.length >= 32 && sourceWords.includes(` ${chunk} `)) return true
+  }
+  return false
+}
+
+/** A quote may be a short excerpt, never an entire post or comment. */
+function quotesWholeSource(quote: string, source: string): boolean {
+  const quoted = words(quote)
+  if (!quoted) return false
+  const parts = [source, ...source.split('\n')].map(words).filter(Boolean)
+  return parts.some((part) => quoted === part || (part.length >= 32 && ` ${quoted} `.includes(` ${part} `)))
+}
 
 function publishedAt(value: unknown): IsoTime | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return null
@@ -167,7 +197,8 @@ export function minimize(input: unknown): Minimized {
   const given = Array.isArray(input.names) ? input.names.filter((name): name is string => typeof name === 'string') : []
   // Each field is read as a statement of its own: the last word of one and the first word of the next are not "a child and its name".
   const theme = isRecord(input.labels) ? text(input.labels.theme) : ''
-  const names = [...new Set([...given, ...Object.values(raw).flatMap(childNames), ...childNames(theme)])]
+  const original = input.source instanceof ResearchRead ? String(ResearchRead.open(input.source)) : ''
+  const names = [...new Set([...given, ...Object.values(raw).flatMap(childNames), ...childNames(theme), ...childNames(original)])]
   const clean = (value: string, max: number): string => scrubText(value, max, { names })
   const record: MinimalEvidence = {
     address, url: openLink(String(input.url)), origin,
@@ -181,22 +212,21 @@ export function minimize(input: unknown): Minimized {
   }
   if (record.summary === '') return { ok: false, reason: 'The source has no summary.' }
 
-  if (input.source instanceof ResearchRead) {
-    const original = String(ResearchRead.open(input.source))
-    const source = flat(original)
-    // A reader can supply a title, a short post and individual comments on separate lines.
-    const complete = original.split('\n').map(flat).filter(Boolean)
-    // One short quote is the only place for the source's own words. A longer run of them anywhere else is the source copied, not summarised.
-    const copied = (['summary', 'relevance', ...EVIDENCE_FIELDS] as const).some((field) => {
-      const value = flat(raw[field]).replace(/…$/, '')
-      const cleaned = flat(record[field])
-      return (value.length > EVIDENCE_LIMITS.quote && source.includes(value)) ||
-        complete.some((part) => part === value || part === cleaned || (part.length >= 32 && cleaned.includes(part)))
-    })
-    if (copied || (source.length > EVIDENCE_LIMITS.quote && flat(raw.summary) === source)) return { ok: false, reason: 'The summary copies the source text.' }
+  if (original) {
+    // The reader may have supplied a title, a short post and individual comments on separate lines. Compare both the
+    // original and its scrubbed form, before the storage bounds remove part of a copied passage.
+    const scrubbed = original.split('\n').map((part) => clean(part, 20_000)).join('\n')
+    const copied = (['summary', 'relevance', ...EVIDENCE_FIELDS] as const).some((field) =>
+      copiesSourceText(raw[field], original) || copiesSourceText(record[field], scrubbed)
+    )
+    if (copied) return { ok: false, reason: 'The summary copies the source text.' }
+    if (quotesWholeSource(raw.quote, original) || quotesWholeSource(record.quote, scrubbed)) record.quote = ''
   }
   // Labels are parsed from the same extracted fields at this single persistence boundary.
   const labels = isRecord(input.labels) ? readLabels({ ...input.labels, ...Object.fromEntries(EVIDENCE_FIELDS.map((field) => [field, raw[field]])) }) : undefined
-  if (labels) record.labels = cleanLabels(labels, names, input.source instanceof ResearchRead ? ResearchRead.open(input.source) : undefined)
+  if (labels) {
+    record.labels = cleanLabels(labels, names, original || undefined)
+    if (original && copiesSourceText(theme, original)) record.labels.theme = ''
+  }
   return { ok: true, record }
 }

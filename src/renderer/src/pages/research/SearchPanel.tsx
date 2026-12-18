@@ -1,15 +1,11 @@
 import { useState } from 'react'
 import {
-  retryable, searchSources, type ResearchStudy, type SearchPlan, type SearchStatus, type SearchView
+  retryable, searchSources, type ResearchStudy, type SearchPlan, type SearchView
 } from '../../../../shared/research'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ErrorNote, Field, Hint, Loading } from '../../ui'
 
-const STATUS: Record<SearchStatus, string> = {
-  pending: 'Waiting for results', found: 'Stories found', empty: 'No matching stories', unreachable: 'Page unreachable',
-  login: 'Sign-in required', partial: 'Incomplete read', failed: 'Search failed', removed: 'Original deleted · no longer verifiable',
-  interrupted: 'Search interrupted'
-}
+import { STATUS_LABELS } from './labels'
 
 export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onContinue: () => Promise<void> }) {
   const ref = { productId: study.productId, studyId: study.id }
@@ -46,7 +42,7 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
           <textarea className="input" rows={2} value={plan.phrases.join('\n')} data-testid="research-phrases"
             onChange={(event) => change({ phrases: event.target.value.split('\n') })} />
         </Field>
-        <div className="search-pair">
+        <div className="form-row search-pair">
           <Field label="Language">
             <input className="input" value={plan.language} maxLength={500} placeholder="Any language" data-testid="research-language"
               onChange={(event) => change({ language: event.target.value })} />
@@ -75,7 +71,7 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
         {plan.links.map((link, index) => {
           const edit = (fields: Partial<typeof link>) => change({ links: plan.links.map((item, i) => i === index ? { ...item, ...fields } : item) })
           return (
-            <div className="search-link" key={index}>
+            <div className="form-row search-link" key={index}>
               <Field label="Thread link">
                 <input className="input" type="url" value={link.url} maxLength={2000} placeholder="https://…" data-testid="research-link"
                   onChange={(event) => edit({ url: event.target.value })} />
@@ -117,15 +113,16 @@ export function SearchResults({ view, disabled, onRetry, onContinue, continueDis
   return (
     <div className="search-results" aria-live="polite" data-testid="research-results">
       <strong>{view.running ? 'Search progress' : partial ? 'Partial results' : 'Last search'}</strong>
-      {view.results.map(({ status, found, issue }, index) => {
+      {view.results.map(({ status, found, issue, detail }, index) => {
         const source = sources[index]
         const channel = source.kind === 'community' ? view.channels.find((item) => item.id === source.channelId) : null
         return (
           <div key={index} className="row">
             <span className="search-source">{source.kind === 'web' ? 'Web search' : source.kind === 'link'
               ? <span translate="no">{source.url}</span> : channel ? <span translate="no">{channel.target} · {channel.account}</span> : 'Community unavailable'}</span>
-            <Badge tone={retryable(status) ? 'warn' : status === 'found' ? 'good' : 'info'}>{STATUS[status]}</Badge>
-            {issue && <span>{STATUS[issue]}</span>}
+            <Badge tone={retryable(status) ? 'warn' : status === 'found' ? 'good' : 'info'}>{STATUS_LABELS[status]}</Badge>
+            {issue && <span>{STATUS_LABELS[issue]}</span>}
+            {detail && <span>{detail}</span>}
             {!!found && <span>{found}</span>}
             {retryable(status) && <Button variant="quiet" disabled={disabled} onClick={() => onRetry(index)} data-testid="research-retry">Retry this step</Button>}
           </div>

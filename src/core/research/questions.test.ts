@@ -49,6 +49,19 @@ describe('Research question preparation (I-4)', () => {
   })
   afterEach(async () => { await app.core.shutdown() })
 
+  it('uses the selected channel language for prepared draft text and affiliation', async () => {
+    await app.core.router.call('research.update', { ...ref, version: 1, changes: { question: 'Что покупали семьи?', language: 'Russian' } })
+    const state = await view()
+    expect(state.targets[0]?.disclosure).toBe('Disclosure: I am affiliated with VIVAA.')
+    expect(state.targets[0]?.suggestion?.text).toMatch(/Thinking back/)
+    expect(state.targets[0]?.suggestion?.title).toBe('Could you share a relevant past experience?')
+    const channel = app.core.repos.channel(seeded.channel.id)
+    app.core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?').run(JSON.stringify({ ...channel.settings, languages: ['ru'] }), channel.id)
+    const russian = (await view()).targets[0]!
+    expect(russian.disclosure).toMatch(/[\u0400-\u04ff]/)
+    expect(russian.suggestion?.text).toMatch(/[\u0400-\u04ff]/)
+  })
+
   it('uses the selected product channel and role, keeps disclosure in the exact reviewed text, and retains immutable draft and question versions', async () => {
     const initial = await view()
     expect(initial.targets).toEqual([expect.objectContaining({

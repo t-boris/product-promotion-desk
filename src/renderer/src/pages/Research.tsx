@@ -8,6 +8,7 @@ import {
   filterAnswerStories,
   filterCountedStories,
   type ResearchDrilldown,
+  type ResearchDrilldownOptions,
   type ResearchFilters
 } from '../../../shared/research-filters'
 import type { Id, Product } from '../../../shared/types'
@@ -275,8 +276,8 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
     window.location.hash = researchHref(study.id, next)
   }
 
-  const openDrilldown = (label: string, evidenceIds: Id[]): void => {
-    setDrilldown({ label, evidenceIds })
+  const openDrilldown = (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions): void => {
+    setDrilldown({ label, evidenceIds, ...options })
     selectTab('answers')
   }
 
@@ -386,7 +387,9 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
         </ol>
       </div>
 
-      <ErrorNote error={pausing.error ?? cancelling.error ?? refreshingReplies.error ?? analysis.error ?? evidence.error} />
+      <ErrorNote error={pausing.error ?? cancelling.error ?? refreshingReplies.error ?? analysis.error ?? evidence.error ?? replies.error} />
+
+      {analysisView?.labelIssue && <Hint tone="warn">{analysisView.labelIssue}</Hint>}
 
       {study.paused && (
         <Hint tone="warn">Study paused. No new searches or reply reads will start.</Hint>
@@ -450,7 +453,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
               id === 'assumptions'
                 ? filteredAssumptions.length
                 : id === 'answers'
-                  ? (drilldown ? visibleAnswers.length : filteredCounted.length)
+                  ? visibleAnswers.length
                   : null
             return (
               <button
@@ -490,7 +493,8 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
           stories={allStories}
           filters={filters}
           drilldown={drilldown}
-          shownCount={filteredCounted.length}
+          shownCount={tab === 'answers' ? visibleAnswers.length : filteredCounted.length}
+          showingAnswers={tab === 'answers'}
           totalIncluded={totalIncluded}
           onChange={handleFilterChange}
           onClearDrilldown={() => setDrilldown(null)}
@@ -523,6 +527,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
                 study={study}
                 assumptions={filteredAssumptions}
                 filteredStories={filteredCounted}
+                versionFilter={filters.questionVersion}
                 onDrilldown={openDrilldown}
               />
             )}
@@ -533,6 +538,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
                 visibleStories={visibleAnswers}
                 assumptions={filteredAssumptions}
                 repliesView={replies.data}
+                sample={analysisView.current.sample}
                 filters={filters}
                 drilldown={drilldown}
                 searchOpen={searchOpen}

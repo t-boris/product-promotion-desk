@@ -55,6 +55,30 @@ describe('Reddit activity collection', () => {
     expect(page.fetched.some((p) => p.includes('/comments/p2.json'))).toBe(false)
   })
 
+  it('reads the comment tree when the listing does not state a comment count', async () => {
+    const { ctx, page } = setup()
+    const post = postThing({ id: 'unknown' }) as { data: Record<string, unknown> }
+    delete post.data.num_comments
+    page.route('/r/test/new.json', listing([post]))
+    page.route('/r/test/comments/unknown.json', threadJson({ id: 'unknown', numComments: 1 }, [
+      commentThing({ id: 'c1', postId: 'unknown' })
+    ]))
+    const batch = await connector.fetchActivity(ctx, { limit: 10 })
+    expect(batch.discussions[0]?.comments.map((comment) => comment.externalId)).toEqual(['t1_c1'])
+  })
+
+  it('uses explicit deletion from the current thread read even when the listing was stale', async () => {
+    const { ctx, page } = setup()
+    page.route('/r/test/new.json', listing([postThing({ id: 'gone', numComments: 1 })]))
+    page.route('/r/test/comments/gone.json', threadJson({ id: 'gone', selftext: '[deleted]', numComments: 1 }, [
+      commentThing({ id: 'c1', postId: 'gone' })
+    ]))
+    expect((await connector.fetchActivity(ctx, { limit: 10 })).discussions).toEqual([])
+    const removed: string[] = []
+    expect(await connector.fetchThread(ctx, 't3_gone', (id) => { removed.push(id) })).toBeNull()
+    expect(removed).toEqual(['t3_gone'])
+  })
+
   it('skips removed posts', async () => {
     const { ctx, page } = setup()
     page.route('/r/test/new.json', listing([postThing({ id: 'p1', numComments: 2 }), postThing({ id: 'gone', removedByCategory: 'moderator' })]))

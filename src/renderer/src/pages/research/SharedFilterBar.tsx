@@ -1,7 +1,9 @@
 import { PAYMENT_STATES, type AnalysisStory, type StudyDetail } from '../../../../shared/research'
 import {
   DEFAULT_RESEARCH_FILTERS,
+  drilldownSize,
   hasActiveFilters,
+  storyVersions,
   type InclusionFilter,
   type LabelsFilter,
   type OriginFilter,
@@ -19,6 +21,7 @@ export function SharedFilterBar({
   filters,
   drilldown,
   shownCount,
+  showingAnswers = false,
   totalIncluded,
   onChange,
   onClearDrilldown
@@ -28,6 +31,7 @@ export function SharedFilterBar({
   filters: ResearchFilters
   drilldown: ResearchDrilldown | null
   shownCount: number
+  showingAnswers?: boolean
   totalIncluded: number
   onChange: (next: ResearchFilters) => void
   onClearDrilldown: () => void
@@ -41,9 +45,9 @@ export function SharedFilterBar({
   const namedRegions = regions.filter(Boolean)
   const versions = [...new Set([
     ...study.history.map((entry) => entry.version),
-    ...stories.flatMap((story) => (story.questionVersion !== null ? [story.questionVersion] : []))
+    ...stories.flatMap(storyVersions)
   ])].sort((a, b) => b - a)
-  const hasUnknownVersion = stories.some((story) => story.questionVersion === null)
+  const hasUnknownVersion = stories.some((story) => storyVersions(story).length === 0)
   const showVersions = versions.length > 1 || hasUnknownVersion
   const active = hasActiveFilters(filters)
 
@@ -173,8 +177,10 @@ export function SharedFilterBar({
         <div className="muted small research-filter-summary" data-testid="research-filter-summary">
           {drilldown ? (
             <>
-              <span>Exact record selection</span>: <strong translate="no">{drilldown.label}</strong> ({drilldown.evidenceIds.length})
+              <span>Exact record selection</span>: <strong><DrilldownLabel drilldown={drilldown} /></strong> ({drilldownSize(drilldown)})
             </>
+          ) : showingAnswers && filters.inclusion !== 'included' ? (
+            <>{shownCount} <span>stories match the active filters</span></>
           ) : (
             <>
               {shownCount} <span>of</span> {totalIncluded} <span>included stories match the active filters</span>
@@ -184,4 +190,8 @@ export function SharedFilterBar({
       )}
     </div>
   )
+}
+
+export function DrilldownLabel({ drilldown }: { drilldown: ResearchDrilldown }) {
+  return <><span>{drilldown.label}</span>{drilldown.detail && <> · <span translate={drilldown.detailLiteral ? 'no' : undefined}>{drilldown.detail}</span></>}</>
 }

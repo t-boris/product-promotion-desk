@@ -35,6 +35,36 @@ export interface ResearchFilters {
 export interface ResearchDrilldown {
   label: string
   evidenceIds: Id[]
+  detail?: string
+  detailLiteral?: boolean
+  units?: { kind: 'threads' | 'messages'; records: ResearchUnit[] }
+}
+
+export type ResearchDrilldownOptions = Omit<ResearchDrilldown, 'label' | 'evidenceIds'>
+
+export function drilldownSize(drilldown: ResearchDrilldown): number {
+  return drilldown.units?.records.length ?? drilldown.evidenceIds.length
+}
+
+export function effectiveStoryOrigin(story: AnalysisStory): EvidenceOrigin {
+  return story.effectiveOrigin ?? story.evidence.origin
+}
+
+export function storyVersions(story: AnalysisStory): number[] {
+  return [...new Set([
+    ...(story.questionVersion === null ? [] : [story.questionVersion]),
+    ...(story.questionVersions ?? []),
+    ...story.stances.map((stance) => stance.questionVersion)
+  ])].sort((a, b) => a - b)
+}
+
+export function versionScopedStory(story: AnalysisStory, version: QuestionVersionFilter): AnalysisStory {
+  if (version === 'all') return story
+  return {
+    ...story,
+    questionVersions: storyVersions(story),
+    stances: story.stances.filter((stance) => stance.questionVersion === version)
+  }
 }
 
 export const DEFAULT_RESEARCH_FILTERS: ResearchFilters = {
@@ -107,20 +137,23 @@ export function matchesNonInclusionFilters(story: AnalysisStory, filters: Resear
     }
   }
   if (filters.origin !== 'all') {
+    const origin = effectiveStoryOrigin(story)
     if (filters.origin === 'found') {
-      if (story.evidence.origin !== 'web_search' && story.evidence.origin !== 'community') return false
-    } else if (story.evidence.origin !== filters.origin) {
+      if (origin !== 'web_search' && origin !== 'community') return false
+    } else if (origin !== filters.origin) {
       return false
     }
   }
   if (filters.payment !== 'all' && story.payment !== filters.payment) return false
-  if (filters.labels === 'unconfirmed' && !storyHasUnconfirmed(story)) return false
-  if (filters.labels === 'confirmed' && storyHasUnconfirmed(story)) return false
+  const scoped = versionScopedStory(story, filters.questionVersion)
+  if (filters.labels === 'unconfirmed' && !storyHasUnconfirmed(scoped)) return false
+  if (filters.labels === 'confirmed' && storyHasUnconfirmed(scoped)) return false
   if (filters.labels === 'pending' && story.labelled) return false
   if (filters.questionVersion !== 'all') {
+    const versions = storyVersions(story)
     if (filters.questionVersion === 'unknown') {
-      if (story.questionVersion !== null) return false
-    } else if (story.questionVersion !== filters.questionVersion) {
+      if (versions.length !== 0) return false
+    } else if (!versions.includes(filters.questionVersion)) {
       return false
     }
   }
@@ -140,6 +173,7 @@ export function matchesResearchFilters(story: AnalysisStory, filters: ResearchFi
 export function filterCountedStories(stories: AnalysisStory[], filters: ResearchFilters): AnalysisStory[] {
   if (filters.inclusion === 'excluded') return []
   return stories.filter((story) => story.evidence.counts && matchesNonInclusionFilters(story, filters))
+    .map((story) => versionScopedStory(story, filters.questionVersion))
 }
 
 /**
@@ -158,7 +192,7 @@ export function filterAnswerStories(
   return stories.filter((story) => matchesResearchFilters(story, filters))
 }
 
-function countStories(stories: AnalysisStory[], label?: StoryLabel): ResearchCount {
+export function countStories(stories: AnalysisStory[], label?: StoryLabel): ResearchCount {
   return {
     evidenceIds: stories.map((story) => story.evidence.id),
     unconfirmed: stories.filter((story) =>
@@ -179,6 +213,25 @@ function subsetUnits(units: ResearchUnit[], allowed: Set<Id>): ResearchUnit[] {
     .filter((unit) => unit.evidenceIds.length > 0)
 }
 
+export function unitDrilldown(kind: 'threads' | 'messages', records: ResearchUnit[]): ResearchDrilldown {
+  return {
+    label: kind === 'threads' ? 'Source threads' : 'Unique messages',
+    evidenceIds: [...new Set(records.flatMap((record) => record.evidenceIds))],
+    units: { kind, records }
+  }
+}
+
+export function countUnits(units: ResearchUnit[], stories: AnalysisStory[]) {
+  const ids = new Set(units.flatMap((unit) => unit.evidenceIds))
+  const matched = stories.filter((story) => ids.has(story.evidence.id))
+  const unconfirmedIds = new Set(matched.filter(storyHasUnconfirmed).map((story) => story.evidence.id))
+  return {
+    units: units.length,
+    unconfirmed: units.filter((unit) => unit.evidenceIds.some((id) => unconfirmedIds.has(id))).length,
+    unconfirmedLabels: matched.reduce((sum, story) => sum + storyUnconfirmedLabelCount(story), 0)
+  }
+}
+
 /**
  * Computes sample counts over a filtered subset of included verifiable stories,
  * reusing the exact canonical thread and message unit identities from the server sample.
@@ -193,15 +246,15 @@ export function computeFilteredSample(
   const knownMessages = new Set(messages.flatMap((unit) => unit.evidenceIds))
   const replyIds = new Set(baseSample.replies.evidenceIds)
   const replies = filteredIncluded.filter(
-    (story) => story.evidence.origin === 'reply' || replyIds.has(story.evidence.id)
+    (story) => effectiveStoryOrigin(story) === 'reply' || replyIds.has(story.evidence.id)
   )
   const found = filteredIncluded.filter(
     (story) =>
       !replyIds.has(story.evidence.id) &&
-      (story.evidence.origin === 'web_search' || story.evidence.origin === 'community')
+      (effectiveStoryOrigin(story) === 'web_search' || effectiveStoryOrigin(story) === 'community')
   )
   const manual = filteredIncluded.filter(
-    (story) => !replyIds.has(story.evidence.id) && story.evidence.origin === 'owner_link'
+    (story) => !replyIds.has(story.evidence.id) && effectiveStoryOrigin(story) === 'owner_link'
   )
   const dates = filteredIncluded.flatMap((story) => (story.evidence.publishedAt ? [story.evidence.publishedAt] : [])).sort()
   const regions = [...new Set(filteredIncluded.map((story) => story.evidence.region))].sort()
@@ -333,6 +386,7 @@ export function computeFilteredThemes(
     const group = filteredIncluded.filter((story) =>
       story.stances.some((stance) => stance.id === assumption.id)
     )
+    if (!assumption.inCurrentQuestion && !group.length) continue
     themes.push({
       title: assumption.statement,
       kind: 'assumption',

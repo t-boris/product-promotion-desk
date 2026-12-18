@@ -100,4 +100,22 @@ describe('minimising one source', () => {
     expect(minimize({ ...source, quote: body.slice(0, 180), source: read }).ok).toBe(true)
     expect(minimize({ ...source, source: read }).ok).toBe(true)
   })
+
+  it('rejects copied portions below the quote size, including passages surrounded by new words', () => {
+    const body = 'A family celebrated outside with rented tables and chairs. The cleaning crew charged three hundred dollars after the guests left, because the venue required a licensed contractor. They arranged payment the next morning.'
+    const read = ResearchRead.seal(body)
+    for (const field of ['summary', 'relevance', 'situation', 'difficulty', 'action', 'outcome', 'spending']) {
+      const passage = body.slice(56, 152)
+      expect(passage.length).toBeLessThan(EVIDENCE_LIMITS.quote)
+      expect(minimize({ ...source, [field]: `The source states: ${passage.toUpperCase()}`, source: read })).toEqual({ ok: false, reason: 'The summary copies the source text.' })
+    }
+    expect(minimize({ ...source, action: 'Rented furniture', source: read }).ok).toBe(true)
+  })
+
+  it('drops a whole short source from the quote and a copied source passage from the theme', () => {
+    const body = 'Paid $250 for a licensed cleaner after the party.'
+    const labels = { payment: 'paid', price: '$250', scenario: 'purchase', theme: body, stances: [] }
+    const result = minimize({ ...source, quote: body, labels, source: ResearchRead.seal(body) })
+    expect(result).toMatchObject({ ok: true, record: { quote: '', labels: { theme: '', price: '$250', payment: 'paid' } } })
+  })
 })

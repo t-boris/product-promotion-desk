@@ -15,7 +15,9 @@ describe('children\'s names', () => {
     ['Liam, our son, hated the clown', `${NAME}, our son, hated the clown`],
     ['We planned Emma\'s 5th birthday at home', `We planned ${NAME}'s 5th birthday at home`],
     ['Zoe turned 7 last spring', `${NAME} turned 7 last spring`],
-    ['the twins, who are called Ava and Ben', `the twins, who are called ${NAME} and Ben`],
+    ['the twins, who are called Ava and Ben', `the twins, who are called ${NAME} and ${NAME}`],
+    ['my son liam wanted to play with Liam', `my son ${NAME} wanted to play with ${NAME}`],
+    ['our triplets, zoe, Ava, and BEN, joined in', `our triplets, ${NAME}, ${NAME}, and ${NAME}, joined in`],
     ['Сына зовут Миша, ему пять', `Сына зовут ${NAME}, ему пять`],
     ['наша дочка Аня плакала', `наша дочка ${NAME} плакала`]
   ])('%s', (text, expected) => expect(clean(text)).toBe(expected))
@@ -30,14 +32,21 @@ describe('children\'s names', () => {
 describe('contacts, addresses and dates', () => {
   it.each([
     ['mail me at Jane.Doe+party@example.co.uk please', `mail me at ${CONTACT} please`],
+    ['send to jane (at) gmail.com or party [at] mail [dot] net', `send to ${CONTACT} or ${CONTACT}`],
     ['call 305-555-1234 or (305) 555 1234 or +1 305.555.1234', `call ${CONTACT} or ${CONTACT} or ${CONTACT}`],
     ['local number 555-1234', `local number ${CONTACT}`],
+    ['phones 5551234, 9123 4567 and 123-45-67', `phones ${CONTACT}, ${CONTACT} and ${CONTACT}`],
     ['DM @party_mom or u/miami-dad on r/Miami', `DM ${CONTACT} or ${CONTACT} on r/Miami`],
+    ['DM @jane-doe, IG: jane_doe or Discord jane#1234', `DM ${CONTACT}, ${CONTACT} or ${CONTACT}`],
     ['see https://facebook.com/jane.doe?x=1 and www.janes-parties.com.', `see ${LINK} and ${LINK}`],
+    ['see instagram.com/jane_doe, t.me/jane, or facebook.com/jane', `see ${LINK} ${LINK} or ${LINK}`],
     ['we live at 1250 NW 5th St, Apt 4B in Miami', `we live at ${PLACE} in Miami`],
     ['come to 77 Ocean Drive', `come to ${PLACE}`],
+    ['deliver to 123 main st apt 4', `deliver to ${PLACE}`],
     ['живём на ул. Ленина, д. 5, кв. 12', `живём на ${PLACE}`],
     ['born 03/15/2019, party on 2024-03-16 and 15.03.24', `born ${DATE}, party on ${DATE} and ${DATE}`],
+    ['born 2019/03/15, 2019.03.15 or 15-Mar-2019', `born ${DATE}, ${DATE} or ${DATE}`],
+    ['nacida 15 de marzo de 2019, fiesta el 4 de abril', `nacida ${DATE}, fiesta el ${DATE}`],
     ['born March 15, 2019; party on the 16th of March', `born ${DATE}; party on the ${DATE}`],
     ['родилась 15 марта 2019 года', `родилась ${DATE}`]
   ])('%s', (text, expected) => expect(clean(text)).toBe(expected))
@@ -66,6 +75,8 @@ describe('the form of what is kept', () => {
   it('bounds an excerpt to one short quote and a diagnostic line to its own bound, keeping only the source link asked for', () => {
     expect(researchExcerpt(`My daughter Emma said ${'x '.repeat(400)}`)).toMatch(new RegExp(`^My daughter \\${NAME} said`))
     expect(researchExcerpt('y'.repeat(900)).length).toBeLessThanOrEqual(EVIDENCE_LIMITS.quote)
+    expect(researchExcerpt('We booked a small venue.')).toBe('[source text omitted]')
+    expect(researchExcerpt(researchExcerpt('We booked a small venue.'))).toBe('[source text omitted]')
     const source = 'https://reddit.com/comments/1abc234567890'
     const line = scrubDiagnostic(`Could not read ${source}: "my son Liam, call 305 555 1234, see https://facebook.com/jane"`, { keepLinks: [source] })
     expect(line).toBe(`Could not read ${source}: "my son ${NAME}, call ${CONTACT}, see ${LINK}"`)

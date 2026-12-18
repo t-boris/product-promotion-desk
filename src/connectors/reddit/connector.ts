@@ -135,7 +135,7 @@ export class RedditConnector implements Connector {
         // Partial results would make a later cycle look like "new" activity for old comments (REQ-003),
         // so any failure to read a thread fails the whole batch instead of dropping it silently.
         const read = await this.readComments(page, api, sub, post, discussions.length > 0)
-        discussions.push(toDiscussion(post, read.comments, read.incomplete, read.removedIds))
+        if (!read.post.removed) discussions.push(toDiscussion(read.post, read.comments, read.incomplete, read.removedIds))
       }
       return { discussions, fetchedAt: ctx.clock.now().toISOString() }
     })
@@ -178,7 +178,7 @@ export class RedditConnector implements Connector {
         }
         for (const post of read.value.posts) {
           if (post.createdAt !== null && Date.parse(post.createdAt) < sinceMs) return posts
-          if (post.removed || (options.onRemoved && post.body === '[deleted]')) {
+          if (post.removed) {
             options.onRemoved?.(post.fullname)
             continue
           }
@@ -196,12 +196,13 @@ export class RedditConnector implements Connector {
   }
 
   /** The comments of a post and whether the read is partial (stubs left unexpanded, nesting cut off, a call failed). */
-  private async readComments(page: BrowserPage, api: RedditApi, sub: string, post: RedditPost, paced: boolean): Promise<{ comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
-    if ((post.numComments ?? 0) === 0) return { comments: [], incomplete: false, removedIds: [] }
+  private async readComments(page: BrowserPage, api: RedditApi, sub: string, post: RedditPost, paced: boolean): Promise<{ post: RedditPost; comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
+    if (post.numComments === 0) return { post, comments: [], incomplete: false, removedIds: [] }
     if (paced && this.pacingMs > 0) await this.runtime.sleep(this.pacingMs)
     const thread = await api.thread(sub, post.fullname)
     if (!thread.ok) throw await refusalError(page, api, thread, `Could not read comments of ${post.fullname}: ${thread.reason}`)
-    return this.expandComments(api, post, thread.value.mapped)
+    if (thread.value.post.fullname !== post.fullname) throw new Error('The returned post did not match the requested thread.')
+    return { post: thread.value.post, ...await this.expandComments(api, thread.value.post, thread.value.mapped) }
   }
 
   private async expandComments(api: RedditApi, post: RedditPost, mapped: MappedComments): Promise<{ comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
@@ -209,8 +210,10 @@ export class RedditConnector implements Connector {
     const removedIds = [...mapped.removedIds]
     const removedSet = new Set(removedIds)
     let incomplete = mapped.incomplete
-    if (mapped.moreIds.length > 0) {
-      const more = await api.expandMore(post.fullname, mapped.moreIds, post.permalink)
+    const alreadyRead = new Set([...comments.map((comment) => comment.externalId), ...removedIds].map((id) => id.replace(/^t1_/, '')))
+    const pendingIds = mapped.moreIds.filter((id) => !alreadyRead.has(id))
+    if (pendingIds.length > 0) {
+      const more = await api.expandMore(post.fullname, pendingIds, post.permalink)
       const seen = new Set(comments.map((c) => c.externalId))
       for (const comment of more.comments) if (!seen.has(comment.externalId)) comments.push(comment)
       for (const id of more.removedIds) {
@@ -235,7 +238,7 @@ export class RedditConnector implements Connector {
         throw await refusalError(page, api, thread, `Could not read the thread ${discussionExternalId}: ${thread.reason}`)
       }
       const { post } = thread.value
-      if (post.removed || (onRemoved && post.body === '[deleted]')) {
+      if (post.removed) {
         if (post.fullname === discussionExternalId) onRemoved?.(post.fullname)
         return null
       }

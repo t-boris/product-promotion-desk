@@ -25,7 +25,8 @@ const story = (over: Record<string, unknown> = {}) => ({
   url: 'https://www.reddit.com/r/Miami/comments/1abc2/party/?utm_source=share', origin: 'community', channel: 'r/Miami', title: "Liam's 5th birthday",
   publishedAt: '2024-03-16T10:00:00Z', summary: 'A parent hired a clown for their son Liam (born 03/15/2019) and paid for cleanup.',
   relevance: 'Paid for cleanup', situation: 'Home party', difficulty: 'Cleanup', action: 'Hired a cleaner', outcome: 'Would pay again', spending: 'Paid $150',
-  quote: 'best $150 I spent, email jane@example.com', ...over
+  quote: 'best $150 I spent, email jane@example.com',
+  ...(over.origin === 'web_search' ? { source: ResearchRead.seal('We got somebody to tidy up after the celebration and it cost us some money.') } : {}), ...over
 })
 
 describe('research evidence (I-3)', () => {
@@ -47,7 +48,7 @@ describe('research evidence (I-3)', () => {
     const body = `My son Liam turned 5 on 03/15/2019. ${'We did everything ourselves and it was exhausting. '.repeat(30)}Call 305-555-1234.`
     const result = evidence.intake(ref, [
       { ...story(), body, text: body, comments: [{ body }], source: ResearchRead.seal(body), names: ['Emma'] },
-      story({ url: 'https://example.com/blog/party', origin: 'web_search', channel: '', publishedAt: null, summary: body }),
+      story({ url: 'https://example.com/blog/party', origin: 'web_search', channel: '', publishedAt: null, summary: 'The family found doing all the work themselves tiring.', source: ResearchRead.seal(body) }),
       story({ url: 'https://example.com/copy', summary: body.slice(0, 480), source: ResearchRead.seal(body) }),
       story({ url: 'mailto:jane@example.com' }),
       'not a source'
@@ -188,7 +189,7 @@ describe('research evidence (I-3)', () => {
     expect(line).toMatchObject({ level: 'error', source: 'research', channelId: world.channel.id })
     expect(line!.message).toContain(`Could not read ${source}: "my son [name], call [contact], mail [contact], [address]"`)
     expect(line!.message.length).toBeLessThanOrEqual(400)
-    expect(evidence.failure(new Error('The page said: my daughter Emma, born 03/15/2019'))).toBe('The page said: my daughter [name], born [date]')
+    expect(evidence.failure(new Error('The page said: my daughter Emma, born 03/15/2019'))).toBe('Research work could not finish. Try again when the source and AI engine are available.')
     expect(withoutIds(stored('log_events'))).not.toMatch(PII)
   })
 
@@ -240,7 +241,7 @@ describe('research evidence (I-3)', () => {
       ingestor().ingest(channel, account, [thread('rt2', { author: 'party_dad', title: "Emma's party at 77 Ocean Drive", body })])
       ingestor().ingestInbox(channel, account, [{ kind: 'reply_to_me', discussionExternalId: 'rt3', discussionUrl: 'https://fake.test/r/test/comments/rt3', discussionTitle: "Liam's party", comment: thread('rt3').comments[0]! }], { baseline: false, threads: new Map([['rt3', thread('rt3', { author: 'party_dad', body })]]) })
       const triaged = ingestor().ingestTriagedPost(channel, account, thread('rt4', { author: 'party_dad', title: "Emma's party", body }), 'The mother of a boy named Liam asks, call 305-555-1234')
-      expect(triaged.opportunity?.reason).toBe('AI found it relevant: The mother of a boy named [name] asks, call [contact]')
+      expect(triaged.opportunity?.reason).toBe('AI found it relevant: [source text omitted]')
       kept = rows(channel)
       expect(kept.discussions.map((d) => (d as { external_id: string }).external_id)).toEqual(['rt1', 'rt2', 'rt3', 'rt4'])
       expect(kept.comments.filter((c) => !c.is_own)).toHaveLength(4)
@@ -264,12 +265,13 @@ describe('research evidence (I-3)', () => {
       expect(rows(channel)).toEqual(expected)
     })
 
-    it('one thread belongs to one study, and nothing read for research enters the generic reader', async () => {
+    it('a thread may be protected by several studies, and nothing read for research enters the generic reader', async () => {
       const channel = world.refresh()
       const account = world.core.repos.account(channel.accountId)
       evidence.registerThread(ref, { channelId: channel.id, externalId: 'rt1' })
       const second = await world.core.router.call('research.create', { productId: world.product.id, question: 'Second study' })
-      expect(() => evidence.registerThread({ productId: world.product.id, studyId: second.id }, { channelId: channel.id, externalId: 'rt1' })).toThrow(/another study/)
+      evidence.registerThread({ productId: world.product.id, studyId: second.id }, { channelId: channel.id, externalId: 'rt1' })
+      expect(world.core.db.prepare('SELECT count(*) AS n FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channel.id, 'rt1')).toEqual({ n: 2 })
       const read = ResearchRead.seal(thread('rr'))
       for (const attempt of [
         () => ingestor().ingest(channel, account, [read as never]),
@@ -285,7 +287,7 @@ describe('research evidence (I-3)', () => {
 })
 
 describe('AI work on research sources', () => {
-  it('shows, passes on and reports only scrubbed lines and failures; any other task is untouched', async () => {
+  it('suppresses source text in research progress and failures; any other task is untouched', async () => {
     const { core } = makeTestCore()
     const leak = 'reading: my son Liam, call 305-555-1234'
     const engine = new FakeEngine()
@@ -300,9 +302,9 @@ describe('AI work on research sources', () => {
     const onProgress = (line: string): void => void heard.push(line)
 
     expect(await tracked.run({ label: 'research.extract', prompt: 'ok' }, { onProgress })).toBe('answer about Liam')
-    await expect(tracked.run({ label: 'research.extract', prompt: 'fail' }, { onProgress })).rejects.toMatchObject({ name: 'AiError', kind: 'failed', message: 'engine echoed reading: my son [name], call [contact]' })
-    expect(heard).toEqual(['reading: my son [name], call [contact]', 'reading: my son [name], call [contact]'])
-    expect(JSON.stringify(core.aiActivity.list())).not.toMatch(/Liam|555/)
+    await expect(tracked.run({ label: 'research.extract', prompt: 'fail' }, { onProgress })).rejects.toMatchObject({ name: 'AiError', kind: 'failed', message: 'The research AI task failed. Try again.' })
+    expect(heard).toEqual([])
+    expect(JSON.stringify(core.aiActivity.list())).not.toMatch(/Liam|555|reading:|engine echoed/)
     expect(core.aiActivity.list().map((run) => run.status).sort()).toEqual(['done', 'failed'])
 
     await expect(tracked.run({ label: 'drafts.write', prompt: 'fail' }, { onProgress })).rejects.toMatchObject({ message: `engine echoed ${leak}` })

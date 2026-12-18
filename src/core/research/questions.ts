@@ -3,11 +3,13 @@
 import { authIssueOf } from '../../connectors/errors'
 import { parseSubreddit } from '../../connectors/reddit/target'
 import { ApiError } from '../../shared/api'
+import { translateText } from '../../shared/i18n'
 import {
   researchDraftText, type ResearchDraftInput, type ResearchDraftReview, type ResearchDraftTarget,
   type ResearchDraftVersion, type ResearchLinkedThread, type ResearchQuestionsView, type ResearchStudy, type StudyRef
 } from '../../shared/research'
 import type { Channel, Id } from '../../shared/types'
+import { channelLanguage } from '../assist/kit'
 import { requireText } from '../channels/errors'
 import { ChannelsStore } from '../channels/store'
 import type { Core } from '../core'
@@ -29,18 +31,12 @@ type ThreadRow = Omit<ResearchLinkedThread, 'target' | 'originalAuthorMatches'> 
   originalAuthorMatches: number
 }
 
-function russian(study: ResearchStudy): boolean {
-  return /^(ru(?:-|$)|russian|русск)/i.test(study.language) || (!study.language && /[а-яё]/i.test(study.question))
-}
-
-function suggestion(study: ResearchStudy): ResearchQuestionsView['suggestion'] {
-  return russian(study) ? {
-    title: study.question.slice(0, 300),
-    text: 'Вспомните, пожалуйста, случай из своего опыта, когда вы столкнулись с этим вопросом. Что произошло, что оказалось самым трудным, что вы предприняли и чем всё закончилось? Пришлось ли за что-то платить? Интересен любой реальный опыт.'
-  } : {
-    title: study.question.slice(0, 300),
-    text: 'Thinking back to a time when you faced this question, what happened? What was difficult, what did you try, and how did it turn out? Did you pay for any help? Both good and bad experiences are welcome.'
-  }
+function suggestion(study: ResearchStudy, language = 'English'): ResearchQuestionsView['suggestion'] {
+  const locale = language === 'Russian' ? 'ru' : 'en'
+  const questionMatches = /[\u0400-\u04ff]/i.test(study.question) === (locale === 'ru')
+  const title = questionMatches ? study.question.slice(0, 300) : translateText('Could you share a relevant past experience?', locale)
+  const text = translateText('Thinking back to a time when you faced this question, what happened? What was difficult, what did you try, and how did it turn out? Did you pay for any help? Both good and bad experiences are welcome.', locale)
+  return language === 'English' || language === 'Russian' ? { title, text } : { title: '', text: '' }
 }
 
 function reviewHash(draft: ResearchDraftVersion): string {
@@ -67,13 +63,15 @@ export class ResearchQuestions {
     const account = this.core.repos.account(channel.accountId)
     const profiles = new ChannelsStore(this.core.db, this.core.clock, this.core.repos)
     const profileKind = account.profileId ? profiles.profile(account.profileId)?.profile.kind ?? null : null
+    const language = channelLanguage(channel.settings.languages)
+    const disclosure = `${translateText('Disclosure: I am affiliated with', language === 'Russian' ? 'ru' : 'en')} ${productName}.`
     const choice = {
       channelId: channel.id, platform: channel.platform, target: channel.target, destination: channel.url,
       accountId: account.id, author: account.identity || account.label, identity: account.identity,
       role: account.role?.name ?? null, profileKind,
-      disclosure: russian(study) ? `Я связан(а) с проектом ${productName}.` : `Disclosure: I am affiliated with ${productName}.`
+      disclosure
     }
-    return { ...choice, key: sha256(JSON.stringify({ ...choice, profileId: account.profileId, kind: account.kind, label: account.label })) }
+    return { ...choice, suggestion: suggestion(study, language), key: sha256(JSON.stringify({ ...choice, profileId: account.profileId, kind: account.kind, label: account.label })) }
   }
 
   private choice(study: ResearchStudy, channelId: Id, key: string): ResearchDraftTarget {
@@ -102,7 +100,7 @@ export class ResearchQuestions {
     })
     const links = this.core.db.prepare(`
       SELECT id, question_version AS questionVersion, target_json AS targetJson, external_id AS externalId, url, provenance,
-        original_author_matches AS originalAuthorMatches, verified_at AS verifiedAt
+        original_author_matches AS originalAuthorMatches, verified_at AS verifiedAt, thread_state AS threadState
       FROM research_linked_threads WHERE study_id = ? ORDER BY rowid DESC
     `).all(study.id) as ThreadRow[]
     const threads = links.map(({ targetJson, originalAuthorMatches, ...row }) => ({
@@ -207,22 +205,25 @@ export class ResearchQuestions {
           redditThread(post.url, target.target) !== externalId ||
           parseSubreddit(post.url)?.toLowerCase() !== parseSubreddit(target.target)?.toLowerCase()) return null
         const author = normalizeIdentity(target.identity)
-        return { originalAuthorMatches: !!author && author === normalizeIdentity(post.author) }
+        const productAuthors = new Set(this.core.repos.listChannels().filter((c) => c.productId === study.productId && c.platform === 'reddit')
+          .map((c) => normalizeIdentity(this.core.repos.account(c.accountId).identity)).filter(Boolean))
+        return { originalAuthorMatches: !!author && author === normalizeIdentity(post.author), originalIsOwn: productAuthors.has(normalizeIdentity(post.author)) }
       } catch (error) {
         throw new ApiError('invalid_state', authIssueOf(error) === 'login'
           ? 'Sign in to the selected Reddit account before verifying the thread.'
           : 'The thread could not be verified. Try again when it is accessible.')
       }
     }, (verified) => {
-      const current = this.studies.require(ref)
+      const current = this.studies.startJob(ref, (s) => s)
       if (current.version !== version) throw new ApiError('conflict', 'The question or draft changed. Reopen the latest version.')
       this.choice(current, channelId, targetKey)
       if (verifyOwner()) return
       this.core.db.prepare(`
-        INSERT INTO research_linked_threads (id, study_id, question_version, target_json, external_id, url, provenance, original_author_matches, verified_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'owner_link', ?, ?)
+        INSERT INTO research_linked_threads (id, study_id, question_version, target_json, external_id, url, provenance, original_author_matches, verified_at, original_is_own)
+        VALUES (?, ?, ?, ?, ?, ?, 'owner_link', ?, ?, ?)
       `).run(newId(), study.id, version, JSON.stringify(target), externalId, address,
-        Number(verified.originalAuthorMatches), this.core.clock.now().toISOString())
+        Number(verified.originalAuthorMatches), this.core.clock.now().toISOString(), Number(verified.originalIsOwn))
+      if (verified.originalIsOwn) this.evidence.markMatchingSourceRemoved(ref, address, false)
       this.evidence.quarantineGenericThread(study.productId, channelId, externalId)
     })
     if (!verified) throw new ApiError('invalid_state', 'The thread could not be verified. Try again when it is accessible.')

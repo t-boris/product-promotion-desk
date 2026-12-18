@@ -9,7 +9,6 @@ import {
 } from '../../shared/research'
 import { suggestAssumptionState } from '../../shared/research-filters'
 import type { Id } from '../../shared/types'
-import { readyEngine } from '../assist/gate'
 import { appLanguageRule, askWithRepair, fence, holdsCredential, isRecord } from '../assist/kit'
 import type { Core } from '../core'
 import { newId, tx } from '../db/database'
@@ -120,6 +119,11 @@ export class ResearchAnalysis {
       .all(study.id) as LabelRow[]
     const stances = this.core.db.prepare('SELECT a.* FROM research_story_stances a JOIN research_evidence e ON e.id = a.evidence_id WHERE e.study_id = ? ORDER BY a.question_version, a.assumption_id')
       .all(study.id) as StanceRow[]
+    const versions = this.core.db.prepare(`SELECT v.evidence_id AS id, v.question_version AS version FROM research_evidence_versions v
+      JOIN research_evidence e ON e.id = v.evidence_id WHERE e.study_id = ? ORDER BY v.question_version`).all(study.id) as { id: Id; version: number }[]
+    const linked = new Set((this.core.db.prepare(`SELECT DISTINCT m.evidence_id AS id FROM research_thread_messages m
+      JOIN research_linked_threads l ON l.id = m.linked_thread_id WHERE m.study_id = ? AND m.is_own = 0 AND m.state = 'active'
+      AND m.evidence_id IS NOT NULL AND l.thread_state = 'verifiable'`).all(study.id) as { id: Id }[]).map((m) => m.id))
     const reviews = this.core.db.prepare(`
       SELECT a.evidence_id, a.label, a.kind, a.value FROM research_label_reviews a JOIN research_evidence e ON e.id = a.evidence_id WHERE e.study_id = ?
       UNION ALL
@@ -131,7 +135,9 @@ export class ResearchAnalysis {
       const shown = (label: ExtraLabel): string => own.get(label)?.value ?? row?.[label] ?? ''
       const review = (label: string): LabelReview => own.get(label)?.kind ?? 'unconfirmed'
       return {
-        evidence, questionVersion: row?.question_version ?? null, labelled: Boolean(row?.labelled),
+        evidence, questionVersion: row?.question_version ?? null,
+        questionVersions: versions.filter((v) => v.id === evidence.id).map((v) => v.version),
+        effectiveOrigin: linked.has(evidence.id) ? 'reply' : evidence.origin, labelled: Boolean(row?.labelled),
         payment: PAYMENT_STATES.find((v) => v === shown('payment')) ?? 'no_data',
         price: statedPrice(shown('price')) || null,
         scenario: STORY_SCENARIOS.find((v) => v === shown('scenario')) ?? 'other',
@@ -280,7 +286,10 @@ export class ResearchAnalysis {
       JOIN research_evidence e ON e.id = c.evidence_id WHERE e.study_id = ?`).get(study.id) as { n: number }
     const correctedConclusions = new Set(decisions.filter((d, i) => d.conclusionCorrection && d.snapshotId &&
       d.conclusionCorrection !== decisions[i + 1]?.conclusionCorrection).map((d) => d.snapshotId)).size
-    return { current, snapshots, decisions, metrics: { correctedLabels, labelCorrectionEvents, decisionCorrections: Math.max(0, decisions.length - 1), correctedConclusions } }
+    const pending = current.sample.pendingLabels.evidenceIds.length > 0
+    const issue = this.core.db.prepare('SELECT label_issue AS issue FROM research_studies WHERE id = ?').get(study.id) as { issue: string | null }
+    return { current, snapshots, decisions, ...(pending && { labelIssue: issue.issue ?? 'Some stories still need AI labels. Recalculate with an available tool-free AI engine.' }),
+      metrics: { correctedLabels, labelCorrectionEvents, decisionCorrections: Math.max(0, decisions.length - 1), correctedConclusions } }
   }
 
   review(ref: EvidenceRef, input: LabelReviewInput): AnalysisView {
@@ -304,6 +313,7 @@ export class ResearchAnalysis {
         tx(this.core.db, () => {
           this.core.db.prepare(`INSERT OR IGNORE INTO research_story_stances (evidence_id, assumption_id, question_version, statement, ai_stance)
             VALUES (?, ?, ?, ?, 'unclear')`).run(ref.evidenceId, assumption.id, input.questionVersion, assumption.statement)
+          this.core.db.prepare('INSERT OR IGNORE INTO research_evidence_versions VALUES (?, ?)').run(ref.evidenceId, input.questionVersion)
           this.core.db.prepare(`INSERT INTO research_label_reviews (evidence_id, label, value, kind) VALUES (?, ?, ?, 'corrected')
             ON CONFLICT(evidence_id, label) DO UPDATE SET value = excluded.value, kind = excluded.kind`).run(ref.evidenceId, key, clean)
           this.evidence.recordLabelCorrection(ref.evidenceId, key)
@@ -348,8 +358,7 @@ export class ResearchAnalysis {
     if (!pending.length) return
     try {
       const study = this.studies.startJob(ref, (s) => s)
-      const engine = await readyEngine(this.core)
-      if (!engine.toolFree) return
+      const engine = await this.core.engines.requireToolFree()
       for (const story of pending) {
         const version = story.questionVersion
         const savedAssumptions: Assumption[] = story.stances.filter((s) => s.questionVersion === version).map(({ id, statement }) => ({ id, statement }))
@@ -369,12 +378,16 @@ export class ResearchAnalysis {
         // Never apply an extraction to evidence that changed while the model was working.
         const current = this.stories(ref).find((s) => s.evidence.id === story.evidence.id)
         if (current?.evidence.counts && JSON.stringify(current) === JSON.stringify(story)) {
-          this.evidence.labelFromSummary({ ...ref, evidenceId: story.evidence.id }, result.fields, result.labels, result.names, version, assumptions)
+          this.studies.startJob(ref, () => this.evidence.labelFromSummary({ ...ref, evidenceId: story.evidence.id }, result.fields, result.labels, result.names, version, assumptions))
         }
       }
+      this.core.db.prepare('UPDATE research_studies SET label_issue = NULL WHERE id = ?').run(study.id)
     } catch (error) {
       // The pending labels remain visible and can be retried. Do not drop successful evidence.
-      this.evidence.log('info', `Story labelling incomplete: ${this.evidence.failure(error)}`)
+      const reason = this.evidence.failure(error)
+      this.core.db.prepare('UPDATE research_studies SET label_issue = ? WHERE id = ?').run(reason, ref.studyId)
+      this.core.events.changed('research')
+      this.evidence.log('info', `Story labelling incomplete: ${reason}`)
     }
   }
 

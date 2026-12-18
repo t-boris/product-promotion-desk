@@ -20,6 +20,7 @@
 import { authIssueOf } from '../../connectors/errors'
 import { parseSubreddit } from '../../connectors/reddit/target'
 import { ApiError } from '../../shared/api'
+import { translateText } from '../../shared/i18n'
 import {
   EVIDENCE_LIMITS,
   type Assumption,
@@ -39,8 +40,7 @@ import {
   type StudyRef
 } from '../../shared/research'
 import type { Account, Channel, Id, IsoTime } from '../../shared/types'
-import { readyEngine } from '../assist/gate'
-import { appLanguageRule, askWithRepair, fence, isRecord, plainText, type Parsed } from '../assist/kit'
+import { appLanguageRule, askWithRepair, channelLanguage, fence, isRecord, type Parsed } from '../assist/kit'
 import { requireText } from '../channels/errors'
 import { ChannelsStore } from '../channels/store'
 import type { Core } from '../core'
@@ -97,6 +97,7 @@ interface MessageRow {
   firstSeenAt: IsoTime
   lastSeenAt: IsoTime
   updatedAt: IsoTime
+  extractionPending: number
 }
 
 interface ClarificationRow {
@@ -135,31 +136,40 @@ interface ExtractedReply {
 const MAX_CLARIFICATION_LENGTH = 10_000
 const UNKNOWN_REGION = /^(unknown|not (?:stated|known)|n\/a|неизвестно)$/i
 
-function russian(study: ResearchStudy): boolean {
-  return /^(ru(?:-|$)|russian|русск)/i.test(study.language) || (!study.language && /[а-яё]/i.test(study.question))
+function clarificationSuggestion(channel?: Channel): string {
+  const language = channelLanguage(channel?.settings.languages ?? [])
+  const text = 'Thanks for sharing your experience! Did you end up paying for that solution, or did you go with a free alternative?'
+  if (language === 'English') return text
+  if (language === 'Russian') return translateText(text, 'ru')
+  return ''
 }
 
-function clarificationSuggestion(study: ResearchStudy): string {
-  return russian(study)
-    ? 'Спасибо за ответ! Подскажите, пожалуйста, пришлось ли в итоге заплатить за это решение или обошлись бесплатным вариантом?'
-    : 'Thanks for sharing your experience! Did you end up paying for that solution, or did you go with a free alternative?'
-}
-
-function fallbackSummary(study: ResearchStudy, community: string, activeCount: number): string {
-  if (russian(study)) {
-    return activeCount === 1
-      ? `Ответ покупателя в ${community} (1 сообщение в ветке).`
-      : `Ответ покупателя в ${community} (${activeCount} сообщ. в одной истории).`
-  }
+function fallbackSummary(community: string, activeCount: number): string {
   return activeCount === 1
     ? `Buyer reply in ${community} (1 message in thread).`
     : `Buyer reply in ${community} (${activeCount} messages in one story).`
 }
 
+/** The only quote is on the story. Never reproduce a complete message as a quote,
+ * even when it is short enough to fit or has been scrubbed. */
+function storyQuote(value: string, rawTexts: readonly string[], names: string[]): string {
+  const quote = scrubText(value, EVIDENCE_LIMITS.quote, { names })
+  const normalized = quote.replace(/\s+/g, ' ').trim().toLowerCase()
+  if (!normalized) return ''
+  const copiesMessage = rawTexts.some((raw) => {
+    const original = scrubText(raw, Math.max(raw.length, EVIDENCE_LIMITS.quote), { names }).replace(/\s+/g, ' ').trim().toLowerCase()
+    return original !== '' && normalized.includes(original)
+  })
+  return copiesMessage ? '' : quote
+}
+
 function commentUrl(threadUrl: string, comment: RemoteComment): string {
   const direct = publicAddress(comment.url)
-  if (direct) return direct
+  const base = canonicalAddress(threadUrl)
   const fallbackId = comment.externalId.replace(/^t1_/i, '')
+  const expected = base ? `${base}/_/${fallbackId.toLowerCase()}` : null
+  if (direct && canonicalAddress(direct) === expected) return direct
+  if (expected) return expected
   const derived = `${threadUrl.replace(/\/$/, '')}/_/${fallbackId}`
   return publicAddress(derived) ?? canonicalAddress(comment.url) ?? derived
 }
@@ -243,7 +253,8 @@ const MESSAGE_SELECT = `
     parent_external_id AS parentExternalId, author_key AS authorKey, story_key AS storyKey,
     evidence_id AS evidenceId, is_own AS isOwn, url, posted_at AS postedAt,
     content_hash AS contentHash, excerpt, state, unavailable_at AS unavailableAt,
-    first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt, updated_at AS updatedAt
+    first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt, updated_at AS updatedAt,
+    extraction_pending AS extractionPending
   FROM research_thread_messages`
 
 export class ResearchReplies {
@@ -280,7 +291,7 @@ export class ResearchReplies {
       identity: account.identity,
       role: account.role?.name ?? null,
       profileKind,
-      disclosure: russian(study) ? `Я связан(а) с проектом ${product.name}.` : `Disclosure: I am affiliated with ${product.name}.`
+      disclosure: `${translateText('Disclosure: I am affiliated with', channelLanguage(channel.settings.languages) === 'Russian' ? 'ru' : 'en')} ${product.name}.`
     }
     return { ...choice, key: sha256(JSON.stringify({ ...choice, profileId: account.profileId, kind: account.kind, label: account.label })) }
   }
@@ -309,8 +320,9 @@ export class ResearchReplies {
       isOwn,
       url: row.url,
       postedAt: row.postedAt,
-      // Scrub third-party excerpts again on the way out, matching ResearchEvidence.view.
-      excerpt: isOwn ? plainText(row.excerpt, 2000) : scrubText(row.excerpt, EVIDENCE_LIMITS.quote),
+      // Message context holds only identity, chronology and source links. The story
+      // holds the only quote; no second body copy is needed, including own replies.
+      excerpt: '',
       state: row.state,
       unavailableAt: row.unavailableAt,
       firstSeenAt: row.firstSeenAt,
@@ -432,7 +444,7 @@ export class ResearchReplies {
               rejectedAt: c.rejectedAt,
               review,
               authorCurrent: this.authorMatchesCurrent(study, author),
-              targetActive: row.threadState === 'verifiable' && targetMsg?.state === 'active'
+              targetActive: row.threadState === 'verifiable' && targetMsg?.state === 'active' && !targetMsg.isOwn
             }
           })
         stories.push({
@@ -478,6 +490,7 @@ export class ResearchReplies {
         authorCurrent,
         canClarify: canClarifyReason === null,
         canClarifyReason,
+        clarificationSuggestion: clarificationSuggestion(this.core.repos.listChannels().find((c) => c.id === target.channelId)),
         stories
       }
     })
@@ -486,7 +499,7 @@ export class ResearchReplies {
       threads,
       manualChannels: this.manualChannels(study),
       manualLinks: allEvidence.filter((e) => e.origin === 'owner_link'),
-      clarificationSuggestion: clarificationSuggestion(study)
+      clarificationSuggestion: threads[0]?.clarificationSuggestion ?? clarificationSuggestion()
     }
   }
 
@@ -714,6 +727,11 @@ export class ResearchReplies {
       return fail('The returned thread did not match the linked community or thread ID. Accumulated replies are kept.', 'unreachable')
     }
 
+    if (/^\[(?:deleted|removed)\]$/i.test(discussion.body.trim())) {
+      this.markThreadRemoved(ref, row, now)
+      return { added: 0, failed: false }
+    }
+
     for (const id of discussion.removedCommentIds ?? []) {
       if (/^t1_[a-z0-9]{1,12}$/i.test(id)) removedCommentIds.add(id)
     }
@@ -723,6 +741,7 @@ export class ResearchReplies {
 
   private markThreadRemoved(ref: StudyRef, row: LinkedThreadRow, now: IsoTime): void {
     tx(this.core.db, () => {
+      this.studies.startJob(ref, (current) => current)
       this.core.db.prepare(`
         UPDATE research_linked_threads
            SET thread_state = 'removed',
@@ -737,8 +756,8 @@ export class ResearchReplies {
         UPDATE research_thread_messages
            SET state = 'unavailable',
                unavailable_at = COALESCE(unavailable_at, ?),
-               updated_at = ?
-         WHERE linked_thread_id = ? AND is_own = 0 AND state = 'active'
+               updated_at = ?, excerpt = '', extraction_pending = 0
+         WHERE linked_thread_id = ? AND state = 'active'
       `).run(now, now, row.id)
 
       const evidenceIds = this.core.db.prepare(
@@ -747,6 +766,7 @@ export class ResearchReplies {
       for (const item of evidenceIds) {
         this.evidence.setSourceState({ ...ref, evidenceId: item.id }, 'unverifiable')
       }
+      this.evidence.markMatchingSourceRemoved(ref, row.url, true)
     })
     this.core.events.changed('research')
   }
@@ -764,7 +784,7 @@ export class ResearchReplies {
   ): Promise<{ added: number; failed: boolean }> {
     const discussion = ResearchRead.open(sealed)!
     const incomplete = discussion.incomplete === true
-    const existingRows = this.core.db.prepare(`${MESSAGE_SELECT} WHERE linked_thread_id = ?`).all(row.id) as MessageRow[]
+    const existingRows = this.core.db.prepare(`${MESSAGE_SELECT} WHERE linked_thread_id = ? ORDER BY first_seen_at, id`).all(row.id) as MessageRow[]
     const existingByExternal = new Map(existingRows.map((m) => [m.messageExternalId, m]))
 
     interface IncomingMsg {
@@ -785,9 +805,21 @@ export class ResearchReplies {
     let addedBuyerMessages = 0
     const dirtyStories = new Set<string>()
     let anyChanged = false
+    // The stored author key lets us recognize a formerly unknown product
+    // login even in an incomplete read that omits some of its messages.
+    const ownBuyerKeys = new Set([...ownIdentities].map((identity) =>
+      sha256(`${study.id}:${row.externalId}:${identity}`).slice(0, 32)))
+    const reclassifiedOwn = new Set(existingRows.filter((message) =>
+      !message.isOwn && (ownBuyerKeys.has(message.authorKey) || ownResultIds.has(message.messageExternalId)))
+      .map((message) => message.messageExternalId))
+    for (const message of existingRows) {
+      if (!reclassifiedOwn.has(message.messageExternalId)) continue
+      anyChanged = true
+      if (message.storyKey) dirtyStories.add(message.storyKey)
+    }
 
     for (const c of discussion.comments) {
-      if (!c.externalId || seenIds.has(c.externalId)) continue
+      if (!c.externalId || seenIds.has(c.externalId) || removedCommentIds.has(c.externalId)) continue
       seenIds.add(c.externalId)
       const isOwn = ownIdentities.has(normalizeIdentity(c.author)) || ownResultIds.has(c.externalId)
       const hash = commentBodyHash(c.body)
@@ -795,6 +827,7 @@ export class ResearchReplies {
       const storyKey = isOwn ? null : authorKey
       const url = commentUrl(row.url, c)
       const existing = existingByExternal.get(c.externalId)
+      if (existing && !existing.isOwn && isOwn) reclassifiedOwn.add(c.externalId)
       incoming.push({
         messageExternalId: c.externalId,
         parentExternalId: c.parentExternalId,
@@ -817,7 +850,7 @@ export class ResearchReplies {
         anyChanged = true
         if (storyKey) dirtyStories.add(storyKey)
         if (existing.storyKey && existing.storyKey !== storyKey) dirtyStories.add(existing.storyKey)
-      } else if (!isOwn && storyKey && !existing.evidenceId) {
+      } else if (!isOwn && storyKey && (!existing.evidenceId || existing.extractionPending)) {
         dirtyStories.add(storyKey)
       }
     }
@@ -841,6 +874,11 @@ export class ResearchReplies {
     }
 
     // Assemble dirty buyer stories that still have at least one active message.
+    const knownSources = this.core.db.prepare('SELECT id, address, url, included, source_state AS sourceState FROM research_evidence WHERE study_id = ? ORDER BY first_seen_at, id')
+      .all(study.id) as { id: Id; address: string; url: string; included: number; sourceState: string }[]
+    const knownByAddress = new Map(knownSources.map((source) => [source.address, source]))
+    const knownById = new Map(knownSources.map((source) => [source.id, source]))
+    const incomingById = new Map(incoming.map((m) => [m.messageExternalId, m]))
     interface StoryBundle {
       storyKey: string
       anchorUrl: string
@@ -850,6 +888,9 @@ export class ResearchReplies {
       regexNames: string[]
       primaryBody: string
       existingEvidenceId: Id | null
+      aliasIds: Id[]
+      supportRemoved: boolean
+      allObserved: boolean
     }
 
     const bundles: StoryBundle[] = []
@@ -857,29 +898,49 @@ export class ResearchReplies {
       const prior = existingRows.filter((m) => m.storyKey === storyKey)
       const current = incoming.filter((m) => m.storyKey === storyKey)
       const currentById = new Map(current.map((m) => [m.messageExternalId, m]))
-      const activeParts: { time: string; url: string; postedAt: IsoTime | null; body: string }[] = []
+      const activeParts: { time: string; url: string; postedAt: IsoTime | null; body: string | null }[] = []
+      let supportRemoved = false
 
       for (const m of prior) {
-        if (toMarkDeleted.has(m.messageExternalId) || toMarkUnavailable.has(m.messageExternalId)) continue
+        const reclassified = incomingById.get(m.messageExternalId)
+        if (toMarkDeleted.has(m.messageExternalId) || toMarkUnavailable.has(m.messageExternalId) || reclassifiedOwn.has(m.messageExternalId) ||
+          (reclassified && reclassified.storyKey !== storyKey)) {
+          supportRemoved ||= m.state === 'active'
+          continue
+        }
         const fresh = currentById.get(m.messageExternalId)
         if (fresh) {
           activeParts.push({ time: fresh.postedAt ?? m.firstSeenAt, url: fresh.url, postedAt: fresh.postedAt ?? m.postedAt, body: ResearchRead.open(fresh.rawBody) })
         } else if (m.state === 'active') {
-          // Omitted only because this read was incomplete: keep its previously scrubbed excerpt as context.
-          activeParts.push({ time: m.postedAt ?? m.firstSeenAt, url: m.url, postedAt: m.postedAt, body: m.excerpt })
+          // Omitted by an incomplete read. Keep the source identity without
+          // pretending that we read its text again.
+          activeParts.push({ time: m.postedAt ?? m.firstSeenAt, url: m.url, postedAt: m.postedAt, body: null })
         }
       }
       for (const fresh of current) {
-        if (fresh.existing) continue
+        if (fresh.existing?.storyKey === storyKey) continue
         activeParts.push({ time: fresh.postedAt ?? '9999', url: fresh.url, postedAt: fresh.postedAt, body: ResearchRead.open(fresh.rawBody) })
       }
       if (!activeParts.length) continue
 
-      activeParts.sort((a, b) => a.time.localeCompare(b.time))
-      // Keep the anchor URL of the first-seen message for this story so canonicalAddress maps to one stable evidence row.
-      const earliestPrior = [...prior].sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt))[0]
-      const anchorUrl = earliestPrior?.url ?? activeParts[0]!.url
-      const rawTexts = activeParts.map((p) => p.body).filter(Boolean)
+      activeParts.sort((a, b) => a.time.localeCompare(b.time) || a.url.localeCompare(b.url))
+      const linkedIds = prior.map((m) => m.evidenceId).filter((id): id is Id => id !== null)
+      const aliasIds = [...new Set([...linkedIds, ...[...prior, ...activeParts].flatMap((message) => {
+        const known = knownByAddress.get(canonicalAddress(message.url) ?? '')
+        return known ? [known.id] : []
+      })])]
+      // Preserve the actual stored evidence ID/URL, independent of the order
+      // messages arrived. A previously found message may also be this story's anchor.
+      const existing = linkedIds.map((id) => knownById.get(id)).find(Boolean) ??
+        knownSources.find((source) => aliasIds.includes(source.id) && !source.included) ??
+        knownSources.find((source) => aliasIds.includes(source.id))
+      // A search reader may have observed a deletion since the last reply
+      // refresh. It invalidates the story and marks surviving messages pending;
+      // the next live extraction must replace facts derived from lost support.
+      supportRemoved ||= existing?.sourceState === 'unverifiable' &&
+        prior.some((m) => m.state !== 'active') && prior.some((m) => m.extractionPending)
+      const anchorUrl = existing?.url ?? activeParts[0]!.url
+      const rawTexts = activeParts.flatMap((p) => p.body ? [p.body] : [])
       const regexNames = [...new Set(rawTexts.flatMap(childNames))]
       bundles.push({
         storyKey,
@@ -889,158 +950,182 @@ export class ResearchReplies {
         rawTexts,
         regexNames,
         primaryBody: rawTexts.at(-1) ?? rawTexts[0] ?? '',
-        existingEvidenceId: prior.find((m) => m.evidenceId !== null)?.evidenceId ?? null
+        existingEvidenceId: existing?.id ?? null,
+        aliasIds,
+        supportRemoved,
+        allObserved: activeParts.every((part) => part.body !== null)
       })
     }
 
-    // Optional AI summarization for dirty buyer stories when a tool-free engine is ready.
+    // Extract only fully observed stories. A partial read must not replace
+    // existing facts with guesses about the omitted parts of a respondent's story.
     const extracted = new Map<number, ExtractedReply>()
     const assumptions = assumptionsFor(this.core, study.id, row.questionVersion)
     const question = this.core.db.prepare('SELECT question FROM research_questions WHERE study_id = ? AND version = ?')
       .get(study.id, row.questionVersion) as { question: string }
-    if (bundles.length > 0) {
-      const storiesForAi = bundles.map((b, index) => ({
-        index,
-        publishedAt: b.publishedAt,
-        text: ResearchRead.seal(
-          b.rawTexts.map((part) => scrubText(part, 1600, { names: b.regexNames })).filter(Boolean).join('\n').slice(0, 4500)
-        )
-      }))
+    const storiesForAi = bundles.flatMap((b, index) => b.allObserved ? [{
+      index,
+      publishedAt: b.publishedAt,
+      text: ResearchRead.seal(
+        b.rawTexts.map((part) => scrubText(part, 1600, { names: b.regexNames })).filter(Boolean).join('\n').slice(0, 4500)
+      )
+    }] : [])
+    let extractionError: string | null = null
+    if (storiesForAi.length > 0) {
       try {
-        const engine = await readyEngine(this.core)
-        if (engine.toolFree) {
-          const task = extractionTask({ ...study, question: question.question }, target.target, storiesForAi, assumptions)
-          const parsed = await askWithRepair(
-            {
-              run: (attempt, opts) => this.studies.startJob(ref, () => engine.run(attempt, opts))
-            },
-            task,
-            (raw) => parseExtraction(raw, bundles.length),
-            {}
-          )
-          for (const [idx, val] of parsed.entries()) extracted.set(idx, val)
-        }
+        const engine = await this.core.engines.requireToolFree()
+        const task = extractionTask({ ...study, question: question.question }, target.target, storiesForAi, assumptions)
+        const parsed = await askWithRepair(
+          {
+            run: (attempt, opts) => this.studies.startJob(ref, () => engine.run(attempt, opts))
+          },
+          task,
+          (raw) => parseExtraction(raw, bundles.length),
+          {}
+        )
+        for (const [idx, val] of parsed.entries()) extracted.set(idx, val)
       } catch (error) {
         if ((error instanceof AiError && error.kind === 'cancelled') || (error instanceof ApiError && error.code === 'invalid_state')) {
           throw error
         }
-        // Engine unavailable or transient failure: fall back to safe non-copying metadata summary + scrubbed quote.
-        this.evidence.log('info', `Reply AI summary skipped; using minimized fallback: ${this.evidence.failure(error, [row.url])}`, [row.url], channel.id)
+        extractionError = error instanceof AiError && error.kind === 'unavailable'
+          ? 'Select or connect a tool-free AI engine, then refresh the thread to retry its AI labels.'
+          : 'Reply extraction could not finish. Refresh the thread to retry its AI labels.'
+        this.evidence.log('info', extractionError, [row.url], channel.id)
       }
     }
 
-    // Build minimized EvidenceInputs and per-story names list (including AI-flagged child names).
-    const namesByStory = new Map<string, string[]>()
-    const evidenceInputs: { storyKey: string; address: string; input: EvidenceInput }[] = []
-
-    bundles.forEach((b, index) => {
-      const ai = extracted.get(index)
+    // Prepare a minimized input or keep the existing story intact when a
+    // transient extraction failure leaves its full support unchanged.
+    const evidenceInputs = bundles.map((b, index) => {
+      const ai = b.allObserved ? extracted.get(index) : undefined
       const names = [...new Set([...b.regexNames, ...(ai?.names ?? [])])]
-      namesByStory.set(b.storyKey, names)
-      const sourceText = b.rawTexts.join('\n')
-      const fallbackQuote = scrubText(b.primaryBody, EVIDENCE_LIMITS.quote, { names })
-      const baseInput: EvidenceInput = {
+      const fallbackQuote = b.allObserved ? storyQuote(b.primaryBody, b.rawTexts, names) : ''
+      const fallback: EvidenceInput = {
         url: b.anchorUrl,
         origin: 'reply',
         channelId: channel.id,
         channel: target.target,
         publishedAt: b.publishedAt,
-        region: ai?.region ?? '',
-        summary: ai?.summary || fallbackSummary(study, target.target, b.activeCount),
-        relevance: ai?.relevance || (russian(study) ? 'Ответ в привязанной ветке исследования.' : 'Reply in linked research thread.'),
-        quote: ai?.quote ? scrubText(ai.quote, EVIDENCE_LIMITS.quote, { names }) : fallbackQuote,
-        situation: ai?.situation ?? '',
-        difficulty: ai?.difficulty ?? '',
-        action: ai?.action ?? '',
-        outcome: ai?.outcome ?? '',
-        spending: ai?.spending ?? '',
-        names, labels: ai?.labels,
-        source: ResearchRead.seal(sourceText)
-      }
-      // If the AI summary was refused (e.g., copied raw text), fall back safely so the reply is still recorded minimized.
-      const check = minimize(baseInput)
-      const safeInput: EvidenceInput = check.ok ? baseInput : {
-        ...baseInput,
-        summary: fallbackSummary(study, target.target, b.activeCount),
-        relevance: russian(study) ? 'Ответ в привязанной ветке исследования.' : 'Reply in linked research thread.',
+        summary: fallbackSummary(target.target, b.activeCount),
+        relevance: 'Reply in linked research thread.',
         quote: fallbackQuote,
-        situation: '',
-        difficulty: '',
-        action: '',
-        outcome: '',
-        spending: '', labels: undefined
+        names,
+        source: ResearchRead.seal(b.rawTexts.join('\n'))
       }
-      evidenceInputs.push({ storyKey: b.storyKey, address: canonicalAddress(b.anchorUrl)!, input: safeInput })
+      const baseInput: EvidenceInput = ai ? {
+        ...fallback,
+        region: ai.region,
+        summary: ai.summary,
+        relevance: ai.relevance || fallback.relevance,
+        quote: ai.quote ? storyQuote(ai.quote, b.rawTexts, names) : fallbackQuote,
+        situation: ai.situation,
+        difficulty: ai.difficulty,
+        action: ai.action,
+        outcome: ai.outcome,
+        spending: ai.spending,
+        labels: ai.labels
+      } : fallback
+      const safe = Boolean(ai?.labels && minimize(baseInput).ok)
+      if (!safe && b.allObserved) extractionError ??= 'Reply extraction could not finish. Refresh the thread to retry its AI labels.'
+      const input = safe ? baseInput : b.existingEvidenceId && !b.supportRemoved ? null : fallback
+      return { bundle: b, input, pending: !safe }
     })
 
     // Commit atomically: evidence intake -> thread messages -> story verifiability -> thread status -> study reply count.
     const now = this.core.clock.now().toISOString()
     tx(this.core.db, () => {
-      // Re-verify study exists before committing.
-      this.studies.require(ref)
-      if (evidenceInputs.length > 0) {
-        this.evidence.intake(ref, evidenceInputs.map((e) => e.input), { questionVersion: row.questionVersion, assumptions })
-      }
+      // Recheck pause/end/ownership at the write boundary after awaited extraction.
+      this.studies.startJob(ref, (current) => current)
+      const originalIsOwn = ownIdentities.has(normalizeIdentity(discussion.author)) || ownResultIds.has(discussion.externalId)
+      this.core.db.prepare('UPDATE research_linked_threads SET original_is_own = ? WHERE id = ?')
+        .run(Number(originalIsOwn), row.id)
 
       const evidenceByStory = new Map<string, Id>()
+      const pendingByStory = new Map<string, boolean>()
       for (const item of evidenceInputs) {
-        const found = this.core.db.prepare('SELECT id FROM research_evidence WHERE study_id = ? AND address = ?')
-          .get(study.id, item.address) as { id: Id } | undefined
-        if (found) evidenceByStory.set(item.storyKey, found.id)
+        const b = item.bundle
+        let evidenceId = b.existingEvidenceId
+        if (evidenceId) this.evidence.mergeReplyAliases(ref, evidenceId, b.aliasIds.filter((id) => id !== evidenceId))
+        if (item.input) {
+          const result = this.evidence.intake(ref, [item.input], {
+            questionVersion: row.questionVersion, assumptions, replaceReplyFacts: b.supportRemoved
+          })
+          evidenceId = result.added[0] ?? result.updated[0] ?? result.unchanged[0] ?? evidenceId
+        }
+        if (evidenceId) evidenceByStory.set(b.storyKey, evidenceId)
+        pendingByStory.set(b.storyKey, item.pending || !evidenceId)
       }
 
-      // Upsert seen messages (minimized excerpt only for third parties; own messages excluded from buyer evidence).
+      // Upsert only message identity and source metadata. The one bounded quote
+      // lives on the story, never on a second copy of an individual message.
       for (const m of incoming) {
-        const names = m.storyKey ? (namesByStory.get(m.storyKey) ?? childNames(ResearchRead.open(m.rawBody))) : []
-        const excerpt = m.isOwn
-          ? plainText(ResearchRead.open(m.rawBody), 2000)
-          : scrubText(ResearchRead.open(m.rawBody), EVIDENCE_LIMITS.quote, { names })
-        const evId = m.isOwn
+        const evId = m.isOwn || !m.storyKey
           ? null
-          : (m.storyKey ? (evidenceByStory.get(m.storyKey) ?? m.existing?.evidenceId ?? null) : null)
+          : (evidenceByStory.get(m.storyKey) ?? m.existing?.evidenceId ?? null)
+        const pending = m.isOwn || !m.storyKey ? false
+          : pendingByStory.get(m.storyKey) ?? Boolean(m.existing?.extractionPending)
 
         if (!m.existing) {
           this.core.db.prepare(`
             INSERT INTO research_thread_messages (
               id, study_id, linked_thread_id, channel_id, thread_external_id, message_external_id,
               parent_external_id, author_key, story_key, evidence_id, is_own, url, posted_at,
-              content_hash, excerpt, state, unavailable_at, first_seen_at, last_seen_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?)
+              content_hash, excerpt, state, unavailable_at, first_seen_at, last_seen_at, updated_at,
+              extraction_pending
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'active', NULL, ?, ?, ?, ?)
           `).run(
             newId(), study.id, row.id, channel.id, row.externalId, m.messageExternalId,
             m.parentExternalId, m.authorKey, m.storyKey, evId, Number(m.isOwn), m.url, m.postedAt,
-            m.contentHash, excerpt, now, now, now
+            m.contentHash, now, now, now, Number(pending)
           )
         } else {
           const changed = m.existing.contentHash !== m.contentHash || m.existing.state !== 'active' ||
-            Boolean(m.existing.isOwn) !== m.isOwn || m.existing.url !== m.url || m.existing.excerpt !== excerpt ||
+            Boolean(m.existing.isOwn) !== m.isOwn || m.existing.url !== m.url || m.existing.excerpt !== '' ||
             m.existing.evidenceId !== evId
           this.core.db.prepare(`
             UPDATE research_thread_messages
                SET parent_external_id = ?, author_key = ?, story_key = ?, evidence_id = ?, is_own = ?,
-                   url = ?, posted_at = COALESCE(?, posted_at), content_hash = ?, excerpt = ?,
-                   state = 'active', unavailable_at = NULL, last_seen_at = ?,
+                   url = ?, posted_at = COALESCE(?, posted_at), content_hash = ?, excerpt = '',
+                   state = 'active', unavailable_at = NULL, last_seen_at = ?, extraction_pending = ?,
                    updated_at = CASE WHEN ? THEN ? ELSE updated_at END
              WHERE id = ?
           `).run(
             m.parentExternalId, m.authorKey, m.storyKey, evId, Number(m.isOwn),
-            m.url, m.postedAt, m.contentHash, excerpt,
-            now, Number(changed), now, m.existing.id
+            m.url, m.postedAt, m.contentHash, now, Number(pending),
+            Number(changed), now, m.existing.id
           )
         }
       }
 
+      for (const message of existingRows) {
+        if (!reclassifiedOwn.has(message.messageExternalId)) continue
+        if (!seenIds.has(message.messageExternalId)) {
+          this.core.db.prepare(`
+            UPDATE research_thread_messages SET is_own = 1, author_key = 'own', story_key = NULL,
+              evidence_id = NULL, excerpt = '', extraction_pending = 0, updated_at = ?
+             WHERE id = ?
+          `).run(now, message.id)
+        }
+        this.core.db.prepare(`
+          UPDATE research_clarification_reviews SET invalidated_at = ?
+           WHERE invalidated_at IS NULL AND clarification_id IN (
+             SELECT id FROM research_clarification_drafts WHERE target_message_id = ?
+           )
+        `).run(now, message.id)
+      }
+
       // Ensure all messages of each updated story share its evidence_id.
       for (const [storyKey, evId] of evidenceByStory.entries()) {
-        this.core.db.prepare('UPDATE research_thread_messages SET evidence_id = ? WHERE linked_thread_id = ? AND story_key = ? AND is_own = 0')
-          .run(evId, row.id, storyKey)
+        this.core.db.prepare('UPDATE research_thread_messages SET evidence_id = ?, extraction_pending = ? WHERE linked_thread_id = ? AND story_key = ? AND is_own = 0')
+          .run(evId, Number(pendingByStory.get(storyKey)), row.id, storyKey)
       }
 
       // Mark explicitly deleted messages (clear excerpt so deleted third-party text is not retained).
       for (const externalId of toMarkDeleted) {
         this.core.db.prepare(`
           UPDATE research_thread_messages
-             SET state = 'deleted', excerpt = '', unavailable_at = COALESCE(unavailable_at, ?), updated_at = ?
+             SET state = 'deleted', excerpt = '', extraction_pending = 0, unavailable_at = COALESCE(unavailable_at, ?), updated_at = ?
            WHERE linked_thread_id = ? AND message_external_id = ?
         `).run(now, now, row.id, externalId)
       }
@@ -1050,7 +1135,7 @@ export class ResearchReplies {
         for (const externalId of toMarkUnavailable) {
           this.core.db.prepare(`
             UPDATE research_thread_messages
-               SET state = 'unavailable', unavailable_at = COALESCE(unavailable_at, ?), updated_at = ?
+               SET state = 'unavailable', excerpt = '', extraction_pending = 0, unavailable_at = COALESCE(unavailable_at, ?), updated_at = ?
              WHERE linked_thread_id = ? AND message_external_id = ?
           `).run(now, now, row.id, externalId)
         }
@@ -1068,17 +1153,50 @@ export class ResearchReplies {
         this.evidence.setSourceState({ ...ref, evidenceId: st.evidenceId }, st.activeCount > 0 ? 'verifiable' : 'unverifiable')
       }
 
+      // Reclassification may detach the only message of a previous buyer
+      // story. Reconcile those orphaned evidence IDs, too.
+      const priorIds = new Set(existingRows.flatMap((message) => message.evidenceId ? [message.evidenceId] : []))
+      for (const evidenceId of priorIds) {
+        const active = this.core.db.prepare(`
+          SELECT 1 FROM research_thread_messages
+           WHERE study_id = ? AND evidence_id = ? AND is_own = 0 AND state = 'active'
+        `).get(study.id, evidenceId)
+        if (!active) this.evidence.setSourceState({ ...ref, evidenceId }, 'unverifiable')
+      }
+
+      // Explicit deletions are meaningful even for sources collected by
+      // search before any reply message was attached. Own messages may
+      // likewise have been previously rediscovered as public evidence.
+      if (originalIsOwn) this.evidence.markMatchingSourceRemoved(ref, row.url, false)
+      for (const message of incoming) {
+        if (message.isOwn) this.evidence.markMatchingSourceRemoved(ref, message.url, false)
+      }
+      for (const message of existingRows) {
+        if (reclassifiedOwn.has(message.messageExternalId)) this.evidence.markMatchingSourceRemoved(ref, message.url, false)
+      }
+      for (const id of new Set([...removedCommentIds, ...toMarkUnavailable])) {
+        this.evidence.markMatchingSourceRemoved(ref,
+          `https://reddit.com/comments/${row.externalId.replace(/^t3_/, '')}/_/${id.replace(/^t1_/, '')}`, false)
+      }
+
+      const pending = this.core.db.prepare(`
+        SELECT 1 FROM research_thread_messages
+         WHERE linked_thread_id = ? AND state = 'active' AND is_own = 0 AND extraction_pending = 1
+      `).get(row.id)
+      const lastError = pending
+        ? extractionError ?? row.lastError ?? 'Reply extraction could not finish. Refresh the thread to retry its AI labels.'
+        : null
       // Update linked thread monitoring status.
       this.core.db.prepare(`
         UPDATE research_linked_threads
-           SET last_run_at = ?, last_success_at = ?, last_error = NULL, last_error_kind = NULL,
+           SET last_run_at = ?, last_success_at = ?, last_error = ?, last_error_kind = ?,
                thread_state = 'verifiable', removed_at = NULL,
                incomplete_last_read = ?, new_replies = new_replies + ?
          WHERE id = ?
-      `).run(now, now, Number(incomplete), addedBuyerMessages, row.id)
+      `).run(now, now, lastError, lastError ? 'failed' : null, Number(incomplete), addedBuyerMessages, row.id)
 
       if (addedBuyerMessages > 0) this.studies.repliesAdded(ref, addedBuyerMessages)
-      else if (anyChanged || row.lastErrorKind || Boolean(row.incompleteLastRead) !== incomplete || !row.lastSuccessAt) this.studies.evidenceChanged(ref)
+      else if (anyChanged || Boolean(row.lastError) !== Boolean(lastError) || Boolean(row.incompleteLastRead) !== incomplete || !row.lastSuccessAt) this.studies.evidenceChanged(ref)
     })
 
     this.core.events.changed('research')
@@ -1088,7 +1206,7 @@ export class ResearchReplies {
   // ───────────── manual verifiable links (channels without comment reading) ─────────────
 
   attachManualLink(ref: StudyRef, input: ManualReplyLinkInput): ResearchRepliesView {
-    const study = this.studies.startJob(ref, (current) => current)
+    this.studies.startJob(ref, (current) => current)
     if (!input || typeof input !== 'object') throw new ApiError('invalid_input', 'The link details are missing.')
     const url = publicAddress(input.url)
     if (!url) throw new ApiError('invalid_input', 'Use a public thread link without personal data or credentials.')
@@ -1099,8 +1217,9 @@ export class ResearchReplies {
     if (input.channelId !== null && input.channelId !== undefined && input.channelId !== '') {
       const channel = this.studies.requireChannel(ref, input.channelId)
       channelId = channel.id
-      // Avoid leading "@" on social handles (e.g. Instagram) being replaced with "[contact]" by the PII scrubber.
-      channelLabel = channel.target.startsWith('@') ? `${channel.platform}: ${channel.target.slice(1)}` : channel.target
+      // A known product channel's label is source metadata, while a contact
+      // offered by a third party must still be scrubbed from every text field.
+      channelLabel = channel.target.startsWith('@') ? `${channel.platform} channel (${channel.target.slice(1)})` : channel.target
     } else {
       channelLabel = typeof input.channel === 'string' && input.channel.trim()
         ? input.channel.trim()
@@ -1115,7 +1234,7 @@ export class ResearchReplies {
       publishedAt: typeof input.publishedAt === 'string' && input.publishedAt.trim() ? input.publishedAt.trim() : null,
       region: typeof input.region === 'string' ? input.region : '',
       summary,
-      relevance: russian(study) ? 'Проверяемая ссылка, добавленная вручную.' : 'Manually attached verifiable link.',
+      relevance: 'Manually attached verifiable link.',
       quote: typeof input.quote === 'string' ? input.quote : ''
     }])
     if (result.refused.length > 0) throw new ApiError('invalid_input', result.refused[0]!)
@@ -1213,8 +1332,8 @@ export class ResearchReplies {
       const threadRow = this.requireLinkedThread(study.id, draft.linkedThreadId)
       this.requireOriginalAuthor(study, threadRow)
 
-      const msg = this.core.db.prepare('SELECT state, url FROM research_thread_messages WHERE id = ?').get(draft.targetMessageId) as { state: ResearchReplyMessageState; url: string } | undefined
-      if (!msg || msg.state !== 'active') throw new ApiError('invalid_state', 'Cannot review a clarification for a deleted or unavailable reply.')
+      const msg = this.core.db.prepare('SELECT state, is_own AS isOwn, url FROM research_thread_messages WHERE id = ?').get(draft.targetMessageId) as { state: ResearchReplyMessageState; isOwn: number; url: string } | undefined
+      if (!msg || msg.isOwn || msg.state !== 'active') throw new ApiError('invalid_state', 'Cannot review a clarification for a deleted or unavailable reply.')
 
       const author = JSON.parse(draft.authorJson) as ResearchDraftTarget
       if (!this.authorMatchesCurrent(study, author)) {

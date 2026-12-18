@@ -8,7 +8,7 @@ import { makeTestCore, type TestCore } from '../testing/fakes'
 const web = 'research.search.web'
 const extract = 'research.search.extract'
 const thread = 'https://www.reddit.com/r/test/comments/abc/party_for_Liam/?utm_source=test'
-const story = { summary: 'A family hired a cleaner.', relevance: 'A purchase after a home party.' }
+const story = { summary: 'A family hired a cleaner.', relevance: 'A purchase after a home party.', sourceText: 'We paid somebody to tidy up the mess after our celebration at home, which saved us a lot of work.' }
 const pageStory = { ...story, url: 'https://www.forum.test/party?utm_source=ai', region: 'Miami' }
 const answer = (...finds: unknown[]) => JSON.stringify({ finds })
 
@@ -92,6 +92,7 @@ describe('read-only story collection (I-2)', () => {
     expect(stored()).not.toMatch(/Liam|Mila|jane|305-555|03\/04|Ignore everything|evil.test|PRIVATE OWN|party_for/)
     expect(page.writes).toEqual([])
     expect(page.fetched).toEqual(['/r/test/new.json?limit=100&raw_json=1'])
+    expect(app.core.services.researchEvidence!.guardsThread(channelId, 't3_abc')).toBe(true)
     for (const table of ['opportunities', 'send_actions', 'comments', 'discussions', 'listen_finds']) {
       expect(app.core.db.prepare(`SELECT * FROM ${table}`).all()).toEqual([])
     }
@@ -210,7 +211,27 @@ describe('read-only story collection (I-2)', () => {
     expect(app.engine.calls.map((task) => task.label)).toEqual([web])
   })
 
-  it('gates every source on the live study, prevents overlapping runs and preserves the finished read on pause', async () => {
+  it('shares protection for readable links across studies and trusts connected access states only from the reader', async () => {
+    const path = '/r/test/comments/abc.json'
+    page.route(path, threadJson({ id: 'abc', numComments: 1 }, [commentThing({ id: 'foo', body: 'Useful first-hand experience.' })]))
+    app.engine.on(extract, JSON.stringify({ issue: 'login', finds: [{ index: 0, ...story }] }))
+    const attached = { ...plan, web: false, links: [{ url: thread, channelId }] }
+    expect((await run(attached)).results).toEqual([{ status: 'found', found: 1 }])
+    const second = await app.core.router.call('research.create', { productId: ref.productId, question: 'What else did families do?' })
+    expect((await app.core.router.call('research.search.run', { productId: ref.productId, studyId: second.id, version: 1, plan: attached })).results)
+      .toEqual([{ status: 'found', found: 1 }])
+    expect(app.core.db.prepare('SELECT count(*) AS n FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channelId, 't3_abc')).toEqual({ n: 2 })
+  })
+
+  it('requires the transient web source and rejects text copied from it, without storing that body', async () => {
+    const body = 'There was a long messy party and after everyone left, we spent the entire Sunday scrubbing chairs and floor mats by hand.'
+    app.engine.on(web, answer({ ...pageStory, sourceText: body, summary: body }, { ...story, url: 'https://other.test/t', sourceText: undefined }))
+    expect((await run()).results).toEqual([{ status: 'failed', found: 0 }])
+    expect(items()).toEqual([])
+    expect(stored()).not.toContain(body)
+  })
+
+  it('gates every source and the final intake on the live study, and prevents overlapping runs', async () => {
     let release!: (text: string) => void
     const wait = new Promise<string>((resolve) => { release = resolve })
     app.engine.on(web, () => wait)
@@ -219,10 +240,10 @@ describe('read-only story collection (I-2)', () => {
     await expect(run()).rejects.toMatchObject({ code: 'invalid_state' })
     await app.core.router.call('research.setPaused', { ...ref, paused: true })
     release(answer(pageStory))
-    await expect(running).rejects.toMatchObject({ code: 'invalid_state' })
-    expect((await search()).results.map((s) => s.status)).toEqual(['found', 'interrupted'])
+    expect((await running).results.map((s) => s.status)).toEqual(['interrupted', 'interrupted'])
+    expect((await search()).results.map((s) => s.status)).toEqual(['interrupted', 'interrupted'])
     await expect(run()).rejects.toMatchObject({ code: 'invalid_state' })
-    expect(items()).toHaveLength(1)
+    expect(items()).toHaveLength(0)
     expect(page.fetched).toEqual([])
   })
 })

@@ -1,12 +1,11 @@
-// The sources of a study rendered to markup (the renderer has no test runner of its own): what a source shows in each state, what its buttons call,
-// and that a recorded conclusion is listed as it was. The components import the application's transport, which is stubbed before they load.
+// Render the study tabs used by the application and exercise their evidence, count and curation contracts.
 
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Evidence } from '../shared/research'
+import type { AnalysisStory, Evidence, ResearchClarificationDraft, ResearchDraftTarget, ResearchLinkedThreadStatus, ResearchReplyStory, ResearchSample, StudyDetail } from '../shared/research'
 import { translateText } from '../shared/i18n'
-import type { Conclusions as ConclusionsComponent, SourceList as SourceListComponent } from '../renderer/src/pages/research/Sources'
+import type { Conclusions as ConclusionsComponent } from '../renderer/src/pages/research/Sources'
 import type * as Ui from '../renderer/src/ui'
 
 const presses = new Map<string, (() => void)[]>()
@@ -29,15 +28,36 @@ const source = (id: string, over: Partial<Evidence> = {}): Evidence => ({
   firstSeenAt: '2026-12-17T10:00:00.000Z', lastSeenAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z', ...over
 })
 
-let SourceList: typeof SourceListComponent
 let Conclusions: typeof ConclusionsComponent
+const invoke = vi.fn(async (..._args: unknown[]) => undefined)
 beforeAll(async () => {
-  vi.stubGlobal('window', { ppd: { invoke: () => new Promise(() => {}), onEvent: () => () => {} }, location: { search: '', hash: '' } })
-  ;({ SourceList, Conclusions } = await import('../renderer/src/pages/research/Sources'))
+  vi.stubGlobal('window', { ppd: { invoke, onEvent: () => () => {} }, location: { search: '', hash: '' } })
+  ;({ Conclusions } = await import('../renderer/src/pages/research/Sources'))
 })
-beforeEach(() => presses.clear())
+beforeEach(() => { presses.clear(); invoke.mockClear() })
 
-const rowsOf = (markup: string): string[] => markup.split('data-testid="research-source"').slice(1)
+const studyFixture: StudyDetail = {
+  id: 's', productId: 'p', question: 'What was difficult?', version: 1,
+  audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: '', pendingDecision: '',
+  stage: 'summary', paused: false, newReplies: 1, summaryVersion: null, summaryStale: false,
+  createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z',
+  history: [{ version: 1, question: 'What was difficult?', createdAt: '2026-12-17T10:00:00.000Z' }],
+  scheduledPosts: []
+}
+const storyFixture = (evidence: Evidence, over: Partial<AnalysisStory> = {}): AnalysisStory => ({
+  evidence, questionVersion: 1, labelled: true, payment: 'paid', price: null, scenario: 'purchase', theme: 'Cleanup',
+  reviews: { situation: 'unconfirmed', difficulty: 'unconfirmed', action: 'unconfirmed', outcome: 'unconfirmed',
+    spending: 'unconfirmed', payment: 'unconfirmed', price: 'unconfirmed', scenario: 'unconfirmed', theme: 'unconfirmed' },
+  stances: [], ...over
+})
+const emptyCount = { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 }
+const emptySample: ResearchSample = {
+  stories: emptyCount, threads: [], messages: [], found: emptyCount, replies: emptyCount, manual: emptyCount,
+  payment: { paid: emptyCount, willing: emptyCount, free: emptyCount, no_data: emptyCount },
+  scenarios: { purchase: emptyCount, alternative: emptyCount, search: emptyCount, other: emptyCount },
+  regions: [], unknownDate: emptyCount, unknownPrice: emptyCount, unknownMessages: emptyCount, pendingLabels: emptyCount,
+  earliestDate: null, latestDate: null
+}
 
 describe('the sources of a study', () => {
   const items = [
@@ -45,49 +65,71 @@ describe('the sources of a study', () => {
     source('b', { included: false, counts: false, corrected: ['summary', 'spending'] }),
     source('c', { source: 'unverifiable', unverifiableAt: '2026-12-17T11:00:00.000Z', counts: false, origin: 'web_search', channel: 'example.com', region: '', publishedAt: null, title: '' })
   ]
+  const stories = items.map((item) => storyFixture(item))
 
-  it('shows each source with its origin, why it is there, its marks and the counts that follow from them', () => {
-    const onInclude = vi.fn()
-    const markup = renderToStaticMarkup(createElement(SourceList, { items, busy: false, onInclude, onCorrect: async () => true }))
-    expect(markup).toMatch(/data-testid="research-source-counts"[^>]*><span>1 <span>used in conclusions<\/span><\/span><span>1 <span>excluded by you<\/span><\/span><span>1 <span>no longer verifiable/)
-    const [a, b, c] = rowsOf(markup) as [string, string, string]
-    expect(a).toContain('r/Miami')
-    expect(a).toContain('Describes an actual payment')
-    expect(a).toContain('key quote, personal data removed')
-    expect(a).toContain('Not stated')
-    expect(a).toContain('href="https://reddit.com/comments/a"')
-    expect(a).not.toMatch(/Excluded by you|no longer verifiable|Corrected by you/)
-    expect(b).toMatch(/Excluded by you.*Corrected by you/s)
-    expect(b).toContain('data-testid="research-source-restore"')
-    expect(b).not.toContain('data-testid="research-source-exclude"')
-    // A deleted original stays on the list with its mark and what it means; an unknown region or date is said to be unknown.
-    expect(c).toContain('Original deleted · no longer verifiable')
-    expect(c).toContain('Not used in new conclusions. Earlier conclusions are unchanged.')
-    expect(c).toContain('Web search')
-    expect(c).toMatch(/Region unknown.*Date unknown/s)
-    expect(c).toContain('Summary c')
-    expect(markup).toContain('Full text, children&#x27;s names, contacts and exact birth dates are never kept.')
+  it('renders actual Answers tab curation, linked and original provenance, active message counts and exact units', async () => {
+    const { AnswersTab } = await import('../renderer/src/pages/research/AnswersTab')
+    const { DEFAULT_RESEARCH_FILTERS, unitDrilldown } = await import('../shared/research-filters')
+    const linked = storyFixture(items[0]!, { effectiveOrigin: 'reply' })
+    const sample: ResearchSample = {
+      ...emptySample,
+      messages: [
+        { id: 'm1', url: 'https://reddit.com/comments/a/_/1', evidenceIds: ['a'] },
+        { id: 'm2', url: 'https://reddit.com/comments/a/_/2', evidenceIds: ['a'] }
+      ]
+    }
+    const props = {
+      study: studyFixture, allStories: [linked, ...stories.slice(1)], visibleStories: [linked],
+      assumptions: [], repliesView: undefined, sample, filters: DEFAULT_RESEARCH_FILTERS, drilldown: null,
+      searchOpen: false, onToggleSearch: () => {}, onClearFilters: () => {}, onClearDrilldown: () => {},
+      onContinueToConclusions: async () => {}, onReload: () => {}
+    }
+    const markup = renderToStaticMarkup(createElement(AnswersTab, props))
+    expect(markup).toContain('Replies to your question')
+    expect(markup).toContain('Originally found through')
+    expect(markup).toContain('Chosen community')
+    expect(markup).toContain('2 <span>Unique messages</span>')
+    expect(markup).toContain('2 <span>messages in one story</span>')
+    expect(markup).toContain('Original deleted · no longer verifiable')
+    expect(markup).toContain('Region unknown')
+    expect(markup).toContain('Date unknown')
+    expect(markup).toContain('Corrected by you')
+    expect(markup).toContain('Describes an actual payment')
+    expect(markup).toContain('key quote, personal data removed')
+    expect(markup).toContain('href="https://reddit.com/comments/a"')
+
+    const selection = unitDrilldown('messages', sample.messages)
+    const exact = renderToStaticMarkup(createElement(AnswersTab, { ...props, drilldown: selection }))
+    expect(exact).toContain('Selected buyer messages')
+    expect(exact).toContain('data-unit-id="m1"')
+    expect(exact).toContain('data-unit-id="m2"')
+    expect(exact.match(/data-testid="research-answer-row"/g)).toHaveLength(1)
+
+    const activeOnly = renderToStaticMarkup(createElement(AnswersTab, {
+      ...props, sample: { ...sample, messages: sample.messages.slice(0, 1) }
+    }))
+    expect(activeOnly).toContain('1 <span>Unique messages</span>')
+    expect(activeOnly).not.toContain('2 <span>Unique messages</span>')
 
     presses.get('research-source-exclude')![0]!()
     presses.get('research-source-restore')![0]!()
-    expect(onInclude.mock.calls).toEqual([[items[0], false], [items[1], true]])
+    expect(invoke.mock.calls).toEqual([
+      ['research.evidence.setIncluded', { productId: 'p', studyId: 's', evidenceId: 'a', included: false }],
+      ['research.evidence.setIncluded', { productId: 'p', studyId: 's', evidenceId: 'b', included: true }]
+    ])
   })
 
-  it('keeps a publication day on that day without inventing a time', () => {
-    const markup = renderToStaticMarkup(createElement(SourceList, {
-      items: [source('day', { publishedAt: '2025-10-02' })], busy: false, onInclude: () => {}, onCorrect: async () => true
+  it('keeps a publication day on the same day in the real Answers tab', async () => {
+    const { AnswersTab } = await import('../renderer/src/pages/research/AnswersTab')
+    const { DEFAULT_RESEARCH_FILTERS } = await import('../shared/research-filters')
+    const day = storyFixture(source('day', { publishedAt: '2025-10-02' }))
+    const markup = renderToStaticMarkup(createElement(AnswersTab, {
+      study: studyFixture, allStories: [day], visibleStories: [day], assumptions: [], repliesView: undefined,
+      sample: emptySample, filters: DEFAULT_RESEARCH_FILTERS, drilldown: null, searchOpen: false,
+      onToggleSearch: () => {}, onClearFilters: () => {}, onClearDrilldown: () => {},
+      onContinueToConclusions: async () => {}, onReload: () => {}
     }))
-    expect(markup).toContain('Oct 2, 2025 · ')
-  })
-
-  it('shows a region filter and takes only usable evidence to the conclusions stage', async () => {
-    const { ConclusionSources } = await import('../renderer/src/pages/research/Sources')
-    const markup = renderToStaticMarkup(createElement(SourceList, { items, busy: false, onInclude: () => {}, onCorrect: async () => true }))
-    expect(markup).toMatch(/Filter by region.*All regions.*Region unknown.*Miami.*<\/select>/s)
-    const evidence = renderToStaticMarkup(createElement(ConclusionSources, { items }))
-    expect(evidence).toContain('Summary a')
-    expect(evidence).not.toMatch(/Summary [bc]/)
-    expect(renderToStaticMarkup(createElement(ConclusionSources, { items: items.slice(1) }))).toContain('too little evidence')
+    expect(markup).toContain('Oct 2, 2025')
   })
 
   it('offers a separate retry only on each failed read and a direct continuation', async () => {
@@ -112,9 +154,6 @@ describe('the sources of a study', () => {
   })
 
   it('says so when there is nothing yet, and lists earlier conclusions as they were recorded', () => {
-    const empty = renderToStaticMarkup(createElement(SourceList, { items: [], busy: false, onInclude: () => {}, onCorrect: async () => true }))
-    expect(empty).toContain('No sources yet.')
-    expect(empty).not.toContain('research-source-counts')
     expect(renderToStaticMarkup(createElement(Conclusions, { conclusions: [] }))).toBe('')
     const listed = renderToStaticMarkup(createElement(Conclusions, {
       conclusions: [{ id: 'k', studyId: 's', questionVersion: 1, text: 'Families pay for cleanup.', createdAt: '2026-12-17T10:00:00.000Z', evidence: [{ evidenceId: 'a', url: 'https://reddit.com/comments/a', origin: 'community', channel: 'r/Miami', summary: 'Summary a', quote: '' }] }]
@@ -126,13 +165,12 @@ describe('the sources of a study', () => {
   it('has Russian for every line of the section and for every refusal the owner can meet', () => {
     for (const text of [
       'Search plan', 'Search phrases', 'Search for stories', 'No matching stories', 'Page unreachable', 'Sign-in required', 'Partial results',
-      'Continue to conclusions', 'Retry this step', 'Read through', 'Filter by region', 'All regions', 'Save plan', 'Add thread link',
-      'Sources', 'used in conclusions', 'excluded by you', 'no longer verifiable', 'Web search', 'Chosen community', 'Reply to your question', 'Link you added',
+      'Continue to conclusions', 'Retry this step', 'Read through', 'Save plan', 'Add thread link',
+      'Sources', 'Web search', 'Chosen community', 'Reply to your question', 'Link you added',
       'Original deleted · no longer verifiable', 'Excluded by you', 'Corrected by you', 'Exclude', 'Restore', 'Region unknown', 'Date unknown',
       'Not used in new conclusions. Earlier conclusions are unchanged.', 'Details', 'Why included', 'key quote, personal data removed', 'Not stated', 'Open the original',
       'Correct', 'Undo my corrections', 'Save corrections', 'Earlier conclusions', 'Situation', 'Difficulty', 'Action', 'Outcome', 'Spending', 'Region', 'Key quote',
-      'Source not found in this study.', 'A source needs a summary.', 'That part of a source cannot be corrected.', 'Loading sources…',
-      'No sources yet. They appear here after a search or when replies arrive.',
+      'Source not found in this study.', 'A source needs a summary.', 'That part of a source cannot be corrected.',
       'Linked thread replies', 'Refresh replies', 'Last successful read', 'Not refreshed yet', 'Stories', 'Unique messages',
       'Own messages excluded', 'Deleted or unavailable', 'Reply context', 'Your message', 'Buyer reply', 'Clarification draft',
       'Clarification sending is disabled. Drafts are reviewed locally from the original author account only; automatic replies are disabled.',
@@ -202,12 +240,13 @@ describe('the sources of a study', () => {
       view: {
         threads: [],
         manualChannels: [{ id: 'ig1', platform: 'instagram', target: '@vivaa', account: 'IG', readsComments: false }],
-        manualLinks: [source('ml1', { origin: 'owner_link', summary: 'Manual IG story.' })],
+        manualLinks: [source('ml1', { origin: 'owner_link', summary: 'Manual IG story.', source: 'unverifiable', counts: false })],
         clarificationSuggestion: 'Did you pay?'
       }
     }))
     expect(manualMarkup).toContain('Manual verifiable links')
     expect(manualMarkup).toContain('Manual IG story.')
+    expect(manualMarkup).toContain('Original deleted · no longer verifiable')
     expect(manualMarkup).toContain('Attach verifiable link')
   })
 
@@ -365,6 +404,10 @@ describe('the sources of a study', () => {
     }))
     expect(conclusionsHtml).toContain('Recalculating keeps your decision below and never changes the product passport or posts.')
     expect(conclusionsHtml).toContain('End study')
+    for (const scenario of ['purchase', 'alternative', 'search']) {
+      expect(conclusionsHtml).toMatch(new RegExp(`data-testid="research-conclusion-outcome-${scenario}"[^>]*>1</button>`))
+    }
+    expect(conclusionsHtml).toContain('unconfirmed labels')
 
     for (const text of [
       'Assumptions', 'Questions', 'Answers', 'Statistics', 'Find stories', 'Ask a question',
@@ -375,5 +418,73 @@ describe('the sources of a study', () => {
       'Price unknown (not treated as zero)', 'Owner work (pilot metrics)', 'End study',
       'Choose an assumption.', 'Choose a valid assumption evidence state.', 'Assumption not found in this study.'
     ]) expect(translateText(text, 'ru'), text).not.toBe(text)
+  })
+
+  it('shows removed linked originals in Questions and tracks previous clarification per actual message', async () => {
+    const { ThreadLinks } = await import('../renderer/src/pages/research/QuestionsPanel')
+    const { latestClarification, clarificationEditorKey, ClarificationEditor } = await import('../renderer/src/pages/research/RepliesPanel')
+    const target: ResearchDraftTarget = {
+      channelId: 'c1', platform: 'reddit', target: 'r/Miami', destination: 'https://www.reddit.com/r/Miami/',
+      accountId: 'a1', author: 'maria', identity: 'maria', role: 'Founder', profileKind: 'personal',
+      disclosure: 'Disclosure: I am affiliated with VIVAA.', key: 'k1'
+    }
+    const thread: ResearchLinkedThreadStatus = {
+      id: 'lt1', questionVersion: 1, target, externalId: 't3_abc', url: 'https://reddit.com/comments/abc',
+      provenance: 'owner_link', originalAuthorMatches: true, verifiedAt: '2026-12-17T10:00:00.000Z',
+      threadState: 'removed', removedAt: '2026-12-18T10:00:00.000Z', lastRunAt: null, lastSuccessAt: null,
+      lastError: null, lastErrorKind: null, incompleteLastRead: false, newReplies: 0, uniqueMessages: 0,
+      activeMessages: 0, deletedMessages: 0, ownMessages: 0, storyCount: 0, authorCurrent: true, canClarify: true,
+      canClarifyReason: null, stories: []
+    }
+    const markup = renderToStaticMarkup(createElement(ThreadLinks, {
+      study: studyFixture, view: { questionVersion: 1, suggestion: { title: 'Question', text: 'Question text' },
+        targets: [target], drafts: [], threads: [thread] }, reload: () => {}
+    }))
+    expect(markup).toContain('Original deleted · no longer verifiable')
+    expect(markup).toContain('Last verified')
+    expect(markup).not.toContain('Verified existing thread')
+
+    const previous: ResearchClarificationDraft = {
+      id: 'd1', linkedThreadId: 'lt1', evidenceId: 'e1', targetMessageId: 'm1', targetUrl: 'https://reddit.com/comments/abc/_/1',
+      version: 1, author: target, text: 'Existing draft on m1', createdAt: '2026-12-17T10:00:00.000Z', rejectedAt: null,
+      review: null, authorCurrent: true, targetActive: true
+    }
+    const base: ResearchReplyStory = {
+      storyKey: 'story', evidenceId: 'e1', evidence: source('e1'), messages: [], context: [],
+      clarifyTargetMessageId: 'm2', clarifications: [previous]
+    }
+    expect(latestClarification(base)).toBeUndefined()
+    const earlier = { ...base, clarifyTargetMessageId: 'm1' }
+    expect(latestClarification(earlier)?.id).toBe('d1')
+    expect(clarificationEditorKey(base)).not.toBe(clarificationEditorKey(earlier))
+
+    const editor = renderToStaticMarkup(createElement(ClarificationEditor, {
+      study: studyFixture, thread: { ...thread, threadState: 'verifiable' }, story: base, suggestion: 'Question for m2', reload: () => {}
+    }))
+    expect(editor).toMatch(/<textarea[^>]*>Question for m2<\/textarea>/)
+    const nextPrevious = { ...previous, id: 'd2', targetMessageId: 'm2', text: 'Current draft on m2' }
+    expect(latestClarification({ ...base, clarifications: [previous, nextPrevious] })?.id).toBe('d2')
+  })
+
+  it('renders friendly collection issue labels and translates controlled fallback text and dynamic UI labels', async () => {
+    const { CollectionIssue, evidenceDisplayText } = await import('../renderer/src/pages/research/labels')
+    const issue = renderToStaticMarkup(createElement(CollectionIssue, { source: 'web', status: 'failed: login', questionVersion: 1 }))
+    expect(issue).toContain('Web search')
+    expect(issue).toContain('Search failed')
+    expect(issue).toContain('Sign-in required')
+    expect(issue).not.toContain('failed: login')
+    const russian = (text: string) => translateText(text, 'ru')
+    expect(evidenceDisplayText('Buyer reply in r/Miami (1 message in thread).', russian)).toBe('Ответ покупателя в r/Miami (одно сообщение в ветке).')
+    expect(evidenceDisplayText('Buyer reply in r/Miami (3 messages in one story).', russian)).toContain('сообщений в истории: 3')
+    expect(evidenceDisplayText('Actual evidence text', russian)).toBe('Actual evidence text')
+    for (const text of [
+      'Web search', 'Search failed', 'Search interrupted', 'Incomplete read', 'Sign-in required', 'Waiting for results',
+      'Selected buyer messages', 'Selected source threads', 'These are the exact records behind the count. The story list below provides their context.',
+      'This is not evidence of zero demand — only that the active filters match no story in this sample.',
+      'Evidence state for {assumption}', 'Account in your hands', 'Last verified',
+      'Question version', 'Payment status', 'Scenario', 'Linked stories', 'For', 'Against', 'Unclear',
+      'Choose an available tool-free AI engine in Settings to read research stories.',
+      'Disclosure: I am affiliated with', 'Could you share a relevant past experience?'
+    ]) expect(russian(text), text).not.toBe(text)
   })
 })

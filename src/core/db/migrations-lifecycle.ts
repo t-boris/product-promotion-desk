@@ -708,5 +708,47 @@ CREATE TABLE research_assumption_states (
   PRIMARY KEY (study_id, assumption_id)
 );
 `
+  },
+  {
+    id: 424,
+    name: 'shared research read guards, version associations and reply extraction recovery',
+    sql: `
+-- Search observations in multiple studies may protect the same thread. Explicit question links remain exclusive per product.
+ALTER TABLE research_threads RENAME TO research_threads_old;
+CREATE TABLE research_threads (
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  external_id TEXT NOT NULL CHECK (length(external_id) > 0),
+  url TEXT NOT NULL DEFAULT '',
+  registered_at TEXT NOT NULL,
+  PRIMARY KEY (study_id, channel_id, external_id)
+);
+INSERT INTO research_threads SELECT * FROM research_threads_old;
+DROP TABLE research_threads_old;
+CREATE INDEX research_threads_by_study ON research_threads(study_id);
+CREATE INDEX research_threads_by_channel ON research_threads(channel_id, external_id);
+
+ALTER TABLE research_thread_messages ADD COLUMN extraction_pending INTEGER NOT NULL DEFAULT 0 CHECK (extraction_pending IN (0,1));
+ALTER TABLE research_studies ADD COLUMN label_issue TEXT;
+-- Existing excerpts were raw body slices. A story already carries the bounded quote; keep message identity and context metadata only.
+UPDATE research_thread_messages SET excerpt = '';
+ALTER TABLE research_linked_threads ADD COLUMN original_is_own INTEGER NOT NULL DEFAULT 0 CHECK (original_is_own IN (0,1));
+UPDATE research_linked_threads SET original_is_own = original_author_matches;
+CREATE TABLE research_evidence_versions (
+  evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE,
+  question_version INTEGER NOT NULL,
+  PRIMARY KEY (evidence_id, question_version)
+);
+INSERT OR IGNORE INTO research_evidence_versions SELECT evidence_id, question_version FROM research_story_analysis WHERE question_version IS NOT NULL;
+INSERT OR IGNORE INTO research_evidence_versions SELECT evidence_id, question_version FROM research_story_stances;
+CREATE TABLE research_retired_reviews (
+  id TEXT PRIMARY KEY,
+  evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  value TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  retired_at TEXT NOT NULL
+);
+`
   }
 ]

@@ -15,15 +15,17 @@ import {
   type AnalysisResult, type Assumption, type ConclusionSnapshot, type CorrectableField, type Evidence, type EvidenceCorrections, type EvidenceRef, type EvidenceView, type SourceState, type StudyRef
 } from '../../shared/research'
 import type { Id, IsoTime, LogLevel } from '../../shared/types'
+import { isRecord } from '../assist/kit'
 import { requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId, tx } from '../db/database'
-import { canonicalAddress, minimize, type MinimalEvidence } from './intake'
+import { AiError } from '../ports'
+import { canonicalAddress, minimize, ResearchRead, type MinimalEvidence } from './intake'
 import { researchExcerpt, scrubDiagnostic, scrubText } from './scrub'
 import type { ResearchStudies } from './studies'
 import { assumptionsFor, type LabelInput } from './labels'
 
-interface IntakeContext { questionVersion: number; assumptions: Assumption[] }
+interface IntakeContext { questionVersion: number; assumptions: Assumption[]; replaceReplyFacts?: boolean }
 
 const EXTRACTED = ['channel', 'title', 'region', 'summary', 'relevance', 'quote', ...EVIDENCE_FIELDS] as const
 
@@ -153,6 +155,10 @@ export class ResearchEvidence {
         throw new ApiError('invalid_input', 'Unknown question version.')
       }
       for (const item of items) {
+        if (isRecord(item) && item.origin === 'web_search' && !(item.source instanceof ResearchRead)) {
+          result.refused.push('The web source was not supplied for the paraphrase check.')
+          continue
+        }
         const minimal = minimize(item)
         if (!minimal.ok) {
           result.refused.push(minimal.reason)
@@ -161,10 +167,33 @@ export class ResearchEvidence {
         const record = minimal.record
         // A channel of another product is never linked, even through a login both products share.
         if (record.channelId !== null) this.studies.requireChannel(ref, record.channelId)
-        const existing = this.core.db.prepare('SELECT * FROM research_evidence WHERE study_id = ? AND address = ?').get(study.id, record.address) as Row | undefined
+        if (record.origin !== 'reply' && this.knownOwn(study.productId, record.address)) {
+          this.markMatchingSourceRemoved(ref, record.url, false)
+          if (record.origin === 'owner_link' && isRecord(item) && !(item.source instanceof ResearchRead)) result.refused.push('This link refers to a message from this product.')
+          continue
+        }
+        if (record.origin !== 'reply' && this.knownRemoved(study.productId, record.address)) {
+          this.markMatchingSourceRemoved(ref, record.url, false)
+          continue
+        }
+        const alias = record.origin === 'reply' ? undefined : this.messageAlias(study.id, record.address)
+        const existing = (alias ? this.core.db.prepare('SELECT * FROM research_evidence WHERE id = ? AND study_id = ?').get(alias, study.id) :
+          this.core.db.prepare('SELECT * FROM research_evidence WHERE study_id = ? AND address = ?').get(study.id, record.address)) as Row | undefined
         const id = existing?.id ?? this.insert(study.id, record, now)
-        const refreshed = existing ? this.refresh(existing, record, now) : false
-        const labelled = this.storeLabels(id, record, version, assumptions, refreshed)
+        const replacing = Boolean(existing && context?.replaceReplyFacts && record.origin === 'reply')
+        if (replacing) {
+          this.retireReviews(id, now)
+          this.core.db.prepare("UPDATE research_story_stances SET ai_stance = 'unclear' WHERE evidence_id = ?").run(id)
+        }
+        // A rediscovered individual reply belongs to the existing grouped story. It must not overwrite facts extracted from the group.
+        const groupedAlias = Boolean(existing && alias && record.origin !== 'reply')
+        const refreshed = existing && !groupedAlias ? this.refresh(existing, record, now, replacing) : false
+        if (groupedAlias) this.core.db.prepare('UPDATE research_evidence SET last_seen_at = ? WHERE id = ?').run(now, id)
+        if (record.channelId && record.origin !== 'reply') {
+          const thread = /^https:\/\/reddit\.com\/comments\/([a-z0-9]+)(?:\/_\/[a-z0-9]+)?$/.exec(record.address)
+          if (thread) this.registerThread(ref, { channelId: record.channelId, externalId: `t3_${thread[1]}`, url: record.url })
+        }
+        const labelled = this.storeLabels(id, record, version, assumptions, refreshed || replacing, groupedAlias)
         if (!existing) result.added.push(id)
         else if (refreshed || labelled) result.updated.push(id)
         else result.unchanged.push(existing.id)
@@ -174,6 +203,66 @@ export class ResearchEvidence {
     if (result.refused.length) this.log('warn', `${result.refused.length} source(s) were not kept: ${[...new Set(result.refused)].join(' ')}`)
     this.core.events.changed('research')
     return result
+  }
+
+  private knownOwn(productId: Id, address: string): boolean {
+    const messages = this.core.db.prepare(`SELECT m.url FROM research_thread_messages m JOIN research_studies s ON s.id = m.study_id
+      WHERE s.product_id = ? AND m.is_own = 1`).all(productId) as { url: string }[]
+    if (messages.some((message) => canonicalAddress(message.url) === address)) return true
+    const threads = this.core.db.prepare(`SELECT l.url FROM research_linked_threads l JOIN research_studies s ON s.id = l.study_id
+      WHERE s.product_id = ? AND l.original_is_own = 1`).all(productId) as { url: string }[]
+    return threads.some((thread) => canonicalAddress(thread.url) === address)
+  }
+
+  private knownRemoved(productId: Id, address: string): boolean {
+    const messages = this.core.db.prepare(`SELECT m.url FROM research_thread_messages m JOIN research_studies s ON s.id = m.study_id
+      WHERE s.product_id = ? AND m.state = 'deleted'`).all(productId) as { url: string }[]
+    if (messages.some((message) => canonicalAddress(message.url) === address)) return true
+    const threads = this.core.db.prepare(`SELECT l.url FROM research_linked_threads l JOIN research_studies s ON s.id = l.study_id
+      WHERE s.product_id = ? AND l.thread_state = 'removed'`).all(productId) as { url: string }[]
+    return threads.some((thread) => {
+      const root = canonicalAddress(thread.url)
+      return root && (root === address || address.startsWith(`${root}/_/`))
+    })
+  }
+
+  private messageAlias(studyId: Id, address: string): Id | undefined {
+    const rows = this.core.db.prepare(`SELECT url, evidence_id AS evidenceId FROM research_thread_messages
+      WHERE study_id = ? AND is_own = 0 AND evidence_id IS NOT NULL ORDER BY first_seen_at, id`).all(studyId) as { url: string; evidenceId: Id }[]
+    return rows.find((m) => canonicalAddress(m.url) === address)?.evidenceId
+  }
+
+  private retireReviews(id: Id, now: IsoTime): void {
+    const records = this.core.db.prepare(`SELECT field AS label, value, kind FROM research_corrections WHERE evidence_id = ?
+      UNION ALL SELECT label, value, kind FROM research_label_reviews WHERE evidence_id = ?`).all(id, id) as { label: string; value: string; kind: string }[]
+    for (const record of records) this.core.db.prepare('INSERT INTO research_retired_reviews VALUES (?, ?, ?, ?, ?, ?)')
+      .run(newId(), id, record.label, scrubText(record.value, 500), record.kind, now)
+    this.core.db.prepare('DELETE FROM research_corrections WHERE evidence_id = ?').run(id)
+    this.core.db.prepare('DELETE FROM research_label_reviews WHERE evidence_id = ?').run(id)
+  }
+
+  /** Keep the earliest selected story and its curation when several message addresses become one respondent story. */
+  mergeReplyAliases(ref: StudyRef, targetId: Id, aliasIds: readonly Id[]): void {
+    const study = this.studies.require(ref)
+    const now = this.core.clock.now().toISOString()
+    tx(this.core.db, () => {
+      const target = this.core.db.prepare('SELECT id FROM research_evidence WHERE study_id = ? AND id = ?').get(study.id, targetId)
+      if (!target) throw new ApiError('not_found', 'Source not found in this study.')
+      for (const alias of new Set(aliasIds)) {
+        if (alias === targetId) continue
+        const row = this.core.db.prepare('SELECT included FROM research_evidence WHERE study_id = ? AND id = ?').get(study.id, alias) as { included: number } | undefined
+        if (!row) continue
+        if (!row.included) this.core.db.prepare('UPDATE research_evidence SET included = 0 WHERE id = ?').run(targetId)
+        this.core.db.prepare(`INSERT OR IGNORE INTO research_corrections (evidence_id, field, value, corrected_at, kind)
+          SELECT ?, field, value, corrected_at, kind FROM research_corrections WHERE evidence_id = ?`).run(targetId, alias)
+        this.core.db.prepare(`INSERT OR IGNORE INTO research_label_reviews SELECT ?, label, value, kind FROM research_label_reviews WHERE evidence_id = ?`).run(targetId, alias)
+        this.core.db.prepare(`INSERT OR IGNORE INTO research_story_stances SELECT ?, assumption_id, question_version, statement, ai_stance FROM research_story_stances WHERE evidence_id = ?`).run(targetId, alias)
+        this.core.db.prepare(`INSERT OR IGNORE INTO research_evidence_versions SELECT ?, question_version FROM research_evidence_versions WHERE evidence_id = ?`).run(targetId, alias)
+        this.core.db.prepare('UPDATE research_thread_messages SET evidence_id = ? WHERE study_id = ? AND evidence_id = ?').run(targetId, study.id, alias)
+        this.core.db.prepare("UPDATE research_evidence SET source_state = 'unverifiable', unverifiable_at = ?, updated_at = ? WHERE id = ?").run(now, now, alias)
+      }
+      if (aliasIds.length) this.studies.evidenceChanged(ref)
+    })
   }
 
   private insert(studyId: Id, record: MinimalEvidence, now: IsoTime): Id {
@@ -188,19 +277,19 @@ export class ResearchEvidence {
   }
 
   /** A source found again: what was extracted is brought up to date. Inclusion, corrections and the verifiable mark are not touched. */
-  private refresh(existing: Row, record: MinimalEvidence, now: IsoTime): boolean {
+  private refresh(existing: Row, record: MinimalEvidence, now: IsoTime, replacing = false): boolean {
     // What a later read does not say is not erased: a date or a region once known stays known.
     // Keep the first origin and its channel together. A web rediscovery must not replace
     // the connected community with "reddit.com" or clear fields a later labelling pass added.
     const sameOrigin = record.origin === existing.origin
     const next = {
-      ...record, publishedAt: record.publishedAt ?? existing.published_at, region: record.region || existing.region,
+      ...record, publishedAt: replacing ? record.publishedAt : record.publishedAt ?? existing.published_at, region: replacing ? record.region : record.region || existing.region,
       channel: sameOrigin ? record.channel || existing.channel : existing.channel || record.channel,
       channelId: sameOrigin ? record.channelId : null
     }
-    next.title ||= existing.title
-    if (record.origin !== 'reply' || !sameOrigin) next.quote ||= existing.quote
-    if (!sameOrigin || (!record.labels && record.origin !== 'reply')) {
+    if (!replacing) next.title ||= existing.title
+    if (!replacing && record.origin !== 'reply') next.quote ||= existing.quote
+    if (!replacing && (!sameOrigin || (!record.labels && record.origin !== 'reply'))) {
       for (const field of EVIDENCE_FIELDS) next[field] ||= existing[field]
     }
     const changed = EXTRACTED.some((field) => next[field] !== existing[field]) || next.publishedAt !== existing.published_at
@@ -214,19 +303,20 @@ export class ResearchEvidence {
   }
 
   /** The reader supplies bounded labels and the question context captured at dispatch. */
-  private storeLabels(id: Id, record: MinimalEvidence, version: number | null, assumptions: Assumption[], changed: boolean): boolean {
+  private storeLabels(id: Id, record: MinimalEvidence, version: number | null, assumptions: Assumption[], changed: boolean, preserveFacts = false): boolean {
     const labels = record.labels
     const existing = this.core.db.prepare('SELECT * FROM research_story_analysis WHERE evidence_id = ?').get(id) as
       { labelled: number; payment: string; price: string; scenario: string; theme: string } | undefined
     const clear = changed && !labels
     const next = labels ?? { payment: 'no_data', price: '', scenario: 'other', theme: '', stances: [] }
-    const revise = Boolean(labels || clear || !existing)
-    let updated = false
+    const revise = !preserveFacts && Boolean(labels || clear || !existing)
+    let updated = version !== null && this.core.db.prepare('INSERT OR IGNORE INTO research_evidence_versions VALUES (?, ?)').run(id, version).changes > 0
     if (revise) {
       const labelled = Number(Boolean(labels))
-      updated = !existing || existing.labelled !== labelled || existing.payment !== next.payment || existing.price !== next.price ||
+      const labelsChanged = !existing || existing.labelled !== labelled || existing.payment !== next.payment || existing.price !== next.price ||
         existing.scenario !== next.scenario || existing.theme !== next.theme
-      if (updated) this.core.db.prepare(`
+      updated ||= labelsChanged
+      if (labelsChanged) this.core.db.prepare(`
         INSERT INTO research_story_analysis (evidence_id, question_version, labelled, payment, price, scenario, theme)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(evidence_id) DO UPDATE SET labelled = excluded.labelled, payment = excluded.payment, price = excluded.price,
@@ -264,6 +354,9 @@ export class ResearchEvidence {
       // A name flagged during a later extraction must also disappear from stored owner
       // label values for this record. Keep the review state and the owner's meaning.
       if (names.length) {
+        const messages = this.core.db.prepare('SELECT id, excerpt FROM research_thread_messages WHERE evidence_id = ?').all(row.id) as { id: Id; excerpt: string }[]
+        for (const message of messages) this.core.db.prepare('UPDATE research_thread_messages SET excerpt = ? WHERE id = ?')
+          .run(scrubText(message.excerpt, 200, { names }), message.id)
         const corrections = this.core.db.prepare('SELECT field, value FROM research_corrections WHERE evidence_id = ?').all(row.id) as
           { field: CorrectableField; value: string }[]
         for (const correction of corrections) {
@@ -358,6 +451,52 @@ export class ResearchEvidence {
     return this.touched(ref)
   }
 
+  /** A product's verified removal or own identity applies to all matching current sources, across its studies. */
+  markMatchingSourceRemoved(ref: StudyRef, url: string, includeComments: boolean): void {
+    const study = this.studies.require(ref)
+    const address = canonicalAddress(url)
+    if (!address) return
+    const matches = (candidate: string): boolean => candidate === address || (includeComments && candidate.startsWith(`${address}/_/`))
+    const rows = this.core.db.prepare(`SELECT e.id, e.address, e.study_id AS studyId FROM research_evidence e
+      JOIN research_studies s ON s.id = e.study_id WHERE s.product_id = ? AND e.source_state = 'verifiable'`).all(study.productId) as { id: Id; address: string; studyId: Id }[]
+    for (const row of rows) {
+      if (!matches(row.address)) continue
+      const active = this.core.db.prepare(`SELECT 1 FROM research_thread_messages m JOIN research_linked_threads l ON l.id = m.linked_thread_id
+        WHERE m.evidence_id = ? AND m.is_own = 0 AND m.state = 'active' AND l.thread_state = 'verifiable'`).get(row.id)
+      if (!active) this.setSourceState({ productId: study.productId, studyId: row.studyId, evidenceId: row.id }, 'unverifiable')
+    }
+  }
+
+  /** A search read explicitly observed removal; update linked status before reconciling direct and grouped evidence. */
+  observeRemoval(ref: StudyRef, address: string, commentExternalId?: string): void {
+    const study = this.studies.require(ref)
+    const now = this.core.clock.now().toISOString()
+    const canonical = canonicalAddress(address)
+    if (!canonical) return
+    tx(this.core.db, () => {
+      const links = this.core.db.prepare(`SELECT l.id, l.url, l.study_id AS studyId FROM research_linked_threads l
+        JOIN research_studies s ON s.id = l.study_id WHERE s.product_id = ?`).all(study.productId) as { id: Id; url: string; studyId: Id }[]
+      for (const link of links) {
+        if (canonicalAddress(link.url) !== canonical) continue
+        const rows = this.core.db.prepare(`SELECT DISTINCT evidence_id AS id FROM research_thread_messages WHERE linked_thread_id = ?
+          AND is_own = 0 AND state = 'active' AND evidence_id IS NOT NULL AND (? IS NULL OR message_external_id = ?)`)
+          .all(link.id, commentExternalId ?? null, commentExternalId ?? null) as { id: Id }[]
+        this.core.db.prepare(`UPDATE research_thread_messages SET state = ?, excerpt = '', unavailable_at = ?, updated_at = ?
+          WHERE linked_thread_id = ? AND (? IS NULL OR message_external_id = ?)`).run(commentExternalId ? 'deleted' : 'unavailable', now, now, link.id, commentExternalId ?? null, commentExternalId ?? null)
+        if (!commentExternalId) this.core.db.prepare(`UPDATE research_linked_threads SET thread_state = 'removed', removed_at = ?, last_error_kind = 'removed', last_error = ? WHERE id = ?`)
+          .run(now, 'The original thread was removed.', link.id)
+        for (const row of rows) {
+          this.setSourceState({ productId: study.productId, studyId: link.studyId, evidenceId: row.id }, 'unverifiable')
+          this.core.db.prepare('UPDATE research_thread_messages SET extraction_pending = 1 WHERE evidence_id = ? AND state = ?').run(row.id, 'active')
+        }
+        this.studies.evidenceChanged({ productId: study.productId, studyId: link.studyId })
+      }
+      const url = commentExternalId ? `${canonical}/_/${commentExternalId.replace(/^t1_/, '')}` : canonical
+      this.markMatchingSourceRemoved(ref, url, !commentExternalId)
+    })
+    this.core.events.changed('research')
+  }
+
   // ───────────── conclusions ─────────────
 
   /**
@@ -394,10 +533,7 @@ export class ResearchEvidence {
     const study = this.studies.require(ref)
     const channel = this.studies.requireChannel(ref, requireText(input.channelId, 'The channel'))
     const externalId = requireText(input.externalId, 'The thread')
-    const owner = this.core.db.prepare('SELECT study_id FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channel.id, externalId) as { study_id: Id } | undefined
-    if (owner && owner.study_id !== study.id) throw new ApiError('invalid_state', 'That thread already belongs to another study.')
-    if (owner) return
-    this.core.db.prepare('INSERT INTO research_threads (study_id, channel_id, external_id, url, registered_at) VALUES (?, ?, ?, ?, ?)')
+    this.core.db.prepare('INSERT OR IGNORE INTO research_threads (study_id, channel_id, external_id, url, registered_at) VALUES (?, ?, ?, ?, ?)')
       .run(study.id, channel.id, externalId, typeof input.url === 'string' ? input.url.slice(0, 2000) : '', this.core.clock.now().toISOString())
     this.core.events.changed('research')
   }
@@ -531,7 +667,9 @@ export class ResearchEvidence {
   }
 
   /** A failure of research work, in words that are safe to show and to keep. */
-  failure(error: unknown, links: readonly string[] = []): string {
-    return scrubDiagnostic(error instanceof Error ? error.message : String(error), { keepLinks: links })
+  failure(error: unknown, _links: readonly string[] = []): string {
+    if (error instanceof AiError && error.kind === 'cancelled') return 'Research work was stopped.'
+    if (error instanceof AiError && error.kind === 'unavailable') return 'Choose an available tool-free AI engine in Settings to read research stories.'
+    return 'Research work could not finish. Try again when the source and AI engine are available.'
   }
 }

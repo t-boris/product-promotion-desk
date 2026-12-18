@@ -18,8 +18,8 @@ const L = '\\p{L}'
 const WORD = `[${L}\\p{N}_]`
 const BEFORE = `(?<!${WORD})`
 const AFTER = `(?!${WORD})`
-/** A given name as it is written: a capital letter and at least one small one, with an optional hyphenated second part. */
-const GIVEN = `\\p{Lu}\\p{Ll}+(?:-\\p{Lu}\\p{Ll}+)?`
+/** Given names in informal posts are frequently written in lower case or capitals. */
+const GIVEN = `\\p{L}{2,}(?:-\\p{L}{2,})?`
 
 const EN_KIN =
   '(?:grand)?(?:sons?|daughters?)|step(?:son|daughter)|kids?|kiddos?|child(?:ren)?|bab(?:y|ies)|boys?|girls?|toddlers?|twins?|triplets?|newborn|infant|little\\s+one|niece|nephew|' +
@@ -30,21 +30,24 @@ const RU_KIN =
 const KIN = `(?:${EN_KIN}|${RU_KIN})`
 const MONTH_EN = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
 const MONTH_RU = '(?:январ[яь]|феврал[яь]|март[а]?|апрел[яь]|ма[яй]|июн[яь]|июл[яь]|август[а]?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь])'
+const MONTH_ES = '(?:ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:tiembre)?|set(?:iembre)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)'
 const STREET_EN = '(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Place|Pl|Terrace|Ter|Circle|Cir|Highway|Hwy|Parkway|Pkwy)'
 
-/** Capitalised words that follow a word for a child without being its name. */
+/** Words that commonly follow the word for a child without naming the child. */
 const NOT_A_NAME = new Set([
-  'I', 'And', 'But', 'The', 'He', 'She', 'We', 'They', 'It', 'So', 'Then', 'When', 'Who', 'Is', 'Was', 'Has', 'Had', 'Will', 'Did', 'Does', 'In', 'On', 'At', 'For', 'To', 'My', 'Our',
-  'Mom', 'Mum', 'Dad', 'Mommy', 'Daddy', 'Grandma', 'Grandpa', 'Santa',
-  'Он', 'Она', 'Мы', 'Они', 'Это', 'И', 'Но', 'А', 'В', 'На', 'Я', 'Так', 'Тогда', 'Когда', 'Не'
+  'i', 'and', 'but', 'the', 'he', 'she', 'we', 'they', 'it', 'so', 'then', 'when', 'who', 'which', 'is', 'was', 'are', 'were', 'be', 'has', 'have', 'had', 'will', 'did', 'does', 'do', 'in', 'on', 'at', 'for', 'to', 'my', 'our', 'a', 'an', 'of', 'with', 'as', 'after', 'before', 'by', 'because', 'around', 'home', 'her', 'his', 'their',
+  'mom', 'mum', 'dad', 'mommy', 'daddy', 'grandma', 'grandpa', 'santa', 'parent', 'mother', 'father', 'brother', 'sister', 'kid', 'child', 'son', 'daughter', 'named', 'called', 'name', 'wanted', 'wants', 'needed', 'needs', 'went', 'goes', 'got', 'gets', 'asked', 'said', 'told', 'loved', 'likes', 'liked', 'hated', 'cried', 'played', 'turned', 'turns', 'turning', 'party', 'birthday', 'parties', 'today', 'tomorrow', 'yesterday', 'lives', 'live', 'from', 'under', 'over', 'all', 'each', 'not', 'never', 'always', 'only', 'also', 'joined', 'call', 'see',
+  'он', 'она', 'мы', 'они', 'это', 'и', 'но', 'а', 'в', 'на', 'я', 'так', 'тогда', 'когда', 'не', 'зовут', 'по', 'имени', 'был', 'была', 'были', 'будет', 'хотел', 'хотела', 'сказал', 'сказала', 'ему', 'ей', 'им'
 ])
 
-/** Where a child's name stands beside the word that says it is a child. The name is the first group. */
+/** Where a child's name stands beside the word that says it is a child. Capture the entire adjacent list of names. */
+const NAME_LIST = `(${GIVEN}(?:(?:\\s*,\\s*(?:(?:and|и)\\s+)?|\\s+(?:and|и|&)\\s+)${GIVEN})*)`
+const PLURAL_KIN = new RegExp(`${BEFORE}(?:sons|daughters|grandsons|granddaughters|kids|kiddos|children|boys|girls|toddlers|twins|triplets|babies|двойняшки|близнецы)${AFTER}`, 'iu')
 const NAME_FINDERS = [
   // "my son Liam", "our 5yo, Mia", "daughter named Emma", "сына зовут Миша", "дочка Аня"
-  new RegExp(`${BEFORE}${KIN}${AFTER}[,:]?\\s+(?:(?:is\\s+|was\\s+)?(?:named|called)\\s+|зовут\\s+|по\\s+имени\\s+)?(${GIVEN})${AFTER}`, 'giu'),
+  new RegExp(`${BEFORE}${KIN}${AFTER}[,:]?\\s+(?:(?:is\\s+|was\\s+)?(?:named|called)\\s+|зовут\\s+|по\\s+имени\\s+)?${NAME_LIST}${AFTER}`, 'giu'),
   // "the kids, who are called Noah …": the naming word within the same sentence as the child
-  new RegExp(`${BEFORE}${KIN}${AFTER}[^.!?\\n]{0,40}?${BEFORE}(?:named|called|name\\s+is|name['’]s|зовут|по\\s+имени)\\s+(${GIVEN})${AFTER}`, 'giu'),
+  new RegExp(`${BEFORE}${KIN}${AFTER}[^.!?\\n]{0,40}?${BEFORE}(?:named|called|name\\s+is|name['’]s|зовут|по\\s+имени)\\s+${NAME_LIST}${AFTER}`, 'giu'),
   // "Liam, our son"
   new RegExp(`${BEFORE}(${GIVEN}),?\\s+(?:my|our|his|her|their|мо[йяю]|наш[аеу]?)\\s+(?:${WORD}+\\s+)?${KIN}${AFTER}`, 'giu'),
   // "Emma's 5th birthday", "Liam's party"
@@ -60,9 +63,11 @@ export function childNames(text: string): string[] {
   const names = new Set<string>()
   for (const finder of NAME_FINDERS) {
     for (const match of text.matchAll(finder)) {
-      const name = match[1]
-      // The patterns ignore case for the words around the name; the name itself must start with a capital letter.
-      if (name && /^\p{Lu}\p{Ll}/u.test(name) && !NOT_A_NAME.has(name)) names.add(name)
+      const list = match[1]?.split(/\s*,\s*(?:(?:and|и)\s+)?|\s+(?:and|и|&)\s+/iu) ?? []
+      for (const name of PLURAL_KIN.test(match[0]) ? list : list.slice(0, 1)) {
+        if (NOT_A_NAME.has(name.toLocaleLowerCase())) break
+        names.add(name)
+      }
     }
   }
   return [...names]
@@ -73,26 +78,35 @@ function withoutNames(text: string, names: readonly string[]): string {
   for (const raw of names) {
     const name = raw.trim()
     if (name.length < 2) continue
-    const capital = name[0]!.toLocaleUpperCase() + name.slice(1)
-    // A name is removed wherever it is written as a name (capitalised or in capitals), so "Will" goes and "will" stays.
-    for (const form of new Set([capital, name.toLocaleUpperCase()])) out = out.replace(new RegExp(`${BEFORE}${escape(form)}${AFTER}`, 'gu'), NAME)
+    const lower = name.toLocaleLowerCase()
+    if (NOT_A_NAME.has(lower)) {
+      // A reader can explicitly flag a name with the spelling of an ordinary word, such as Will. Preserve the ordinary lower-case word.
+      const capital = lower[0]!.toLocaleUpperCase() + lower.slice(1)
+      for (const form of new Set([capital, lower.toLocaleUpperCase()])) out = out.replace(new RegExp(`${BEFORE}${escape(form)}${AFTER}`, 'gu'), NAME)
+    } else {
+      out = out.replace(new RegExp(`${BEFORE}${escape(name)}${AFTER}`, 'giu'), NAME)
+    }
   }
   return out
 }
 
 const ADDRESS = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"')\]]+/gi
-const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu
-const HANDLE = new RegExp(`(?<![${L}\\p{N}_/@.])(?:@[${L}\\p{N}_.]{2,30}|\\/?u\\/[${L}\\p{N}_-]{2,30})`, 'gu')
-const NUMERIC_DATE = /(?<![\d./-])(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2}))(?![\d/-]|\.\d)/g
+const EMAIL = /[\p{L}\p{N}._%+-]+\s*(?:@|\(\s*at\s*\)|\[\s*at\s*\])\s*[\p{L}\p{N}-]+(?:\s*(?:\.|\(\s*dot\s*\)|\[\s*dot\s*\])\s*[\p{L}\p{N}-]+)+/giu
+const SOCIAL_LINK = /(?<![\p{L}\p{N}@.])(?:instagram\.com|facebook\.com|fb\.com|t\.me|telegram\.me|tiktok\.com|snapchat\.com|discord\.gg|wa\.me|x\.com|twitter\.com|linkedin\.com)\/[^\s<>"')\]]+/giu
+const HANDLE = new RegExp(`(?<![${L}\\p{N}_/@.])(?:@[${L}\\p{N}_.-]+|\\/?u\\/[${L}\\p{N}_-]+)`, 'gu')
+const SOCIAL_HANDLE = new RegExp(`${BEFORE}(?:(?:IG|Instagram|Discord|Telegram|TikTok|Snapchat)\\s*[:=]\\s*|Discord\\s+)(?:@)?[${L}\\p{N}_.-]+(?:#\\d{4})?`, 'giu')
+const NUMERIC_DATE = /(?<![\d./-])(?:\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2}))(?![\d/-]|\.\d)/g
+const DATE_SEP = '(?:\\s+|[-./])'
+const DATE_YEAR = '(?:\\s*,?\\s+|[-./])\\d{4}(?!\\d)'
 const WORDED_DATE = new RegExp(
-  `${BEFORE}(?:${MONTH_EN}\\.?\\s+\\d{1,2}(?!\\d)(?:st|nd|rd|th)?(?:,?\\s+\\d{4}(?!\\d))?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_EN}${AFTER}\\.?(?:,?\\s+\\d{4}(?!\\d))?|\\d{1,2}(?:-?го)?\\s+${MONTH_RU}${AFTER}(?:\\s+\\d{4}(?!\\d))?(?:\\s*(?:г\\.|года))?)`,
+  `${BEFORE}(?:${MONTH_EN}\\.?${DATE_SEP}\\d{1,2}(?!\\d)(?:st|nd|rd|th)?(?:${DATE_YEAR})?|\\d{1,2}(?:st|nd|rd|th)?${DATE_SEP}(?:of\\s+)?${MONTH_EN}${AFTER}\\.?(?:${DATE_YEAR})?|\\d{1,2}${DATE_SEP}(?:de\\s+)?${MONTH_ES}${AFTER}\\.?(?:(?:\\s+de\\s+|${DATE_SEP})\\d{4}(?!\\d))?|${MONTH_ES}\\.?${DATE_SEP}\\d{1,2}(?!\\d)(?:(?:\\s+de\\s+|${DATE_SEP})\\d{4}(?!\\d))?|\\d{1,2}(?:-?го)?\\s+${MONTH_RU}${AFTER}(?:\\s+\\d{4}(?!\\d))?(?:\\s*(?:г\\.|года))?)`,
   'giu'
 )
 const PHONE = /(?<![\p{L}\p{N}$€£₽#])\+?\(?\d[\d\s().-]{5,}\d(?![\p{L}\p{N}%])/gu
-// Case-sensitive: a house number, capitalised words and a capitalised kind of street. "5 kids went all the way" is not an address.
+// House numbers and street names are personal data even in informal lower-case messages.
 const STREET = new RegExp(
-  `${BEFORE}\\d{1,6}\\s+(?:(?:\\p{Lu}[${L}\\p{N}'’.-]*|\\d+(?:st|nd|rd|th))\\s+){1,4}${STREET_EN}${AFTER}\\.?(?:,?\\s*(?:[Aa]pt|[Aa]partment|[Ss]uite|[Ss]te|[Uu]nit|#)\\.?\\s*[${L}\\p{N}-]+)?`,
-  'gu'
+  `${BEFORE}\\d{1,6}\\s+(?!(?:hours?|minutes?|seconds?|times?|days?|weeks?|months?|years?|kids?|children|people|miles?|km|meters?)\\b)(?:(?:${L}[${L}\\p{N}'’.-]*|\\d+(?:st|nd|rd|th))\\s+){1,4}${STREET_EN}${AFTER}\\.?(?:,?\\s*(?:apt|apartment|suite|ste|unit|#)\\.?\\s*[${L}\\p{N}-]+)?`,
+  'giu'
 )
 const STREET_RU = new RegExp(
   `${BEFORE}(?:ул\\.|улиц[аеыу]|проспект[ае]?|пр-т|пр\\.|пер\\.|переул(?:ок|ке)|бульвар[ае]?|шоссе)\\s*[${L}\\p{N}. -]{2,40}?,?\\s*(?:д\\.|дом)\\s*\\d+[${L}]?(?:,?\\s*(?:кв\\.|квартира)\\s*\\d+)?`,
@@ -102,8 +116,8 @@ const STREET_RU = new RegExp(
 function withoutPhones(text: string): string {
   return text.replace(PHONE, (match) => {
     const digits = match.replace(/\D/g, '').length
-    // Seven digits written as a local number, or anything from nine digits up: a span of years or a price has fewer.
-    if (!((digits >= 9 && digits <= 15) || /^\d{3}[\s.-]\d{4}$/.test(match))) return match
+    // Local numbers can have seven or eight digits without separators. Retain explicit year ranges.
+    if (digits < 7 || digits > 15 || /^(?:19|20)\d{2}\s*-\s*(?:19|20)\d{2}$/.test(match)) return match
     // A bracket that only opens belongs to the sentence, not to the number.
     return match.startsWith('(') && !match.includes(')') ? `(${CONTACT}` : CONTACT
   })
@@ -124,8 +138,10 @@ export function withoutPersonalData(text: string, options: ScrubOptions = {}): s
   kept.forEach((link, index) => { out = out.split(link).join(`\uE000${String.fromCharCode(0xe100 + index)}\uE001`) })
   out = withoutPhones(
     out
-      .replace(ADDRESS, LINK)
       .replace(EMAIL, CONTACT)
+      .replace(ADDRESS, LINK)
+      .replace(SOCIAL_LINK, LINK)
+      .replace(SOCIAL_HANDLE, CONTACT)
       .replace(HANDLE, CONTACT)
       .replace(STREET, PLACE)
       .replace(STREET_RU, PLACE)
@@ -146,7 +162,11 @@ export function scrubText(raw: unknown, max: number, options: ScrubOptions = {})
 
 /** What the generic reader may keep of a third party's post or comment in a thread that belongs to a study. */
 export function researchExcerpt(text: string): string {
-  return scrubText(text, EVIDENCE_LIMITS.quote)
+  const scrubbed = scrubText(text, 10_000)
+  // The original link and identifiers remain available. A short body must not be stored verbatim just because it
+  // fits inside the excerpt limit.
+  if (!scrubbed) return ''
+  return scrubbed.length <= EVIDENCE_LIMITS.quote ? '[source text omitted]' : plainText(scrubbed, EVIDENCE_LIMITS.quote)
 }
 
 /** A log line, a progress line or an error message of research work. */

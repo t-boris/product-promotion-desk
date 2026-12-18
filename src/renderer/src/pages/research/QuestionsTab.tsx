@@ -1,4 +1,5 @@
 import type { AnalysisStory, AssumptionSummary, StudyDetail } from '../../../../shared/research'
+import { countStories, storyVersions, versionScopedStory, type QuestionVersionFilter, type ResearchDrilldownOptions } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
 import { Badge, Card, Hint, formatTime } from '../../ui'
 import { QuestionsPanel } from './QuestionsPanel'
@@ -8,15 +9,17 @@ export function QuestionsTab({
   study,
   assumptions,
   filteredStories,
+  versionFilter = 'all',
   onDrilldown
 }: {
   study: StudyDetail
   assumptions: AssumptionSummary[]
   filteredStories: AnalysisStory[]
-  onDrilldown: (label: string, evidenceIds: Id[]) => void
+  versionFilter?: QuestionVersionFilter
+  onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
 }) {
   const currentAssumptions = assumptions.filter((a) => a.inCurrentQuestion)
-  const unknownVersionStories = filteredStories.filter((s) => s.questionVersion === null)
+  const unknownVersionStories = filteredStories.filter((s) => storyVersions(s).length === 0)
 
   return (
     <div className="stack" data-testid="research-panel-questions">
@@ -45,13 +48,16 @@ export function QuestionsTab({
                 <th>Question wording</th>
                 <th>Assumptions tested</th>
                 <th className="study-count">Answers linked</th>
+                <th className="study-count">Unconfirmed labels</th>
                 <th>Created</th>
               </tr>
             </thead>
             <tbody>
               {study.history.map((entry) => {
                 const versionAssumptions = assumptions.filter((a) => a.questionVersions.includes(entry.version))
-                const versionStories = filteredStories.filter((s) => s.questionVersion === entry.version)
+                const versionStories = versionFilter === 'all' || versionFilter === entry.version
+                  ? filteredStories.filter((s) => storyVersions(s).includes(entry.version)).map((s) => versionScopedStory(s, entry.version))
+                  : []
                 const ids = versionStories.map((s) => s.evidence.id)
                 return (
                   <tr key={entry.version}>
@@ -74,7 +80,7 @@ export function QuestionsTab({
                         <button
                           type="button"
                           className="link-btn"
-                          onClick={() => onDrilldown(`Question v${entry.version}`, ids)}
+                          onClick={() => onDrilldown('Question version', ids, { detail: `v${entry.version}`, detailLiteral: true })}
                           data-testid={`research-version-answers-${entry.version}`}
                         >
                           {ids.length}
@@ -83,6 +89,7 @@ export function QuestionsTab({
                         <span className="muted">0</span>
                       )}
                     </td>
+                    <td className="study-count">{countStories(versionStories).unconfirmedLabels}</td>
                     <td className="muted small">{formatTime(entry.createdAt)}</td>
                   </tr>
                 )
@@ -102,6 +109,7 @@ export function QuestionsTab({
                       {unknownVersionStories.length}
                     </button>
                   </td>
+                  <td className="study-count">{countStories(unknownVersionStories).unconfirmedLabels}</td>
                   <td className="muted">—</td>
                 </tr>
               )}

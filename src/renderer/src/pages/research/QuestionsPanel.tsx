@@ -58,7 +58,7 @@ export function DraftStatus({ draft, version }: { draft: ResearchDraftVersion; v
   return draft.review ? <Badge tone="good">Reviewed locally</Badge> : <Badge tone="info">Draft</Badge>
 }
 
-function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
+export function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
   const ref = { productId: study.productId, studyId: study.id }
   const latest = view.drafts[0]
   const current = latest && !latest.rejectedAt && latest.questionVersion === study.version ? latest : undefined
@@ -66,6 +66,14 @@ function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: Rese
   const [title, setTitle] = useState(current?.title ?? view.suggestion.title)
   const [text, setText] = useState(current?.text ?? view.suggestion.text)
   const target = view.targets.find((choice) => choice.key === key)
+  const selectTarget = (nextKey: string) => {
+    const previous = target?.suggestion ?? view.suggestion
+    const next = view.targets.find((choice) => choice.key === nextKey)?.suggestion ?? view.suggestion
+    // Once saved or edited, the draft remains the owner's text.
+    if (!current && title === previous.title) setTitle(next.title)
+    if (!current && text === previous.text) setText(next.text)
+    setKey(nextKey)
+  }
   const unchanged = !!current && current.target.key === key && current.title === title.trim() && current.text === text.trim()
   const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
     if (operation === 'save') {
@@ -87,7 +95,7 @@ function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: Rese
       <Hint>Prepare a question about past experience. Local review is available. Research publishing is disabled.</Hint>
       {view.targets.length ? (
         <fieldset className="search-fields" disabled={busy}>
-          <TargetSelect targets={view.targets} value={key} onChange={setKey} />
+          <TargetSelect targets={view.targets} value={key} onChange={selectTarget} />
           {(target ?? current?.target) && <DraftAuthor target={(target ?? current?.target)!} />}
           {key && !target && <Hint tone="warn">The community or author changed. Select the current account and community again.</Hint>}
           {target && !target.identity && <Hint tone="warn">Account identity has not been confirmed yet.</Hint>}
@@ -122,7 +130,7 @@ function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: Rese
   )
 }
 
-function ThreadLinks({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
+export function ThreadLinks({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
   const [key, setKey] = useState('')
   const [url, setUrl] = useState('')
   const target = view.targets.find((choice) => choice.key === key)
@@ -141,9 +149,9 @@ function ThreadLinks({ study, view, reload }: { study: ResearchStudy; view: Rese
       {view.threads.map((thread) => (
         <div className="stack source-row" key={thread.id}>
           <div className="row">
-            <Badge tone="good">Verified existing thread</Badge>
+            <Badge tone={thread.threadState === 'removed' ? 'warn' : 'good'}>{thread.threadState === 'removed' ? 'Original deleted · no longer verifiable' : 'Verified existing thread'}</Badge>
             <span>Question version</span> {thread.questionVersion}
-            <span>{formatTime(thread.verifiedAt)}</span>
+            <span className="muted small"><span>Last verified</span> · {formatTime(thread.verifiedAt)}</span>
           </div>
           <AddressLink url={thread.url}>Open the original</AddressLink>
           <DraftAuthor target={thread.target} />

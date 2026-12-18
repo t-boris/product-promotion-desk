@@ -11,6 +11,7 @@ import type { Id } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
 import { AddressLink } from '../AddressLink'
+import { EvidenceSummary } from './labels'
 import { DraftAuthor } from './QuestionsPanel'
 
 export function RepliesPanel({ study }: { study: ResearchStudy }) {
@@ -53,7 +54,7 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
                 key={thread.id}
                 study={study}
                 thread={thread}
-                suggestion={view.clarificationSuggestion}
+                suggestion={thread.clarificationSuggestion ?? view.clarificationSuggestion}
                 busy={refreshing.busy}
                 inactive={inactive}
                 onRefresh={() => void refreshThread(thread.id)}
@@ -88,8 +89,7 @@ export function LinkedThreadCard({
   return (
     <section className="stack source-row" data-testid="research-reply-thread">
       <div className="row source-top">
-        <Badge tone="good">Verified existing thread</Badge>
-        {thread.threadState === 'removed' && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
+        <Badge tone={thread.threadState === 'removed' ? 'warn' : 'good'}>{thread.threadState === 'removed' ? 'Original deleted · no longer verifiable' : 'Verified existing thread'}</Badge>
         {thread.incompleteLastRead && <Badge tone="warn">Incomplete read</Badge>}
         <span className="muted small"><span>Question version</span> {thread.questionVersion}</span>
         <span className="source-actions">
@@ -104,10 +104,11 @@ export function LinkedThreadCard({
         </span>
       </div>
       <div className="row muted small source-counts" data-testid="research-reply-thread-meta">
+        <span><span>Last verified</span> · {formatTime(thread.verifiedAt)}</span>
         <span><span>Last successful read</span> · {thread.lastSuccessAt ? formatTime(thread.lastSuccessAt) : <span>Not refreshed yet</span>}</span>
         <span><span>New replies</span> · {thread.newReplies}</span>
         <span><span>Stories</span> · {thread.storyCount}</span>
-        <span><span>Unique messages</span> · {thread.uniqueMessages}</span>
+        <span><span>Unique messages</span> · {thread.activeMessages}</span>
         {thread.ownMessages > 0 && <span><span>Own messages excluded</span> · {thread.ownMessages}</span>}
         {thread.deletedMessages > 0 && <span><span>Deleted or unavailable</span> · {thread.deletedMessages}</span>}
       </div>
@@ -115,7 +116,7 @@ export function LinkedThreadCard({
       <DraftAuthor target={thread.target} />
       {thread.lastError && (
         <div data-testid="research-reply-error">
-          <Hint tone="warn"><span translate="no">{thread.lastError}</span></Hint>
+          <Hint tone="warn"><span>{thread.lastError}</span></Hint>
         </div>
       )}
       {thread.incompleteLastRead && (
@@ -161,13 +162,13 @@ function ReplyStoryRow({
   reload: () => void
 }) {
   const gone = story.evidence.source === 'unverifiable'
-  const latest = story.clarifications[0]
+  const activeMessages = story.messages.filter((message) => message.state === 'active' && !message.isOwn).length
   return (
     <li className={`source-row${story.evidence.counts ? '' : ' source-out'}`} data-testid="research-reply-story">
       <div className="row source-top">
         <Badge tone="info">Reply to your question</Badge>
-        <strong translate="no">{story.evidence.summary}</strong>
-        {story.messages.length > 1 && <Badge>{story.messages.length} <span>messages in one story</span></Badge>}
+        <strong><EvidenceSummary text={story.evidence.summary} /></strong>
+        {activeMessages > 1 && <Badge>{activeMessages} <span>messages in one story</span></Badge>}
         {gone && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
         {!story.evidence.included && <Badge>Excluded by you</Badge>}
       </div>
@@ -192,13 +193,13 @@ function ReplyStoryRow({
                 {msg.excerpt ? (
                   <p translate="no">{msg.excerpt}</p>
                 ) : (
-                  <p className="muted small">Original text is no longer available.</p>
+                  <p className="muted small">{msg.state === 'active' ? 'Open the original for the full reply.' : 'Original text is no longer available.'}</p>
                 )}
               </li>
             ))}
           </ol>
           <ClarificationEditor
-            key={`${story.evidenceId}:${latest?.id ?? ''}:${latest?.rejectedAt ?? ''}`}
+            key={clarificationEditorKey(story)}
             study={study}
             thread={thread}
             story={story}
@@ -209,6 +210,15 @@ function ReplyStoryRow({
       </Disclosure>
     </li>
   )
+}
+
+export function latestClarification(story: ResearchReplyStory) {
+  return story.clarifications.find((draft) => draft.targetMessageId === story.clarifyTargetMessageId)
+}
+
+export function clarificationEditorKey(story: ResearchReplyStory): string {
+  const latest = latestClarification(story)
+  return `${story.evidenceId}:${story.clarifyTargetMessageId ?? ''}:${latest?.id ?? ''}:${latest?.rejectedAt ?? ''}`
 }
 
 export function ClarificationEditor({
@@ -225,9 +235,9 @@ export function ClarificationEditor({
   reload: () => void
 }) {
   const ref = { productId: study.productId, studyId: study.id }
-  const latest = story.clarifications[0]
+  const latest = latestClarification(story)
   const current = latest && !latest.rejectedAt && latest.targetActive ? latest : undefined
-  const [text, setText] = useState(current?.text ?? suggestion)
+  const [text, setText] = useState(current?.text ?? thread.clarificationSuggestion ?? suggestion)
   const unchanged = !!current && current.text === text.trim()
 
   const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
@@ -388,7 +398,8 @@ export function ManualLinkCard({
             <li key={item.id} className="source-row">
               <div className="row source-top">
                 <Badge tone="info">Link you added</Badge>
-                <strong translate="no">{item.summary}</strong>
+                <strong><EvidenceSummary text={item.summary} /></strong>
+                {item.source === 'unverifiable' && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
                 {item.channel && <span className="muted small" translate="no">{item.channel}</span>}
               </div>
               <AddressLink url={item.url}>Open the original</AddressLink>
@@ -404,7 +415,7 @@ export function ManualLinkCard({
         }}
       >
         <fieldset className="search-fields" disabled={action.busy || inactive}>
-          <div className="search-pair">
+          <div className="form-row search-pair">
             <Field label="Channel">
               <select
                 className="input"
@@ -464,7 +475,7 @@ export function ManualLinkCard({
               onChange={(event) => setSummary(event.target.value)}
             />
           </Field>
-          <div className="search-pair">
+          <div className="form-row search-pair">
             <Field label="Key quote (optional)">
               <input
                 className="input"

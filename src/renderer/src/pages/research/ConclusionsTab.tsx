@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { STORY_SCENARIOS } from '../../../../shared/research'
 import type {
   AnalysisResult,
   AnalysisStory,
@@ -12,9 +13,12 @@ import type {
   StudyDetail
 } from '../../../../shared/research'
 import {
+  countUnits,
+  effectiveStoryOrigin,
   emptySetReason,
   hasActiveFilters,
   hasNarrowingFilters,
+  type ResearchDrilldownOptions,
   type ResearchFilters
 } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
@@ -22,7 +26,7 @@ import { call, useAction } from '../../hooks'
 import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime } from '../../ui'
 import { AddressLink } from '../AddressLink'
 import { AnalysisSummary } from './AnalysisPanel'
-import { ORIGIN_LABELS, formatRegionLabel } from './labels'
+import { CollectionIssue, EvidenceSummary, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS } from './labels'
 import { Conclusions } from './Sources'
 
 export function ConclusionsTab({
@@ -44,7 +48,7 @@ export function ConclusionsTab({
   filteredSample: ResearchSample
   filteredThemes: ResearchTheme[]
   filters: ResearchFilters
-  onDrilldown: (label: string, evidenceIds: Id[]) => void
+  onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
   onClearFilters: () => void
   onReload: () => void
 }) {
@@ -130,18 +134,33 @@ export function ConclusionsTab({
           <div className="stack" data-testid="research-conclusions-body">
             <p className="muted small">
               <span>Based on</span> <strong>{activeResult.sample.stories.evidenceIds.length}</strong> <span>included stories</span> (
-              {activeResult.sample.replies.evidenceIds.length} <span>linked-thread replies</span>,{' '}
-              {activeResult.sample.found.evidenceIds.length} <span>found discussions</span>
-              {activeResult.sample.manual.evidenceIds.length > 0 && (
-                <>, {activeResult.sample.manual.evidenceIds.length} <span>manually added links</span></>
-              )}
-              ). {activeResult.sample.stories.unconfirmed} <span>stories with unconfirmed labels</span>.
+              {activeResult.sample.replies.evidenceIds.length} <span>linked-thread replies</span> ({activeResult.sample.replies.unconfirmedLabels} <span>unconfirmed labels</span>),{' '}
+              {activeResult.sample.found.evidenceIds.length} <span>found discussions</span> ({activeResult.sample.found.unconfirmedLabels} <span>unconfirmed labels</span>),{' '}
+              {activeResult.sample.manual.evidenceIds.length} <span>manually added links</span> ({activeResult.sample.manual.unconfirmedLabels} <span>unconfirmed labels</span>)
+              ). {activeResult.sample.stories.unconfirmed} <span>stories with unconfirmed labels</span> · {activeResult.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span>.
             </p>
 
             {activeResult.sample.stories.evidenceIds.length === 0 ? (
               <Hint tone="warn">No included verifiable stories. There is insufficient evidence to assess demand.</Hint>
             ) : (
               <>
+                <h4>Story outcomes</h4>
+                <div className="stack" data-testid="research-conclusion-outcomes">
+                  {STORY_SCENARIOS.map((scenario) => {
+                    const count = activeResult.sample.scenarios[scenario]
+                    return (
+                      <div className="row research-kv-row" key={scenario}>
+                        <span>{SCENARIO_LABELS[scenario]}</span>
+                        <button type="button" className="link-btn" disabled={!count.evidenceIds.length}
+                          onClick={() => onDrilldown(SCENARIO_LABELS[scenario], count.evidenceIds)}
+                          data-testid={`research-conclusion-outcome-${scenario}`}>
+                          {count.evidenceIds.length}
+                        </button>
+                        <span className="muted small">{count.unconfirmedLabels} <span>unconfirmed labels</span></span>
+                      </div>
+                    )
+                  })}
+                </div>
                 <h4>Themes and assumptions</h4>
                 {activeResult.themes.length === 0 ? (
                   <Hint>No labelled themes yet.</Hint>
@@ -167,7 +186,7 @@ export function ConclusionsTab({
                 <ul className="study-history">
                   {activeResult.collectionIssues.map((issue, index) => (
                     <li key={index}>
-                      <span translate="no">{issue.source}</span> · <span>{issue.status}</span> · <span>Question version</span> v{issue.questionVersion}
+                      <CollectionIssue {...issue} />
                     </li>
                   ))}
                 </ul>
@@ -216,7 +235,7 @@ function ThemeCard({
   study: StudyDetail
   theme: ResearchTheme
   stories: AnalysisStory[]
-  onDrilldown: (label: string, evidenceIds: Id[]) => void
+  onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
 }) {
   const maxPerThread = Math.max(0, ...theme.sample.threads.map((thread) => thread.evidenceIds.length))
   const supportLabel = theme.kind === 'assumption' ? 'Supporting stories' : 'Paid or willing stories'
@@ -227,11 +246,11 @@ function ThemeCard({
     const matched = stories.filter((story) => wanted.has(story.evidence.id))
     return (
       <ul className="study-history">
-        {matched.map(({ evidence }) => (
-          <li key={evidence.id}>
-            <Badge>{ORIGIN_LABELS[evidence.origin]}</Badge>{' '}
-            <span translate="no">{evidence.summary}</span>{' '}
-            <AddressLink url={evidence.url}>Open the original</AddressLink>
+        {matched.map((story) => (
+          <li key={story.evidence.id}>
+            <Badge>{ORIGIN_LABELS[effectiveStoryOrigin(story)]}</Badge>{' '}
+            <EvidenceSummary text={story.evidence.summary} />{' '}
+            <AddressLink url={story.evidence.url}>Open the original</AddressLink>
           </li>
         ))}
       </ul>
@@ -243,14 +262,12 @@ function ThemeCard({
       <div className="row source-top">
         <strong translate="no">{theme.title}</strong>
         <Badge>{theme.sample.stories.evidenceIds.length} <span>stories</span></Badge>
-        {theme.sample.stories.unconfirmedLabels > 0 && (
-          <Badge tone="warn">{theme.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span></Badge>
-        )}
+        <Badge tone={theme.sample.stories.unconfirmedLabels ? 'warn' : 'neutral'}>{theme.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span></Badge>
         <span className="source-actions">
           <Button
             variant="quiet"
             disabled={theme.sample.stories.evidenceIds.length === 0}
-            onClick={() => onDrilldown(theme.title, theme.sample.stories.evidenceIds)}
+            onClick={() => onDrilldown('All theme sources', theme.sample.stories.evidenceIds, { detail: theme.title, detailLiteral: true })}
             data-testid="research-theme-drilldown"
           >
             <span>Open stories</span> ({theme.sample.stories.evidenceIds.length})
@@ -263,47 +280,46 @@ function ThemeCard({
           type="button"
           className="link-btn"
           disabled={!theme.support.evidenceIds.length}
-          onClick={() => onDrilldown(`${theme.title} — ${supportLabel}`, theme.support.evidenceIds)}
+          onClick={() => onDrilldown(supportLabel, theme.support.evidenceIds, { detail: theme.title, detailLiteral: true })}
         >
-          <span>{supportLabel}</span>: {theme.support.evidenceIds.length}
+          <span>{supportLabel}</span>: {theme.support.evidenceIds.length} ({theme.support.unconfirmedLabels} <span>unconfirmed labels</span>)
         </button>
         <span>·</span>
         <button
           type="button"
           className="link-btn"
           disabled={!theme.counter.evidenceIds.length}
-          onClick={() => onDrilldown(`${theme.title} — ${counterLabel}`, theme.counter.evidenceIds)}
+          onClick={() => onDrilldown(counterLabel, theme.counter.evidenceIds, { detail: theme.title, detailLiteral: true })}
         >
-          <span>{counterLabel}</span>: {theme.counter.evidenceIds.length}
+          <span>{counterLabel}</span>: {theme.counter.evidenceIds.length} ({theme.counter.unconfirmedLabels} <span>unconfirmed labels</span>)
         </button>
         <span>·</span>
         <button
           type="button"
           className="link-btn"
           disabled={!theme.unclear.evidenceIds.length}
-          onClick={() => onDrilldown(`${theme.title} — Unclear`, theme.unclear.evidenceIds)}
+          onClick={() => onDrilldown('Unclear stories', theme.unclear.evidenceIds, { detail: theme.title, detailLiteral: true })}
         >
-          <span>Unclear stories</span>: {theme.unclear.evidenceIds.length}
+          <span>Unclear stories</span>: {theme.unclear.evidenceIds.length} ({theme.unclear.unconfirmedLabels} <span>unconfirmed labels</span>)
         </button>
       </div>
 
       <div className="muted small">
-        <span>Sample bounds</span>: {theme.sample.threads.length} <span>source threads</span> · {theme.sample.messages.length} <span>Unique messages</span> · {maxPerThread} <span>stories from the same thread at most</span>
+        <span>Sample bounds</span>: {theme.sample.threads.length} <span>source threads</span> ({countUnits(theme.sample.threads, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {theme.sample.messages.length} <span>Unique messages</span> ({countUnits(theme.sample.messages, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {maxPerThread} <span>stories from the same thread at most</span>
         {' · '}
-        {theme.sample.found.evidenceIds.length} <span>found discussions</span>, {theme.sample.replies.evidenceIds.length} <span>linked-thread replies</span>
-        {theme.sample.manual.evidenceIds.length > 0 && <>, {theme.sample.manual.evidenceIds.length} <span>manually added links</span></>}
+        {theme.sample.found.evidenceIds.length} <span>found discussions</span> ({theme.sample.found.unconfirmedLabels} <span>unconfirmed labels</span>), {theme.sample.replies.evidenceIds.length} <span>linked-thread replies</span> ({theme.sample.replies.unconfirmedLabels} <span>unconfirmed labels</span>), {theme.sample.manual.evidenceIds.length} <span>manually added links</span> ({theme.sample.manual.unconfirmedLabels} <span>unconfirmed labels</span>)
       </div>
 
       <div className="muted small">
         <span>Regions</span>:{' '}
         {theme.sample.regions.length > 0
-          ? theme.sample.regions.map((r) => `${formatRegionLabel(r.region, study.geography)} (${r.count.evidenceIds.length})`).join(', ')
+          ? theme.sample.regions.map((r, index) => <span key={r.region}>{index > 0 && ', '}<RegionLabel region={r.region} geography={study.geography} /> ({r.count.evidenceIds.length} · {r.count.unconfirmedLabels} <span>unconfirmed labels</span>)</span>)
           : 'None'}
         {theme.sample.unknownPrice.evidenceIds.length > 0 && (
-          <> · <span>Price unknown</span>: {theme.sample.unknownPrice.evidenceIds.length}</>
+          <> · <span>Price unknown</span>: {theme.sample.unknownPrice.evidenceIds.length} ({theme.sample.unknownPrice.unconfirmedLabels} <span>unconfirmed labels</span>)</>
         )}
         {theme.sample.unknownDate.evidenceIds.length > 0 && (
-          <> · <span>Date unknown</span>: {theme.sample.unknownDate.evidenceIds.length}</>
+          <> · <span>Date unknown</span>: {theme.sample.unknownDate.evidenceIds.length} ({theme.sample.unknownDate.unconfirmedLabels} <span>unconfirmed labels</span>)</>
         )}
       </div>
 

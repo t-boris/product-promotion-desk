@@ -160,6 +160,7 @@ export class RedditApi {
   async expandMore(postFullname: string, moreIds: string[], postPermalink: string, maxRequests = 3): Promise<MappedComments> {
     const out: MappedComments = { comments: [], moreIds: [], removedIds: [], skipped: 0, incomplete: false }
     const removed = new Set<string>()
+    const delivered = new Set<string>()
     const unique = [...new Set(moreIds)]
     const pending = unique.filter((id) => POST_ID.test(id))
     if (pending.length < unique.length) out.incomplete = true // ids that cannot be requested at all
@@ -174,15 +175,25 @@ export class RedditApi {
       }
       const mapped = mapMoreChildren(res.json, postPermalink)
       if (mapped.incomplete) out.incomplete = true
-      out.comments.push(...mapped.comments)
+      for (const comment of mapped.comments) {
+        const id = comment.externalId.replace(/^t1_/, '')
+        if (!delivered.has(id)) out.comments.push(comment)
+        delivered.add(id)
+      }
       for (const id of mapped.removedIds) {
         if (!removed.has(id)) {
           removed.add(id)
           out.removedIds.push(id)
         }
+        delivered.add(id.replace(/^t1_/, ''))
       }
       out.skipped += mapped.skipped
-      pending.push(...mapped.moreIds.filter((id) => POST_ID.test(id)))
+      // A successful response may silently omit requested IDs. Retry missing IDs
+      // within the existing request budget, retaining every unaccounted-for ID.
+      const unread = [...batch, ...mapped.moreIds].filter((id) => POST_ID.test(id) && !delivered.has(id))
+      pending.push(...unread)
+      const remaining = [...new Set(pending)].filter((id) => !delivered.has(id))
+      pending.splice(0, pending.length, ...remaining)
     }
     out.moreIds = pending
     if (pending.length > 0) out.incomplete = true

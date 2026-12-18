@@ -6,6 +6,7 @@ import Database from 'better-sqlite3'
 import { seedChannel } from '../../connectors/test-helpers'
 import { RedditConnector } from '../../connectors/reddit/connector'
 import type { LabelReviewInput, StudyRef } from '../../shared/research'
+import { DEFAULT_RESEARCH_FILTERS, versionScopedStory, matchesNonInclusionFilters } from '../../shared/research-filters'
 import { makeTestCore, type TestCore } from '../testing/fakes'
 import { MIGRATIONS } from '../db/migrations'
 import { assumptionsFor } from './labels'
@@ -38,14 +39,17 @@ describe('traceable research analysis (I-6)', () => {
     const [cleanup, venue] = ids()
     return [
       { ...fields, url: 'https://reddit.com/r/Miami/comments/p1/package/', publishedAt: '2025-10-02', region: 'Miami',
+        sourceText: 'We were in Miami and booked the whole birthday bundle because someone else would clean up afterwards. It was worth it.',
         summary: 'A family bought a party package for the cleanup.', relevance: 'Described purchase', action: 'Bought package',
         outcome: 'Cleanup handled', spending: 'Amount not disclosed', payment: 'paid', price: '', scenario: 'purchase', theme: 'Cleanup',
         stances: [{ assumptionId: cleanup, stance: 'for' }, { assumptionId: venue, stance: 'unclear' }] },
       { ...fields, url: 'https://reddit.com/r/Miami/comments/p1/package/c2/', region: null,
+        sourceText: 'Instead of throwing a big event we took our own food to the park, did all the tidying, and had a great time for nothing.',
         summary: 'A second family simplified the celebration to a park picnic and spent $0.', relevance: 'An alternative', action: 'Simplified event',
         outcome: 'Handled cleanup themselves', spending: 'Free alternative', payment: 'free', price: '$0', scenario: 'alternative', theme: 'Cleanup',
         stances: [{ assumptionId: cleanup, stance: 'against' }, { assumptionId: venue, stance: 'unclear' }] },
       { ...fields, url: 'https://example.test/discussions/venue', region: 'Orlando',
+        sourceText: 'I am trying to find a suitable place in Orlando but have not decided on any of the options yet.',
         summary: 'A third family looked for a venue without booking.', relevance: 'No confirmed purchase', difficulty: 'Venue',
         action: 'Searched for venues', outcome: 'No booking stated', payment: 'no_data', price: '', scenario: 'search', theme: 'Venue',
         stances: [{ assumptionId: venue, stance: 'for' }] }
@@ -162,6 +166,27 @@ describe('traceable research analysis (I-6)', () => {
     } })
     expect(insufficient.decisions[0]?.status).toBe('insufficient')
     expect(JSON.stringify(insufficient)).not.toContain('mom@example.com')
+  })
+
+  it('retains distinct collection versions and their stances for the same canonical story', async () => {
+    const first = families()[0]!
+    const assumption = ids()[0]!
+    app.engine.on('research.search.web', JSON.stringify({ finds: [first] }))
+    await search()
+    const id = (await view()).current.stories[0]!.evidence.id
+    await review(id, { label: 'stance', assumptionId: assumption, questionVersion: 1, expectedValue: 'for' })
+    const revised = await app.core.router.call('research.update', { ...ref, version: 1, changes: { question: 'What did other families pay for?' } })
+    expect(revised.version).toBe(2)
+    const { plan } = await app.core.router.call('research.search', ref)
+    app.engine.on('research.search.web', JSON.stringify({ finds: [{ ...first, stances: [{ assumptionId: assumption, stance: 'against' }] }] }))
+    await app.core.router.call('research.search.run', { ...ref, version: 2, plan })
+    const current = (await view()).current
+    expect(current.sample.stories.evidenceIds).toEqual([id])
+    const story = current.stories[0]!
+    expect(story.questionVersions).toEqual([1, 2])
+    for (const version of [1, 2]) expect(matchesNonInclusionFilters(story, { ...DEFAULT_RESEARCH_FILTERS, questionVersion: version })).toBe(true)
+    expect(versionScopedStory(story, 1).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'for', review: 'confirmed' })
+    expect(versionScopedStory(story, 2).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'against', review: 'unconfirmed' })
   })
 
   it('tracks qualitative assumption states with owner confirmation, creates stances on existing stories, and isolates products (I-7)', async () => {
@@ -300,6 +325,50 @@ it('upgrades 421 evidence and preserves prior corrections and snapshots, without
     core = makeTestCore({ dbPath, dataDir: dir }).core
     expect(await core.router.call('research.analysis', ref)).toEqual(view)
     expect(core.db.prepare('SELECT count(*) AS n FROM schema_migrations WHERE id = 422').get()).toEqual({ n: 1 })
+  } finally {
+    await core.shutdown()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('upgrades 423 research records with new version membership and clears stored reply body excerpts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'research-review-migration-'))
+  const dbPath = join(dir, 'desk.sqlite')
+  const db = new Database(dbPath)
+  db.pragma('foreign_keys = ON')
+  db.exec('CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+  for (const m of MIGRATIONS.filter((migration) => migration.id < 424)) {
+    db.exec(m.sql)
+    db.prepare("INSERT INTO schema_migrations VALUES (?, ?, 'then')").run(m.id, m.name)
+  }
+  db.exec(`
+    INSERT INTO products (id, name, created_at, updated_at) VALUES ('v', 'VIVAA', 'then', 'then');
+    INSERT INTO accounts (id, platform, label, status, identity, partition, created_at) VALUES ('a', 'reddit', 'Maria', 'ready', 'maria', 'persist:a', 'then');
+    INSERT INTO channels (id, product_id, account_id, connector_id, platform, target, url, settings_json, created_at) VALUES ('c', 'v', 'a', 'reddit', 'reddit', 'r/test', 'https://reddit.com/r/test/', '{}', 'then');
+    INSERT INTO research_studies (id, product_id, created_at, updated_at) VALUES ('s', 'v', 'then', 'then');
+    INSERT INTO research_questions VALUES ('s', 1, 'Question one', 'then'), ('s', 2, 'Question two', 'later');
+    INSERT INTO research_threads VALUES ('s', 'c', 't3_abc', 'https://reddit.com/comments/abc', 'then');
+    INSERT INTO research_linked_threads (id, study_id, question_version, target_json, external_id, url, provenance, original_author_matches, verified_at)
+      VALUES ('lt', 's', 1, '{}', 't3_abc', 'https://reddit.com/comments/abc', 'owner_link', 1, 'then');
+    INSERT INTO research_evidence (id, study_id, address, url, origin, summary, first_seen_at, last_seen_at, updated_at)
+      VALUES ('e', 's', 'https://reddit.com/comments/abc/_/c1', 'https://reddit.com/comments/abc/_/c1', 'reply', 'Buyer described an event.', 'then', 'then', 'then');
+    INSERT INTO research_story_analysis (evidence_id, question_version) VALUES ('e', 1);
+    INSERT INTO research_story_stances VALUES ('e', 'a2', 2, 'The second assumption', 'against');
+    INSERT INTO research_thread_messages (id, study_id, linked_thread_id, channel_id, thread_external_id, message_external_id, author_key, story_key, evidence_id, url, content_hash, excerpt, first_seen_at, last_seen_at, updated_at)
+      VALUES ('m', 's', 'lt', 'c', 't3_abc', 't1_c1', 'hash', 'hash', 'e', 'https://reddit.com/comments/abc/_/c1', 'bodyhash', 'Call me at mom@example.com', 'then', 'then', 'then');
+  `)
+  db.close()
+  const ref = { productId: 'v', studyId: 's' }
+  let core = makeTestCore({ dbPath, dataDir: dir }).core
+  try {
+    expect((await core.router.call('research.analysis', ref)).current.stories[0]).toMatchObject({ questionVersions: [1, 2], effectiveOrigin: 'reply' })
+    expect(core.db.prepare('SELECT id, excerpt, content_hash FROM research_thread_messages').get()).toEqual({ id: 'm', excerpt: '', content_hash: 'bodyhash' })
+    expect(core.services.researchEvidence!.guardsThread('c', 't3_abc')).toBe(true)
+    expect(core.db.pragma('foreign_key_check')).toEqual([])
+    await core.shutdown()
+    core = makeTestCore({ dbPath, dataDir: dir }).core
+    expect(core.db.prepare('SELECT count(*) AS n FROM schema_migrations WHERE id = 424').get()).toEqual({ n: 1 })
+    expect(core.db.prepare('SELECT excerpt FROM research_thread_messages WHERE id = ?').get('m')).toEqual({ excerpt: '' })
   } finally {
     await core.shutdown()
     rmSync(dir, { recursive: true, force: true })

@@ -121,6 +121,7 @@ export interface SearchResult {
   status: SearchStatus
   issue?: 'login' | 'unreachable'
   found: number
+  detail?: string
 }
 
 export interface SearchView {
@@ -157,6 +158,7 @@ export interface ResearchDraftTarget {
   role: string | null
   profileKind: ProfileKind | null
   disclosure: string
+  suggestion?: { title: string; text: string }
   /** Fingerprint of the exact choice displayed to the owner. */
   key: string
 }
@@ -198,6 +200,7 @@ export interface ResearchLinkedThread {
   /** The connector verified that the selected account wrote the original post. */
   originalAuthorMatches: boolean
   verifiedAt: IsoTime
+  threadState?: ResearchThreadState
 }
 
 export interface ResearchQuestionsView {
@@ -278,6 +281,7 @@ export interface ResearchReplyStory {
 }
 
 export interface ResearchLinkedThreadStatus extends ResearchLinkedThread {
+  clarificationSuggestion?: string
   lastRunAt: IsoTime | null
   lastSuccessAt: IsoTime | null
   lastError: string | null
@@ -364,6 +368,10 @@ export interface StoryStance extends Assumption {
 export interface AnalysisStory {
   evidence: Evidence
   questionVersion: number | null
+  /** Every question version under which this story was collected or linked. */
+  questionVersions?: number[]
+  /** Current linked-reply provenance; evidence.origin remains the original discovery route. */
+  effectiveOrigin?: EvidenceOrigin
   labelled: boolean
   payment: PaymentState
   price: string | null
@@ -435,6 +443,7 @@ export interface ResearchDecision {
 }
 export interface AnalysisView {
   current: AnalysisResult
+  labelIssue?: string
   snapshots: AnalysisSnapshot[]
   decisions: ResearchDecision[]
   metrics: { correctedLabels: number; labelCorrectionEvents: number; decisionCorrections: number; correctedConclusions: number }

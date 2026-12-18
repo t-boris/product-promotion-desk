@@ -12,6 +12,7 @@ import type { Ingestor } from '../pipeline/ingest'
 import { startAutomation } from '../pipeline/lifecycle'
 import { FlowStore } from '../pipeline/store'
 import { FakeEngine, makeTestCore, type TestCore } from '../testing/fakes'
+import { ResearchRead } from './intake'
 
 const threadUrl = 'https://www.reddit.com/r/test/comments/abc/title/?utm_source=share'
 const threadPath = '/r/test/comments/abc.json'
@@ -308,6 +309,227 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await evidenceView()).conclusions).toEqual([snapshot])
   })
 
+  it('keeps reply context metadata and one bounded story quote across unchanged refreshes', async () => {
+    const shortBody = 'Toby liked the party.'
+    const ownBody = 'My son Leo and email owner@example.com'
+    await linkThread('maria_vivaa', [
+      commentThing({ id: 'c1', author: 'buyer', body: shortBody }),
+      commentThing({ id: 'c2', author: 'maria_vivaa', parent: 't1_c1', body: ownBody })
+    ])
+    engine.on('research.replies.extract', () => JSON.stringify({ stories: [{
+      index: 0, summary: 'The family enjoyed the event.', relevance: 'Past-experience answer', quote: shortBody,
+      names: ['Toby'], region: null, situation: 'Birthday', difficulty: '', action: '', outcome: '', spending: '',
+      payment: 'no_data', price: '', scenario: 'other', theme: '', stances: []
+    }] }))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const view = await app.core.router.call('research.replies.refresh', ref)
+      expect(view.threads[0]?.stories[0]?.context).toHaveLength(2)
+      expect(view.threads[0]?.stories[0]?.context.every((message) => message.excerpt === '')).toBe(true)
+      expect(view.threads[0]?.stories[0]?.evidence.quote).toBe('')
+      expect(JSON.stringify(table('research_thread_messages'))).not.toMatch(/Toby|Leo|owner@example.com|liked the party/)
+      expect(JSON.stringify(table('research_evidence'))).not.toMatch(/Toby|liked the party/)
+    }
+    expect(engine.calls.filter((call) => call.label === 'research.replies.extract')).toHaveLength(1)
+  })
+
+  it('does not infer deleted replies from malformed listings or missing morechildren results', async () => {
+    await linkThread('maria_vivaa', [
+      commentThing({ id: 'c1', author: 'buyer_a', body: 'First account of the event.' }),
+      commentThing({ id: 'c2', author: 'buyer_b', body: 'Second account of the event.' })
+    ])
+    await app.core.router.call('research.replies.refresh', ref)
+    seeded.page.route(threadPath, [listing([postThing({ id: 'abc', author: 'maria_vivaa', numComments: 2 })]), null])
+    const malformed = await app.core.router.call('research.replies.refresh', ref)
+    expect(malformed.threads[0]).toMatchObject({ incompleteLastRead: true, activeMessages: 2 })
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [moreStub(['c1', 'c2'])]))
+    seeded.page.route('/api/morechildren.json', { json: { errors: [], data: { things: [commentThing({ id: 'c2', author: 'buyer_b', body: 'Second account of the event.' })] } } })
+    const partial = await app.core.router.call('research.replies.refresh', ref)
+    expect(partial.threads[0]).toMatchObject({ incompleteLastRead: true, activeMessages: 2 })
+    expect((await evidenceView()).items.every((item) => item.counts)).toBe(true)
+  })
+
+  it('recognizes deleted original threads in scheduled monitoring and retires matching source evidence', async () => {
+    const evidence = app.core.services.researchEvidence!
+    evidence.intake(ref, [{
+      url: threadUrl, origin: 'web_search', summary: 'A family tradeoff from an earlier discussion.',
+      source: ResearchRead.seal('We went with a simpler package because it fit our budget.')
+    }])
+    await linkThread('another_parent', [commentThing({ id: 'c1', author: 'buyer', body: 'We hosted a park picnic.' })])
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(2)
+    seeded.page.route(listingPath, listing([postThing({ id: 'abc', author: 'another_parent', selftext: '[deleted]', numComments: 1 })]))
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'another_parent', selftext: '[deleted]', numComments: 1 },
+      [commentThing({ id: 'c1', author: 'buyer', body: 'We hosted a park picnic.' })]))
+    await app.core.services.monitor!.runChannel(seeded.channel.id, { scheduled: true })
+    expect((await repliesView()).threads[0]).toMatchObject({ threadState: 'removed', lastErrorKind: 'removed', activeMessages: 0 })
+    expect((await evidenceView()).items.every((item) => item.source === 'unverifiable')).toBe(true)
+  })
+
+  it('reconciles explicit removal markers discovered during search with linked reply evidence and prior conclusions', async () => {
+    const former = app.core.services.researchEvidence!.intake(ref, [{ url: threadUrl, origin: 'web_search', summary: 'Earlier event planning.',
+      source: ResearchRead.seal('We arranged a small celebration for our family.') }]).added[0]!
+    const comments = [commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 for setup in Miami.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'Thanks for those tips.' })]
+    await linkThread('another_parent', comments)
+    await app.core.router.call('research.replies.refresh', ref)
+    const snapshot = (await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })).snapshots[0]
+    const replyId = (await repliesView()).threads[0]!.stories[0]!.evidenceId
+    const { plan } = await app.core.router.call('research.search', ref)
+    const attach = () => app.core.router.call('research.search.run', { ...ref, version: 1, plan: { ...plan, web: false, links: [{ url: threadUrl, channelId: seeded.channel.id }] } })
+    engine.on('research.search.extract', JSON.stringify({ finds: [] }))
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'another_parent', numComments: 2 }, [
+      commentThing({ id: 'c1', postId: 'abc', author: '[deleted]', body: '[deleted]' }), comments[1]
+    ]))
+    await attach()
+    const records = (await evidenceView()).items
+    expect(records.find((item) => item.id === replyId)?.counts).toBe(false)
+    expect(records.find((item) => item.id === former)?.counts).toBe(true)
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items.find((item) => item.id === replyId)).toMatchObject({ region: '', counts: true })
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'another_parent', removedByCategory: 'moderator' }, []))
+    expect((await attach()).results[0]?.status).toBe('removed')
+    expect((await repliesView()).threads[0]).toMatchObject({ threadState: 'removed', activeMessages: 0 })
+    expect((await evidenceView()).items.every((item) => !item.counts)).toBe(true)
+    expect((await app.core.router.call('research.analysis', ref)).snapshots[0]).toEqual(snapshot)
+  })
+
+  it('acknowledges fresh replies only after a successful calculation and scrubs earlier context copies when labels reveal a name', async () => {
+    engine.toolFree = false
+    await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'Toby enjoyed the celebration.' })])
+    await app.core.router.call('research.replies.refresh', ref)
+    const evidenceId = (await evidenceView()).items[0]!.id
+    // Simulate a legacy context row and earlier owner correction written before the extractor identified the name.
+    app.core.db.prepare('UPDATE research_thread_messages SET excerpt = ? WHERE evidence_id = ?').run('Toby enjoyed the celebration.', evidenceId)
+    await app.core.router.call('research.evidence.correct', { ...ref, evidenceId, changes: { summary: 'Toby enjoyed the celebration.' } })
+    await app.core.router.call('research.setPaused', { ...ref, paused: true })
+    await expect(app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })).rejects.toMatchObject({ code: 'invalid_state' })
+    expect((await app.core.router.call('research.get', ref)).newReplies).toBe(1)
+    expect((await repliesView()).threads[0]?.newReplies).toBe(1)
+    await app.core.router.call('research.setPaused', { ...ref, paused: false })
+    engine.toolFree = true
+    engine.on('research.analysis.label', JSON.stringify({ situation: 'A celebration', difficulty: '', action: '', outcome: 'Enjoyed it', spending: '',
+      payment: 'no_data', price: '', scenario: 'other', theme: 'Celebration', names: ['Toby'], stances: [] }))
+    const result = await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
+    expect(result.current.stories[0]?.labelled).toBe(true)
+    expect(JSON.stringify([table('research_thread_messages'), table('research_evidence'), table('research_corrections'), await repliesView()])).not.toContain('Toby')
+    expect((await app.core.router.call('research.get', ref)).newReplies).toBe(0)
+    expect((await repliesView()).threads[0]?.newReplies).toBe(0)
+  })
+
+  it('keeps one excluded story across out-of-order edits and late rediscovery of an alias', async () => {
+    const comments = [
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', created: 1_760_000_100, body: 'Our party cost $250.' }),
+      commentThing({ id: 'c1', postId: 'abc', author: 'buyer', created: 1_760_000_000, body: 'We hired help for the event.' })
+    ]
+    await linkThread('maria_vivaa', comments)
+    await app.core.router.call('research.replies.refresh', ref)
+    const story = (await evidenceView()).items[0]!
+    await app.core.router.call('research.evidence.setIncluded', { ...ref, evidenceId: story.id, included: false })
+    await app.core.router.call('research.evidence.correct', { ...ref, evidenceId: story.id, changes: { spending: 'Owner verified the cost' } })
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', created: 1_760_000_100, body: 'Actually the party cost $300.' }),
+      comments[1]
+    ]))
+    await app.core.router.call('research.replies.refresh', ref)
+    app.core.services.researchEvidence!.intake(ref, [{
+      url: 'https://reddit.com/comments/abc/_/c2', origin: 'web_search', summary: 'Rediscovered the same respondent.',
+      source: ResearchRead.seal('Actually the party cost $300.')
+    }])
+    const after = (await evidenceView()).items
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({ id: story.id, included: false, spending: 'Owner verified the cost' })
+    expect(new Set(table('research_thread_messages').map((message) => message.evidence_id))).toEqual(new Set([story.id]))
+  })
+
+  it('uses a previously found non-anchor reply as the grouped story and preserves its curation', async () => {
+    const found = app.core.services.researchEvidence!.intake(ref, [{
+      url: 'https://reddit.com/comments/abc/_/c2', origin: 'web_search',
+      summary: 'The family purchased decorations.', source: ResearchRead.seal('We found help with the balloons.')
+    }])
+    const evidenceId = found.added[0]!
+    await app.core.router.call('research.evidence.setIncluded', { ...ref, evidenceId, included: false })
+    await linkThread('maria_vivaa', [
+      commentThing({ id: 'c1', postId: 'abc', author: 'buyer', created: 1_760_000_000, body: 'We booked the package.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', created: 1_760_000_100, body: 'We found help with the balloons.' })
+    ])
+    const reply = await app.core.router.call('research.replies.refresh', ref)
+    expect(reply.threads[0]?.stories).toHaveLength(1)
+    expect(reply.threads[0]?.stories[0]).toMatchObject({ evidenceId, evidence: { included: false } })
+    expect((await evidenceView()).items).toHaveLength(1)
+    expect(new Set(table('research_thread_messages').map((message) => message.evidence_id))).toEqual(new Set([evidenceId]))
+  })
+
+  it('retires a story reclassified as own even when the incomplete read omits a message', async () => {
+    const comments = [
+      commentThing({ id: 'c1', postId: 'abc', author: 'later_login', body: 'A paid service in Miami.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'later_login', body: 'A follow-up note.' })
+    ]
+    await linkThread('maria_vivaa', comments)
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(1)
+    const account = seedChannel(app, { target: 'r/other', identity: 'later_login' })
+    app.core.db.prepare('UPDATE channels SET product_id = ? WHERE id = ?').run(ref.productId, account.channel.id)
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [comments[0], moreStub(['_'])]))
+    const view = await app.core.router.call('research.replies.refresh', ref)
+    expect(view.threads[0]).toMatchObject({ activeMessages: 0, uniqueMessages: 0, ownMessages: 2, storyCount: 0 })
+    expect((await evidenceView()).items.every((item) => !item.counts)).toBe(true)
+    const rediscovered = app.core.services.researchEvidence!.intake(ref, [
+      { url: threadUrl, origin: 'web_search', summary: 'From an original post.', source: ResearchRead.seal('How did you plan the birthday?') },
+      { url: 'https://reddit.com/comments/abc/_/c1', origin: 'web_search', summary: 'From a comment.', source: ResearchRead.seal('A paid service in Miami.') }
+    ])
+    expect(rediscovered.added).toEqual([])
+    expect((await evidenceView()).items.every((item) => !item.counts)).toBe(true)
+  })
+
+  it('uses the linked channel language for clarification suggestions and English for stored owner-facing fallback', async () => {
+    await app.core.router.call('research.update', { ...ref, version: 1, changes: { language: 'ru' } })
+    await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', body: 'We arranged a party.' })])
+    engine.toolFree = false
+    const first = await app.core.router.call('research.replies.refresh', ref)
+    expect(first.threads[0]?.clarificationSuggestion).toMatch(/^Thanks for sharing/)
+    expect(first.threads[0]?.stories[0]?.evidence.summary).toMatch(/^Buyer reply/)
+    app.core.db.prepare("UPDATE channels SET settings_json = json_set(settings_json, '$.languages', json('[\"ru\"]')) WHERE id = ?").run(seeded.channel.id)
+    const russian = await repliesView()
+    expect(russian.threads[0]?.clarificationSuggestion).toMatch(/^Спасибо/)
+  })
+
+  it('preserves accumulated facts on extraction failure and retries live input, but clears facts whose source was removed', async () => {
+    const comments = [
+      commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 for setup in Miami.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'Thanks for these tips.' })
+    ]
+    await linkThread('maria_vivaa', comments)
+    await app.core.router.call('research.replies.refresh', ref)
+    const before = (await evidenceView()).items[0]!
+    expect(before.region).toBe('Miami')
+    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([before.id])
+    const script = engine.scripts.get('research.replies.extract')!
+    engine.toolFree = false
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [
+      comments[0], commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'Edited follow-up comment.' })
+    ]))
+    const failed = await app.core.router.call('research.replies.refresh', ref)
+    expect(failed.threads[0]?.lastError).toMatch(/tool-free AI engine/)
+    expect((await evidenceView()).items[0]).toMatchObject({ id: before.id, summary: before.summary, region: 'Miami' })
+    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([before.id])
+    expect(table('research_thread_messages').every((message) => message.extraction_pending === 1)).toBe(true)
+    const calls = engine.calls.length
+    engine.toolFree = true
+    engine.scripts.set('research.replies.extract', script)
+    await app.core.router.call('research.replies.refresh', ref)
+    expect(engine.calls.length).toBeGreaterThan(calls)
+    expect(table('research_thread_messages').every((message) => message.extraction_pending === 0)).toBe(true)
+    await app.core.router.call('research.analysis.review', { ...ref, evidenceId: before.id, input: { label: 'payment', expectedValue: 'paid' } })
+    // Now delete the only message that supported both payment and location.
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [
+      commentThing({ id: 'c1', postId: 'abc', author: '[deleted]', body: '[deleted]' }), comments[1]
+    ]))
+    await app.core.router.call('research.replies.refresh', ref)
+    const current = (await app.core.router.call('research.analysis', ref)).current
+    expect(current.sample.payment.paid.evidenceIds).toEqual([])
+    expect((await evidenceView()).items[0]).toMatchObject({ id: before.id, region: '', source: 'verifiable' })
+  })
+
   it('quarantines pre-existing generic rows on link and blocks generic ingestion, inbox, triage, drafting and auto-reply gate for linked threads', async () => {
     const channel = app.core.repos.channel(seeded.channel.id)
     const account = app.core.repos.account(seeded.accountId)
@@ -467,7 +689,7 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect(withManual.manualLinks).toHaveLength(1)
     expect(withManual.manualLinks[0]).toMatchObject({
       origin: 'owner_link',
-      channel: 'instagram: vivaa_miami',
+      channel: 'instagram channel (vivaa_miami)',
       region: 'Miami',
       summary: 'Parent said my son [name] loved the simple package; email [contact].',
       quote: 'Worth every dollar for cleanup.'
