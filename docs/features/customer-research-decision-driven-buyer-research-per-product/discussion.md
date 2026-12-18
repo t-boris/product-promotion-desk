@@ -368,3 +368,20 @@ R46: Actual routed renderer tests, dictionary coverage, no unused component chan
 R47: All six requirements have exactly one Implementation progress heading and criteria reflect current evidence.
 
 Current criteria REQ-018 5/5, REQ-019 7/8, REQ-020 2/5, REQ-021 3/6, REQ-022 7/7, REQ-023 5/6, each with one Implementation progress section. Privacy acceptance remains open for incomplete/name-context evidence, cross-thread respondent issue remains unverified without detail and legacy already-collapsed assumption context cannot be reconstructed. Full-v1 publishing and clarification sending are deferred; DEC-074 is proposed. The supervisor explicitly directed reporting missing_evidence: actual latest 38 entries and prior newer 20 entries and all newer run-assigned R IDs remain unavailable. The supplied 35 and previous 41 local entries have code/evidence records but the exact finding gate is not cleared.
+
+### Agent · 2026-12-18
+
+Round 4 repair, 2026-12-18 (source ab847cf and 097e270 on top of 2f3183f).
+
+The run's findings list was recovered: the Cockpit run record of this implementation run holds all 180 findings with their ids, titles, criteria and details (read-only, allowed by the run supervisor). This closes the evidence gap that failed the earlier attempts. Id map: R1–R47 first and second review at 1f01b36; R48–R68 first review at f5a9fe9 (21 entries); R69–R109 second review at f5a9fe9 (the 41 entries recorded above as local numbers 1–41, in the same order); R110–R145 first review at ad3083a (36 entries); R146–R180 second review at ad3083a (the 35 entries recorded above as local numbers 1–35, in the same order).
+
+R48–R68 and R110–R145 had never been seen in full by a repair step. Result of this round, each with a regression test:
+- Privacy: R48, R49, R50, R54, R110, R111, R112, R113, R114, R115, R116 fixed; R51, R52, R53 no longer reproduce and are pinned by a test. Scrubber rewritten to act on positive evidence and to refuse or blank what it cannot resolve; the owner's own plan is not rewritten; migration 428 reduces every generic copy of a guarded thread once.
+- Collection: R55, R56, R58, R117, R118, R119, R121, R122, R123, R125, R126, R127, R129 fixed; R120 no longer reproduces; R124 fixed by the branch the finding allows plus no AI draft from omitted text (DEC-076, proposed, chosen by the run supervisor, not by the owner).
+- Analysis: R59, R60, R128, R130, R131, R132, R133, R134, R135, R136 fixed; R62, R63 no longer reproduce and are pinned by tests. Migration 429.
+- Renderer and rules: R57, R64, R65, R66, R137, R138, R139, R140, R141, R142, R143, R144 fixed; R61, R67 no longer reproduce and are pinned by tests. The real-engine test (installed Claude Code, synthetic data, no connector writes) now also covers reply summaries, translation and a conclusion after a labelling retry; it passed 2 of 2.
+- Records: R68, R145 — REQ-019 criterion 6 and REQ-021 criterion 6 stay unticked; REQ-021 criterion 3 and REQ-023 criterion 2 are ticked again with the evidence in their progress sections.
+
+Known limits kept open, not claimed fixed beyond the reviewed cases: a child's name in lower case inside ordinary mixed-case text is removed only when the AI reader flags it; the direct read of an omitted comment (R119) rests on a scripted site answer; old duplicate Reddit records (R125) are joined only when the thread is found again; stance rows an earlier build created for the owner (R133) are not cleaned up; arrow-key movement in the Answers list (R142) has no test; no layout measurement in a browser tab was made after the CSS and screen changes; ordinary Reddit callers keep four small differences from main that earlier rounds introduced (one GET instead of two in fetchThread, duplicates inside one batch dropped, an added removedCommentIds field, readComments reading the thread when the count is unknown).
+
+Verification: npm run verify passed on the combined tree: both type checks, ESLint, 404 test files and 8,533 tests passed (7 files, 23 tests skipped), production build renderer index-DOHgIaxJ.js. Log logs/research-round4-verify.log. No push, deployment, live account or publishing.
