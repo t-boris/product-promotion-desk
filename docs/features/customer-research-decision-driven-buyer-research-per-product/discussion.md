@@ -57,3 +57,7 @@ I-2 is in progress on #47 after I-3. REQ-019 still has search, re-search, deleti
 ### Cockpit implementation · 2026-12-18
 
 I-2 service committed in 17e2c8c. The new English and Russian study card ran against the built renderer and an isolated, scripted test core. Its four saved sources included two with unknown regions, excluded by the Miami filter. One excluded source stayed out of the summary after re-search. Browser finding in progress: a publication given only as 2025-10-02 displayed as Oct 1 in Chicago because midnight UTC was localized. Preserve day precision and test this case before completing I-2.
+
+### Cockpit implementation · 2026-12-18
+
+I-2 completed on the feature branch. Search and recovery are in 06e2d06, 17e2c8c, ed7ce9a, 8f34b0a and 778337a. The date finding is resolved. MarkView displayed Oct 2 and 2 окт. for 2025-10-02, with no fabricated time. The test server recorded zero Reddit page writes and zero send actions. A second-page login failure preserved the first page and an independent retry completed the read. All eight REQ-019 criteria are checked. DEC-069 is proposed. No new login, live search, posting or deployment was needed. Public web citations and free-form periods depend on the selected AI reader. Existing threads read elsewhere before registration are not retroactively changed. Full v1 and subsequent issues remain open.
