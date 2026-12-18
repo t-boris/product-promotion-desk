@@ -1,5 +1,6 @@
 import type { Core } from '../core'
 import { ResearchEvidence } from './evidence'
+import { ResearchQuestions } from './questions'
 import { ResearchSearch } from './search'
 import { ResearchStudies } from './studies'
 
@@ -7,6 +8,8 @@ export function register(core: Core): void {
   const studies = new ResearchStudies(core)
   const evidence = new ResearchEvidence(core, studies)
   const search = new ResearchSearch(core, studies, evidence)
+  const questions = new ResearchQuestions(core, studies, evidence)
+  core.services.researchQuestions = questions
   core.services.researchSearch = search
   core.services.research = studies
   core.services.researchEvidence = evidence
@@ -21,6 +24,11 @@ export function register(core: Core): void {
     'research.search.save': (ref) => search.save(ref, ref.version, ref.plan),
     'research.search.run': (ref) => search.run(ref, ref.version, ref.plan),
     'research.search.retry': (ref) => search.retry(ref, ref.runId, ref.index),
+    'research.questions': (ref) => questions.view(ref),
+    'research.questions.save': (ref) => questions.save(ref, ref.questionVersion, ref.expectedDraftId, ref.draft),
+    'research.questions.review': (ref) => questions.review(ref, ref.draftId),
+    'research.questions.reject': (ref) => questions.reject(ref, ref.draftId),
+    'research.questions.link': (ref) => questions.link(ref, ref.questionVersion, ref.channelId, ref.targetKey, ref.url),
     // Reading and the owner's curation only. Records enter through ResearchEvidence.intake, which no screen can call.
     'research.evidence': (ref) => evidence.overview(ref),
     'research.evidence.setIncluded': (ref) => evidence.setIncluded(ref, ref.included),

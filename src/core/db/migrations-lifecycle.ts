@@ -404,5 +404,109 @@ CREATE TABLE research_searches (
   FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
 );
 `
+  },
+  {
+    id: 420,
+    name: 'isolated research question drafts, local review bindings and verified owner links',
+    sql: `
+-- Historical channel/account snapshots deliberately survive changes or removal of a channel.
+-- No opportunities, pipeline drafts, approvals, schedules or send actions reference these IDs.
+CREATE TABLE research_draft_versions (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK (version > 0),
+  question_version INTEGER NOT NULL,
+  channel_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  target_json TEXT NOT NULL,
+  title TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  rejected_at TEXT,
+  UNIQUE (study_id, version),
+  FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
+);
+CREATE TRIGGER research_questions_immutable BEFORE UPDATE ON research_questions
+BEGIN SELECT RAISE(ABORT, 'Research question versions are immutable'); END;
+CREATE TRIGGER research_draft_content_immutable BEFORE UPDATE OF id, study_id, version, question_version, channel_id, account_id, target_json, title, text, created_at ON research_draft_versions
+BEGIN SELECT RAISE(ABORT, 'Research draft versions are immutable'); END;
+
+CREATE TABLE research_draft_reviews (
+  id TEXT PRIMARY KEY,
+  draft_id TEXT NOT NULL REFERENCES research_draft_versions(id) ON DELETE CASCADE,
+  content_hash TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL,
+  invalidated_at TEXT
+);
+CREATE UNIQUE INDEX research_one_current_review ON research_draft_reviews(draft_id) WHERE invalidated_at IS NULL;
+
+-- A review is a local acknowledgement, never send authorization. Invalidate it atomically
+-- with changes, including edits made from other application screens or a change and reversal.
+CREATE TRIGGER research_review_new_draft AFTER INSERT ON research_draft_versions
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = NEW.created_at WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE study_id = NEW.study_id AND id <> NEW.id);
+END;
+CREATE TRIGGER research_review_new_question AFTER INSERT ON research_questions
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = NEW.created_at WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE study_id = NEW.study_id);
+END;
+CREATE TRIGGER research_review_rejected AFTER UPDATE OF rejected_at ON research_draft_versions WHEN NEW.rejected_at IS NOT NULL
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = NEW.rejected_at WHERE draft_id = NEW.id AND invalidated_at IS NULL;
+END;
+CREATE TRIGGER research_review_channel_changed AFTER UPDATE OF account_id, product_id, platform, connector_id, target, url ON channels
+WHEN OLD.account_id IS NOT NEW.account_id OR OLD.product_id IS NOT NEW.product_id OR OLD.platform IS NOT NEW.platform
+  OR OLD.connector_id IS NOT NEW.connector_id OR OLD.target IS NOT NEW.target OR OLD.url IS NOT NEW.url
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE channel_id = OLD.id);
+END;
+CREATE TRIGGER research_review_channel_deleted AFTER DELETE ON channels
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE channel_id = OLD.id);
+END;
+CREATE TRIGGER research_review_account_changed AFTER UPDATE OF identity, label, platform, role_name, profile_id, kind ON accounts
+WHEN OLD.identity IS NOT NEW.identity OR OLD.label IS NOT NEW.label OR OLD.platform IS NOT NEW.platform
+  OR OLD.role_name IS NOT NEW.role_name OR OLD.profile_id IS NOT NEW.profile_id OR OLD.kind IS NOT NEW.kind
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE account_id = OLD.id);
+END;
+CREATE TRIGGER research_review_profile_changed AFTER UPDATE OF role_name, kind ON profiles WHEN OLD.role_name IS NOT NEW.role_name OR OLD.kind IS NOT NEW.kind
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE account_id IN (SELECT id FROM accounts WHERE profile_id = OLD.id));
+END;
+CREATE TRIGGER research_review_language_changed AFTER UPDATE OF language ON research_studies WHEN OLD.language IS NOT NEW.language
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = NEW.updated_at WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE study_id = OLD.id);
+END;
+CREATE TRIGGER research_review_product_changed AFTER UPDATE OF name ON products WHEN OLD.name IS NOT NEW.name
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT d.id FROM research_draft_versions d JOIN research_studies s ON d.study_id = s.id WHERE s.product_id = OLD.id);
+END;
+
+-- Explicitly owner-supplied links verified by a connector read. A found search source can
+-- be guarded by research_threads without being a linked question thread.
+CREATE TABLE research_linked_threads (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  target_json TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  url TEXT NOT NULL,
+  provenance TEXT NOT NULL CHECK (provenance = 'owner_link'),
+  original_author_matches INTEGER NOT NULL CHECK (original_author_matches IN (0,1)),
+  verified_at TEXT NOT NULL,
+  UNIQUE (study_id, external_id),
+  FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
+);
+CREATE INDEX research_link_by_thread ON research_linked_threads(external_id);
+`
   }
 ]

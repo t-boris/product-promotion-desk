@@ -297,12 +297,15 @@ export class ResearchEvidence {
   }
 
   /** Protect a candidate while access is checked, without claiming an unreadable thread for a study. */
-  async checkThread<T>(ref: StudyRef, input: { channelId: Id; externalId: string; url: string }, read: () => Promise<T | null>): Promise<T | null> {
+  async checkThread<T>(ref: StudyRef, input: { channelId: Id; externalId: string; url: string }, read: () => Promise<T | null>, accept?: (verified: T) => void): Promise<T | null> {
     this.studies.requireChannel(ref, input.channelId)
     this.checking.add(input)
     try {
       const verified = await read()
-      if (verified !== null) this.registerThread(ref, input)
+      if (verified !== null) tx(this.core.db, () => {
+        accept?.(verified)
+        this.registerThread(ref, input)
+      })
       return verified
     } finally {
       this.checking.delete(input)

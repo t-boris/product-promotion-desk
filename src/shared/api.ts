@@ -3,7 +3,7 @@
 // Electron IPC or over the loopback HTTP server is invisible to it.
 
 import type { PositioningAnswers } from './positioning'
-import type { Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, NewStudy, ResearchStudy, SearchPlan, SearchView, StudyChanges, StudyDetail, StudyRef } from './research'
+import type { Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, NewStudy, ResearchDraftInput, ResearchQuestionsView, ResearchStudy, SearchPlan, SearchView, StudyChanges, StudyDetail, StudyRef } from './research'
 import type { PlaceStatus } from './post-location'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
@@ -972,6 +972,11 @@ export interface ApiMethods {
   'research.search.save': [StudyRef & { version: number; plan: SearchPlan }, SearchView]
   'research.search.run': [StudyRef & { version: number; plan: SearchPlan }, SearchView]
   'research.search.retry': [StudyRef & { runId: Id; index: number }, SearchView]
+  'research.questions': [StudyRef, ResearchQuestionsView]
+  'research.questions.save': [StudyRef & { questionVersion: number; expectedDraftId: Id | null; draft: ResearchDraftInput }, ResearchQuestionsView]
+  'research.questions.review': [StudyRef & { draftId: Id }, ResearchQuestionsView]
+  'research.questions.reject': [StudyRef & { draftId: Id }, ResearchQuestionsView]
+  'research.questions.link': [StudyRef & { questionVersion: number; channelId: Id; targetKey: string; url: string }, ResearchQuestionsView]
   'research.evidence': [StudyRef, EvidenceView]
   'research.evidence.setIncluded': [EvidenceRef & { included: boolean }, Evidence]
   'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]

@@ -162,3 +162,18 @@
     justify-self: end;
   }
 }
+
+.research-author {
+  margin-block: var(--space-2);
+}
+.research-disclosure {
+  border-left: 2px solid var(--line);
+  padding: var(--space-2);
+  white-space: pre-wrap;
+}
+.research-draft-copy {
+  white-space: pre-wrap;
+}
+.research-draft-actions {
+  flex-wrap: wrap;
+}

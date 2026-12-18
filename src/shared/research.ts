@@ -1,4 +1,4 @@
-import type { Id, IsoTime, OpportunityState } from './types'
+import type { Id, IsoTime, OpportunityState, ProfileKind } from './types'
 
 export const RESEARCH_STAGES = ['question', 'search', 'own_question', 'replies', 'summary', 'decision', 'ended'] as const
 export type ResearchStage = (typeof RESEARCH_STAGES)[number]
@@ -142,4 +142,73 @@ export function searchSources(plan: SearchPlan): SearchSource[] {
 
 export function retryable(status: SearchStatus): boolean {
   return ['unreachable', 'login', 'partial', 'failed', 'interrupted'].includes(status)
+}
+
+// Research questions are prepared and reviewed locally. Their IDs have no publication
+// meaning: neither a draft version nor its review is a pipeline opportunity or approval.
+export interface ResearchDraftTarget {
+  channelId: Id
+  platform: string
+  target: string
+  destination: string
+  accountId: Id
+  author: string
+  identity: string | null
+  role: string | null
+  profileKind: ProfileKind | null
+  disclosure: string
+  /** Fingerprint of the exact choice displayed to the owner. */
+  key: string
+}
+
+export interface ResearchDraftInput {
+  channelId: Id
+  targetKey: string
+  title: string
+  text: string
+}
+
+export interface ResearchDraftReview {
+  contentHash: string
+  reviewedAt: IsoTime
+  invalidatedAt: IsoTime | null
+}
+
+export interface ResearchDraftVersion {
+  id: Id
+  version: number
+  questionVersion: number
+  target: ResearchDraftTarget
+  title: string
+  /** Editable part of the question. The disclosure in target is appended to this text. */
+  text: string
+  createdAt: IsoTime
+  rejectedAt: IsoTime | null
+  review: ResearchDraftReview | null
+  targetCurrent: boolean
+}
+
+export interface ResearchLinkedThread {
+  id: Id
+  questionVersion: number
+  target: ResearchDraftTarget
+  externalId: string
+  url: string
+  provenance: 'owner_link'
+  /** The connector verified that the selected account wrote the original post. */
+  originalAuthorMatches: boolean
+  verifiedAt: IsoTime
+}
+
+export interface ResearchQuestionsView {
+  questionVersion: number
+  suggestion: { title: string; text: string }
+  targets: ResearchDraftTarget[]
+  drafts: ResearchDraftVersion[]
+  threads: ResearchLinkedThread[]
+}
+
+/** The exact text shown for review, including the affiliation sentence. */
+export function researchDraftText(text: string, disclosure: string): string {
+  return text.trim() + '\n\n' + disclosure
 }

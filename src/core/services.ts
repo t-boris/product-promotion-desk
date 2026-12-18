@@ -6,6 +6,7 @@ import type { PostMissionService } from './browser-agent/post-submit'
 import type { PublicFiles } from './ports'
 import type { WatchMissionService } from './browser-agent/watch'
 import type { ResearchMissionService } from './browser-agent/research'
+import type { ResearchQuestions } from './research/questions'
 import type { ResearchSearch } from './research/search'
 import type { ResearchEvidence } from './research/evidence'
 import type { ResearchStudies } from './research/studies'
@@ -185,6 +186,7 @@ export interface CoreServices {
   /** The only writer of research records, and what the generic reader asks about a thread (DEC-066). */
   researchEvidence?: ResearchEvidence
   researchSearch?: ResearchSearch
+  researchQuestions?: ResearchQuestions
   /** How a picture of a post is fetched (the network and the name lookup); absent means the real ones. A seam for tests: nothing sets it in the application. */
   pictureDeps?: DownloadDeps
   channels?: ChannelsService
