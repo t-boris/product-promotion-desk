@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview — Customer Research</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+
+<!-- Reviewer navigation (not part of the app) -->
+<header class="pv-bar">
+  <div class="pv-title">Превью: Customer Research <span>· статический макет, данные выдуманы</span></div>
+  <nav class="pv-groups">
+    <div class="pv-group"><b>Список</b>
+      <a href="#list">Исследования</a><a href="#list-empty">Пусто</a><a href="#new">Новое</a><a href="#new-error">Новое: пустой вопрос</a>
+    </div>
+    <div class="pv-group"><b>Исследование</b>
+      <a href="#assumptions">Assumptions</a><a href="#questions">Questions</a><a href="#answers">Answers</a><a href="#statistics">Statistics</a><a href="#conclusions">Conclusions</a>
+    </div>
+    <div class="pv-group"><b>Поиск</b>
+      <a href="#search-plan">План запуска</a><a href="#search-running">Идёт</a><a href="#search-empty">Пусто</a><a href="#search-errors">Ошибки / частично</a>
+    </div>
+    <div class="pv-group"><b>Вопрос</b>
+      <a href="#questions">Черновик</a><a href="#questions-blocked">Правила запрещают / неясны</a><a href="#questions-sent">Отправлен + сбор ответов</a><a href="#questions-uncertain">Неясный исход</a><a href="#clarify">Уточнение к ответу</a>
+    </div>
+    <div class="pv-group"><b>Состояния</b>
+      <a href="#statistics-empty">Пустая выборка</a><a href="#conclusions-stale">Итог устарел</a><a href="#conclusions-insufficient">Данных мало</a><a href="#edited">Вопрос изменён</a><a href="#paused">Пауза</a>
+    </div>
+  </nav>
+</header>
+
+<div class="window">
+<div class="shell">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-band"><span class="traffic"><i></i><i></i><i></i></span></div>
+    <div class="brand"><span class="brand-mark"><span></span><span></span><span></span></span>Promotion Desk</div>
+    <button class="product-switch"><span class="prod-dot">V</span>VIVAA<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5.5 6.25 8 3.75l2.5 2.5M5.5 9.75 8 12.25l2.5-2.5"/></svg></button>
+    <nav>
+      <div class="nav-group">
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>Overview</a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>Review<span class="count">2</span></a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><path d="M2 9h3l1 2h4l1-2h3M2 9l2-6h8l2 6v4H2z"/></svg>Inbox<span class="count">4</span></a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Feed<span class="count neutral">12</span></a>
+        <a class="nav-item active" href="#list"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>Research<span class="count neutral">7</span><span class="new-flag">new</span></a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><circle cx="6" cy="6" r="2.5"/><path d="M2 13c0-2.5 2-4 4-4s4 1.5 4 4M11 4.5a2 2 0 1 1 0 4M12 9.5c1.5.5 2.5 1.7 2.5 3.5"/></svg>People</a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><path d="M3 13l2-5 6-6 3 3-6 6z"/></svg>Studio</a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 6h6M5 9h4"/></svg>Posts</a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><path d="M2 8h3l2-4 2 8 2-4h3"/></svg>Channels</a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="6" r="3"/><path d="M3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5"/></svg>Accounts</a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><path d="M8 2v3M8 11v3M2 8h3M11 8h3"/><circle cx="8" cy="8" r="2.5"/></svg>Setup</a>
+      </div>
+      <div class="nav-group nav-foot">
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><path d="M3 3h10v10H3zM5.5 6h5M5.5 8.5h5M5.5 11h3"/></svg>Log</a>
+        <a class="nav-item"><svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.5"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Settings</a>
+      </div>
+    </nav>
+  </aside>
+
+  <main class="content">
+    <!-- Toolbar -->
+    <div class="toolbar">
+      <div class="crumbs" id="crumbs"><span class="page-title">Research</span></div>
+      <div class="toolbar-actions" id="toolbar-list"><button class="btn btn-primary" onclick="location.hash='new'">New study</button></div>
+      <div class="toolbar-actions" id="toolbar-study">
+        <button class="btn" onclick="location.hash='search-plan'">Find stories</button>
+        <button class="btn" onclick="location.hash='questions'">Ask a question</button>
+        <button class="btn">Refresh replies</button>
+        <button class="btn btn-quiet" onclick="location.hash='paused'">Pause</button>
+      </div>
+    </div>
+
+    <div class="page">
+
+      <!-- Study header (shared by study screens) -->
+      <div id="study-head" class="study-head">
+        <div class="sh-main">
+          <div class="sh-q">What should VIVAA offer Miami parents first for a kid's birthday party?</div>
+          <dl class="sh-meta">
+            <div><dt>Product</dt><dd>VIVAA</dd></div>
+            <div><dt>Goal (decision)</dt><dd>Pick the first paid offer to test</dd></div>
+            <div><dt>Audience</dt><dd>Parents of 3–8 y.o. · Miami · English · last 24 months</dd></div>
+            <div><dt>Status</dt><dd id="sh-status"><span class="tag info">Collecting replies</span></dd></div>
+            <div><dt>Last update</dt><dd>Today 14:05</dd></div>
+          </dl>
+        </div>
+        <ol class="stages">
+          <li class="done">Question</li><li class="done">Search</li><li class="cur">Own question</li><li>Summary</li><li>Decision</li>
+        </ol>
+      </div>
+
+      <!-- Filters + tabs -->
+      <div id="study-tabs" class="study-bar">
+        <div class="segmented" role="tablist">
+          <a class="segmented-option" data-tab="assumptions" href="#assumptions">Assumptions</a>
+          <a class="segmented-option" data-tab="questions" href="#questions">Questions</a>
+          <a class="segmented-option" data-tab="answers" href="#answers">Answers <span class="count neutral">7</span></a>
+          <a class="segmented-option" data-tab="statistics" href="#statistics">Statistics</a>
+          <a class="segmented-option" data-tab="conclusions" href="#conclusions">Conclusions</a>
+        </div>
+        <div class="filters">
+          <span class="filter-label">Filters kept across tabs:</span>
+          <span class="chip on">Included</span>
+          <span class="chip">Region: any ▾</span>
+          <span class="chip">Origin: all ▾</span>
+          <span class="chip">Payment: all ▾</span>
+          <span class="chip">Labels: all ▾</span>
+        </div>
+      </div>
+
+      <!-- ============ LIST ============ -->
+      <section data-screen="list">
+        <div class="group-box">
+          <table class="table">
+            <thead><tr><th>Question</th><th>Stage</th><th class="num">New replies</th><th>Last update</th></tr></thead>
+            <tbody>
+              <tr class="clickable" onclick="location.hash='answers'"><td><a href="#answers" class="row-link">What should VIVAA offer Miami parents first for a kid's birthday party?</a></td><td><span class="tag info">Collecting replies</span></td><td class="num"><span class="count neutral">7</span></td><td class="muted">Today 14:05</td></tr>
+              <tr><td>Do parents pay for post-party cleanup separately?</td><td><span class="tag">Reading only — ended</span></td><td class="num muted">—</td><td class="muted">Dec 3</td></tr>
+              <tr><td>Why do families drop venue bookings after the first call?</td><td><span class="tag warn">Paused</span></td><td class="num muted">0</td><td class="muted">Nov 21</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hint">Studies belong to VIVAA only. A study of another product is never listed here, even when it uses an account VIVAA shares.</p>
+      </section>
+
+      <section data-screen="list-empty">
+        <div class="empty">
+          <svg width="40" height="40" viewBox="0 0 16 16" class="empty-glyph"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+          <h2>No research for VIVAA yet</h2>
+          <p>Ask one question tied to a decision. The app reads existing public stories, can post one approved question, and keeps every conclusion linked to its source.</p>
+          <a class="btn btn-primary" href="#new">New study</a>
+        </div>
+      </section>
+
+      <!-- ============ NEW (sheet) ============ -->
+      <section data-screen="new new-error">
+        <div class="behind">
+          <div class="group-box faded"><table class="table"><thead><tr><th>Question</th><th>Stage</th><th class="num">New replies</th><th>Last update</th></tr></thead><tbody><tr><td>Do parents pay for post-party cleanup separately?</td><td><span class="tag">Reading only — ended</span></td><td class="num">—</td><td>Dec 3</td></tr></tbody></table></div>
+        </div>
+        <div class="scrim"></div>
+        <div class="sheet">
+          <h2>New study · VIVAA</h2>
+          <label class="field-label">Your question, in plain words <span class="req">required</span></label>
+          <textarea class="field only-new" rows="3">What should VIVAA offer Miami parents first for a kid's birthday party?</textarea>
+          <textarea class="field invalid only-error" rows="3" placeholder="e.g. What should we offer parents first?"></textarea>
+          <p class="field-error only-error">Write a question to start. Everything else can be added later.</p>
+          <details class="optional" open>
+            <summary>Optional — can be added later</summary>
+            <div class="grid2">
+              <div><label class="field-label">Audience</label><input class="field" value="Parents of 3–8 y.o."></div>
+              <div><label class="field-label">Geography</label><input class="field" value="Miami, FL"></div>
+              <div><label class="field-label">Language</label><select class="field popup"><option>English</option></select></div>
+              <div><label class="field-label">Period</label><select class="field popup"><option>Last 24 months</option></select></div>
+            </div>
+            <label class="field-label">Hypothesis</label><input class="field" value="Parents pay most for not having to clean up afterwards">
+            <label class="field-label">Decision this should inform</label><input class="field" placeholder="e.g. Which offer to test first">
+          </details>
+          <div class="sheet-actions"><a class="btn" href="#list">Cancel</a><button class="btn btn-primary only-new" onclick="location.hash='assumptions'">Create study</button><button class="btn btn-primary only-error" disabled>Create study</button></div>
+        </div>
+      </section>
+
+      <!-- ============ ASSUMPTIONS ============ -->
+      <section data-screen="assumptions" data-study data-tab="assumptions">
+        <div class="pane-list">
+          <div class="card">
+            <div class="card-row"><span class="a-id">A1</span><div class="grow"><b>Parents pay most to avoid the cleanup after the party</b><div class="muted">Linked: 5 stories · 3 for · 1 against · 1 unclear</div></div>
+              <span class="tag success">Supported</span><span class="tag unconf">AI suggestion · not confirmed</span>
+              <select class="field popup sm"><option>Confirm state…</option><option>No data</option><option>Supported</option><option>Contested</option><option>Mixed</option></select></div>
+          </div>
+          <div class="card">
+            <div class="card-row"><span class="a-id">A2</span><div class="grow"><b>Finding a venue is the hardest step</b><div class="muted">Linked: 4 stories · 2 for · 2 against</div></div>
+              <span class="tag warn">Mixed</span><span class="tag ok-owner">Confirmed by owner</span>
+              <button class="btn btn-quiet">Change</button></div>
+          </div>
+          <div class="card">
+            <div class="card-row"><span class="a-id">A3</span><div class="grow"><b>Parents prefer a full package over separate services</b><div class="muted">Linked: 3 stories · 1 for · 2 against</div></div>
+              <span class="tag error-soft">Contested</span><span class="tag unconf">AI suggestion · not confirmed</span>
+              <select class="field popup sm"><option>Confirm state…</option></select></div>
+          </div>
+          <div class="card">
+            <div class="card-row"><span class="a-id">A4</span><div class="grow"><b>Parents book 4+ weeks ahead</b><div class="muted">No linked stories yet</div></div>
+              <span class="tag">No data</span></div>
+          </div>
+          <button class="btn btn-secondary">Add assumption</button>
+          <p class="hint">Evidence states: No data, Supported, Contested, Mixed. No numeric confidence is shown; the owner confirms the final state.</p>
+        </div>
+      </section>
+
+      <!-- ============ QUESTIONS: draft ============ -->
+      <section data-screen="questions" data-study data-tab="questions">
+        <div class="split">
+          <div class="col">
+            <h3 class="sec">Research question <span class="tag">Draft · v1</span></h3>
+            <div class="card">
+              <div class="who">
+                <div><dt>Platform</dt><dd>Reddit</dd></div>
+                <div><dt>Community</dt><dd>r/Miami <button class="btn btn-quiet accent">Change</button></dd></div>
+                <div><dt>Author</dt><dd><span class="avatar">M</span>u/maria_vivaa <span class="tag">Personal profile · Founder</span> <button class="btn btn-quiet accent">Change</button></dd></div>
+              </div>
+              <label class="field-label">Tests assumptions</label>
+              <div class="chips"><span class="chip on">A1 Cleanup</span><span class="chip on">A2 Venue</span><span class="chip">+ A3</span></div>
+              <label class="field-label">Title</label>
+              <input class="field" value="Parents in Miami: how did your kid's last birthday party actually go?">
+              <label class="field-label">Text</label>
+              <textarea class="field" rows="6">Hi all — I'm Maria, I'm building VIVAA, a small party-help service in Miami (disclosure: this is my project). I'm not selling anything here. If you threw a party for a 3–8 year old recently: what was the hardest part, what did you do about it, and did you end up paying for any help? Real stories only, good or bad.</textarea>
+              <div class="disclose"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>Connection to VIVAA is disclosed in the text</div>
+            </div>
+            <div class="action-bar">
+              <button class="btn btn-quiet danger">Reject draft</button>
+              <span class="grow"></span>
+              <span class="hint inline">Editing text, account or community cancels an approval.</span>
+              <button class="btn btn-primary">Approve and send</button>
+            </div>
+          </div>
+          <div class="col side">
+            <h3 class="sec">Community rules · r/Miami</h3>
+            <div class="note success"><b>Posting allowed.</b> Rule 4 permits questions to locals; self-promotion is not allowed, disclosure is required. Account u/maria_vivaa meets karma and age limits.</div>
+            <ol class="rules"><li>Be civil</li><li>No spam or repeated posts</li><li>No self-promotion or links to own business</li><li>Questions to locals welcome; disclose affiliation</li></ol>
+            <p class="hint">The question is sent only through the standard approval and send gate. No second VIVAA account will join this thread.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- QUESTIONS: blocked -->
+      <section data-screen="questions-blocked" data-study data-tab="questions">
+        <div class="split">
+          <div class="col">
+            <h3 class="sec">Research question <span class="tag">Draft · v1</span></h3>
+            <div class="card">
+              <div class="who">
+                <div><dt>Platform</dt><dd>Reddit</dd></div>
+                <div><dt>Community</dt><dd>r/MiamiParents</dd></div>
+                <div><dt>Author</dt><dd><span class="avatar">M</span>u/maria_vivaa <span class="tag">Personal profile · Founder</span></dd></div>
+              </div>
+              <textarea class="field" rows="4">Hi all — I'm Maria, I'm building VIVAA (disclosure: my project)…</textarea>
+            </div>
+            <div class="action-bar"><span class="grow"></span><span class="hint inline">No automatic send: rules forbid this post.</span><button class="btn btn-primary" disabled>Approve and send</button></div>
+            <p class="hint">Reading this community remains available. <a href="#search-plan">Find stories here</a> or end the study after reading only.</p>
+          </div>
+          <div class="col side">
+            <h3 class="sec">Community rules · r/MiamiParents</h3>
+            <div class="note error"><b>Posting forbidden.</b> Rule 2: “No surveys, research or business questions.”</div>
+            <h3 class="sec">Another case: rules unclear</h3>
+            <div class="note warn"><b>Rules unclear.</b> Rules could not be read or do not mention research questions. Nothing is sent automatically; check with the moderators first.</div>
+            <h3 class="sec">Another case: account not eligible</h3>
+            <div class="note warn"><b>u/vivaa_official can't post here</b> — account too new for this community. A brand account is never swapped in for a personal profile silently.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- QUESTIONS: sent + collection -->
+      <section data-screen="questions-sent" data-study data-tab="questions">
+        <div class="split">
+          <div class="col">
+            <h3 class="sec">Research question <span class="tag success">Sent · v2</span></h3>
+            <div class="card">
+              <div class="who">
+                <div><dt>Thread</dt><dd><a class="mono">reddit.com/r/Miami/comments/1h8x2k</a></dd></div>
+                <div><dt>Author</dt><dd><span class="avatar">M</span>u/maria_vivaa · Founder</dd></div>
+                <div><dt>Sent</dt><dd>Dec 15, 10:12</dd></div>
+              </div>
+              <p class="quote">Parents in Miami: how did your kid's last birthday party actually go? …</p>
+            </div>
+            <h3 class="sec">Versions</h3>
+            <table class="table group-box">
+              <thead><tr><th>Version</th><th>Change</th><th class="num">Answers linked</th></tr></thead>
+              <tbody>
+                <tr><td>v2 (current)</td><td>Added “did you pay for any help?”</td><td class="num">5</td></tr>
+                <tr><td>v1</td><td>Original wording</td><td class="num">2</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="col side">
+            <h3 class="sec">Reply collection</h3>
+            <dl class="kv">
+              <div><dt>Last successful read</dt><dd>Today 14:05</dd></div>
+              <div><dt>Schedule</dt><dd>Standard monitoring, ~every 3 h</dd></div>
+              <div><dt>New replies</dt><dd><span class="count neutral">7</span></dd></div>
+              <div><dt>Auto-replies</dt><dd>Off for research threads</dd></div>
+            </dl>
+            <button class="btn">Refresh now</button>
+            <div class="note error" style="margin-top:12px"><b>Last refresh failed</b> at 11:02 — Reddit returned 503. The 7 replies already collected are kept. <button class="btn btn-quiet accent">Retry</button></div>
+            <h3 class="sec">Channel without comment reading</h3>
+            <div class="inline-form"><input class="field" placeholder="Paste a verifiable link to a reply"><button class="btn">Attach</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- QUESTIONS: uncertain -->
+      <section data-screen="questions-uncertain" data-study data-tab="questions">
+        <div class="note warn big"><b>Send outcome uncertain.</b> The send to r/Miami timed out and the post was not found yet. Retry is blocked until this is reconciled, so the question is never posted twice.
+          <div class="note-actions"><button class="btn">Check again</button><button class="btn">It was posted — paste link</button><button class="btn btn-quiet">It was not posted</button></div></div>
+        <div class="card"><div class="who"><div><dt>Community</dt><dd>r/Miami</dd></div><div><dt>Author</dt><dd><span class="avatar">M</span>u/maria_vivaa</dd></div><div><dt>Status</dt><dd><span class="tag warn">Uncertain</span></dd></div></div>
+          <div class="action-bar"><span class="grow"></span><button class="btn btn-primary" disabled>Retry send</button></div></div>
+      </section>
+
+      <!-- ============ ANSWERS ============ -->
+      <section data-screen="answers clarify" data-study data-tab="answers">
+        <div class="split answers">
+          <div class="col list-col">
+            <div class="list-head"><span>Replies to your question</span><span class="muted">5 stories · 9 messages</span></div>
+            <div class="row sel">
+              <div class="row-top"><span class="tag origin-q">Reply · v2</span><b>Paid a package mainly for cleanup</b><span class="tag new">New</span></div>
+              <div class="row-sub"><span class="pay paid">Paid</span> · Miami (stated) · Dec 16 · 3 messages, 1 story</div>
+            </div>
+            <div class="row">
+              <div class="row-top"><span class="tag origin-q">Reply · v2</span><b>Simplified to a park picnic</b></div>
+              <div class="row-sub"><span class="pay free">Free solution</span> · Region unknown · Dec 15</div>
+            </div>
+            <div class="row">
+              <div class="row-top"><span class="tag origin-q">Reply · v1</span><b>Searched venues, no booking yet</b><span class="tag unconf">2 labels unconfirmed</span></div>
+              <div class="row-sub"><span class="pay none">No data</span> · Miami (stated) · Dec 15</div>
+            </div>
+            <div class="row excluded">
+              <div class="row-top"><span class="tag origin-q">Reply · v2</span><b>Brand's own reply</b><span class="tag">Own message — not evidence</span></div>
+            </div>
+            <div class="list-head"><span>Found discussions</span><span class="muted">4 included · 1 excluded</span></div>
+            <div class="row">
+              <div class="row-top"><span class="tag origin-web">Web search</span><b>“Hired a cleanup crew, worth every cent”</b></div>
+              <div class="row-sub"><span class="pay paid">Paid</span> · Region unknown · Mar 2025</div>
+            </div>
+            <div class="row">
+              <div class="row-top"><span class="tag origin-com">r/Miami</span><b>Would pay for setup if under $200</b></div>
+              <div class="row-sub"><span class="pay intent">Willing to pay</span> · Miami (stated) · Aug 2025</div>
+            </div>
+            <div class="row stale">
+              <div class="row-top"><span class="tag origin-web">Web search</span><b>Bounce house disaster</b><span class="tag warn">Original deleted · no longer verifiable</span></div>
+              <div class="row-sub">Excluded from new conclusions · earlier conclusions unchanged</div>
+            </div>
+            <div class="row excluded">
+              <div class="row-top"><span class="tag origin-com">r/Parenting</span><b>Venue price thread (UK)</b><span class="tag">Excluded by owner</span></div>
+              <div class="row-sub"><button class="btn btn-quiet accent">Restore</button></div>
+            </div>
+          </div>
+
+          <div class="col detail">
+            <div class="detail-head">
+              <div><span class="tag origin-q">Reply to your question · v2</span><h2>Paid a package mainly for cleanup</h2>
+              <a class="mono">reddit.com/r/Miami/comments/1h8x2k/…/lq3x9</a> · Dec 16 · Reddit · r/Miami</div>
+              <div class="seg-sm"><span class="on">Included</span><span>Exclude</span></div>
+            </div>
+            <div class="why"><b>Why included:</b> describes a recent 5 y.o. party in Miami and an actual payment for help.</div>
+            <p class="quote">“Honestly the $350 package was for the cleanup, I didn't care about the decor.” <span class="muted">— key quote, personal data removed</span></p>
+            <p class="muted small">Only the summary, these fields, one short quote and the link are stored. Full text, children's names, contacts and exact birth dates are never kept.</p>
+            <table class="labels">
+              <tbody>
+                <tr><th>Situation</th><td>Party for a 5 y.o. at home, ~20 kids</td><td><span class="tag ok-owner">Confirmed</span></td><td></td></tr>
+                <tr><th>Difficulty</th><td>Cleanup after the party</td><td><span class="tag unconf">AI · not confirmed</span></td><td><button class="btn btn-quiet accent">Confirm</button><button class="btn btn-quiet">Correct</button></td></tr>
+                <tr><th>Action</th><td>Bought a party package incl. cleanup</td><td><span class="tag unconf">AI · not confirmed</span></td><td><button class="btn btn-quiet accent">Confirm</button><button class="btn btn-quiet">Correct</button></td></tr>
+                <tr><th>Outcome</th><td>Satisfied, would repeat</td><td><span class="tag corrected">Corrected by owner</span></td><td></td></tr>
+                <tr><th>Payment</th><td><span class="pay paid">Completed payment</span> · $350 stated</td><td><span class="tag unconf">AI · not confirmed</span></td><td><select class="field popup sm"><option>Completed payment</option><option>Willing to pay</option><option>Free solution</option><option>No data</option></select></td></tr>
+                <tr><th>Region</th><td>Miami (stated in reply)</td><td><span class="tag unconf">AI · not confirmed</span></td><td></td></tr>
+              </tbody>
+            </table>
+            <h3 class="sec">Stance toward assumptions</h3>
+            <table class="labels"><tbody>
+              <tr><th>A1 Cleanup</th><td><div class="seg-sm"><span class="on for">For</span><span>Against</span><span>Unclear</span></div></td></tr>
+              <tr><th>A2 Venue</th><td><div class="seg-sm"><span>For</span><span class="on against">Against</span><span>Unclear</span></div></td></tr>
+              <tr><th>A3 Package</th><td><div class="seg-sm"><span class="on for">For</span><span>Against</span><span>Unclear</span></div> <span class="tag unconf">AI · not confirmed</span></td></tr>
+            </tbody></table>
+            <div class="action-bar"><button class="btn">Open context</button><span class="grow"></span><a class="btn btn-secondary" href="#clarify">Ask to clarify…</a></div>
+
+            <div class="clarify only-clarify">
+              <h3 class="sec">Clarification · needs approval</h3>
+              <div class="who"><div><dt>Author</dt><dd><span class="avatar">M</span>u/maria_vivaa — same account as the question</dd></div></div>
+              <textarea class="field" rows="3">Thanks! Was the $350 paid in full, or a deposit? And was cleanup the main reason to choose the package?</textarea>
+              <div class="action-bar"><button class="btn btn-quiet danger">Discard</button><span class="grow"></span><span class="hint inline">Automatic replies are off for research threads.</span><button class="btn btn-primary">Approve and send</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ SEARCH PLAN (sheet over answers) ============ -->
+      <section data-screen="search-plan" data-study data-tab="answers">
+        <div class="behind faded"><div class="card" style="height:220px"></div></div>
+        <div class="scrim"></div>
+        <div class="sheet wide">
+          <h2>Find existing stories</h2>
+          <p class="muted">Read-only: no posts, comments, subscriptions or messages are created. Found text is treated as untrusted plain text.</p>
+          <label class="field-label">Search phrases (AI web search)</label>
+          <ul class="editable">
+            <li><input class="field" value="kids birthday party cleanup Miami"><button class="btn btn-quiet danger">Remove</button></li>
+            <li><input class="field" value="hired party help for toddler birthday worth it"><button class="btn btn-quiet danger">Remove</button></li>
+            <li><input class="field" value="birthday party venue Miami kids experience"><button class="btn btn-quiet danger">Remove</button></li>
+          </ul>
+          <button class="btn btn-quiet accent">+ Add phrase</button>
+          <label class="field-label">Communities you chose (read via connected channels)</label>
+          <ul class="editable">
+            <li><span class="chip on">Reddit · r/Miami</span><span class="muted">via u/maria_vivaa</span><button class="btn btn-quiet danger">Remove</button></li>
+          </ul>
+          <div class="inline-form"><input class="field" placeholder="Add a link to an accessible thread"><button class="btn">Add</button></div>
+          <div class="grid2">
+            <div><label class="field-label">Language</label><select class="field popup"><option>English</option></select></div>
+            <div><label class="field-label">Period</label><select class="field popup"><option>Last 24 months</option></select></div>
+          </div>
+          <div class="sheet-actions"><a class="btn" href="#answers">Cancel</a><a class="btn btn-primary" href="#search-running">Run search</a></div>
+        </div>
+      </section>
+
+      <!-- SEARCH running -->
+      <section data-screen="search-running" data-study data-tab="answers">
+        <div class="run-panel">
+          <div class="run-row"><span class="spinner"></span><b>Searching…</b><span class="muted">Found so far: 3</span><span class="grow"></span><button class="btn btn-quiet">Stop</button></div>
+          <ul class="steps">
+            <li class="ok">Web search: “kids birthday party cleanup Miami” — 2 found</li>
+            <li class="ok">Web search: “hired party help…” — 1 found</li>
+            <li class="busy">Reading r/Miami (last 24 months)…</li>
+            <li>Labelling stories with AI</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- SEARCH empty -->
+      <section data-screen="search-empty" data-study data-tab="answers">
+        <div class="empty">
+          <h2>No stories found</h2>
+          <p>All 3 phrases and r/Miami were read successfully, but nothing matched. This is not evidence of no demand — try broader phrases, a longer period, or post your own question.</p>
+          <div class="row-actions"><a class="btn" href="#search-plan">Edit search</a><a class="btn btn-secondary" href="#questions">Ask a question</a><a class="btn btn-quiet" href="#conclusions-insufficient">Go to conclusions</a></div>
+        </div>
+      </section>
+
+      <!-- SEARCH errors -->
+      <section data-screen="search-errors" data-study data-tab="answers">
+        <div class="note warn big"><b>Search finished partly.</b> 4 stories found and kept. 2 steps failed.
+          <div class="note-actions"><button class="btn">Retry failed steps</button><a class="btn btn-quiet" href="#conclusions">Proceed to conclusions</a></div></div>
+        <ul class="steps results">
+          <li class="ok">Web search: “kids birthday party cleanup Miami” — <b>2 found</b></li>
+          <li class="empty-s">Web search: “birthday party venue Miami kids experience” — <b>nothing found</b></li>
+          <li class="fail">Thread link reddit.com/r/Miami/comments/0zz91 — <b>page unreachable</b> (404) <button class="btn btn-quiet accent">Retry</button></li>
+          <li class="fail">Reading r/Miami — <b>login missing</b>: u/maria_vivaa is signed out <button class="btn btn-quiet accent">Sign in in Accounts</button></li>
+          <li class="ok">Web search: “hired party help…” — <b>2 found</b></li>
+        </ul>
+      </section>
+
+      <!-- ============ STATISTICS ============ -->
+      <section data-screen="statistics" data-study data-tab="statistics">
+        <div class="stat-cards">
+          <a class="stat" href="#answers"><span class="stat-n">2</span><span>Threads</span></a>
+          <a class="stat" href="#answers"><span class="stat-n">14</span><span>Unique messages</span></a>
+          <a class="stat" href="#answers"><span class="stat-n">8</span><span>Selected stories</span><span class="unc">5 with unconfirmed labels</span></a>
+        </div>
+        <p class="hint">Counting unit below: <b>story</b> (one family's experience). n = 8 included. Ten comments from one thread are not ten orders. No market share is extrapolated.</p>
+        <div class="group-box">
+          <table class="table">
+            <thead><tr><th>Payment status</th><th class="num">Stories</th><th class="num">Unconfirmed labels</th><th>Share of sample</th></tr></thead>
+            <tbody>
+              <tr class="clickable"><td><span class="pay paid">Completed payment</span></td><td class="num"><a href="#answers">2</a></td><td class="num">1</td><td><span class="bar" style="--w:25%"></span> 2 of 8</td></tr>
+              <tr class="clickable"><td><span class="pay intent">Willing to pay</span></td><td class="num"><a href="#answers">2</a></td><td class="num">1</td><td><span class="bar" style="--w:25%"></span> 2 of 8</td></tr>
+              <tr class="clickable"><td><span class="pay free">Free solution</span></td><td class="num"><a href="#answers">1</a></td><td class="num">0</td><td><span class="bar" style="--w:12.5%"></span> 1 of 8</td></tr>
+              <tr class="clickable unknown"><td>Unknown / no data</td><td class="num"><a href="#answers">3</a></td><td class="num">3</td><td><span class="bar" style="--w:37.5%"></span> 3 of 8</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="group-box">
+          <table class="table">
+            <thead><tr><th>Region</th><th class="num">Stories</th></tr></thead>
+            <tbody>
+              <tr><td>Miami (stated)</td><td class="num"><a href="#answers">4</a></td></tr>
+              <tr><td>Other stated region</td><td class="num"><a href="#answers">1</a></td></tr>
+              <tr class="unknown"><td>Region unknown — not counted as Miami</td><td class="num"><a href="#answers">3</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="split two">
+          <div class="group-box pad"><b>By origin</b><div class="kv-row"><span>Replies to your question</span><a href="#answers">5</a></div><div class="kv-row"><span>Found discussions</span><a href="#answers">3</a></div></div>
+          <div class="group-box pad"><b>Owner work (pilot metrics)</b><div class="kv-row"><span>Labels corrected by owner</span><span>4</span></div><div class="kv-row"><span>Conclusions corrected</span><span>1</span></div></div>
+        </div>
+      </section>
+
+      <section data-screen="statistics-empty" data-study data-tab="statistics">
+        <div class="filters-active">Active filters: <span class="chip on">Payment: Completed payment</span> <span class="chip on">Region: Miami (stated)</span> <span class="chip on">Origin: Found discussions</span> <button class="btn btn-quiet accent">Clear filters</button></div>
+        <div class="empty">
+          <h2>No records match these filters</h2>
+          <p>8 stories are included, but none is a found discussion from Miami with a completed payment. <b>This is not zero demand</b> — only that the sample has no such record.</p>
+        </div>
+      </section>
+
+      <!-- ============ CONCLUSIONS ============ -->
+      <section data-screen="conclusions conclusions-stale edited" data-study data-tab="conclusions">
+        <div class="note warn only-stale"><b>Summary is stale.</b> 3 new replies arrived since the last calculation. <button class="btn">Recalculate</button> <span class="muted">Your decision below is kept; the product passport and posts are never changed.</span></div>
+        <div class="note warn only-edited"><b>Question was edited — summary needs review.</b> Previous wording: “What do Miami parents struggle with most for a kid's party?” <button class="btn btn-quiet accent">Show history</button></div>
+        <p class="hint">Based on 8 included stories (5 replies to your question, 3 found discussions). 5 stories have unconfirmed labels.</p>
+        <div class="theme card">
+          <div class="card-row"><div class="grow"><h3>Cleanup is the part parents pay to avoid</h3><div class="muted">2 described purchases · 1 willing to pay · unit: story</div></div><span class="tag unconf">3 underlying labels unconfirmed</span><button class="btn btn-quiet accent">Sources (3) ▾</button></div>
+          <ul class="sources"><li><span class="tag origin-q">Reply</span> Paid a package mainly for cleanup <a class="mono">…/lq3x9</a></li><li><span class="tag origin-web">Web</span> “Hired a cleanup crew, worth every cent” <a class="mono">momsforum.com/t/88123</a></li><li><span class="tag origin-com">r/Miami</span> Would pay for setup if under $200 <a class="mono">…/k2a7f</a></li></ul>
+          <div class="counter"><b>Contradicting:</b> 1 family simplified to a park picnic and paid nothing <a class="mono">…/lq4b1</a></div>
+          <div class="bounds"><b>Sample bounds:</b> 4 of 8 stories state Miami; 2 stories from one thread. <b>Gaps:</b> no story about parties for kids over 6; no stated price for 3 stories.</div>
+        </div>
+        <div class="theme card">
+          <div class="card-row"><div class="grow"><h3>Venue search does not lead to a booking</h3><div class="muted">1 search without confirmed deal · unit: story</div></div><button class="btn btn-quiet accent">Sources (1) ▸</button></div>
+          <div class="bounds"><b>Gaps:</b> payment unknown — not treated as zero.</div>
+        </div>
+        <h3 class="sec">Example from the specification</h3>
+        <div class="group-box pad"><div class="kv-row"><span>Bought a package for the cleanup</span><span class="pay paid">1 described purchase</span></div><div class="kv-row"><span>Simplified the party</span><span class="pay free">1 alternative scenario</span></div><div class="kv-row"><span>Only searched for a venue</span><span class="pay none">1 search without confirmed deal</span></div></div>
+
+        <h3 class="sec">Your decision</h3>
+        <div class="card decision">
+          <label class="field-label">Decision</label>
+          <textarea class="field" rows="2">Lead with a “we clean up after” add-on, not a full package.</textarea>
+          <label class="field-label">Next test</label>
+          <textarea class="field" rows="2">Offer the cleanup add-on at $149 to 10 Miami families in January; count deposits.</textarea>
+          <div class="action-bar"><button class="btn btn-quiet">Mark data as insufficient</button><span class="grow"></span><span class="hint inline">Recorded by the owner · Dec 16</span><button class="btn btn-primary">Save decision</button></div>
+        </div>
+      </section>
+
+      <section data-screen="conclusions-insufficient" data-study data-tab="conclusions">
+        <p class="hint">Based on 1 included story. No theme has enough stories to be shown.</p>
+        <div class="card decision">
+          <div class="card-row"><span class="tag warn">Data insufficient</span><div class="grow">Marked by the owner · Dec 17. The study can end after reading only.</div><button class="btn btn-quiet accent">Undo</button></div>
+          <label class="field-label">Next step (optional)</label>
+          <textarea class="field" rows="2">Post the question in r/Miami next week.</textarea>
+          <div class="action-bar"><span class="grow"></span><button class="btn">End study</button><button class="btn btn-primary">Save</button></div>
+        </div>
+      </section>
+
+      <!-- ============ PAUSED ============ -->
+      <section data-screen="paused" data-study data-tab="questions">
+        <div class="note warn big"><b>Study paused.</b> No new searches or reply reads will run. <div class="note-actions"><button class="btn btn-primary">Resume</button></div></div>
+        <div class="card">
+          <div class="card-row"><span class="tag info">Scheduled</span><div class="grow"><b>Clarification in r/Miami</b><div class="muted">u/maria_vivaa · scheduled for Dec 18, 09:00 · still in the send queue</div></div><button class="btn btn-danger">Cancel send</button></div>
+        </div>
+        <p class="hint">Cancelling uses the standard send-queue mechanism. Collected stories and replies are kept.</p>
+      </section>
+
+    </div>
+  </main>
+</div>
+</div>
+
+<script src="preview.js"></script>
+</body>
+</html>
