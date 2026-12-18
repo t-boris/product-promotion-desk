@@ -5,6 +5,7 @@ import { call, useAction, useQuery } from '../hooks'
 import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, Hint, Loading, ObjectHeader, formatTime } from '../ui'
 import { ProductScreen } from './ProductScreen'
 import { STATE_LABEL, STATE_TONE } from './review/labels'
+import { Sources } from './research/Sources'
 import { CONTEXT_FIELDS, STAGE_LABELS, StudyForm } from './research/StudyForm'
 import './research.css'
 
@@ -140,6 +141,7 @@ function StudyCard({ productId, studyId, onBack }: { productId: Id; studyId: Id;
           </dl>
         ) : <Hint>Use Edit study to add an audience, place, time period, hypothesis or decision.</Hint>}
       </Card>
+      <Sources productId={productId} studyId={studyId} />
       {study.history.length > 1 && (
         <Disclosure title="Question history" aside={String(study.history.length)} testId="research-history">
           <ol className="study-history" reversed>

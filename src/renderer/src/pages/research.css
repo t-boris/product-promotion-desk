@@ -68,3 +68,45 @@
 .study-form-actions {
   justify-content: flex-end;
 }
+
+.source-list {
+  list-style: none;
+  margin: var(--space-2) 0;
+  padding: 0;
+}
+.source-row {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+.source-row:first-child {
+  border-top: 0;
+}
+.source-top {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.source-top strong {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.source-actions {
+  margin-left: auto;
+}
+/* A record that supports no new conclusion stays readable, only quieter. */
+.source-out .source-top strong {
+  color: var(--muted);
+  font-weight: var(--fw-regular);
+}
+.source-counts {
+  gap: var(--space-4);
+}
+.source-quote {
+  font-style: italic;
+}
+.source-foot {
+  justify-content: space-between;
+  margin-top: var(--space-2);
+}
+.source-form {
+  margin-top: var(--space-3);
+}
