@@ -4,6 +4,7 @@ import { register as registerPassports } from './passports'
 import { register as registerChannels } from './channels'
 import { register as registerAssist } from './assist'
 import { register as registerPipeline } from './pipeline'
+import { register as registerResearch } from './research'
 import { register as registerMedia } from './media'
 import { register as registerFiles } from './files'
 import { register as registerTranscription } from './transcribe'
@@ -19,6 +20,7 @@ export function registerModules(core: Core): void {
   registerMedia(core) // pictures of posts (DEC-030); before the pipeline: drafts read their pictures from it
   registerTranscription(core, core.speechModelFiles ? { files: core.speechModelFiles } : {}) // speech to text on the computer (DEC-103); before the pipeline: the Studio queues recordings with it
   registerPipeline(core) // I-4..I-8: monitoring, drafting, sending, scheduler, lifecycle, results
+  registerResearch(core)
   // The cloud copy (one active computer). Its save on quit is a shutdown hook registered here, before automation's (hooks run in reverse),
   // so it runs after automation stopped and before the database closes.
   registerCloud(core)

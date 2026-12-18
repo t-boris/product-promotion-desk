@@ -1,0 +1,191 @@
+import { ApiError } from '../../shared/api'
+import { RESEARCH_STAGES, type NewStudy, type ResearchStudy, type StudyChanges, type StudyContext, type StudyDetail, type StudyPost, type StudyRef } from '../../shared/research'
+import type { Channel, Id, IsoTime } from '../../shared/types'
+import { found, requireText } from '../channels/errors'
+import type { Core } from '../core'
+import { newId, tx } from '../db/database'
+
+const STUDIES = `
+  SELECT s.id, s.product_id AS productId, q.question, q.version, s.audience, s.geography,
+    s.language, s.period, s.hypothesis, s.pending_decision AS pendingDecision, s.stage,
+    s.paused, s.new_replies AS newReplies, s.summary_version AS summaryVersion,
+    s.summary_stale AS summaryStale, s.created_at AS createdAt, s.updated_at AS updatedAt
+  FROM research_studies s JOIN research_questions q ON q.study_id = s.id
+    AND q.version = (SELECT MAX(version) FROM research_questions WHERE study_id = s.id)
+  WHERE s.product_id = ?`
+
+function studyRow(row: unknown): ResearchStudy {
+  const study = row as ResearchStudy
+  return { ...study, paused: Boolean(study.paused), summaryStale: Boolean(study.summaryStale) }
+}
+
+function questionText(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw new ApiError('invalid_input', 'Write a question to start. Everything else can be added later.')
+  return value.trim()
+}
+
+/** Omitted fields survive a patch. Sending an empty string explicitly clears one. */
+function context(input: Partial<StudyContext>, previous?: StudyContext): StudyContext {
+  const field = (name: keyof StudyContext): string => {
+    const value = input[name]
+    if (value === undefined) return previous?.[name] ?? ''
+    if (typeof value !== 'string') throw new ApiError('invalid_input', 'Study details must be text.')
+    return value.trim()
+  }
+  return {
+    audience: field('audience'), geography: field('geography'), language: field('language'),
+    period: field('period'), hypothesis: field('hypothesis'), pendingDecision: field('pendingDecision')
+  }
+}
+
+export class ResearchStudies {
+  constructor(private readonly core: Core) {}
+
+  private product(id: Id): Id {
+    const productId = requireText(id, 'The product')
+    return found(() => this.core.repos.product(productId), 'The product').id
+  }
+
+  list(productId: Id): ResearchStudy[] {
+    return this.core.db.prepare(`${STUDIES} ORDER BY s.updated_at DESC, s.rowid DESC`).all(this.product(productId)).map(studyRow)
+  }
+
+  /** Resolve every child operation through this pair, including callbacks from background jobs. */
+  require(ref: StudyRef): ResearchStudy {
+    const row = this.core.db.prepare(`${STUDIES} AND s.id = ?`).get(requireText(ref.productId, 'The product'), requireText(ref.studyId, 'The study'))
+    if (!row) throw new ApiError('not_found', 'Study not found in this product.')
+    return studyRow(row)
+  }
+
+  requireChannel(ref: StudyRef, id: Id): Channel {
+    const study = this.require(ref)
+    const channel = found(() => this.core.repos.channel(id), 'The channel')
+    if (channel.productId !== study.productId) throw new ApiError('not_found', 'Channel not found in this product.')
+    return channel
+  }
+
+  /** Call at dispatch, even for work queued before a pause. A running job retains its original question version. */
+  startJob<T>(ref: StudyRef, work: (study: ResearchStudy) => T): T {
+    const study = this.require(ref)
+    if (study.paused || study.stage === 'ended') throw new ApiError('invalid_state', 'Resume the study before starting new work.')
+    if (!this.core.acceptsNewWork()) throw new ApiError('invalid_state', 'This computer cannot start work right now.')
+    return work(study)
+  }
+
+  get(ref: StudyRef): StudyDetail {
+    const study = this.require(ref)
+    const history = this.core.db.prepare(
+      'SELECT version, question, created_at AS createdAt FROM research_questions WHERE study_id = ? ORDER BY version DESC'
+    ).all(study.id) as StudyDetail['history']
+    const scheduledPosts = this.core.db.prepare(`
+      SELECT o.id AS opportunityId, o.scheduled_at AS scheduledAt, o.state, c.target, a.label AS account
+      FROM research_posts p JOIN opportunities o ON o.id = p.opportunity_id
+      JOIN channels c ON c.id = o.channel_id AND c.product_id = o.product_id
+      JOIN accounts a ON a.id = c.account_id
+      WHERE p.study_id = ? AND o.product_id = ? AND o.scheduled_at IS NOT NULL
+        AND o.state NOT IN ('cancelled', 'confirmed', 'sending', 'unknown_result')
+      ORDER BY o.scheduled_at, o.id`).all(study.id, study.productId) as StudyPost[]
+    return { ...study, history, scheduledPosts }
+  }
+
+  private changed(ref: StudyRef): StudyDetail {
+    const detail = this.get(ref)
+    this.core.events.changed('research')
+    return detail
+  }
+
+  private appendQuestion(id: Id, version: number, question: string, now: IsoTime): void {
+    this.core.db.prepare('INSERT INTO research_questions (study_id, version, question, created_at) VALUES (?, ?, ?, ?)').run(id, version, question, now)
+  }
+
+  create(input: NewStudy): StudyDetail {
+    const productId = this.product(input.productId)
+    const question = questionText(input.question)
+    const fields = context(input)
+    const id = newId()
+    const now = this.core.clock.now().toISOString()
+    tx(this.core.db, () => {
+      this.core.db.prepare(`
+        INSERT INTO research_studies (id, product_id, audience, geography, language, period, hypothesis, pending_decision, created_at, updated_at)
+        VALUES (@id, @productId, @audience, @geography, @language, @period, @hypothesis, @pendingDecision, @now, @now)
+      `).run({ id, productId, ...fields, now })
+      this.appendQuestion(id, 1, question, now)
+    })
+    return this.changed({ productId, studyId: id })
+  }
+
+  update(ref: StudyRef, version: number, changes: StudyChanges): StudyDetail {
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new ApiError('invalid_input', 'Study details are missing.')
+    tx(this.core.db, () => {
+      const study = this.require(ref)
+      if (version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
+      const question = changes.question === undefined ? study.question : questionText(changes.question)
+      const stage = changes.stage === undefined ? study.stage : changes.stage
+      if (!RESEARCH_STAGES.includes(stage)) throw new ApiError('invalid_input', 'Unknown research stage.')
+      const fields = context(changes, study)
+      const now = this.core.clock.now().toISOString()
+      const edited = question !== study.question
+      if (edited) this.appendQuestion(study.id, version + 1, question, now)
+      this.core.db.prepare(`
+        UPDATE research_studies SET audience = @audience, geography = @geography, language = @language, period = @period,
+          hypothesis = @hypothesis, pending_decision = @pendingDecision, stage = @stage, updated_at = @now,
+          summary_stale = CASE WHEN @edited AND summary_version IS NOT NULL THEN 1 ELSE summary_stale END
+        WHERE id = @id AND product_id = @productId
+      `).run({ ...fields, stage, now, edited: Number(edited), id: study.id, productId: study.productId })
+    })
+    return this.changed(ref)
+  }
+
+  setPaused(ref: StudyRef, paused: boolean): StudyDetail {
+    const study = this.require(ref)
+    if (typeof paused !== 'boolean') throw new ApiError('invalid_input', 'Choose whether to pause the study.')
+    this.core.db.prepare('UPDATE research_studies SET paused = ?, updated_at = ? WHERE id = ? AND product_id = ?')
+      .run(Number(paused), this.core.clock.now().toISOString(), study.id, study.productId)
+    return this.changed(ref)
+  }
+
+  /** Only the summariser may mark a summary current, and only for the question it actually used. */
+  summaryReady(ref: StudyRef, version: number): void {
+    const study = this.require(ref)
+    if (version !== study.version) throw new ApiError('invalid_state', 'The summary belongs to an earlier question.')
+    this.core.db.prepare('UPDATE research_studies SET summary_version = ?, summary_stale = 0, updated_at = ? WHERE id = ? AND product_id = ?')
+      .run(version, this.core.clock.now().toISOString(), study.id, study.productId)
+    this.core.events.changed('research')
+  }
+
+  /** The reply reader supplies only newly inserted replies, after deduplication. */
+  repliesAdded(ref: StudyRef, count: number): void {
+    const study = this.require(ref)
+    if (!Number.isSafeInteger(count) || count < 0) throw new ApiError('invalid_input', 'Invalid reply count.')
+    if (!count) return
+    this.core.db.prepare(`
+      UPDATE research_studies SET new_replies = new_replies + ?, updated_at = ?,
+        summary_stale = CASE WHEN summary_version IS NULL THEN 0 ELSE 1 END
+      WHERE id = ? AND product_id = ?
+    `).run(count, this.core.clock.now().toISOString(), study.id, study.productId)
+    this.core.events.changed('research')
+  }
+
+  /** Internal only. The renderer cannot associate arbitrary opportunities with a study. */
+  linkPost(ref: StudyRef, opportunityId: Id): void {
+    const study = this.require(ref)
+    const post = found(() => this.core.repos.opportunity(opportunityId), 'The post')
+    this.requireChannel(ref, post.channelId)
+    if (post.productId !== study.productId) throw new ApiError('not_found', 'Post not found in this product.')
+    this.core.db.prepare('INSERT INTO research_posts (study_id, opportunity_id) VALUES (?, ?)').run(study.id, post.id)
+    this.core.events.changed('research')
+  }
+
+  async cancelScheduled(ref: StudyRef, opportunityId: Id, scheduledAt: IsoTime): Promise<StudyDetail> {
+    const study = this.get(ref)
+    const post = study.scheduledPosts.find((p) => p.opportunityId === opportunityId && p.scheduledAt === scheduledAt)
+    if (!post) throw new ApiError('invalid_state', 'That send is no longer scheduled for this study at that time.')
+    // Same operations as Review's Clear and the Feed reply composer's Cancel. Never send, reject or delete a draft here.
+    if (this.core.repos.opportunity(post.opportunityId).findingId !== null) {
+      await this.core.router.call('findings.unschedule', { opportunityId: post.opportunityId })
+    } else {
+      await this.core.router.call('publications.schedule', { id: post.opportunityId, at: null })
+    }
+    return this.changed(ref)
+  }
+}

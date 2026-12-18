@@ -3,6 +3,7 @@
 // Electron IPC or over the loopback HTTP server is invisible to it.
 
 import type { PositioningAnswers } from './positioning'
+import type { NewStudy, ResearchStudy, StudyChanges, StudyDetail, StudyRef } from './research'
 import type { PlaceStatus } from './post-location'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
@@ -960,6 +961,14 @@ export interface ApiMethods {
    * of them in one call. Nothing is stored and nothing is changed: the window shows the translation under the original while it is open.
    */
   'studio.translate': [{ kind: StudioTranslateKind; id: Id; language: string }, StudioTranslation]
+  /** Buyer studies (REQ-018). An account never determines the product of a study. */
+  'research.list': [{ productId: Id }, ResearchStudy[]]
+  'research.get': [StudyRef, StudyDetail]
+  'research.create': [NewStudy, StudyDetail]
+  'research.update': [StudyRef & { changes: StudyChanges; version: number }, StudyDetail]
+  'research.setPaused': [StudyRef & { paused: boolean }, StudyDetail]
+  'research.cancelScheduled': [StudyRef & { opportunityId: Id; scheduledAt: IsoTime }, StudyDetail]
+
   /** The first 500 of the product's people, the latest met first. Kept for the screen that still lists them whole; `people.page` is the list. */
   'people.list': [{ productId: Id }, Person[]]
   'people.page': [PeoplePageQuery, PeoplePage]
@@ -1027,6 +1036,7 @@ export type ChangeScope =
   | 'ai'
   | 'media'
   | 'people'
+  | 'research'
   | 'studio'
   /** A transcription or the download of the speech model moved on (several times a second while one runs). */
   | 'transcripts'

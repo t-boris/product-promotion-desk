@@ -276,5 +276,46 @@ ALTER TABLE send_actions ADD COLUMN location_state TEXT;
 ALTER TABLE send_actions ADD COLUMN location_place TEXT;
 ALTER TABLE send_actions ADD COLUMN location_note TEXT;
 `
+  },
+  {
+    id: 417,
+    name: 'product research studies, question history and linked sends',
+    sql: `
+CREATE TABLE research_studies (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  audience TEXT NOT NULL DEFAULT '',
+  geography TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL DEFAULT '',
+  period TEXT NOT NULL DEFAULT '',
+  hypothesis TEXT NOT NULL DEFAULT '',
+  pending_decision TEXT NOT NULL DEFAULT '',
+  stage TEXT NOT NULL DEFAULT 'question' CHECK (stage IN ('question','search','own_question','replies','summary','decision','ended')),
+  paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0,1)),
+  new_replies INTEGER NOT NULL DEFAULT 0 CHECK (new_replies >= 0),
+  summary_version INTEGER,
+  summary_stale INTEGER NOT NULL DEFAULT 0 CHECK (summary_stale IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX research_by_product ON research_studies(product_id, updated_at DESC);
+
+-- The newest version is the current question. Evidence can reference (study_id, version)
+-- even when two edits have the same timestamp or the owner restores an earlier wording.
+CREATE TABLE research_questions (
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL CHECK (version > 0),
+  question TEXT NOT NULL CHECK (length(trim(question)) > 0),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (study_id, version)
+);
+
+-- Keep only the relationship. The ordinary send queue owns the time, status and cancellation.
+CREATE TABLE research_posts (
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  opportunity_id TEXT PRIMARY KEY REFERENCES opportunities(id) ON DELETE CASCADE
+);
+CREATE INDEX research_posts_by_study ON research_posts(study_id);
+`
   }
 ]
