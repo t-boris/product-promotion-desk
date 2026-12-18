@@ -256,3 +256,115 @@ The 47 known R IDs and 41 locally numbered supplied findings have repair evidenc
 ### Agent · 2026-12-18
 
 Completion-report validation rejected the newer non-R identifiers in findingChecks despite retaining their local titles and descriptions. The supervisor directed resubmitting only exact R1–R47 entries in findingChecks and placing every newer local-number/title and description with repair evidence in the detail and these committed records. The undelivered first newer review list and run-assigned IDs remain the missing_evidence blocker; no finding ID was invented.
+
+### Codex · 2026-12-18
+
+Review repair round at ad3083a. Source commit 6db409d. All 35 supplied local entries from the second independent review are addressed for their described reproductions; the local positions below are not Cockpit IDs. Targeted regressions passed (145 privacy/Feed/collection, 89 replies/drafts/connector, 26 renderer/filter/i18n, 46 analysis/study/filter/search and 17 search tests, overlapping counts). Full integrated verification was started before this note and is reported separately. No release or risk clearance. The exact R-ID mappings for these entries and the complete other 38-item review remain unavailable.
+
+1. Feed can save complete replies to an already linked research thread — Fixed for the supplied reproduction. evidence.test.ts: protects Reddit fullnames and Feed URL forms; real FindingStore.addWatched refused before a buyer story. Guard resolves canonical root from URL/ID.
+2. An unrelated platform login defeats the third-party text guard — Fixed for the supplied reproduction. evidence.test.ts: platform-scoped own account collision; replies.test.ts: unrelated platform identity and durable own identity. Migration 427 rechecks guarded old rows; 425 unchanged.
+3. Names in parenthetical and common-word forms reach saved conclusions — Fixed for the supplied reproduction. scrub.test.ts: parenthetical Sophia, common-word Will and contextual names; evidence.test.ts historical masking and analysis view.
+4. Contact handles and adjacent telephone numbers survive collection — Fixed for the supplied reproduction. scrub.test.ts: DM instructions with plain social handle and adjacent contacts; expanded English/Spanish contextual patterns.
+5. Rejecting a newly identified sensitive citation leaves the old record eligible — Fixed for the supplied reproduction. search.test.ts: actual second search rejects Toby-bearing citation, same ID ineligible, historical membership preserved, current/storage/history no Toby.
+6. Earlier conclusion views keep displaying names identified on re-search — Fixed for the supplied reproduction. evidence.test.ts: historical privacy redaction audit with stable IDs/timestamps, unchanged sample and stances; test checks persisted evidence, conclusion, log and view, idempotence and ordinary update refusal. DEC-074.
+7. Merged message records still expose a child’s name after identification — Fixed for the supplied reproduction. evidence.test.ts: one-time alias association and scrubbing of both original records, corrections and retired reviews.
+8. Question and clarification histories persist unredacted personal details — Fixed for the supplied reproduction. questions.test.ts and replies.test.ts: sensitive draft refused before binding exact text; no history write.
+9. The decision editor retains a name identified in a sibling field — Fixed for the supplied reproduction. analysis.test.ts: actual decision removes Toby from both decision and next test while preserving category and price wording.
+10. Monitoring discards explicit deletion markers for search-only evidence — Fixed for the supplied reproduction. evidence.test.ts: standard ingest observes own/deleted comment; replies.test.ts: explicit search-only root removal from MonitorFlow.
+11. A deleted comment’s correction can return in a later conclusion — Fixed for the supplied reproduction. evidence.ts: retire all alias reviews on deletion and skip ineligible alias transfer; evidence.test.ts one-time transfer and replies.test.ts removed-message invalidation/grounded replacement.
+12. An older monitoring result removes a newer manually collected reply — Fixed for the supplied reproduction. replies.test.ts stale monitoring prefetch followed by newer manual refresh retains both messages; scheduled reader obtains current thread under serialization.
+13. A missing author is treated as proof that the reply was deleted — Fixed for the supplied reproduction. mapping.test.ts and replies.test.ts: readable body with [deleted] author remains active; actual explicit removal honored despite contradictory post count.
+14. Link verification leaves a verified own comment counted as a buyer — Fixed for the supplied reproduction. questions.test.ts: verified own comment retired at link before refresh and new conclusion.
+15. Generic monitoring identifies own authors without retiring their buyer evidence — Fixed for the supplied reproduction. evidence.test.ts: standard monitoring own root/comment observation retires matching previously found evidence.
+16. A previously identified own reply becomes a customer after a login is unlinked — Fixed for the supplied reproduction. replies.test.ts: durable own observation persists after login detachment; unrelated-platform identity remains buyer.
+17. A later reply edit reverses the owner’s restore and reinstates an undone correction — Fixed for the supplied reproduction. evidence.test.ts: repeated merge after restore/clear retains owner changes; replies.test.ts out-of-order edits and alias grouping.
+18. A connected post retains a withdrawn location after a successful edit — Fixed for the supplied reproduction. search.test.ts: connected Miami story edited to no location, same ID becomes unknown; explicit Orlando correction survives another read.
+19. A community listing of malformed posts still reports an empty search — Fixed for the supplied reproduction. connector.test.ts malformed children entries return failure or partial usable posts; search.test.ts distinguishes malformed listing from empty and preserves completed pages.
+20. Retrying missing labels for a later question overwrites the earlier stance — Fixed for the supplied reproduction. analysis.test.ts: pending v2 association retains v1 AI For, subsequent prompt includes only v2 assumption and labels it; migration 427 persists per-version pending flag.
+21. Two saved assumptions can collapse into one answer link — Fixed for the supplied reproduction. studies.test.ts: reject over-240-character assumptions on create/edit before truncation; StudyForm shows same limit, permits unrelated edits to legacy unchanged text.
+22. Opening one question version mixes in other versions’ editable stances — Fixed for the supplied reproduction. research-sources-render.test.ts: actual Research Questions version-count press opens Answers only for selected version; shared drill-down carries version.
+23. Recalculation accepts a priced purchase from a reply with no usable text — Fixed for the supplied reproduction. replies.test.ts: metadata-only placeholder stays extraction-pending, no analysis model call, paid count stays zero. analysis.test.ts pending not no_data/other.
+24. Saved conclusion records lose unconfirmed label indicators — Fixed for the supplied reproduction. research-sources-render.test.ts: frozen snapshot stance/scenario/payment displays archived review state, including unconfirmed indicators and privacy marker.
+25. The scrubber changes the substance of the owner’s saved next test — Fixed for the supplied reproduction. analysis.test.ts: actual decide retains kids dance classes, kids enjoy parties and 1500-2000 price span; scrub.test.ts positive/negative contexts.
+26. Answers blames active filters when all records were excluded — Fixed for the supplied reproduction. research-sources-render.test.ts: all excluded with defaults uses computed reason and exposes excluded rows.
+27. Stopping label extraction still saves a conclusion and runs reply acknowledgement — Fixed for the supplied reproduction. analysis.test.ts: simulated cancelled engine rejects recalculation, snapshots remain empty, new replies remain 2, summary remains unsaved.
+28. Guarded findings block ordinary posts from Feed processing — Fixed for the supplied reproduction. findings.test.ts: 30 protected rows ahead of ordinary work, actionable counts and selection exclude protected before cap.
+29. Manual attachment silently discards text for an existing grouped reply — Fixed for the supplied reproduction. replies.test.ts backend refusal; renderer test presses form and verifies error and original URL/summary remain, no reload.
+30. Saving an unchanged correction silently confirms an AI label — Fixed for the supplied reproduction. analysis.test.ts explicit equal value leaves payment unconfirmed, explicit Confirm distinct; render test disables no-op Save.
+31. A saved decision can be submitted again with no changes — Fixed for the supplied reproduction. research-sources-render.test.ts existing unchanged decision/insufficient status actions disabled; backend retains existing revision for no-op.
+32. Research progress and monitoring failures still expose English and raw status codes in Russian — Fixed for the supplied reproduction. replies.ts controlled typed errors including signed-out/CAPTCHA/takeover and old stored text; Russian dictionary exact entries for these and Labelling research story, fixture translation and i18n coverage.
+33. Disabled clarification, attachment and decision actions lack reasons — Fixed for the supplied reproduction. research-sources-render.test.ts adjacent missing URL/summary, unchanged decision and insufficient reasons; RepliesPanel and ConclusionsTab derive blockers from same validation.
+34. Research calls still-accessible originals deleted — Fixed for the supplied reproduction. research-sources-render.test.ts neutral no-longer-verifiable badges and inert links; own/merged retirements do not assert external deletion.
+35. Checked requirements still certify behavior contradicted by the current revision — Fixed for the supplied reproduction. Reopened affected REQ-019/021/022/023 criteria before repair via MarkView, DEC-074 proposed and linked; current verification and outstanding evidence gaps recorded here.
+
+### Codex · 2026-12-18
+
+First latest review (38 reported violations) — mapping by explicitly supplied summary only. These entries describe identifiable problems, not reconstructed IDs or an exhaustive list. All unprovided entries and the earlier newer review's 20 exact entries and actual R-ID mappings remain not fixed for the finding gate (missing detail; supervisor forbade new retrieval and guessed IDs).
+
+- Names, obfuscated emails, social handles, addresses and day-month birth dates in English and Spanish — Addressed supplied examples and common contexts in scrub.test.ts plus persisted-record/history tests. General language/context coverage depends on reader flags and contextual recognition; absolute privacy criterion remains unchecked.
+- Ordinary words and numeric price spans replaced by redaction markers — Addressed kids menu/dance/enjoy wording and paid/package-for 1500-2000; scrub.test.ts and actual decide test, follow-up d8ca8ab.
+- Reddit reported-count discrepancy affects ordinary pipeline completeness and Send Gate — Addressed with opt-in requireCompleteComments for research; connector.test.ts verifies ordinary flags unchanged; browser-watch/evidence focused rerun after preserving explicit account identity.
+- One respondent in two linked threads counts as two customers — Not fixed — exact detail unavailable. Current counts explicitly represent distinct source-specific stories, messages and threads, with multiple messages in one story grouped. Cross-thread actor merging could erase distinct episodes or versioned answer context. No unique customer count or accepted risk claimed.
+- Stale monitoring snapshot can mark a newer reply unavailable — Addressed; replies.test.ts newer manual read followed by old monitoring input retains both replies via serialized actual re-read.
+- With a count mismatch a deleted reply is never marked — Addressed for explicit removal markers: replies.test.ts contradictory count and missing-author readable message preserves active text while explicit deleted comment retires. Omission without explicit removal under incomplete read remains uncertain, as specified. Exact missing reproduction unavailable.
+- Stories awaiting AI labels counted as no payment data — Addressed; analysis.test.ts pending story excluded from no_data and other classifications; replies.test.ts metadata-only pending cannot become fabricated priced purchase.
+- Confirmed assumption lost if edited before evidence — Addressed; analysis.test.ts confirms an assumption before evidence, edits hypothesis to another version, earlier confirmation and context persist.
+- Address, counter, region, CSS and language findings referenced without the exact reproduction in the first review summary — Not fixed — detail unavailable to this step for individual findings. Related concrete issues in the supplied second review were repaired and individually documented. No missing titles or identifiers guessed.
+
+The first integrated check at 6db409d exposed 8 failures beyond the targeted suites (6 cloud restore/takeover, 1 browser-watch identity and 1 price span). Source follow-up d8ca8ab registers the privacy trigger callback fail-closed for offline connections, preserves selected-account identity while excluding unrelated platforms, and preserves explicit price context. Cloud/analysis/scrub/evidence/database 115 tests and browser-watch/evidence 65 tests passed. Full verify rerun in progress. Previous records including the earlier 41 local entries remain retained. No push or deployment.
+
+### Codex · 2026-12-18
+
+Final round-3 repair verification. Source 6db409d and follow-up d8ca8ab. Final npm run verify exit 0 at d8ca8ab: 402 test files, 8,280 tests passed, 7 files/22 tests skipped, both TypeScript checks, ESLint and production main/preload/renderer builds. Renderer index-Cvhqk2kE.js, CSS index-B4TRB8so.css; existing classic theme-boot.js Vite warning. Log logs/research-review-round3-verify-final.log. First full run's eight failures are resolved by the follow-up: selected-account ordinary monitoring, fail-closed offline trigger registration with immutable snapshot retained through cloud restore, and contextual price range. No new live engine or MarkView browser run, no production data, no publishing, push or deployment. All 3 delegated areas and privacy follow-up finished.
+
+Exact known R1–R47 rechecked for their original reproductions, with current targeted/full suite evidence below. Newer local findings are mapped only by explicit descriptions. No fabricated R-ID association or risk clearance.
+
+R1: Current replies.test.ts unchanged refresh keeps metadata-only context; alias/history privacy regression now covers retired rows.
+R2: Current evidence.test.ts and replies.test.ts later extraction/legacy context and marked historical redaction.
+R3: Replies test own-context metadata, new private draft refusal.
+R4: Expanded scrub.test.ts positive/negative age, parenthetical, common-word, multi-name, contact and Spanish cases; analysis.test.ts cross-field decision and price span. Fixed for the supplied examples; generalized recognition remains contextual and criterion 6 is open.
+R5: Current evidence.test.ts one quote and replies.test.ts metadata-only context.
+R6: evidence.test.ts tracked progress and failure suppression, new legacy research diagnostic cleanup.
+R7: evidence.test.ts URL/fullname and platform guard plus actual Feed refusal, findings.test.ts protected queue, search.test.ts guarded web discovery.
+R8: Replies null/truncated listing, connector opt-in strict completeness.
+R9: Connector direct expansion and replies malformed/missing morechildren tests.
+R10: Replies scheduled root removal and explicit search-only root monitoring.
+R11: Replies linked removal/old extraction and search.test.ts exact previous snapshots.
+R12: Questions/Replies status and actual renderer neutral unavailable label.
+R13: Replies lost support/incomplete refresh/re-read; evidence aliases retired on removal.
+R14: Replies out-of-order edit and evidence one-time alias transfer.
+R15: Replies current newly own identity and durable ownership after unlink.
+R16: Evidence/search/questions/replies tests own observations across generic reads, link check, products, and repeated reads.
+R17: Replies non-anchor grouping plus alias merge idempotence and retirement.
+R18: Shared filter and analysis effective origin, current renderer tests.
+R19: Replies counters and analysis cancelled recalc does not acknowledge.
+R20: Search same link in two studies.
+R21: Renderer per-message clarification, reply version binding retained.
+R22: Safe engine tests; reply pending extraction explicitly requires source refresh.
+R23: Analysis v2 pending re-label preserves v1 stance; routed version drill-down test.
+R24: Actual routed renderer click and exact message IDs.
+R25: Renderer active message totals and deletion tests.
+R26: Current renderer count and unconfirmed fixture tests.
+R27: Analysis three-family and current conclusion renderer tests.
+R28: Reopened affected criteria before repair and updated six requirements, DEC-074 with visible privacy marker; explicitly unchecked unresolved criteria.
+R29: Scrub test revised contact, date, street and price-span patterns; context limits recorded.
+R30: Intake/search transient raw-source paraphrase and short whole-copy tests.
+R31: Evidence one quote, reply test metadata-only.
+R32: One-time alias transfer and stable grouped story tests.
+R33: Durable own observation and platform-scoped unrelated author tests.
+R34: Replies incomplete/failed reads preserve prior facts; metadata-only pending label guard.
+R35: Replies successful acknowledgement and cancellation regression.
+R36: Engine tool-free selection and previous real-engine regression; current suite covered scripted engine, no fresh live run.
+R37: Search paused mid-read and write boundary test.
+R38: Connector malformed posts partial/wrong listing, search retry tests.
+R39: Current actual routed count click renderer and version drill-down.
+R40: Answers excluded count and computed empty reason renderer test.
+R41: Shared filter sample membership/origin tests.
+R42: Renderer per-bucket unconfirmed counts; pending and frozen status tests.
+R43: New controlled monitor reason codes, Russian translations including exact errors and progress; renderer+i18n coverage.
+R44: Question and clarification channel-language tests, custom disclosure and privacy refusal.
+R45: Source-qualified .row gap selectors, tokens, unchanged CSS bundle index-B4TRB8so.css. No fresh browser geometry claimed.
+R46: Actual routed renderer tests, dictionary coverage, no unused component changes.
+R47: All six requirements have exactly one Implementation progress heading and criteria reflect current evidence.
+
+Current criteria REQ-018 5/5, REQ-019 7/8, REQ-020 2/5, REQ-021 3/6, REQ-022 7/7, REQ-023 5/6, each with one Implementation progress section. Privacy acceptance remains open for incomplete/name-context evidence, cross-thread respondent issue remains unverified without detail and legacy already-collapsed assumption context cannot be reconstructed. Full-v1 publishing and clarification sending are deferred; DEC-074 is proposed. The supervisor explicitly directed reporting missing_evidence: actual latest 38 entries and prior newer 20 entries and all newer run-assigned R IDs remain unavailable. The supplied 35 and previous 41 local entries have code/evidence records but the exact finding gate is not cleared.
