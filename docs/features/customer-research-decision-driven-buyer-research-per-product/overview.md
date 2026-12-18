@@ -2,7 +2,7 @@
 type: feature
 id: customer-research-decision-driven-buyer-research-per-product
 title: Customer Research — decision-driven buyer research per product
-status: active
+status: resolved
 owner: Boris Tsekinovsky
 created: 2026-12-18
 provenance: Created from the feature intake
