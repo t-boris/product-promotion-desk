@@ -444,3 +444,13 @@ Check in a MarkView browser tab (2026-12-18, Cockpit step "Check it in a MarkVie
 - Checked: `npm run verify` green (8568 tests). Live on the owner's question, scratch database: Codex gpt-6.3-astra 12 stories in about 5.5 minutes over two rounds (13 of 32 pages would not open, Reddit refuses its reader); Claude Code opus 7 stories in about 6 minutes.
 - Released and installed: tag and GitHub release v1.8.0 on 842bc96; /Applications/Product Promotion Desk.app is 1.8.0 (ad hoc signature verifies) and running. No migration in this version.
 - Not verified: the Research screen of the installed 1.8.0 on the owner's data by eye; a connected Reddit community read with Codex. Not changed: Feed triage and the website reader still refuse an engine that is not tool-free; BUG-071 and the rest of BUG-072 (the plan rebuilt after a question edit) stay open.
+
+### Agent · 2026-12-18
+
+2026-12-18, 1.9.0: delete a study, on the owner's report "I cannot delete a study".
+
+- Found: a study could be created, paused and ended, but there was no deletion at all.
+- Built (PR #51, merged as 00fa31c): `research.delete` removes the study with everything collected in it (question versions, search plan, stories with labels and corrections, conclusions, decisions, drafts, linked threads and their messages) by the tables' own cascade. Nothing on any site is touched; what the product remembers about sources apart from a study stays. It is refused, with the reason shown, while the AI or a search works in the study and while a post of the study is scheduled. "Delete study" stands beside "Edit study" with a confirmation that names what is deleted; afterwards the list of studies opens.
+- Checked: `npm run verify` green (8569 tests). On a copy of the owner's database both studies were deleted: 11 stories with their labels gone, posts, drafts, sends, channels, accounts and products unchanged, `foreign_key_check` empty.
+- Released and installed: tag and GitHub release v1.9.0; /Applications/Product Promotion Desk.app is 1.9.0 and running. No migration.
+- Not verified: the button pressed by eye in the installed window. Not built: deletion from the list of studies, several at once.
