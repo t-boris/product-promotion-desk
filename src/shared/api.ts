@@ -3,7 +3,7 @@
 // Electron IPC or over the loopback HTTP server is invisible to it.
 
 import type { PositioningAnswers } from './positioning'
-import type { NewStudy, ResearchStudy, StudyChanges, StudyDetail, StudyRef } from './research'
+import type { Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, NewStudy, ResearchStudy, StudyChanges, StudyDetail, StudyRef } from './research'
 import type { PlaceStatus } from './post-location'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
@@ -968,6 +968,9 @@ export interface ApiMethods {
   'research.update': [StudyRef & { changes: StudyChanges; version: number }, StudyDetail]
   'research.setPaused': [StudyRef & { paused: boolean }, StudyDetail]
   'research.cancelScheduled': [StudyRef & { opportunityId: Id; scheduledAt: IsoTime }, StudyDetail]
+  'research.evidence': [StudyRef, EvidenceView]
+  'research.evidence.setIncluded': [EvidenceRef & { included: boolean }, Evidence]
+  'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]
 
   /** The first 500 of the product's people, the latest met first. Kept for the screen that still lists them whole; `people.page` is the list. */
   'people.list': [{ productId: Id }, Person[]]

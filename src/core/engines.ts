@@ -1,6 +1,7 @@
 import type { EngineId, EngineModel, EngineStatus } from '../shared/types'
 import { AiError, type AiEngine, type AiRunOptions, type AiTask } from './ports'
 import { titleOf, type AiActivity } from './ai-activity'
+import { isResearchTask, scrubDiagnostic } from './research/scrub'
 import type { SettingsStore } from './settings'
 
 /**
@@ -41,6 +42,9 @@ class TrackedEngine implements AiEngine {
   }
 
   async run(task: AiTask, options: AiRunOptions = {}): Promise<string> {
+    // What an engine prints while it works on strangers' stories can echo them: for research it is shown, passed on and reported only scrubbed (DEC-066).
+    const research = isResearchTask(task.label)
+    const say = (text: string): string => (research ? scrubDiagnostic(text) : text)
     const handle = this.activity.start({ title: titleOf(task.label, task.title), engineLabel: this.inner.label, subject: task.subject ?? null }, options.signal)
     const startedAt = Date.now()
     handle.line(`Sent to ${this.inner.label}`)
@@ -49,17 +53,20 @@ class TrackedEngine implements AiEngine {
         ...options,
         signal: handle.signal,
         onProgress: (message) => {
-          handle.line(message)
-          options.onProgress?.(message)
+          const shown = say(message)
+          handle.line(shown)
+          options.onProgress?.(shown)
         }
       })
       handle.line(`Finished in ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s`)
       handle.finish()
       return answer
     } catch (error) {
+      const message = say(error instanceof Error ? error.message : String(error))
       if (error instanceof AiError && error.kind === 'cancelled') handle.fail('Stopped', true)
-      else handle.fail(error instanceof Error ? error.message : String(error))
-      throw error
+      else handle.fail(message)
+      if (!research) throw error
+      throw error instanceof AiError ? new AiError(error.kind, message) : new Error(message)
     }
   }
 }

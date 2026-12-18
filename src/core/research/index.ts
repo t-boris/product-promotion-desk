@@ -1,15 +1,22 @@
 import type { Core } from '../core'
+import { ResearchEvidence } from './evidence'
 import { ResearchStudies } from './studies'
 
 export function register(core: Core): void {
   const studies = new ResearchStudies(core)
+  const evidence = new ResearchEvidence(core, studies)
   core.services.research = studies
+  core.services.researchEvidence = evidence
   core.router.register({
     'research.list': ({ productId }) => studies.list(productId),
     'research.get': (ref) => studies.get(ref),
     'research.create': (input) => studies.create(input),
     'research.update': (ref) => studies.update(ref, ref.version, ref.changes),
     'research.setPaused': (ref) => studies.setPaused(ref, ref.paused),
-    'research.cancelScheduled': (ref) => studies.cancelScheduled(ref, ref.opportunityId, ref.scheduledAt)
+    'research.cancelScheduled': (ref) => studies.cancelScheduled(ref, ref.opportunityId, ref.scheduledAt),
+    // Reading and the owner's curation only. Records enter through ResearchEvidence.intake, which no screen can call.
+    'research.evidence': (ref) => evidence.overview(ref),
+    'research.evidence.setIncluded': (ref) => evidence.setIncluded(ref, ref.included),
+    'research.evidence.correct': (ref) => evidence.correct(ref, ref.changes)
   })
 }

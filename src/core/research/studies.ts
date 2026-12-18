@@ -166,6 +166,15 @@ export class ResearchStudies {
     this.core.events.changed('research')
   }
 
+  /** Evidence was added, corrected, excluded, restored or lost its original: a summary made before no longer covers it. */
+  evidenceChanged(ref: StudyRef): void {
+    const study = this.require(ref)
+    this.core.db.prepare(`
+      UPDATE research_studies SET updated_at = ?, summary_stale = CASE WHEN summary_version IS NULL THEN summary_stale ELSE 1 END
+      WHERE id = ? AND product_id = ?
+    `).run(this.core.clock.now().toISOString(), study.id, study.productId)
+  }
+
   /** Internal only. The renderer cannot associate arbitrary opportunities with a study. */
   linkPost(ref: StudyRef, opportunityId: Id): void {
     const study = this.require(ref)

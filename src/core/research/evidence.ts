@@ -1,0 +1,305 @@
+// The evidence of a study (REQ-019, REQ-021): the only writer of research records, the owner's curation of them, and what may support a conclusion.
+//
+// Rules enforced here:
+//  - a record enters only through `intake`, which keeps what `minimize` allows (DEC-066) and nothing else;
+//  - one record per canonical address within a study; a source found again updates what was extracted and never brings back an excluded record,
+//    never overwrites an owner's correction and never changes whether the source can still be verified;
+//  - a new record is included (DEC-065); the owner excludes, restores and corrects, and each of these outlives every later search;
+//  - a source whose original is gone stays on the list, marked, and cannot support a conclusion made afterwards; a conclusion already recorded
+//    keeps the records it stood on as they were;
+//  - every line research writes to the log goes through the same scrubbing as the records.
+
+import { ApiError } from '../../shared/api'
+import {
+  CORRECTABLE_FIELDS, EVIDENCE_FIELDS, EVIDENCE_LIMITS,
+  type ConclusionSnapshot, type CorrectableField, type Evidence, type EvidenceCorrections, type EvidenceRef, type EvidenceView, type SourceState, type StudyRef
+} from '../../shared/research'
+import type { Id, IsoTime, LogLevel } from '../../shared/types'
+import { requireText } from '../channels/errors'
+import type { Core } from '../core'
+import { newId, tx } from '../db/database'
+import { minimize, type MinimalEvidence } from './intake'
+import { scrubDiagnostic, scrubText } from './scrub'
+import type { ResearchStudies } from './studies'
+
+const EXTRACTED = ['channel', 'title', 'region', 'summary', 'relevance', 'quote', ...EVIDENCE_FIELDS] as const
+
+const LIMIT: Record<CorrectableField, number> = {
+  summary: EVIDENCE_LIMITS.summary, relevance: EVIDENCE_LIMITS.field, region: EVIDENCE_LIMITS.region, quote: EVIDENCE_LIMITS.quote,
+  situation: EVIDENCE_LIMITS.field, difficulty: EVIDENCE_LIMITS.field, action: EVIDENCE_LIMITS.field, outcome: EVIDENCE_LIMITS.field, spending: EVIDENCE_LIMITS.field
+}
+
+interface Row extends Record<(typeof EXTRACTED)[number], string> {
+  id: Id
+  study_id: Id
+  address: string
+  url: string
+  origin: Evidence['origin']
+  published_at: IsoTime | null
+  included: number
+  source_state: SourceState
+  unverifiable_at: IsoTime | null
+  first_seen_at: IsoTime
+  last_seen_at: IsoTime
+  updated_at: IsoTime
+}
+
+export interface IntakeResult {
+  /** Records stored for the first time. */
+  added: Id[]
+  /** Records whose extracted values changed. */
+  updated: Id[]
+  /** Sources that were already known and say nothing new. */
+  unchanged: Id[]
+  /** Why a source was not kept, in words without any of its text. */
+  refused: string[]
+}
+
+export class ResearchEvidence {
+  constructor(
+    private readonly core: Core,
+    private readonly studies: ResearchStudies
+  ) {}
+
+  // ───────────── reading ─────────────
+
+  private view(row: Row, corrections: Map<Id, Map<CorrectableField, string>>): Evidence {
+    const own = corrections.get(row.id) ?? new Map<CorrectableField, string>()
+    // Scrubbed again on the way out: a record written before a rule was added is still shown by today's rules.
+    const shown = (field: CorrectableField): string => scrubText(own.get(field) ?? row[field], LIMIT[field])
+    const included = Boolean(row.included)
+    return {
+      id: row.id, studyId: row.study_id, url: row.url, origin: row.origin,
+      channel: scrubText(row.channel, EVIDENCE_LIMITS.channel), title: scrubText(row.title, EVIDENCE_LIMITS.title), publishedAt: row.published_at,
+      summary: shown('summary'), relevance: shown('relevance'), region: shown('region'), quote: shown('quote'),
+      situation: shown('situation'), difficulty: shown('difficulty'), action: shown('action'), outcome: shown('outcome'), spending: shown('spending'),
+      included, source: row.source_state, unverifiableAt: row.unverifiable_at, counts: included && row.source_state === 'verifiable',
+      corrected: CORRECTABLE_FIELDS.filter((field) => own.has(field)),
+      firstSeenAt: row.first_seen_at, lastSeenAt: row.last_seen_at, updatedAt: row.updated_at
+    }
+  }
+
+  private rows(studyId: Id, evidenceId?: Id): Evidence[] {
+    const rows = this.core.db.prepare(
+      `SELECT * FROM research_evidence WHERE study_id = ? ${evidenceId ? 'AND id = ?' : ''} ORDER BY first_seen_at DESC, rowid DESC`
+    ).all(...(evidenceId ? [studyId, evidenceId] : [studyId])) as Row[]
+    const corrections = new Map<Id, Map<CorrectableField, string>>()
+    const stored = this.core.db.prepare(
+      'SELECT c.evidence_id AS id, c.field, c.value FROM research_corrections c JOIN research_evidence e ON e.id = c.evidence_id WHERE e.study_id = ?'
+    ).all(studyId) as { id: Id; field: CorrectableField; value: string }[]
+    for (const c of stored) corrections.set(c.id, (corrections.get(c.id) ?? new Map<CorrectableField, string>()).set(c.field, c.value))
+    return rows.map((row) => this.view(row, corrections))
+  }
+
+  /** Every record of the study, newest first: excluded and unverifiable ones stay on the list with their marks. */
+  list(ref: StudyRef): Evidence[] {
+    return this.rows(this.studies.require(ref).id)
+  }
+
+  private one(ref: EvidenceRef): Evidence {
+    const study = this.studies.require(ref)
+    const [evidence] = this.rows(study.id, requireText(ref.evidenceId, 'The source'))
+    if (!evidence) throw new ApiError('not_found', 'Source not found in this study.')
+    return evidence
+  }
+
+  /** The records a conclusion made now may stand on: included by the owner's choice and still verifiable. */
+  conclusionEvidence(ref: StudyRef): Evidence[] {
+    return this.list(ref).filter((evidence) => evidence.counts)
+  }
+
+  conclusions(ref: StudyRef): ConclusionSnapshot[] {
+    const study = this.studies.require(ref)
+    const rows = this.core.db.prepare(
+      'SELECT id, study_id AS studyId, question_version AS questionVersion, text, evidence, created_at AS createdAt FROM research_conclusions WHERE study_id = ? ORDER BY created_at DESC, rowid DESC'
+    ).all(study.id) as (Omit<ConclusionSnapshot, 'evidence'> & { evidence: string })[]
+    return rows.map((row) => ({ ...row, evidence: JSON.parse(row.evidence) as ConclusionSnapshot['evidence'] }))
+  }
+
+  overview(ref: StudyRef): EvidenceView {
+    return { items: this.list(ref), conclusions: this.conclusions(ref) }
+  }
+
+  // ───────────── intake ─────────────
+
+  /**
+   * Keeps what readers found for a study. Each item is what was extracted from one source (`EvidenceInput`); what is stored is decided by
+   * `minimize` alone. Call inside `ResearchStudies.startJob`, so a paused study takes nothing new.
+   */
+  intake(ref: StudyRef, items: readonly unknown[]): IntakeResult {
+    const result: IntakeResult = { added: [], updated: [], unchanged: [], refused: [] }
+    if (!Array.isArray(items)) throw new ApiError('invalid_input', 'The sources are missing.')
+    tx(this.core.db, () => {
+      const study = this.studies.require(ref)
+      const now = this.core.clock.now().toISOString()
+      for (const item of items) {
+        const minimal = minimize(item)
+        if (!minimal.ok) {
+          result.refused.push(minimal.reason)
+          continue
+        }
+        const record = minimal.record
+        // A channel of another product is never linked, even through a login both products share.
+        if (record.channelId !== null) this.studies.requireChannel(ref, record.channelId)
+        const existing = this.core.db.prepare('SELECT * FROM research_evidence WHERE study_id = ? AND address = ?').get(study.id, record.address) as Row | undefined
+        if (!existing) result.added.push(this.insert(study.id, record, now))
+        else if (this.refresh(existing, record, now)) result.updated.push(existing.id)
+        else result.unchanged.push(existing.id)
+      }
+      if (result.added.length || result.updated.length) this.studies.evidenceChanged(ref)
+    })
+    if (result.refused.length) this.log('warn', `${result.refused.length} source(s) were not kept: ${[...new Set(result.refused)].join(' ')}`)
+    this.core.events.changed('research')
+    return result
+  }
+
+  private insert(studyId: Id, record: MinimalEvidence, now: IsoTime): Id {
+    const id = newId()
+    this.core.db.prepare(`
+      INSERT INTO research_evidence (id, study_id, address, url, origin, channel_id, channel, title, published_at, region, summary, relevance,
+        situation, difficulty, action, outcome, spending, quote, first_seen_at, last_seen_at, updated_at)
+      VALUES (@id, @studyId, @address, @url, @origin, @channelId, @channel, @title, @publishedAt, @region, @summary, @relevance,
+        @situation, @difficulty, @action, @outcome, @spending, @quote, @now, @now, @now)
+    `).run({ id, studyId, now, ...record })
+    return id
+  }
+
+  /** A source found again: what was extracted is brought up to date. Inclusion, corrections and the verifiable mark are not touched. */
+  private refresh(existing: Row, record: MinimalEvidence, now: IsoTime): boolean {
+    // What a later read does not say is not erased: a date or a region once known stays known.
+    const next = { ...record, publishedAt: record.publishedAt ?? existing.published_at, region: record.region || existing.region, channel: record.channel || existing.channel }
+    const changed = EXTRACTED.some((field) => next[field] !== existing[field]) || next.publishedAt !== existing.published_at
+    this.core.db.prepare(`
+      UPDATE research_evidence SET url = @url, channel_id = COALESCE(@channelId, channel_id), channel = @channel, title = @title, published_at = @publishedAt,
+        region = @region, summary = @summary, relevance = @relevance, situation = @situation, difficulty = @difficulty, action = @action,
+        outcome = @outcome, spending = @spending, quote = @quote, last_seen_at = @now, updated_at = CASE WHEN @changed THEN @now ELSE updated_at END
+      WHERE id = @id
+    `).run({ ...next, id: existing.id, now, changed: Number(changed) })
+    return changed
+  }
+
+  // ───────────── the owner's curation ─────────────
+
+  private touched(ref: EvidenceRef): Evidence {
+    this.studies.evidenceChanged(ref)
+    this.core.events.changed('research')
+    return this.one(ref)
+  }
+
+  /** Exclude a record from analysis or restore it. Nothing is deleted, so either can be undone at any time. */
+  setIncluded(ref: EvidenceRef, included: boolean): Evidence {
+    if (typeof included !== 'boolean') throw new ApiError('invalid_input', 'Choose whether the source is included.')
+    const evidence = this.one(ref)
+    if (evidence.included === included) return evidence
+    this.core.db.prepare('UPDATE research_evidence SET included = ?, updated_at = ? WHERE id = ?').run(Number(included), this.core.clock.now().toISOString(), evidence.id)
+    return this.touched(ref)
+  }
+
+  /** The owner's wording for some fields. `null` takes a correction back; an empty text says the field is unknown. */
+  correct(ref: EvidenceRef, changes: EvidenceCorrections): Evidence {
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new ApiError('invalid_input', 'The corrections are missing.')
+    const evidence = this.one(ref)
+    const now = this.core.clock.now().toISOString()
+    let changed = false
+    tx(this.core.db, () => {
+      for (const [field, value] of Object.entries(changes)) {
+        const known = CORRECTABLE_FIELDS.find((f) => f === field)
+        if (!known) throw new ApiError('invalid_input', 'That part of a source cannot be corrected.')
+        if (value === undefined) continue
+        if (value === null) {
+          changed = this.core.db.prepare('DELETE FROM research_corrections WHERE evidence_id = ? AND field = ?').run(evidence.id, known).changes > 0 || changed
+          continue
+        }
+        if (typeof value !== 'string') throw new ApiError('invalid_input', 'A correction must be text.')
+        // The owner's own words are held to the same rules: no child's name, contact or exact date is kept even when typed in.
+        const text = scrubText(value, LIMIT[known])
+        if (known === 'summary' && text === '') throw new ApiError('invalid_input', 'A source needs a summary.')
+        if (text === evidence[known]) continue
+        this.core.db.prepare(`
+          INSERT INTO research_corrections (evidence_id, field, value, corrected_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT (evidence_id, field) DO UPDATE SET value = excluded.value, corrected_at = excluded.corrected_at
+        `).run(evidence.id, known, text, now)
+        changed = true
+      }
+      if (changed) this.core.db.prepare('UPDATE research_evidence SET updated_at = ? WHERE id = ?').run(now, evidence.id)
+    })
+    return changed ? this.touched(ref) : evidence
+  }
+
+  // ───────────── whether the original can still be read ─────────────
+
+  /**
+   * A reader saw that the original is gone (deleted, removed, unavailable for good), or read it again. Say `unverifiable` only for an explicit
+   * sign from the source: a read that failed or came back incomplete says nothing about it.
+   */
+  setSourceState(ref: EvidenceRef, state: SourceState): Evidence {
+    if (state !== 'verifiable' && state !== 'unverifiable') throw new ApiError('invalid_input', 'Unknown source state.')
+    const evidence = this.one(ref)
+    if (evidence.source === state) return evidence
+    const now = this.core.clock.now().toISOString()
+    this.core.db.prepare('UPDATE research_evidence SET source_state = ?, unverifiable_at = ?, updated_at = ? WHERE id = ?')
+      .run(state, state === 'unverifiable' ? now : null, now, evidence.id)
+    return this.touched(ref)
+  }
+
+  // ───────────── conclusions ─────────────
+
+  /**
+   * Records a conclusion with a copy of the records it stands on. Every one of them must be able to support a conclusion now: an excluded record
+   * or one whose original is gone is refused. What is recorded is never changed afterwards, whatever happens to those records.
+   */
+  recordConclusion(ref: StudyRef, input: { questionVersion: number; text: string; evidenceIds: readonly Id[] }): ConclusionSnapshot {
+    const study = this.studies.require(ref)
+    const text = scrubText(input.text, EVIDENCE_LIMITS.conclusion)
+    if (text === '') throw new ApiError('invalid_input', 'The conclusion is empty.')
+    if (!Array.isArray(input.evidenceIds)) throw new ApiError('invalid_input', 'The sources of the conclusion are missing.')
+    const usable = new Map(this.conclusionEvidence(ref).map((evidence) => [evidence.id, evidence]))
+    const evidence = [...new Set(input.evidenceIds)].map((id) => {
+      const record = usable.get(id)
+      if (!record) throw new ApiError('invalid_state', 'A conclusion can stand only on included sources whose originals can still be opened.')
+      return { evidenceId: record.id, url: record.url, origin: record.origin, channel: record.channel, summary: record.summary, quote: record.quote }
+    })
+    const known = this.core.db.prepare('SELECT 1 FROM research_questions WHERE study_id = ? AND version = ?').get(study.id, input.questionVersion)
+    if (!known) throw new ApiError('invalid_input', 'The conclusion names a question this study never had.')
+    const id = newId()
+    this.core.db.prepare('INSERT INTO research_conclusions (id, study_id, question_version, text, evidence, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, study.id, input.questionVersion, text, JSON.stringify(evidence), this.core.clock.now().toISOString())
+    this.core.events.changed('research')
+    return this.conclusions(ref).find((snapshot) => snapshot.id === id) as ConclusionSnapshot
+  }
+
+  // ───────────── threads that belong to a study ─────────────
+
+  /**
+   * Names a thread of a product's channel as part of a study (its own question, or a thread the owner attached). From then on the generic reader
+   * of channels keeps third parties' words in it only as a short scrubbed excerpt. Naming the same thread again changes nothing.
+   */
+  registerThread(ref: StudyRef, input: { channelId: Id; externalId: string; url?: string }): void {
+    const study = this.studies.require(ref)
+    const channel = this.studies.requireChannel(ref, requireText(input.channelId, 'The channel'))
+    const externalId = requireText(input.externalId, 'The thread')
+    const owner = this.core.db.prepare('SELECT study_id FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channel.id, externalId) as { study_id: Id } | undefined
+    if (owner && owner.study_id !== study.id) throw new ApiError('invalid_state', 'That thread already belongs to another study.')
+    if (owner) return
+    this.core.db.prepare('INSERT INTO research_threads (study_id, channel_id, external_id, url, registered_at) VALUES (?, ?, ?, ?, ?)')
+      .run(study.id, channel.id, externalId, typeof input.url === 'string' ? input.url.slice(0, 2000) : '', this.core.clock.now().toISOString())
+    this.core.events.changed('research')
+  }
+
+  /** Asked by the generic reader for every thread it stores. */
+  guardsThread(channelId: Id, externalId: string): boolean {
+    return this.core.db.prepare('SELECT 1 FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channelId, externalId) !== undefined
+  }
+
+  // ───────────── diagnostics ─────────────
+
+  /** The only way research writes to the log. `links` are source links that may stay readable in the line. */
+  log(level: LogLevel, message: string, links: readonly string[] = [], channelId: Id | null = null): void {
+    this.core.log.log(level, 'research', scrubDiagnostic(message, { keepLinks: links }), channelId)
+  }
+
+  /** A failure of research work, in words that are safe to show and to keep. */
+  failure(error: unknown, links: readonly string[] = []): string {
+    return scrubDiagnostic(error instanceof Error ? error.message : String(error), { keepLinks: links })
+  }
+}

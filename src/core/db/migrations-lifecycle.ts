@@ -317,5 +317,77 @@ CREATE TABLE research_posts (
 );
 CREATE INDEX research_posts_by_study ON research_posts(study_id);
 `
+  },
+  {
+    id: 418,
+    name: 'research evidence kept as summaries, owner corrections, conclusion snapshots and research threads',
+    sql: `
+-- One record per source of a study (DEC-066): a summary, extracted fields, at most one short quote, the link and its metadata.
+-- There is no column for a full text, and the length checks refuse one in any other column whoever writes it.
+-- address is the canonical address: the same publication found again is the same row. region '' and published_at NULL mean unknown.
+CREATE TABLE research_evidence (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  address TEXT NOT NULL CHECK (length(address) BETWEEN 1 AND 2100),
+  url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 2100),
+  origin TEXT NOT NULL CHECK (origin IN ('web_search','community','reply','owner_link')),
+  channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
+  channel TEXT NOT NULL DEFAULT '' CHECK (length(channel) <= 80),
+  title TEXT NOT NULL DEFAULT '' CHECK (length(title) <= 140),
+  published_at TEXT,
+  region TEXT NOT NULL DEFAULT '' CHECK (length(region) <= 80),
+  summary TEXT NOT NULL CHECK (length(summary) BETWEEN 1 AND 500),
+  relevance TEXT NOT NULL DEFAULT '' CHECK (length(relevance) <= 240),
+  situation TEXT NOT NULL DEFAULT '' CHECK (length(situation) <= 240),
+  difficulty TEXT NOT NULL DEFAULT '' CHECK (length(difficulty) <= 240),
+  action TEXT NOT NULL DEFAULT '' CHECK (length(action) <= 240),
+  outcome TEXT NOT NULL DEFAULT '' CHECK (length(outcome) <= 240),
+  spending TEXT NOT NULL DEFAULT '' CHECK (length(spending) <= 240),
+  quote TEXT NOT NULL DEFAULT '' CHECK (length(quote) <= 200),
+  included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0,1)),
+  source_state TEXT NOT NULL DEFAULT 'verifiable' CHECK (source_state IN ('verifiable','unverifiable')),
+  unverifiable_at TEXT,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (study_id, address)
+);
+
+-- What the owner corrected, beside what was extracted: a later search rewrites the extracted value and never this one.
+CREATE TABLE research_corrections (
+  evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE,
+  field TEXT NOT NULL CHECK (field IN ('summary','relevance','region','situation','difficulty','action','outcome','spending','quote')),
+  value TEXT NOT NULL CHECK (length(value) <= 500),
+  corrected_at TEXT NOT NULL,
+  PRIMARY KEY (evidence_id, field)
+);
+
+-- A conclusion as it was made, with a copy of the records it stood on. Later changes to those records do not reach it.
+CREATE TABLE research_conclusions (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 4000),
+  evidence TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
+);
+CREATE INDEX research_conclusions_by_study ON research_conclusions(study_id, created_at);
+CREATE TRIGGER research_conclusions_are_final BEFORE UPDATE ON research_conclusions
+BEGIN
+  SELECT RAISE(ABORT, 'A recorded conclusion is never rewritten.');
+END;
+
+-- A thread that belongs to a study. The generic reader of channels keeps third parties' words in it only as the research rules allow.
+CREATE TABLE research_threads (
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  external_id TEXT NOT NULL CHECK (length(external_id) > 0),
+  url TEXT NOT NULL DEFAULT '',
+  registered_at TEXT NOT NULL,
+  PRIMARY KEY (channel_id, external_id)
+);
+CREATE INDEX research_threads_by_study ON research_threads(study_id);
+`
   }
 ]
