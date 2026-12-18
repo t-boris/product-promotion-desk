@@ -53,6 +53,7 @@ export function register(core: Core): void {
     'research.evidence.correct': (ref) => evidence.correct(ref, ref.changes),
     'research.analysis': (ref) => analysis.view(ref),
     'research.analysis.review': (ref) => analysis.review(ref, ref.input),
+    'research.analysis.setAssumptionState': (ref) => analysis.setAssumptionState(ref, ref.assumptionId, ref.state),
     'research.analysis.recalculate': (ref) => analysis.recalculate(ref, ref.version),
     'research.analysis.decide': (ref) => analysis.decide(ref, ref.input)
   })

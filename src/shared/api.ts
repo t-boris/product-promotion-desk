@@ -4,7 +4,7 @@
 
 import type { PositioningAnswers } from './positioning'
 import type {
-  AnalysisView, DecisionStatus, Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, LabelReviewInput, ManualReplyLinkInput, NewStudy,
+  AnalysisView, AssumptionState, DecisionStatus, Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, LabelReviewInput, ManualReplyLinkInput, NewStudy,
   ResearchDraftInput, ResearchQuestionsView, ResearchRepliesView, ResearchStudy, SearchPlan, SearchView,
   StudyChanges, StudyDetail, StudyRef
 } from './research'
@@ -992,6 +992,7 @@ export interface ApiMethods {
   'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]
   'research.analysis': [StudyRef, AnalysisView]
   'research.analysis.review': [EvidenceRef & { input: LabelReviewInput }, AnalysisView]
+  'research.analysis.setAssumptionState': [StudyRef & { assumptionId: Id; state: AssumptionState | null }, AnalysisView]
   'research.analysis.recalculate': [StudyRef & { version: number }, AnalysisView]
   'research.analysis.decide': [StudyRef & { input: { expectedDecisionId: Id | null; snapshotId: Id | null; status: DecisionStatus; decision: string; nextTest: string; conclusionCorrection?: string } }, AnalysisView]
 

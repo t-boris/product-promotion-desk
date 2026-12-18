@@ -695,5 +695,18 @@ BEGIN
   SELECT RAISE(ABORT, 'A recorded decision is never rewritten.');
 END;
 `
+  },
+  {
+    id: 423,
+    name: 'research owner-confirmed assumption evidence states',
+    sql: `
+CREATE TABLE research_assumption_states (
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  assumption_id TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('no_data','supported','contested','mixed')),
+  confirmed_at TEXT NOT NULL,
+  PRIMARY KEY (study_id, assumption_id)
+);
+`
   }
 ]

@@ -1,11 +1,13 @@
 import { ApiError } from '../../shared/api'
 import {
-  EVIDENCE_FIELDS, PAYMENT_STATES, STORY_SCENARIOS, STANCES, STORY_LABELS, searchSources,
+  ASSUMPTION_STATES, EVIDENCE_FIELDS, PAYMENT_STATES, STORY_SCENARIOS, STANCES, STORY_LABELS, searchSources,
   type AnalysisResult, type AnalysisSnapshot, type AnalysisStory, type AnalysisView, type Assumption,
+  type AssumptionState, type AssumptionSummary,
   type DecisionStatus, type EvidenceRef, type LabelReview, type LabelReviewInput, type PaymentState,
   type ResearchCount, type ResearchDecision, type ResearchSample, type ResearchTheme, type ResearchUnit,
   type SearchPlan, type Stance, type StoryLabel, type StoryScenario, type StudyRef
 } from '../../shared/research'
+import { suggestAssumptionState } from '../../shared/research-filters'
 import type { Id } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { appLanguageRule, askWithRepair, fence, holdsCredential, isRecord } from '../assist/kit'
@@ -171,21 +173,71 @@ export class ResearchAnalysis {
       const unclear = group.filter((s) => !support.includes(s) && !counter.includes(s))
       themes.push({ title: group[0]!.theme, kind: 'topic', support: count(support), counter: count(counter), unclear: count(unclear), sample: researchSample(group, messages) })
     }
-    const assumptions = new Map(included.flatMap((s) => s.stances.map((a) => [a.id, a.statement] as const)))
-    for (const a of assumptionsFor(this.core, study.id, study.version)) assumptions.set(a.id, a.statement)
-    for (const [id, title] of assumptions) {
+    const currentAssumptions = assumptionsFor(this.core, study.id, study.version)
+    const currentAssumptionIds = new Set(currentAssumptions.map((a) => a.id))
+    const assumptionMap = new Map<Id, { statement: string; versions: Set<number> }>()
+    const registerAssumption = (id: Id, statement: string, version: number): void => {
+      const existing = assumptionMap.get(id)
+      if (existing) {
+        existing.versions.add(version)
+      } else {
+        assumptionMap.set(id, { statement, versions: new Set([version]) })
+      }
+    }
+    for (const a of currentAssumptions) registerAssumption(a.id, a.statement, study.version)
+    const contextVersions = this.core.db.prepare('SELECT question_version AS version FROM research_question_context WHERE study_id = ? ORDER BY question_version ASC')
+      .all(study.id) as { version: number }[]
+    for (const { version } of contextVersions) {
+      for (const a of assumptionsFor(this.core, study.id, version)) registerAssumption(a.id, a.statement, version)
+    }
+    for (const story of stories) {
+      for (const s of story.stances) registerAssumption(s.id, s.statement, s.questionVersion)
+    }
+    const confirmedStates = new Map(
+      (this.core.db.prepare('SELECT assumption_id AS id, state, confirmed_at AS confirmedAt FROM research_assumption_states WHERE study_id = ?')
+        .all(study.id) as { id: Id; state: AssumptionState; confirmedAt: string }[])
+        .map((row) => [row.id, row])
+    )
+    const assumptions: AssumptionSummary[] = []
+    for (const [id, meta] of assumptionMap) {
       const group = included.filter((s) => s.stances.some((a) => a.id === id))
       const stance = (s: AnalysisStory): Stance => {
         const values = new Set(s.stances.filter((a) => a.id === id && a.stance !== 'unclear').map((a) => a.stance))
         return values.size === 1 ? [...values][0]! : 'unclear'
       }
-      const tally = (value: Stance): ResearchCount => {
-        const selected = group.filter((s) => stance(s) === value)
-        return { evidenceIds: selected.map((s) => s.evidence.id),
+      const tally = (value?: Stance): ResearchCount => {
+        const selected = value ? group.filter((s) => stance(s) === value) : group
+        return {
+          evidenceIds: selected.map((s) => s.evidence.id),
           unconfirmed: selected.filter((s) => s.stances.some((a) => a.id === id && a.review === 'unconfirmed')).length,
-          unconfirmedLabels: selected.reduce((n, s) => n + s.stances.filter((a) => a.id === id && a.review === 'unconfirmed').length, 0) }
+          unconfirmedLabels: selected.reduce((n, s) => n + s.stances.filter((a) => a.id === id && a.review === 'unconfirmed').length, 0)
+        }
       }
-      themes.push({ title, kind: 'assumption', support: tally('for'), counter: tally('against'), unclear: tally('unclear'), sample: researchSample(group, messages) })
+      const linked = tally()
+      const support = tally('for')
+      const counter = tally('against')
+      const unclear = tally('unclear')
+      const suggestedState = suggestAssumptionState(support.evidenceIds.length, counter.evidenceIds.length)
+      const confirmed = confirmedStates.get(id)
+      const ownerState = confirmed?.state ?? null
+      const summary: AssumptionSummary = {
+        id,
+        statement: meta.statement,
+        questionVersions: [...meta.versions].sort((a, b) => a - b),
+        inCurrentQuestion: currentAssumptionIds.has(id),
+        suggestedState,
+        ownerState,
+        ownerConfirmedAt: confirmed?.confirmedAt ?? null,
+        state: ownerState ?? suggestedState,
+        linked,
+        support,
+        counter,
+        unclear
+      }
+      assumptions.push(summary)
+      if (summary.inCurrentQuestion || group.length > 0) {
+        themes.push({ title: meta.statement, kind: 'assumption', support, counter, unclear, sample: researchSample(group, messages) })
+      }
     }
     const collectionIssues: AnalysisResult['collectionIssues'] = []
     const searches = this.core.db.prepare('SELECT question_version, plan, results FROM research_searches WHERE study_id = ?').all(study.id) as { question_version: number; plan: string; results: string }[]
@@ -207,7 +259,7 @@ export class ResearchAnalysis {
       const status = thread.last_error_kind ?? (thread.thread_state === 'removed' ? 'removed' : thread.incomplete_last_read ? 'partial' : !thread.last_success_at ? 'pending' : null)
       if (status) collectionIssues.push({ questionVersion: thread.question_version, source: thread.url, status })
     }
-    return { questionVersion: study.version, stories, sample, themes, collectionIssues }
+    return { questionVersion: study.version, stories, sample, themes, assumptions, collectionIssues }
   }
 
   view(ref: StudyRef): AnalysisView {
@@ -215,7 +267,10 @@ export class ResearchAnalysis {
     const current = this.calculate(ref)
     const snapshots = (this.core.db.prepare(`SELECT id, created_at AS createdAt, analysis_json AS result FROM research_conclusions
       WHERE study_id = ? AND analysis_json IS NOT NULL ORDER BY created_at DESC, rowid DESC`).all(study.id) as (Omit<AnalysisSnapshot, 'result'> & { result: string })[])
-      .map((row) => ({ ...row, result: JSON.parse(row.result) as AnalysisResult }))
+      .map((row) => {
+        const parsed = JSON.parse(row.result) as AnalysisResult
+        return { ...row, result: { ...parsed, assumptions: parsed.assumptions ?? [] } }
+      })
     const decisions = this.core.db.prepare(`SELECT id, snapshot_id AS snapshotId, question_version AS questionVersion,
       status, decision, next_test AS nextTest, conclusion_correction AS conclusionCorrection, created_at AS createdAt FROM research_owner_decisions
       WHERE study_id = ? ORDER BY created_at DESC, rowid DESC`).all(study.id) as ResearchDecision[]
@@ -229,6 +284,7 @@ export class ResearchAnalysis {
   }
 
   review(ref: EvidenceRef, input: LabelReviewInput): AnalysisView {
+    const study = this.studies.require(ref)
     const story = this.stories(ref).find((s) => s.evidence.id === ref.evidenceId)
     if (!story) throw new ApiError('not_found', 'Source not found in this study.')
     if (!isRecord(input) || typeof input.expectedValue !== 'string' ||
@@ -236,7 +292,28 @@ export class ResearchAnalysis {
     const field = EVIDENCE_FIELDS.find((f) => f === input.label)
     const extra = EXTRA_LABELS.find((f) => f === input.label)
     const stance = input.label === 'stance' ? story.stances.find((s) => s.id === input.assumptionId && s.questionVersion === input.questionVersion) : undefined
-    if (!field && !extra && !stance) throw new ApiError('invalid_input', 'Unknown label.')
+    if (!field && !extra && !stance) {
+      if (input.label === 'stance' && typeof input.assumptionId === 'string' && typeof input.questionVersion === 'number' &&
+          Number.isSafeInteger(input.questionVersion) && input.questionVersion >= 1) {
+        if (input.expectedValue !== '') throw new ApiError('invalid_state', 'The label changed. Review the current value.')
+        const clean = typeof input.value === 'string' ? STANCES.find((v) => v === input.value) : undefined
+        if (!clean) throw new ApiError('invalid_input', 'Choose a valid label or an explicitly stated price.')
+        const assumption = assumptionsFor(this.core, study.id, input.questionVersion).find((a) => a.id === input.assumptionId)
+        if (!assumption) throw new ApiError('invalid_input', 'Unknown label.')
+        const key = stanceKey(assumption.id, input.questionVersion)
+        tx(this.core.db, () => {
+          this.core.db.prepare(`INSERT OR IGNORE INTO research_story_stances (evidence_id, assumption_id, question_version, statement, ai_stance)
+            VALUES (?, ?, ?, ?, 'unclear')`).run(ref.evidenceId, assumption.id, input.questionVersion, assumption.statement)
+          this.core.db.prepare(`INSERT INTO research_label_reviews (evidence_id, label, value, kind) VALUES (?, ?, ?, 'corrected')
+            ON CONFLICT(evidence_id, label) DO UPDATE SET value = excluded.value, kind = excluded.kind`).run(ref.evidenceId, key, clean)
+          this.evidence.recordLabelCorrection(ref.evidenceId, key)
+          this.studies.evidenceChanged(ref)
+        })
+        this.core.events.changed('research')
+        return this.view(ref)
+      }
+      throw new ApiError('invalid_input', 'Unknown label.')
+    }
     const current = field ? story.evidence[field] : extra ? story[extra] ?? '' : stance!.stance
     if (current !== input.expectedValue) throw new ApiError('invalid_state', 'The label changed. Review the current value.')
     if (field) {
@@ -347,6 +424,26 @@ export class ResearchAnalysis {
       input.snapshotId, input.status, decision, nextTest, conclusionCorrection, this.core.clock.now().toISOString())
     this.core.db.prepare(`UPDATE research_studies SET updated_at = ?, stage = CASE WHEN stage <> 'ended' AND ? <> 'open' THEN 'decision' ELSE stage END
       WHERE id = ?`).run(this.core.clock.now().toISOString(), input.status, study.id)
+    this.core.events.changed('research')
+    return this.view(ref)
+  }
+
+  setAssumptionState(ref: StudyRef, assumptionId: Id, state: AssumptionState | null): AnalysisView {
+    const study = this.studies.require(ref)
+    if (typeof assumptionId !== 'string' || !assumptionId.trim()) throw new ApiError('invalid_input', 'Choose an assumption.')
+    if (state !== null && !ASSUMPTION_STATES.includes(state)) throw new ApiError('invalid_input', 'Choose a valid assumption evidence state.')
+    const known = this.calculate(ref).assumptions.some((a) => a.id === assumptionId)
+    if (!known) throw new ApiError('not_found', 'Assumption not found in this study.')
+    const now = this.core.clock.now().toISOString()
+    tx(this.core.db, () => {
+      if (state === null) {
+        this.core.db.prepare('DELETE FROM research_assumption_states WHERE study_id = ? AND assumption_id = ?').run(study.id, assumptionId)
+      } else {
+        this.core.db.prepare(`INSERT INTO research_assumption_states (study_id, assumption_id, state, confirmed_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(study_id, assumption_id) DO UPDATE SET state = excluded.state, confirmed_at = excluded.confirmed_at`).run(study.id, assumptionId, state, now)
+      }
+      this.studies.evidenceChanged(ref)
+    })
     this.core.events.changed('research')
     return this.view(ref)
   }

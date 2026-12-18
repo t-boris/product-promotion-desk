@@ -1,0 +1,361 @@
+import {
+  PAYMENT_STATES,
+  STORY_SCENARIOS,
+  type AnalysisResult,
+  type AnalysisStory,
+  type AssumptionState,
+  type AssumptionSummary,
+  type EvidenceOrigin,
+  type PaymentState,
+  type ResearchCount,
+  type ResearchSample,
+  type ResearchTheme,
+  type ResearchUnit,
+  type Stance,
+  type StoryLabel
+} from './research'
+import type { Id } from './types'
+
+export type InclusionFilter = 'included' | 'all' | 'excluded'
+export type OriginFilter = 'all' | 'reply' | 'found' | EvidenceOrigin
+export type PaymentFilter = 'all' | PaymentState
+export type LabelsFilter = 'all' | 'unconfirmed' | 'confirmed' | 'pending'
+export type QuestionVersionFilter = 'all' | 'unknown' | number
+
+export interface ResearchFilters {
+  inclusion: InclusionFilter
+  /** '*' means all regions, '' means region unknown, any non-empty string matches that stated region only. */
+  region: string
+  origin: OriginFilter
+  payment: PaymentFilter
+  labels: LabelsFilter
+  questionVersion: QuestionVersionFilter
+}
+
+export interface ResearchDrilldown {
+  label: string
+  evidenceIds: Id[]
+}
+
+export const DEFAULT_RESEARCH_FILTERS: ResearchFilters = {
+  inclusion: 'included',
+  region: '*',
+  origin: 'all',
+  payment: 'all',
+  labels: 'all',
+  questionVersion: 'all'
+}
+
+export function hasActiveFilters(filters: ResearchFilters): boolean {
+  return (
+    filters.inclusion !== 'included' ||
+    filters.region !== '*' ||
+    filters.origin !== 'all' ||
+    filters.payment !== 'all' ||
+    filters.labels !== 'all' ||
+    filters.questionVersion !== 'all'
+  )
+}
+
+export function hasNarrowingFilters(filters: ResearchFilters): boolean {
+  return (
+    filters.region !== '*' ||
+    filters.origin !== 'all' ||
+    filters.payment !== 'all' ||
+    filters.labels !== 'all' ||
+    filters.questionVersion !== 'all'
+  )
+}
+
+export function storyHasUnconfirmed(story: AnalysisStory): boolean {
+  return (
+    Object.values(story.reviews).includes('unconfirmed') ||
+    story.stances.some((stance) => stance.review === 'unconfirmed')
+  )
+}
+
+export function storyUnconfirmedLabelCount(story: AnalysisStory): number {
+  return (
+    Object.values(story.reviews).filter((review) => review === 'unconfirmed').length +
+    story.stances.filter((stance) => stance.review === 'unconfirmed').length
+  )
+}
+
+/**
+ * Qualitative assumption state suggestion from included verifiable story stances.
+ * Never produces a numeric confidence score (REQ-023).
+ */
+export function suggestAssumptionState(forCount: number, againstCount: number): AssumptionState {
+  if (forCount <= 0 && againstCount <= 0) return 'no_data'
+  if (forCount > 0 && againstCount <= 0) return 'supported'
+  if (againstCount > 0 && forCount <= 0) return 'contested'
+  if (forCount > againstCount) return 'supported'
+  if (againstCount > forCount) return 'contested'
+  return 'mixed'
+}
+
+/**
+ * Matches all non-inclusion filters. Stories without a region NEVER match a named region such as Miami.
+ */
+export function matchesNonInclusionFilters(story: AnalysisStory, filters: ResearchFilters): boolean {
+  if (filters.region !== '*') {
+    const region = story.evidence.region.trim()
+    if (filters.region === '') {
+      if (region !== '') return false
+    } else if (region.toLocaleLowerCase() !== filters.region.trim().toLocaleLowerCase()) {
+      return false
+    }
+  }
+  if (filters.origin !== 'all') {
+    if (filters.origin === 'found') {
+      if (story.evidence.origin !== 'web_search' && story.evidence.origin !== 'community') return false
+    } else if (story.evidence.origin !== filters.origin) {
+      return false
+    }
+  }
+  if (filters.payment !== 'all' && story.payment !== filters.payment) return false
+  if (filters.labels === 'unconfirmed' && !storyHasUnconfirmed(story)) return false
+  if (filters.labels === 'confirmed' && storyHasUnconfirmed(story)) return false
+  if (filters.labels === 'pending' && story.labelled) return false
+  if (filters.questionVersion !== 'all') {
+    if (filters.questionVersion === 'unknown') {
+      if (story.questionVersion !== null) return false
+    } else if (story.questionVersion !== filters.questionVersion) {
+      return false
+    }
+  }
+  return true
+}
+
+export function matchesResearchFilters(story: AnalysisStory, filters: ResearchFilters): boolean {
+  if (filters.inclusion === 'included' && !story.evidence.counts) return false
+  if (filters.inclusion === 'excluded' && story.evidence.counts) return false
+  return matchesNonInclusionFilters(story, filters)
+}
+
+/**
+ * Stories eligible for analysis counts (Statistics, Conclusions, Assumption tallies).
+ * Excluded and unverifiable stories NEVER enter analysis counts.
+ */
+export function filterCountedStories(stories: AnalysisStory[], filters: ResearchFilters): AnalysisStory[] {
+  if (filters.inclusion === 'excluded') return []
+  return stories.filter((story) => story.evidence.counts && matchesNonInclusionFilters(story, filters))
+}
+
+/**
+ * Stories shown in Answers: exact drilldown records when a count was clicked,
+ * otherwise stories matching the shared filters.
+ */
+export function filterAnswerStories(
+  stories: AnalysisStory[],
+  filters: ResearchFilters,
+  drilldown: ResearchDrilldown | null
+): AnalysisStory[] {
+  if (drilldown) {
+    const wanted = new Set(drilldown.evidenceIds)
+    return stories.filter((story) => wanted.has(story.evidence.id))
+  }
+  return stories.filter((story) => matchesResearchFilters(story, filters))
+}
+
+function countStories(stories: AnalysisStory[], label?: StoryLabel): ResearchCount {
+  return {
+    evidenceIds: stories.map((story) => story.evidence.id),
+    unconfirmed: stories.filter((story) =>
+      label ? story.reviews[label] === 'unconfirmed' : storyHasUnconfirmed(story)
+    ).length,
+    unconfirmedLabels: stories.reduce(
+      (total, story) =>
+        total +
+        (label ? Number(story.reviews[label] === 'unconfirmed') : storyUnconfirmedLabelCount(story)),
+      0
+    )
+  }
+}
+
+function subsetUnits(units: ResearchUnit[], allowed: Set<Id>): ResearchUnit[] {
+  return units
+    .map((unit) => ({ ...unit, evidenceIds: unit.evidenceIds.filter((id) => allowed.has(id)) }))
+    .filter((unit) => unit.evidenceIds.length > 0)
+}
+
+/**
+ * Computes sample counts over a filtered subset of included verifiable stories,
+ * reusing the exact canonical thread and message unit identities from the server sample.
+ */
+export function computeFilteredSample(
+  baseSample: ResearchSample,
+  filteredIncluded: AnalysisStory[]
+): ResearchSample {
+  const allowed = new Set(filteredIncluded.map((story) => story.evidence.id))
+  const threads = subsetUnits(baseSample.threads, allowed)
+  const messages = subsetUnits(baseSample.messages, allowed)
+  const knownMessages = new Set(messages.flatMap((unit) => unit.evidenceIds))
+  const replyIds = new Set(baseSample.replies.evidenceIds)
+  const replies = filteredIncluded.filter(
+    (story) => story.evidence.origin === 'reply' || replyIds.has(story.evidence.id)
+  )
+  const found = filteredIncluded.filter(
+    (story) =>
+      !replyIds.has(story.evidence.id) &&
+      (story.evidence.origin === 'web_search' || story.evidence.origin === 'community')
+  )
+  const manual = filteredIncluded.filter(
+    (story) => !replyIds.has(story.evidence.id) && story.evidence.origin === 'owner_link'
+  )
+  const dates = filteredIncluded.flatMap((story) => (story.evidence.publishedAt ? [story.evidence.publishedAt] : [])).sort()
+  const regions = [...new Set(filteredIncluded.map((story) => story.evidence.region))].sort()
+  const payment = Object.fromEntries(
+    PAYMENT_STATES.map((value) => [
+      value,
+      countStories(
+        filteredIncluded.filter((story) => story.payment === value),
+        'payment'
+      )
+    ])
+  ) as ResearchSample['payment']
+  const scenarios = Object.fromEntries(
+    STORY_SCENARIOS.map((value) => [
+      value,
+      countStories(
+        filteredIncluded.filter((story) => story.scenario === value),
+        'scenario'
+      )
+    ])
+  ) as ResearchSample['scenarios']
+  return {
+    stories: countStories(filteredIncluded),
+    threads,
+    messages,
+    found: countStories(found),
+    replies: countStories(replies),
+    manual: countStories(manual),
+    payment,
+    scenarios,
+    regions: regions.map((region) => ({
+      region,
+      count: countStories(filteredIncluded.filter((story) => story.evidence.region === region))
+    })),
+    unknownDate: countStories(filteredIncluded.filter((story) => !story.evidence.publishedAt)),
+    unknownPrice: countStories(
+      filteredIncluded.filter((story) => story.price === null),
+      'price'
+    ),
+    unknownMessages: countStories(filteredIncluded.filter((story) => !knownMessages.has(story.evidence.id))),
+    pendingLabels: countStories(filteredIncluded.filter((story) => !story.labelled)),
+    earliestDate: dates[0] ?? null,
+    latestDate: dates.at(-1) ?? null
+  }
+}
+
+function storyAssumptionStance(story: AnalysisStory, assumptionId: Id): Stance {
+  const values = new Set(
+    story.stances
+      .filter((stance) => stance.id === assumptionId && stance.stance !== 'unclear')
+      .map((stance) => stance.stance)
+  )
+  return values.size === 1 ? [...values][0]! : 'unclear'
+}
+
+function tallyAssumption(
+  group: AnalysisStory[],
+  assumptionId: Id,
+  value?: Stance
+): ResearchCount {
+  const selected = value ? group.filter((story) => storyAssumptionStance(story, assumptionId) === value) : group
+  return {
+    evidenceIds: selected.map((story) => story.evidence.id),
+    unconfirmed: selected.filter((story) =>
+      story.stances.some((stance) => stance.id === assumptionId && stance.review === 'unconfirmed')
+    ).length,
+    unconfirmedLabels: selected.reduce(
+      (total, story) =>
+        total +
+        story.stances.filter((stance) => stance.id === assumptionId && stance.review === 'unconfirmed').length,
+      0
+    )
+  }
+}
+
+export function computeFilteredAssumptions(
+  baseAssumptions: AssumptionSummary[],
+  filteredIncluded: AnalysisStory[]
+): AssumptionSummary[] {
+  return baseAssumptions.map((assumption) => {
+    const group = filteredIncluded.filter((story) =>
+      story.stances.some((stance) => stance.id === assumption.id)
+    )
+    const linked = tallyAssumption(group, assumption.id)
+    const support = tallyAssumption(group, assumption.id, 'for')
+    const counter = tallyAssumption(group, assumption.id, 'against')
+    const unclear = tallyAssumption(group, assumption.id, 'unclear')
+    const suggestedState = suggestAssumptionState(
+      support.evidenceIds.length,
+      counter.evidenceIds.length
+    )
+    return {
+      ...assumption,
+      suggestedState,
+      state: assumption.ownerState ?? suggestedState,
+      linked,
+      support,
+      counter,
+      unclear
+    }
+  })
+}
+
+export function computeFilteredThemes(
+  baseResult: AnalysisResult,
+  filteredIncluded: AnalysisStory[]
+): ResearchTheme[] {
+  const themes: ResearchTheme[] = []
+  const topics = new Map<string, AnalysisStory[]>()
+  for (const story of filteredIncluded) {
+    if (!story.theme) continue
+    const key = story.theme.toLocaleLowerCase()
+    topics.set(key, [...(topics.get(key) ?? []), story])
+  }
+  for (const group of topics.values()) {
+    const support = group.filter((story) => story.payment === 'paid' || story.payment === 'willing')
+    const counter = group.filter((story) => story.scenario === 'alternative' || story.scenario === 'search')
+    const unclear = group.filter((story) => !support.includes(story) && !counter.includes(story))
+    themes.push({
+      title: group[0]!.theme,
+      kind: 'topic',
+      support: countStories(support),
+      counter: countStories(counter),
+      unclear: countStories(unclear),
+      sample: computeFilteredSample(baseResult.sample, group)
+    })
+  }
+  for (const assumption of computeFilteredAssumptions(baseResult.assumptions, filteredIncluded)) {
+    const group = filteredIncluded.filter((story) =>
+      story.stances.some((stance) => stance.id === assumption.id)
+    )
+    themes.push({
+      title: assumption.statement,
+      kind: 'assumption',
+      support: assumption.support,
+      counter: assumption.counter,
+      unclear: assumption.unclear,
+      sample: computeFilteredSample(baseResult.sample, group)
+    })
+  }
+  return themes
+}
+
+export type EmptySetReason = 'excluded_only_filter' | 'filtered_out' | 'all_excluded_or_deleted' | 'no_stories'
+
+export function emptySetReason(
+  allStories: AnalysisStory[],
+  filteredCounted: AnalysisStory[],
+  filters: ResearchFilters
+): EmptySetReason | null {
+  if (filteredCounted.length > 0) return null
+  if (filters.inclusion === 'excluded') return 'excluded_only_filter'
+  const totalIncluded = allStories.filter((story) => story.evidence.counts).length
+  if (totalIncluded > 0) return 'filtered_out'
+  if (allStories.length > 0) return 'all_excluded_or_deleted'
+  return 'no_stories'
+}

@@ -163,6 +163,108 @@ describe('traceable research analysis (I-6)', () => {
     expect(insufficient.decisions[0]?.status).toBe('insufficient')
     expect(JSON.stringify(insufficient)).not.toContain('mom@example.com')
   })
+
+  it('tracks qualitative assumption states with owner confirmation, creates stances on existing stories, and isolates products (I-7)', async () => {
+    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    await search()
+    const initial = await view()
+    const [cleanupId, venueId] = ids()
+    const cleanup = initial.current.assumptions.find((a) => a.id === cleanupId)!
+    const venue = initial.current.assumptions.find((a) => a.id === venueId)!
+    expect(cleanup).toMatchObject({
+      suggestedState: 'mixed', ownerState: null, state: 'mixed', inCurrentQuestion: true, questionVersions: [1]
+    })
+    expect(cleanup.linked.evidenceIds).toHaveLength(3)
+    expect(cleanup.support.evidenceIds).toHaveLength(1)
+    expect(cleanup.counter.evidenceIds).toHaveLength(1)
+    expect(cleanup.unclear.evidenceIds).toHaveLength(1)
+    expect(venue).toMatchObject({ suggestedState: 'supported', ownerState: null, state: 'supported' })
+    // Confirm owner state on cleanup -> persists across re-search and recalculation
+    const confirmed = await app.core.router.call('research.analysis.setAssumptionState', { ...ref, assumptionId: cleanupId!, state: 'contested' })
+    expect(confirmed.current.assumptions.find((a) => a.id === cleanupId)).toMatchObject({
+      suggestedState: 'mixed', ownerState: 'contested', state: 'contested', ownerConfirmedAt: expect.any(String)
+    })
+    // Add a new assumption in v2 (existing stories have no stance row yet for v2)
+    const v2 = await app.core.router.call('research.update', {
+      ...ref, version: 1,
+      changes: { hypothesis: 'Parents pay to avoid cleanup\nFamilies need help finding venues\nParents book 4+ weeks ahead' }
+    })
+    expect(v2.version).toBe(2)
+    const bookingId = assumptionsFor(app.core, ref.studyId, 2).find((a) => a.statement === 'Parents book 4+ weeks ahead')!.id
+    expect((await view()).current.assumptions.find((a) => a.id === bookingId)).toMatchObject({
+      suggestedState: 'no_data', ownerState: null, state: 'no_data', questionVersions: [2]
+    })
+    // Record a brand new stance on an existing story for the new v2 assumption
+    const thirdId = initial.current.stories.find((s) => s.scenario === 'search')!.evidence.id
+    const withStance = await review(thirdId, {
+      label: 'stance', assumptionId: bookingId, questionVersion: 2, expectedValue: '', value: 'for'
+    })
+    expect(withStance.current.stories.find((s) => s.evidence.id === thirdId)?.stances).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: bookingId, questionVersion: 2, stance: 'for', review: 'corrected' })])
+    )
+    expect(withStance.current.assumptions.find((a) => a.id === bookingId)).toMatchObject({
+      suggestedState: 'supported', ownerState: null, state: 'supported'
+    })
+    // Also update cleanup stance on thirdId (which was 'unclear' in v1) -> suggested becomes supported while owner-confirmed contested persists!
+    const updatedCleanup = await review(thirdId, {
+      label: 'stance', assumptionId: cleanupId!, questionVersion: 1, expectedValue: 'unclear', value: 'for'
+    })
+    expect(updatedCleanup.current.assumptions.find((a) => a.id === cleanupId)).toMatchObject({
+      suggestedState: 'supported', ownerState: 'contested', state: 'contested'
+    })
+    // Revert owner confirmation -> falls back to suggestedState
+    const reverted = await app.core.router.call('research.analysis.setAssumptionState', { ...ref, assumptionId: cleanupId!, state: null })
+    expect(reverted.current.assumptions.find((a) => a.id === cleanupId)).toMatchObject({
+      suggestedState: 'supported', ownerState: null, state: 'supported', ownerConfirmedAt: null
+    })
+    // Product isolation and validation
+    const foreign = seedChannel(app)
+    await expect(app.core.router.call('research.analysis.setAssumptionState', {
+      ...ref, productId: foreign.productId, assumptionId: cleanupId!, state: 'supported'
+    })).rejects.toMatchObject({ code: 'not_found' })
+    await expect(app.core.router.call('research.analysis.setAssumptionState', {
+      ...ref, assumptionId: 'missing', state: 'supported'
+    })).rejects.toMatchObject({ code: 'not_found' })
+  })
+})
+
+it('upgrades 422 database to 423 preserving prior analysis snapshots and persisting assumption states across reopen', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'research-i7-migration-'))
+  const dbPath = join(dir, 'desk.sqlite')
+  const db = new Database(dbPath)
+  db.pragma('foreign_keys = ON')
+  db.exec('CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+  for (const m of MIGRATIONS.filter((migration) => migration.id < 423)) {
+    db.exec(m.sql)
+    db.prepare("INSERT INTO schema_migrations VALUES (?, ?, 'then')").run(m.id, m.name)
+  }
+  db.exec(`
+    INSERT INTO products (id, name, created_at, updated_at) VALUES ('v', 'VIVAA', 'then', 'then');
+    INSERT INTO research_studies (id, product_id, hypothesis, created_at, updated_at) VALUES ('s', 'v', 'Cleanup matters', 'then', 'then');
+    INSERT INTO research_questions VALUES ('s', 1, 'What did families buy?', 'then');
+    INSERT INTO research_question_context VALUES ('s', 1, 'Cleanup matters');
+    INSERT INTO research_conclusions VALUES ('snap1', 's', 1, 'Prior snapshot', '[]', 'then',
+      '{"questionVersion":1,"stories":[],"sample":{"stories":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"threads":[],"messages":[],"found":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"replies":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"manual":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"payment":{"paid":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"willing":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"free":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"no_data":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0}},"scenarios":{"purchase":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"alternative":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"search":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"other":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0}},"regions":[],"unknownDate":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"unknownPrice":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"unknownMessages":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"pendingLabels":{"evidenceIds":[],"unconfirmed":0,"unconfirmedLabels":0},"earliestDate":null,"latestDate":null},"themes":[],"collectionIssues":[]}');
+  `)
+  db.close()
+  const ref = { productId: 'v', studyId: 's' }
+  let core = makeTestCore({ dbPath, dataDir: dir }).core
+  try {
+    const initial = await core.router.call('research.analysis', ref)
+    expect(initial.snapshots[0]?.result.assumptions).toEqual([])
+    const assumptionId = initial.current.assumptions[0]!.id
+    const saved = await core.router.call('research.analysis.setAssumptionState', { ...ref, assumptionId, state: 'no_data' })
+    expect(saved.current.assumptions[0]).toMatchObject({ ownerState: 'no_data', state: 'no_data' })
+    expect(core.db.pragma('foreign_key_check')).toEqual([])
+    await core.shutdown()
+    core = makeTestCore({ dbPath, dataDir: dir }).core
+    const reopened = await core.router.call('research.analysis', ref)
+    expect(reopened.current.assumptions[0]).toMatchObject({ ownerState: 'no_data', state: 'no_data' })
+    expect(core.db.prepare('SELECT count(*) AS n FROM schema_migrations WHERE id = 423').get()).toEqual({ n: 1 })
+  } finally {
+    await core.shutdown()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 it('upgrades 421 evidence and preserves prior corrections and snapshots, without inventing an old question association', async () => {

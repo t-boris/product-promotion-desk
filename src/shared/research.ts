@@ -329,6 +329,8 @@ export const STORY_SCENARIOS = ['purchase', 'alternative', 'search', 'other'] as
 export type StoryScenario = (typeof STORY_SCENARIOS)[number]
 export const STANCES = ['for', 'against', 'unclear'] as const
 export type Stance = (typeof STANCES)[number]
+export const ASSUMPTION_STATES = ['no_data', 'supported', 'contested', 'mixed'] as const
+export type AssumptionState = (typeof ASSUMPTION_STATES)[number]
 export const STORY_LABELS = [...EVIDENCE_FIELDS, 'payment', 'price', 'scenario', 'theme'] as const
 export type StoryLabel = (typeof STORY_LABELS)[number]
 export type LabelReview = 'unconfirmed' | 'confirmed' | 'corrected'
@@ -336,6 +338,23 @@ export type LabelReview = 'unconfirmed' | 'confirmed' | 'corrected'
 export interface Assumption {
   id: Id
   statement: string
+}
+export interface AssumptionSummary extends Assumption {
+  /** Question versions whose hypothesis or linked answers reference this assumption. */
+  questionVersions: number[]
+  /** True when this assumption is part of the current question version's hypothesis. */
+  inCurrentQuestion: boolean
+  /** Suggested qualitative state derived from included verifiable stances (never a numeric confidence score). */
+  suggestedState: AssumptionState
+  /** Owner-confirmed final state, or null while unconfirmed. */
+  ownerState: AssumptionState | null
+  ownerConfirmedAt: IsoTime | null
+  /** Effective state: ownerState when confirmed, otherwise suggestedState. */
+  state: AssumptionState
+  linked: ResearchCount
+  support: ResearchCount
+  counter: ResearchCount
+  unclear: ResearchCount
 }
 export interface StoryStance extends Assumption {
   questionVersion: number
@@ -395,6 +414,7 @@ export interface AnalysisResult {
   stories: AnalysisStory[]
   sample: ResearchSample
   themes: ResearchTheme[]
+  assumptions: AssumptionSummary[]
   collectionIssues: { questionVersion: number; source: string; status: string }[]
 }
 export interface AnalysisSnapshot {
