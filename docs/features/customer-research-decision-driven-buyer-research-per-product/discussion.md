@@ -252,3 +252,7 @@ First newer review summary, mapped by description only. The supervisor confirmed
 | Non-English/Russian disclosure language is wrong | questions.test.ts explicit owner-supplied disclosure required and reviewed for custom language; 426 language reversal invalidation. |
 
 The 47 known R IDs and 41 locally numbered supplied findings have repair evidence. Complete enumeration and individual verification for the first newer review's 20 entries remains blocked by missing evidence. The supervisor directed a failed missing_evidence result for that gap despite the repaired source and passing verification. No accepted risk or claim of release gate clearance. Rechecking at current revision still requires the actual run-level findings list.
+
+### Agent · 2026-12-18
+
+Completion-report validation rejected the newer non-R identifiers in findingChecks despite retaining their local titles and descriptions. The supervisor directed resubmitting only exact R1–R47 entries in findingChecks and placing every newer local-number/title and description with repair evidence in the detail and these committed records. The undelivered first newer review list and run-assigned IDs remain the missing_evidence blocker; no finding ID was invented.
