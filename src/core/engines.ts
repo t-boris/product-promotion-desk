@@ -164,23 +164,6 @@ export class EngineRegistry {
     return engine
   }
 
-  /** Read untrusted research text with a ready tool-free engine. Keep the owner's global engine selection intact. */
-  async requireToolFree(): Promise<AiEngine> {
-    const selected = this.selected()
-    if (selected) {
-      const candidates = [selected, ...this.all().filter((engine) => engine.id !== selected.id)]
-      for (const engine of candidates.filter((engine) => engine.toolFree)) {
-        try {
-          const status = await engine.check()
-          if (status.installed && status.ready) return engine
-        } catch {
-          // An availability check may fail. Try another tool-free engine without exposing its diagnostic output.
-        }
-      }
-    }
-    throw new AiError('unavailable', 'Choose an available tool-free AI engine in Settings to read research stories.')
-  }
-
   async checkAll(): Promise<EngineStatus[]> {
     // A re-check is also how the owner asks for the models again (a new one may have come out): the lists are read afresh next time.
     this.modelLists.clear()

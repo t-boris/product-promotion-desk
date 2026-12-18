@@ -14,10 +14,10 @@ import { publicAddress, redditThread, SearchReader } from './search-reader'
 import type { ResearchStudies } from './studies'
 
 function suggested(study: ResearchStudy): SearchPlan {
-  const context = [study.audience, study.geography].filter(Boolean).join(' ')
-  const phrases = [study.question, context && `${context} ${study.question}`].filter(Boolean)
+  // What the owner wants to learn. The audience and the place are given to the AI beside it, and the AI writes its own search queries
+  // in the language of the sources: a phrase with all three glued together was no search phrase (BUG-072).
   return {
-    web: true, phrases: phrases.map((text) => text.replace(/\s+/g, ' ').slice(0, 500)),
+    web: true, phrases: [study.question.replace(/\s+/g, ' ').slice(0, 500)],
     channelIds: [], language: study.language, period: study.period, links: []
   }
 }
@@ -145,7 +145,10 @@ export class ResearchSearch {
       for (const i of indices) results[i] = { status: 'pending', found: 0 }
       this.remember(study, plan, runId, results)
       for (const i of indices) {
-        results[i] = await dispatch(() => reader.collect(ref, study, plan, sources[i], dispatch))
+        results[i] = await dispatch(() => reader.collect(ref, study, plan, sources[i], dispatch, (state) => {
+          results[i] = { status: 'pending', ...state }
+          this.remember(study, plan, runId, results)
+        }))
         this.remember(study, plan, runId, results)
         if (results[i].status === 'interrupted') break
       }

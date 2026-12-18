@@ -1159,7 +1159,9 @@ export class ResearchEvidence {
   /** A failure of research work, in words that are safe to show and to keep. */
   failure(error: unknown, _links: readonly string[] = []): string {
     if (error instanceof AiError && error.kind === 'cancelled') return 'Research work was stopped.'
-    if (error instanceof AiError && error.kind === 'unavailable') return 'Choose an available tool-free AI engine in Settings to read research stories.'
+    if (error instanceof AiError && error.kind === 'unavailable') return 'Choose an available AI engine in Settings to read research stories.'
+    if (error instanceof AiError && error.kind === 'timeout') return 'The AI engine did not answer in time. Retry this step.'
+    if (error instanceof AiError && error.kind === 'invalid_output') return 'The AI engine answered in a form that could not be used. Retry this step.'
     return 'Research work could not finish. Try again when the source and AI engine are available.'
   }
 }

@@ -1054,7 +1054,7 @@ export class ResearchReplies {
     let extractionError: string | null = null
     if (storiesForAi.length > 0) {
       try {
-        const engine = await this.core.engines.requireToolFree()
+        const engine = this.core.engines.require()
         const task = extractionTask({ ...study, question: question.question }, target.target, storiesForAi, assumptions, this.core.settings.app().language)
         const parsed = await askWithRepair(
           {
@@ -1070,7 +1070,7 @@ export class ResearchReplies {
           throw error
         }
         extractionError = error instanceof AiError && error.kind === 'unavailable'
-          ? 'Select or connect a tool-free AI engine, then refresh the thread to retry its AI labels.'
+          ? 'Choose an available AI engine in Settings, then refresh the thread to retry its AI labels.'
           : EXTRACTION_FAILED
         this.evidence.log('info', extractionError, [row.url], channel.id)
       }

@@ -15,6 +15,7 @@ import { AiError } from '../ports'
 import { makeTestCore, type TestCore } from '../testing/fakes'
 import { MIGRATIONS } from '../db/migrations'
 import { assumptionKey, assumptionsFor } from './labels'
+import { webFinds } from './testkit'
 
 const fields = { situation: 'Family party', difficulty: 'Cleanup', action: '', outcome: '', spending: '' }
 
@@ -62,7 +63,7 @@ describe('traceable research analysis (I-6)', () => {
   }
 
   it('labels at collection, distinguishes the three families without inferred prices, and uses exact membership for counts and themes', async () => {
-    app.engine.on('research.search.web', JSON.stringify({ issue: 'login', finds: families() }))
+    webFinds(app.engine, families(), 'login')
     expect((await search()).results).toEqual([{ status: 'partial', issue: 'login', found: 3 }])
     const first = await view()
     const { sample, themes, stories } = first.current
@@ -97,7 +98,7 @@ describe('traceable research analysis (I-6)', () => {
   })
 
   it('retains owner-confirmed and corrected labels and independent stance links across canonical re-search and recalculation; snapshots and decisions stay intact', async () => {
-    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    webFinds(app.engine, families())
     await search()
     const original = (await view()).current.stories.find((s) => s.payment === 'paid')!
     const id = original.evidence.id
@@ -122,7 +123,7 @@ describe('traceable research analysis (I-6)', () => {
     const changed = families()
     Object.assign(changed[0]!, { url: 'https://old.reddit.com/comments/P1/other/?utm_source=share', difficulty: 'Party organization', payment: 'paid',
       stances: [{ assumptionId: ids()[0], stance: 'against' }, { assumptionId: ids()[1], stance: 'for' }] })
-    app.engine.on('research.search.web', JSON.stringify({ finds: changed }))
+    webFinds(app.engine, changed)
     await search()
     const again = (await view()).current.stories.find((s) => s.evidence.id === id)!
     expect(again).toMatchObject({ payment: 'willing', evidence: { difficulty: 'Cleanup' }, reviews: { difficulty: 'confirmed', payment: 'corrected' } })
@@ -148,7 +149,7 @@ describe('traceable research analysis (I-6)', () => {
   })
 
   it('counts explicit corrections per conclusion snapshot, preserves decisions, and does not carry corrections to another snapshot', async () => {
-    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    webFinds(app.engine, families())
     await search()
     const first = await recalculate()
     const firstId = first.snapshots[0]!.id
@@ -177,7 +178,7 @@ describe('traceable research analysis (I-6)', () => {
   it('groups case variants of a stated region into one exact count and retains unknown separately', async () => {
     const found = families()
     found[2]!.region = 'miami'
-    app.engine.on('research.search.web', JSON.stringify({ finds: found }))
+    webFinds(app.engine, found)
     await search()
     const { sample, stories } = (await view()).current
     const expected = stories.filter((s) => s.evidence.region.toLowerCase() === 'miami').map((s) => s.evidence.id)
@@ -222,14 +223,14 @@ describe('traceable research analysis (I-6)', () => {
   it('retains distinct collection versions and their stances for the same canonical story', async () => {
     const first = families()[0]!
     const assumption = ids()[0]!
-    app.engine.on('research.search.web', JSON.stringify({ finds: [first] }))
+    webFinds(app.engine, [first])
     await search()
     const id = (await view()).current.stories[0]!.evidence.id
     await review(id, { label: 'stance', assumptionId: assumption, questionVersion: 1, expectedValue: 'for' })
     const revised = await app.core.router.call('research.update', { ...ref, version: 1, changes: { question: 'What did other families pay for?' } })
     expect(revised.version).toBe(2)
     const { plan } = await app.core.router.call('research.search', ref)
-    app.engine.on('research.search.web', JSON.stringify({ finds: [{ ...first, stances: [{ assumptionId: assumption, stance: 'against' }] }] }))
+    webFinds(app.engine, [{ ...first, stances: [{ assumptionId: assumption, stance: 'against' }] }])
     await app.core.router.call('research.search.run', { ...ref, version: 2, plan })
     const current = (await view()).current
     expect(current.sample.stories.evidenceIds).toEqual([id])
@@ -253,7 +254,7 @@ describe('traceable research analysis (I-6)', () => {
   it('retries the pending question version without overwriting the earlier AI stance', async () => {
     const first = families()[0]!
     const [original] = ids()
-    app.engine.on('research.search.web', JSON.stringify({ finds: [first] }))
+    webFinds(app.engine, [first])
     await search()
     const id = (await view()).current.stories[0]!.evidence.id
     const { version } = await app.core.router.call('research.update', { ...ref, version: 1,
@@ -262,7 +263,7 @@ describe('traceable research analysis (I-6)', () => {
     const { plan } = await app.core.router.call('research.search', ref)
     const missingLabels: Partial<typeof first> = { ...first }
     delete missingLabels.payment
-    app.engine.on('research.search.web', JSON.stringify({ finds: [missingLabels] }))
+    webFinds(app.engine, [missingLabels])
     app.engine.on('research.analysis.label', () => { throw new AiError('unavailable', 'Unavailable') })
     await app.core.router.call('research.search.run', { ...ref, version, plan })
     expect((await view()).current.stories[0]?.pendingQuestionVersions).toEqual([version])
@@ -319,7 +320,7 @@ describe('traceable research analysis (I-6)', () => {
   })
 
   it('tracks qualitative assumption states with owner confirmation, creates stances on existing stories, and isolates products (I-7)', async () => {
-    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    webFinds(app.engine, families())
     await search()
     const initial = await view()
     const [cleanupId, venueId] = ids()
@@ -394,7 +395,7 @@ describe('traceable research analysis (I-6)', () => {
   it('R59: an owner stance correction keeps deciding the count after a question edit, a new search and a recalculation', async () => {
     const first = families()[0]!
     const [cleanup] = ids()
-    app.engine.on('research.search.web', JSON.stringify({ finds: [first] }))
+    webFinds(app.engine, [first])
     await search()
     const id = (await view()).current.stories[0]!.evidence.id
     const corrected = await review(id, { label: 'stance', assumptionId: cleanup, questionVersion: 1, expectedValue: 'for', value: 'against' })
@@ -429,7 +430,7 @@ describe('traceable research analysis (I-6)', () => {
     Object.assign(found[0]!, { payment: 'willing', scenario: 'search' })
     Object.assign(found[1]!, { payment: 'paid', scenario: 'alternative' })
     Object.assign(found[2]!, { payment: 'no_data', scenario: 'purchase', theme: 'Cleanup' })
-    app.engine.on('research.search.web', JSON.stringify({ finds: found }))
+    webFinds(app.engine, found)
     await search()
     const before = (await view()).current
     const theme = () => view().then((v) => v.current.themes.find((t) => t.kind === 'topic' && t.title === 'Cleanup')!)
@@ -453,7 +454,7 @@ describe('traceable research analysis (I-6)', () => {
 
   it('counts the summary with the same engine as the filtered tabs: sample, themes and assumptions are equal', async () => {
     const [cleanup] = ids()
-    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    webFinds(app.engine, families())
     await search()
     await manualLink()
     const stories = (await view()).current.stories
@@ -464,7 +465,7 @@ describe('traceable research analysis (I-6)', () => {
     await app.core.router.call('research.evidence.setIncluded', { ...ref, evidenceId: stories.find((s) => s.scenario === 'search')!.evidence.id, included: false })
     await app.core.router.call('research.update', { ...ref, version: 1, changes: { question: 'What did families pay for?' } })
     const { plan } = await app.core.router.call('research.search', ref)
-    app.engine.on('research.search.web', JSON.stringify({ finds: families().slice(0, 2).map((f) => ({ ...f, stances: [{ assumptionId: cleanup, stance: 'against' }] })) }))
+    webFinds(app.engine, families().slice(0, 2).map((f) => ({ ...f, stances: [{ assumptionId: cleanup, stance: 'against' }] })))
     await app.core.router.call('research.search.run', { ...ref, version: 2, plan })
     const { current } = await view()
     const counted = filterCountedStories(current.stories, DEFAULT_RESEARCH_FILTERS)
@@ -521,7 +522,7 @@ describe('traceable research analysis (I-6)', () => {
   })
 
   it('R131: corrected labels, corrected conclusions and decision revisions count what the owner really changed', async () => {
-    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    webFinds(app.engine, families())
     await search()
     const [cleanup] = ids()
     const id = (await view()).current.stories.find((s) => s.payment === 'paid')!.evidence.id
@@ -589,14 +590,14 @@ describe('traceable research analysis (I-6)', () => {
   it('R132: a confirmed assumption state is marked when the counted evidence changes after the confirmation', async () => {
     const [cleanup] = ids()
     const found = families()
-    app.engine.on('research.search.web', JSON.stringify({ finds: [found[0]] }))
+    webFinds(app.engine, [found[0]])
     await search()
     const confirmed = await setState(cleanup!, 'supported')
     const summary = () => view().then((v) => v.current.assumptions.find((a) => a.id === cleanup)!)
     expect(confirmed.current.assumptions.find((a) => a.id === cleanup)).toMatchObject({ suggestedState: 'supported', ownerState: 'supported', evidenceChangedSinceConfirmation: false })
     // No summary was calculated, so there is no stale bar: the card itself has to say it.
     expect((await study()).summaryVersion).toBeNull()
-    app.engine.on('research.search.web', JSON.stringify({ finds: found }))
+    webFinds(app.engine, found)
     await search()
     expect(await summary()).toMatchObject({ suggestedState: 'mixed', ownerState: 'supported', state: 'supported', evidenceChangedSinceConfirmation: true })
     // Evidence that keeps the suggestion but is not what the owner confirmed for is marked as well.
@@ -616,7 +617,7 @@ describe('traceable research analysis (I-6)', () => {
   })
 
   it('R133: Revert to AI on a stance the owner created removes the link and leaves no AI label behind', async () => {
-    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    webFinds(app.engine, families())
     await search()
     const v2 = await app.core.router.call('research.update', { ...ref, version: 1,
       changes: { hypothesis: 'Parents pay to avoid cleanup\nFamilies need help finding venues\nParents book 4+ weeks ahead' } })
@@ -640,7 +641,7 @@ describe('traceable research analysis (I-6)', () => {
   })
 
   it('R136: a review that writes nothing leaves a fresh summary fresh', async () => {
-    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    webFinds(app.engine, families())
     await search()
     const [cleanup] = ids()
     const id = (await view()).current.stories.find((s) => s.payment === 'paid')!.evidence.id

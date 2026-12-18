@@ -627,3 +627,11 @@
 - Second miss found while restoring: after a restore, the secrets copy is recorded with the fingerprint of the MERGED vault, so a computer with more secrets than the copy never uploads them.
 - Rule: for any hand-over feature, list the starting states (no copy, copy held, copy released, copy from another computer, computer with and without its own data, vault locked) and prove each one live, not only the happy path. After a restore, compare what the cloud holds (tables, files, secrets) with the source, not only the table counts.
 - Rule: while the vault is locked (Keychain prompt unanswered), API sends hang in 'sending' for days; tell the owner before leaving a build waiting for the prompt.
+
+## 2026-12-18: research ignored the engine chosen in Settings, and one giant search call lost everything at its time limit
+- What happened: the owner searched for stories on the installed 1.7.0 with Codex chosen in Settings. Claude Code was started instead (research asked for "a tool-free engine" and silently took another one), worked for 6 minutes and the step ended as "Search failed" with nothing kept and no reason. The walk-through before the release had used a short English question with Claude Code only, so neither defect showed.
+- Rule: the engine chosen in Settings is the engine that works. A feature never takes another engine silently; when the chosen one may not do something, the screen says so and asks.
+- Rule: no single AI call carries a whole job whose size grows with the result (find N things AND return the text of each). Split it: a short call that lists, then one call per item, each result kept as it arrives, with a visible count. A time limit then costs one item, not the job.
+- Rule: a failed AI step always says why in the application's own words (time limit, unusable answer, no engine); a bare "failed" is a defect.
+- Rule: before a release, run the feature once with EACH engine the owner can choose and with a question in the owner's own language and length; "works with Claude Code in English" proves neither Codex nor the owner's case.
+- Found on the way: Reddit refuses Codex's page reader, so a list of Reddit threads gives nothing; the search now looks for other sites once when most pages would not open.
