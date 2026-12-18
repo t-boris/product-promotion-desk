@@ -1,3 +1,5 @@
+import type { PatternRule } from '../patterns'
+
 export const RU_RESEARCH: Record<string, string> = {
   Research: 'Исследования',
   Studies: 'Список исследований',
@@ -12,8 +14,6 @@ export const RU_RESEARCH: Record<string, string> = {
   'Your question, in plain words': 'Ваш вопрос простыми словами',
   'What took more time than buyers expected?': 'На что у покупателей ушло больше времени, чем они ожидали?',
   'Write a question to start. Everything else can be added later.': 'Сначала напишите вопрос. Остальное можно добавить позже.',
-  'Study details': 'Об исследовании',
-  'Use Edit study to add an audience, place, time period, hypothesis or decision.': 'Нажмите «Изменить исследование», чтобы указать аудиторию, место, период, гипотезу или решение.',
   'Optional details': 'Дополнительные сведения',
   Geography: 'География',
   Hypothesis: 'Гипотеза',
@@ -29,12 +29,10 @@ export const RU_RESEARCH: Record<string, string> = {
   'Last update': 'Последнее обновление',
   'Summary needs review': 'Сводку нужно пересмотреть',
   'The question changed. Review the summary against the new wording.': 'Вопрос изменился. Проверьте, соответствует ли сводка новой формулировке.',
-  'New replies have arrived since the last summary.': 'После составления сводки появились новые ответы.',
   'The previous wording will stay in the question history.': 'Прежняя формулировка останется в истории вопроса.',
   'The previous wording will stay in the history. The summary will need review.': 'Прежняя формулировка останется в истории. Сводку нужно будет пересмотреть.',
   'Question history': 'История вопроса',
   Current: 'Текущая версия',
-  'Study paused. No new searches or reply reads will start.': 'Исследование на паузе. Поиск и сбор ответов не запустятся.',
   'Scheduled sends': 'Запланированные отправки',
   'Pausing the study leaves these sends on the schedule.': 'Даже во время паузы сообщения будут отправлены по расписанию.',
   'Cancel send': 'Отменить отправку',
@@ -90,7 +88,6 @@ export const RU_RESEARCH: Record<string, string> = {
   'Choose a failed step from the latest search.': 'Выберите неудавшийся шаг последнего поиска.',
   'Reading buyer stories': 'Читаю истории покупателей',
   'Searching for buyer stories': 'Ищу истории покупателей',
-  'The story search did not finish.': 'Поиск историй не завершён.',
   Sources: 'Источники',
   "Only the summary, these fields, one short quote and the link are stored. Full text, children's names, contacts and exact birth dates are never kept.":
     'Хранятся только пересказ, эти поля, одна короткая цитата и ссылка. Полный текст, имена детей, контакты и точные даты рождения не сохраняются.',
@@ -105,7 +102,6 @@ export const RU_RESEARCH: Record<string, string> = {
   Restore: 'Вернуть',
   'Region unknown': 'Регион неизвестен',
   'Date unknown': 'Дата неизвестна',
-  'Not used in new conclusions. Earlier conclusions are unchanged.': 'В новых выводах не учитывается. Прежние выводы не изменились.',
   Details: 'Подробности',
   'Why included': 'Почему включено',
   'key quote, personal data removed': 'ключевая цитата, личные данные убраны',
@@ -138,7 +134,6 @@ export const RU_RESEARCH: Record<string, string> = {
   'The sources of the conclusion are missing.': 'Источники вывода не переданы.',
   'A conclusion can stand only on included sources whose originals can still be opened.': 'Вывод может опираться только на включённые источники, оригиналы которых ещё можно открыть.',
   'The conclusion names a question this study never had.': 'Вывод ссылается на вопрос, которого в этом исследовании не было.',
-  'That thread already belongs to another study.': 'Эта ветка уже относится к другому исследованию.',
   'Research sources are kept only as summaries. They cannot be stored as channel discussions.': 'Источники исследования хранятся только в виде пересказа. Сохранить их как обсуждения канала нельзя.',
   'Loading research questions…': 'Загружаю вопросы исследования…',
   'Community and author': 'Сообщество и автор',
@@ -244,9 +239,10 @@ export const RU_RESEARCH: Record<string, string> = {
   'The link details are missing.': 'Данные ссылки не переданы.',
   'This thread belongs to a research study; automatic replies are disabled.': 'Эта ветка относится к исследованию; автоответы отключены.',
   'Automatic replies are disabled for research threads.': 'Автоответы для веток исследования отключены.',
+  'The text of this conversation is kept out for research, so the AI wrote no draft. Write the reply yourself.':
+    'Текст этого обсуждения не хранится из-за исследования, поэтому ИИ не написал черновик. Напишите ответ сами.',
   'This channel does not support automated comment reading; attaching links manually keeps them verifiable.':
     'Этот канал не поддерживает автоматическое чтение комментариев; добавление ссылок вручную сохраняет их проверяемыми.',
-  "One assumption per line.": "По одному предположению на строку.",
   "Story labels": "Метки историй",
   "Loading analysis…": "Загружаю анализ…",
   "Payment status": "Статус оплаты",
@@ -369,10 +365,9 @@ export const RU_RESEARCH: Record<string, string> = {
   'Revert to AI suggestion': 'Вернуть оценку ИИ',
   'No assumptions yet': 'Предположений пока нет',
   'Add assumption': 'Добавить предположение',
-  'List the assumptions you want to test, one per line. Each story can be marked for, against or unclear per assumption.':
-    'Укажите предположения, которые хотите проверить. Каждую историю можно отметить как «за», «против» или «неясно» по каждому предположению.',
+  'Add the assumptions you want to test, one at a time. Each story can be marked for, against or unclear per assumption.':
+    'Добавляйте предположения, которые хотите проверить, по одному. Каждую историю можно отметить как «за», «против» или «неясно» по каждому предположению.',
   'Earlier version': 'Прежняя версия',
-  'No linked stories yet': 'Связанных историй пока нет',
   'linked stories': 'связанных историй',
   for: 'за',
   against: 'против',
@@ -426,8 +421,6 @@ export const RU_RESEARCH: Record<string, string> = {
   'No assumptions in this study yet. Add assumptions in the Assumptions tab.':
     'В этом исследовании пока нет предположений. Добавьте их на вкладке «Предположения».',
   'Not linked yet': 'Ещё не связано',
-  'Original deleted · no longer verifiable. Not used in new conclusions. Earlier conclusions are unchanged.':
-    'Оригинал удалён · проверить больше нельзя. В новых выводах не учитывается. Прежние выводы не изменились.',
   'Selected stories': 'Отобранные истории',
   'Excluded stories are not counted in statistics': 'Исключённые истории не учитываются в статистике',
   'No included verifiable stories': 'Нет включённых проверяемых историй',
@@ -503,12 +496,8 @@ export const RU_RESEARCH: Record<string, string> = {
   "Evidence state for {assumption}": "Статус данных по предположению {assumption}",
   "Last verified": "Последняя проверка",
   "Account in your hands": "Аккаунт под вашим управлением",
-  "Buyer reply in {community} (1 message in thread).": "Ответ покупателя в {community} (одно сообщение в ветке).",
-  "Buyer reply in {community} ({count} messages in one story).": "Ответ покупателя в {community} (сообщений в истории: {count}).",
   "Reply in linked research thread.": "Ответ в привязанной ветке исследования.",
-  "Reply in a linked research thread.": "Ответ в привязанной ветке исследования.",
   "Manually attached verifiable link.": "Проверяемая ссылка, добавленная вручную.",
-  "Verifiable link added manually.": "Проверяемая ссылка, добавленная вручную.",
   "Disclosure: I am affiliated with": "Я связан(а) с проектом",
   "Thinking back to a time when you faced this question, what happened? What was difficult, what did you try, and how did it turn out? Did you pay for any help? Both good and bad experiences are welcome.": "Вспомните случай, когда вы столкнулись с этим вопросом: что произошло? Что было сложно, что вы попробовали и чем всё закончилось? Пришлось ли платить за помощь? Интересен и положительный, и отрицательный опыт.",
   "Could you share a relevant past experience?": "Можете поделиться своим опытом?",
@@ -530,7 +519,6 @@ export const RU_RESEARCH: Record<string, string> = {
   'The source holds a password or a key.': 'Источник содержит пароль или ключ.',
   'The source has no summary.': 'У источника нет краткого описания.',
   'Unknown question version.': 'Неизвестная версия вопроса.',
-  'Could not refresh the thread: Research work could not finish. Try again when the source and AI engine are available.': 'Не удалось обновить ветку. Повторите попытку, когда источник и ИИ будут доступны.',
   'The affiliation disclosure is too long.': 'Сообщение о вашей связи с продуктом слишком длинное.',
   'The affiliation disclosure is missing.': 'Укажите вашу связь с продуктом.',
   'Write your affiliation disclosure in the channel language.': 'Напишите о своей связи с продуктом на языке канала.',
@@ -539,7 +527,6 @@ export const RU_RESEARCH: Record<string, string> = {
   'Enter a title.': 'Введите заголовок.',
   'Save a draft version before marking it reviewed.': 'Сохраните версию черновика перед отметкой о проверке.',
   'This version is already reviewed locally.': 'Эта версия уже проверена локально.',
-  'Study paused or ended.': 'Исследование приостановлено или завершено.',
   'Enter each attached thread link.': 'Заполните каждую добавленную ссылку на ветку.',
   'No changes to save.': 'Нет изменений для сохранения.',
   'Clear the filters to confirm an assumption state for the complete sample.': 'Сбросьте фильтры, чтобы подтвердить состояние предположения по всей выборке.',
@@ -552,6 +539,7 @@ export const RU_RESEARCH: Record<string, string> = {
   'The source has no public web address.': 'У источника нет открытого веб-адреса.',
   'The source does not say where it was found.': 'Не указано, где найден источник.',
   'The summary copies the source text.': 'Краткое описание копирует исходный текст.',
+  'The summary still gives personal details that could not be removed.': 'В кратком описании остались личные данные, которые не удалось убрать.',
   'Return the translated fields without credentials.': 'Верните переведённые поля без данных для входа.',
   'Translate every nonempty field.': 'Переведите все непустые поля.',
   'Study unavailable': 'Исследование недоступно',
@@ -578,8 +566,57 @@ export const RU_RESEARCH: Record<string, string> = {
   'Stories with payment or scenario labels awaiting extraction are omitted from the corresponding breakdown until labelled.': 'Истории, ожидающие извлечения метки оплаты или сценария, не входят в соответствующую разбивку до присвоения меток.',
   'Labelling research story': 'Присваиваю метки истории покупателя',
   'Each assumption must be at most 240 characters.': 'Каждое предположение должно содержать не более 240 символов.',
+  'A question must be at most 1000 characters.': 'Вопрос должен содержать не более 1000 символов.',
+  'Each study detail must be at most 500 characters.': 'Каждое поле с подробностями исследования должно содержать не более 500 символов.',
+  'The assumptions must be at most 6000 characters in total.': 'Все предположения вместе должны содержать не более 6000 символов.',
+  'This label is still waiting for the AI. Set it yourself, or recalculate to get the AI label first.': 'Эта метка ещё ждёт ИИ. Задайте её сами или сначала пересчитайте, чтобы получить метку ИИ.',
+  'Each story is counted once: a purchase, a payment or willingness to pay comes first, then an alternative or a search without a deal.': 'Каждая история учитывается один раз: сначала покупка, оплата или готовность платить, затем альтернатива или поиск без сделки.',
+  'Confirm again': 'Подтвердить снова',
+  'The stories counted for or against changed after you confirmed this state.': 'Истории «за» или «против» изменились после того, как вы подтвердили эту оценку.',
+  'The evidence does not suggest the state you confirmed.': 'Данные не указывают на оценку, которую вы подтвердили.',
+  'AI suggestion now': 'Оценка ИИ сейчас',
   'Research drafts must not contain personal data. Remove names, contacts and exact birth dates before saving.': 'Черновики исследования не должны содержать личные данные. Удалите имена, контакты и точные даты рождения перед сохранением.',
   'This link already belongs to a grouped reply. Correct or restore that story in Answers.': 'Эта ссылка уже входит в группу ответов. Исправьте или восстановите соответствующую историю на вкладке «Ответы».',
-  'Some replies need a complete source refresh before AI labelling.': 'Для некоторых ответов нужно полностью обновить источник перед присвоением меток ИИ.'
-
+  'Some replies need a complete source refresh before AI labelling.': 'Для некоторых ответов нужно полностью обновить источник перед присвоением меток ИИ.',
+  'Ask a question about your buyers, collect their stories and record what you decide': 'Задайте вопрос о покупателях, соберите их истории и запишите своё решение',
+  'Whose experience you want to hear. The AI uses it to choose stories and the first search phrases.': 'Чей опыт вы хотите услышать. ИИ учитывает это при отборе историй и в первых поисковых фразах.',
+  'The place you care about. The AI reads it as context; a story that names no place is never counted as this place.': 'Место, которое вас интересует. ИИ читает его как контекст; история, где место не названо, никогда не засчитывается как это место.',
+  'The language of the sources to search. It fills the search plan, where you can change it.': 'Язык источников для поиска. Он подставляется в план поиска, где его можно изменить.',
+  'How far back to look, for example 2025 or 2025-06-01. It fills the search plan, where you can change it.': 'С какого времени искать, например 2025 или 2025-06-01. Период подставляется в план поиска, где его можно изменить.',
+  'What you expect to be true, one assumption per line. Each story is marked for, against or unclear on every assumption.': 'Что вы считаете верным: по одному предположению на строку. Каждая история отмечается как «за», «против» или «неясно» по каждому предположению.',
+  'The decision this study should help you make. It is shown in the study header as the goal; the AI does not read it.': 'Решение, которое это исследование должно помочь принять. Оно показано в шапке исследования как цель; ИИ его не читает.',
+  'Write the assumption to save it.': 'Напишите предположение, чтобы сохранить его.',
+  'Study ended: no new searches, reply reads or AI work will start. To continue, set an earlier stage in Edit study.': 'Исследование завершено: новый поиск, чтение ответов и работа ИИ не запускаются. Чтобы продолжить, выберите более ранний этап в «Изменить исследование».',
+  'Study paused: no new searches, reply reads or AI work will start. Press Resume to continue.': 'Исследование на паузе: новый поиск, чтение ответов и работа ИИ не запускаются. Нажмите «Возобновить», чтобы продолжить.',
+  'Save or discard the plan edits before retrying a step.': 'Сохраните или отмените правки плана, прежде чем повторять шаг.',
+  'Enter the link of the thread.': 'Введите ссылку на ветку.',
+  'The analysis could not be loaded, so the counts and labels are not shown.': 'Анализ не удалось загрузить, поэтому числа и метки не показаны.',
+  'End this study? New searches, reply reads and AI work will no longer start in it. Everything collected stays readable, and Edit study can set an earlier stage again.':
+    'Завершить это исследование? Новый поиск, чтение ответов и работа ИИ в нём больше не запустятся. Всё собранное останется доступным для чтения, а в «Изменить исследование» можно снова выбрать более ранний этап.',
+  // Refusals composed by requireText and found (src/core/channels/errors.ts) from the names the research services pass.
+  'The title is missing.': 'Укажите заголовок.',
+  'The question text is missing.': 'Укажите текст вопроса.',
+  'The summary is missing.': 'Укажите краткое описание.',
+  'The clarification text is missing.': 'Укажите текст уточнения.',
+  'The clarification draft is missing.': 'Черновик уточнения не указан.',
+  'The source is missing.': 'Источник не указан.',
+  'The channel is missing.': 'Канал не указан.',
+  'The thread is missing.': 'Ветка не указана.',
+  'The reply is missing.': 'Ответ не указан.',
+  'The product is missing.': 'Продукт не указан.',
+  'The study is missing.': 'Исследование не указано.',
+  'The product was not found. It may have been removed.': 'Продукт не найден. Возможно, он был удалён.',
+  'The channel was not found. It may have been removed.': 'Канал не найден. Возможно, он был удалён.',
+  'The post was not found. It may have been removed.': 'Публикация не найдена. Возможно, она была удалена.'
 }
+
+/**
+ * Research lines with a changing part: the summary the application writes for a reply it could not have paraphrased, and the two lines
+ * research writes to the log, whose reason is one of the sentences of the dictionary above.
+ */
+export const RU_RESEARCH_PATTERNS: readonly PatternRule[] = [
+  [/^Buyer reply in (.+) \(1 message in thread\)\.$/, (_, community) => `Ответ покупателя в ${community} (одно сообщение в ветке).`],
+  [/^Buyer reply in (.+) \((\d+) messages in one story\)\.$/, (_, community, count) => `Ответ покупателя в ${community} (сообщений в истории: ${count}).`],
+  [/^Story labelling incomplete: (.+)$/, (_, reason) => `Разметка историй не завершена: ${RU_RESEARCH[reason] ?? reason}`],
+  [/^Research thread refresh failed: (.+)$/, (_, reason) => `Не удалось обновить ветку исследования: ${RU_RESEARCH[reason] ?? reason}`]
+]

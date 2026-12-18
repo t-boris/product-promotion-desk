@@ -82,15 +82,17 @@ export function AssumptionsTab({
             )
           }
         >
-          List the assumptions you want to test, one per line. Each story can be marked for, against or unclear per assumption.
+          Add the assumptions you want to test, one at a time. Each story can be marked for, against or unclear per assumption.
         </EmptyState>
       ) : (
         <div className="stack">
           {assumptions.map((assumption, index) => {
             const code = `A${index + 1}`
             const confirmed = assumption.ownerState !== null
+            // The confirmation was given for other evidence than what is counted now, or the evidence now points elsewhere.
+            const outdated = confirmed && (assumption.suggestedState !== assumption.ownerState || Boolean(assumption.evidenceChangedSinceConfirmation))
             return (
-              <Card key={assumption.id} className="research-assumption-card">
+              <Card key={assumption.id}>
                 <div className="research-assumption-row" data-testid="research-assumption-row">
                   <span className="research-assumption-code" aria-hidden="true">{code}</span>
                   <div className="research-assumption-main">
@@ -144,6 +146,16 @@ export function AssumptionsTab({
                         Confirm
                       </Button>
                     )}
+                    {outdated && assumption.evidenceChangedSinceConfirmation && (
+                      <Button
+                        variant="quiet"
+                        disabled={busy || filtered}
+                        onClick={() => void setState(assumption.id, assumption.ownerState)}
+                        data-testid="research-assumption-reconfirm"
+                      >
+                        Confirm again
+                      </Button>
+                    )}
                     <select
                       aria-label={t('Evidence state for {assumption}').replace('{assumption}', assumption.statement)}
                       className="input research-state-select"
@@ -163,6 +175,14 @@ export function AssumptionsTab({
                     </select>
                   </div>
                 </div>
+                {outdated && (
+                  <Hint tone="warn" data-testid="research-assumption-outdated">
+                    <span>{assumption.evidenceChangedSinceConfirmation
+                      ? 'The stories counted for or against changed after you confirmed this state.'
+                      : 'The evidence does not suggest the state you confirmed.'}</span>{' '}
+                    <span>AI suggestion now</span>: <strong>{ASSUMPTION_STATE_LABELS[assumption.suggestedState]}</strong>
+                  </Hint>
+                )}
                 {assumption.ownerConfirmedAt && (
                   <div className="muted small research-assumption-foot">
                     <span>Confirmed by owner</span> · {formatTime(assumption.ownerConfirmedAt)}
@@ -212,6 +232,7 @@ export function AssumptionsTab({
                 Save assumption
               </Button>
             </div>
+            {!draft.trim() && <Hint>Write the assumption to save it.</Hint>}
           </form>
         </Card>
       )}

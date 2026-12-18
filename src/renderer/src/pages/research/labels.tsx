@@ -111,21 +111,22 @@ export const STATUS_LABELS: Record<SearchStatus | 'takeover', string> = {
   takeover: 'Account in your hands'
 }
 
-const FALLBACK_TEXT = new Set([
-  'Reply in linked research thread.',
-  'Reply in a linked research thread.',
-  'Manually attached verifiable link.',
-  'Verifiable link added manually.'
-])
+/** Summaries the application writes itself when it has no AI paraphrase: they are the application's words, so they follow its language. */
+const FALLBACK_TEXT = new Set(['Reply in linked research thread.', 'Manually attached verifiable link.'])
+const FALLBACK_REPLY = /^Buyer reply in .+ \((?:1 message in thread|\d+ messages in one story)\)\.$/
 
 export function evidenceDisplayText(text: string, t: (value: string) => string): string {
-  if (FALLBACK_TEXT.has(text)) return t(text)
-  const match = text.match(/^Buyer reply in (.+) \((\d+) (?:messages in one story|message in thread)\)\.$/)
-  if (!match) return text
-  const template = match[2] === '1' ? 'Buyer reply in {community} (1 message in thread).' : 'Buyer reply in {community} ({count} messages in one story).'
-  return t(template)
-    .replace('{community}', match[1]!)
-    .replace('{count}', match[2]!)
+  return FALLBACK_TEXT.has(text) || FALLBACK_REPLY.test(text) ? t(text) : text
+}
+
+/**
+ * Why a study starts no new work, or null while it can. Every action that reads a source or starts the AI is disabled by this one
+ * sentence and shows it beside the button, so the reason cannot drift from the condition.
+ */
+export function studyStoppedReason(study: { paused: boolean; stage: string }): string | null {
+  if (study.stage === 'ended') return 'Study ended: no new searches, reply reads or AI work will start. To continue, set an earlier stage in Edit study.'
+  if (study.paused) return 'Study paused: no new searches, reply reads or AI work will start. Press Resume to continue.'
+  return null
 }
 
 export function EvidenceSummary({ text }: { text: string }) {

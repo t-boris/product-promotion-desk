@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { AnalysisStory, AssumptionSummary, StudyDetail } from '../../../../shared/research'
 import { countStories, storyVersions, versionScopedStory, type QuestionVersionFilter, type ResearchDrilldownOptions } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
@@ -10,12 +11,15 @@ export function QuestionsTab({
   assumptions,
   filteredStories,
   versionFilter = 'all',
+  analysisPending,
   onDrilldown
 }: {
   study: StudyDetail
   assumptions: AssumptionSummary[]
   filteredStories: AnalysisStory[]
   versionFilter?: QuestionVersionFilter
+  /** Shown in place of the version counts while the analysis is loading or has failed; the drafts and the replies below do not need it. */
+  analysisPending?: ReactNode
   onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
 }) {
   const currentAssumptions = assumptions.filter((a) => a.inCurrentQuestion)
@@ -28,6 +32,7 @@ export function QuestionsTab({
       </Hint>
 
       <Card title="Question versions and tested assumptions">
+        {analysisPending ? analysisPending : <>
         {currentAssumptions.length > 0 ? (
           <div className="row research-chip-row" data-testid="research-question-assumptions">
             <span className="muted small">Current question tests:</span>
@@ -116,6 +121,7 @@ export function QuestionsTab({
             </tbody>
           </table>
         </div>
+        </>}
         <Hint>
           Editing the question or changing assumptions after collection creates a new version; earlier answers remain linked to their original version.
         </Hint>

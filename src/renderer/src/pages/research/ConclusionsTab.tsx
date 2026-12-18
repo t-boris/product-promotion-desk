@@ -25,9 +25,9 @@ import {
 import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { AiProgressPanel } from '../../AiProgress'
-import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
+import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
 import { AnalysisSummary } from './AnalysisPanel'
-import { CollectionIssue, EvidenceSummary, ResearchAddressLink, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS } from './labels'
+import { CollectionIssue, EvidenceSummary, ResearchAddressLink, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS, studyStoppedReason } from './labels'
 import { Conclusions } from './Sources'
 
 export function ConclusionsTab({
@@ -57,6 +57,7 @@ export function ConclusionsTab({
   const saved = view.snapshots[0]
   const variant = useMainVariant()
   const narrowed = hasNarrowingFilters(filters) || filters.inclusion === 'excluded'
+  const stopped = studyStoppedReason(study)
 
   const [recalculate, calculating] = useAction(async () => {
     await call('research.analysis.recalculate', { ...ref, version: study.version })
@@ -90,7 +91,7 @@ export function ConclusionsTab({
         actions={
           <Button
             variant={variant}
-            disabled={study.paused || study.stage === 'ended' || calculating.busy}
+            disabled={!!stopped || calculating.busy}
             onClick={() => void recalculate()}
             data-testid="research-recalculate"
           >
@@ -98,6 +99,7 @@ export function ConclusionsTab({
           </Button>
         }
       >
+        {stopped && <Hint data-testid="research-recalculate-reason">{stopped}</Hint>}
         {calculating.busy && <><Hint>Calculating…</Hint><AiProgressPanel subject={study.id} /></>}
         <ErrorNote error={calculating.error ?? ending.error} />
         {saved && study.summaryStale && (
@@ -228,7 +230,7 @@ export function ConclusionsTab({
         study={study}
         view={view}
         endingBusy={ending.busy}
-        onEndStudy={() => void endStudy()}
+        onEndStudy={endStudy}
         onSaved={onReload}
       />
     </div>
@@ -313,6 +315,11 @@ function ThemeCard({
           <span>Unclear stories</span>: {theme.unclear.evidenceIds.length} ({theme.unclear.unconfirmedLabels} <span>unconfirmed labels</span>)
         </button>
       </div>
+      {theme.kind === 'topic' && (
+        <div className="muted small" data-testid="research-theme-precedence">
+          Each story is counted once: a purchase, a payment or willingness to pay comes first, then an alternative or a search without a deal.
+        </div>
+      )}
 
       <div className="muted small">
         <span>Sample bounds</span>: {theme.sample.threads.length} <span>source threads</span> ({countUnits(theme.sample.threads, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {theme.sample.messages.length} <span>Unique messages</span> ({countUnits(theme.sample.messages, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {maxPerThread} <span>stories from the same thread at most</span>
@@ -357,7 +364,7 @@ function DecisionCard({
   study: StudyDetail
   view: AnalysisView
   endingBusy: boolean
-  onEndStudy: () => void
+  onEndStudy: () => Promise<unknown>
   onSaved: () => void
 }) {
   const latest: ResearchDecision | undefined = view.decisions[0]
@@ -457,9 +464,16 @@ function DecisionCard({
             </Button>
           )}
           {study.stage !== 'ended' && (
-            <Button variant="quiet" disabled={busy} onClick={onEndStudy} data-testid="research-end-study">
-              End study
-            </Button>
+            <ConfirmAction
+              label="End study"
+              question="End this study? New searches, reply reads and AI work will no longer start in it. Everything collected stays readable, and Edit study can set an earlier stage again."
+              confirmLabel="End study"
+              variant="quiet"
+              disabled={busy}
+              onConfirm={onEndStudy}
+              testId="research-end-study"
+              confirmTestId="research-end-study-confirm"
+            />
           )}
           {view.snapshots.length > 0 && (
             <Button

@@ -1,4 +1,6 @@
-.study-list td {
+/* Page rules that restyle a shared class (.table, .row, .stack, .link-btn, .tab) carry that class too: the bundle does not promise
+   that this sheet comes after styles.css, so equal specificity would leave the winner to the load order. */
+.table.study-list td {
   vertical-align: middle;
   padding-block: var(--space-2);
 }
@@ -12,10 +14,10 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
-.study-list td:first-child {
+.table.study-list td:first-child {
   width: 46%;
 }
-.study-list tr:hover {
+.table.study-list tbody tr:hover {
   background: var(--hover-fill);
 }
 .stack.study-card {
@@ -124,7 +126,7 @@
   align-self: end;
   margin-bottom: var(--space-2);
 }
-.search-choices,
+.row.search-choices,
 .search-results .row {
   flex-wrap: wrap;
   margin-block: var(--space-2);
@@ -315,12 +317,6 @@
   flex: none;
   gap: var(--space-1);
 }
-.tab.research-tab[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto var(--space-2) 0;
-  border-block-end: 2px solid var(--accent, currentColor);
-}
 .research-tab-count {
   display: inline-flex;
   align-items: center;
@@ -430,7 +426,6 @@ select.input.research-state-select {
 .research-table-wrap {
   overflow-x: auto;
   max-inline-size: 100%;
-  container-type: inline-size;
 }
 .research-table-wrap table {
   border-collapse: separate;
@@ -440,7 +435,7 @@ select.input.research-state-select {
 .research-table-wrap thead {
   position: sticky;
   inset-block-start: 0;
-  z-index: 1;
+  z-index: var(--layer-sticky);
 }
 
 /* Answers tab */
@@ -481,7 +476,7 @@ select.input.research-state-select {
   border-color: var(--accent, var(--text-1));
   background: var(--hover-fill);
 }
-.research-answer-select {
+.link-btn.research-answer-select {
   flex: 1 1 180px;
   min-width: 0;
   text-align: left;
@@ -559,13 +554,13 @@ select.input.research-state-select {
   height: 100%;
   background: var(--accent, currentColor);
 }
-.research-kv-row {
+.row.research-kv-row {
   justify-content: space-between;
   align-items: center;
   padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
 }
-.research-kv-row:first-child {
+.row.research-kv-row:first-child {
   border-top: 0;
 }
 .row.research-theme-counts {

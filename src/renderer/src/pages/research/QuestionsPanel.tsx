@@ -4,7 +4,7 @@ import type {
 } from '../../../../shared/research'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
-import { ResearchAddressLink } from './labels'
+import { ResearchAddressLink, studyStoppedReason } from './labels'
 
 export function QuestionsPanel({ study }: { study: ResearchStudy }) {
   const ref = { productId: study.productId, studyId: study.id }
@@ -52,13 +52,13 @@ export function DraftAuthor({ target }: { target: ResearchDraftTarget }) {
   )
 }
 
-export function DraftStatus({ draft, version }: { draft: ResearchDraftVersion; version: number }) {
+function DraftStatus({ draft, version }: { draft: ResearchDraftVersion; version: number }) {
   if (draft.rejectedAt) return <Badge tone="warn">Rejected</Badge>
   if (draft.questionVersion !== version || !draft.targetCurrent || draft.review?.invalidatedAt) return <Badge tone="warn">Review again</Badge>
   return draft.review ? <Badge tone="good">Reviewed locally</Badge> : <Badge tone="info">Draft</Badge>
 }
 
-export function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
+function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
   const ref = { productId: study.productId, studyId: study.id }
   const latest = view.drafts[0]
   const current = latest && !latest.rejectedAt && latest.questionVersion === study.version ? latest : undefined
@@ -95,6 +95,7 @@ export function DraftEditor({ study, view, reload }: { study: ResearchStudy; vie
   const busy = action.busy
   const missing = !target ? 'Choose a community and account' : !title.trim() ? 'Enter a title.' : !text.trim() ? 'Enter the question text.' :
     !effectiveDisclosure ? 'Write your affiliation disclosure in the channel language.' : null
+  const saveReason = missing ?? (unchanged ? 'No changes to save.' : null)
   const reviewReason = missing ?? (!unchanged ? 'Save a draft version before marking it reviewed.' : current?.review && !current.review.invalidatedAt ? 'This version is already reviewed locally.' : null)
   return (
     <Card title="Research question draft" actions={current && !unchanged ? <Badge tone="warn">Unsaved edits</Badge> : latest && <DraftStatus draft={latest} version={study.version} />}>
@@ -117,9 +118,10 @@ export function DraftEditor({ study, view, reload }: { study: ResearchStudy; vie
       <ErrorNote error={action.error} />
       <div className="row study-form-actions research-draft-actions">
         {latest && !latest.rejectedAt && <Button variant="quiet" disabled={busy} onClick={() => void invoke('reject')} data-testid="research-draft-reject">Reject draft</Button>}
-        <Button disabled={busy || !!missing || unchanged} onClick={() => void invoke('save')} data-testid="research-draft-save">Save draft version</Button>
+        <Button disabled={busy || !!saveReason} onClick={() => void invoke('save')} data-testid="research-draft-save">Save draft version</Button>
         <Button variant="primary" disabled={busy || !!reviewReason} onClick={() => void invoke('review')} data-testid="research-draft-review">Mark reviewed</Button>
       </div>
+      {saveReason && saveReason !== reviewReason && <Hint>{saveReason}</Hint>}
       {reviewReason && <Hint>{reviewReason}</Hint>}
       {!!view.drafts.length && <Disclosure title="Draft history" aside={String(view.drafts.length)} testId="research-draft-history">
         <ol className="study-history" reversed>
@@ -145,6 +147,8 @@ export function ThreadLinks({ study, view, reload }: { study: ResearchStudy; vie
   const [key, setKey] = useState('')
   const [url, setUrl] = useState('')
   const target = view.targets.find((choice) => choice.key === key)
+  const stopped = studyStoppedReason(study)
+  const linkReason = stopped ?? (!target ? 'Choose a community and account' : !url.trim() ? 'Enter the link of the thread.' : null)
   const [link, action] = useAction(async () => {
     if (!target) return
     await call('research.questions.link', {
@@ -169,14 +173,15 @@ export function ThreadLinks({ study, view, reload }: { study: ResearchStudy; vie
           <Hint>{thread.originalAuthorMatches ? 'The selected account wrote the original post.' : 'Original author differs or could not be matched to the selected account.'}</Hint>
         </div>
       ))}
-      <fieldset className="search-fields" disabled={action.busy || study.paused || study.stage === 'ended'}>
+      <fieldset className="search-fields" disabled={action.busy || !!stopped}>
         <TargetSelect targets={view.targets} value={key} onChange={setKey} />
         <Field label="Existing thread URL"><input className="input" value={url} type="url" placeholder="https://…" maxLength={2000}
           data-testid="research-question-link" onChange={(event) => setUrl(event.target.value)} /></Field>
-        <Button disabled={!target || !url.trim()} onClick={() => void link()} data-testid="research-question-link-verify">
+        <Button disabled={!!linkReason} onClick={() => void link()} data-testid="research-question-link-verify">
           Verify and link thread
         </Button>
       </fieldset>
+      {linkReason && <Hint data-testid="research-question-link-reason">{linkReason}</Hint>}
       {action.busy && <Hint>Verifying thread…</Hint>}
       <ErrorNote error={action.error} />
     </Card>

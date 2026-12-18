@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { ResearchStage, ResearchStudy, StudyDetail, StudyPost } from '../../../shared/research'
 import {
   DEFAULT_RESEARCH_FILTERS,
@@ -13,6 +13,7 @@ import {
 } from '../../../shared/research-filters'
 import type { Id, Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
+import { usePaging } from '../list-paging'
 import { AiProgressPanel } from '../AiProgress'
 import {
   RESEARCH_NEW_HREF,
@@ -37,10 +38,12 @@ import {
   formatTime
 } from '../ui'
 import { ProductScreen } from './ProductScreen'
+import { ShowMore } from './ShowMore'
 import { STATE_LABEL, STATE_TONE } from './review/labels'
 import { AnswersTab } from './research/AnswersTab'
 import { AssumptionsTab } from './research/AssumptionsTab'
 import { ConclusionsTab } from './research/ConclusionsTab'
+import { studyStoppedReason } from './research/labels'
 import { QuestionsTab } from './research/QuestionsTab'
 import { SharedFilterBar } from './research/SharedFilterBar'
 import { StatisticsTab } from './research/StatisticsTab'
@@ -59,7 +62,7 @@ const PROGRESS_STAGES: readonly ResearchStage[] = ['question', 'search', 'own_qu
 
 export function ResearchPage() {
   return (
-    <ProductScreen title="Research" subtitle="" nextStage={false}>
+    <ProductScreen title="Research" subtitle="Ask a question about your buyers, collect their stories and record what you decide" nextStage={false}>
       {(product) => <Studies product={product} />}
     </ProductScreen>
   )
@@ -121,6 +124,12 @@ function StudyList({
       </EmptyState>
     )
   }
+  return <StudyTable studies={studies} add={add} onOpen={onOpen} />
+}
+
+/** The studies of the product, a page at a time like every long list of the application. */
+function StudyTable({ studies, add, onOpen }: { studies: ResearchStudy[]; add: ReactNode; onOpen: (id: Id) => void }) {
+  const paged = usePaging(studies, '')
   return (
     <div className="stack">
       <Card title="Studies" actions={add}>
@@ -135,7 +144,7 @@ function StudyList({
               </tr>
             </thead>
             <tbody>
-              {studies.map((study) => (
+              {paged.visible.map((study) => (
                 <tr key={study.id}>
                   <td>
                     <button className="link-btn" translate="no" onClick={() => onOpen(study.id)}>
@@ -150,6 +159,7 @@ function StudyList({
             </tbody>
           </table>
         </div>
+        <ShowMore hidden={paged.hidden} total={paged.total} onMore={paged.more} testId="research-list-more" />
       </Card>
       <Hint>
         Studies belong to this product only. A study of another product is never listed here, even when it shares an account.
@@ -255,11 +265,23 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
   }
 
   const busy = pausing.busy || cancelling.busy || refreshingReplies.busy
-  const inactive = study.paused || study.stage === 'ended'
+  const stopped = studyStoppedReason(study)
   const audienceLine = [study.audience, study.geography, study.language, study.period].filter(Boolean).join(' · ')
   const stageIndex = PROGRESS_STAGES.indexOf(study.stage)
   const hasThreads = (replies.data?.threads.length ?? 0) > 0
   const totalIncluded = analysisView?.current.sample.stories.evidenceIds.length ?? 0
+
+  // What stands where the numbers would be while there is no analysis: the wait, or the failure with the way to ask again.
+  const analysisGate = analysis.error ? (
+    <div className="stack" data-testid="research-analysis-failed">
+      <Hint tone="warn">The analysis could not be loaded, so the counts and labels are not shown.</Hint>
+      <div>
+        <Button onClick={analysis.reload} data-testid="research-analysis-retry">Retry analysis</Button>
+      </div>
+    </div>
+  ) : (
+    <Loading what="Loading analysis" />
+  )
 
   const selectTab = (next: ResearchTab): void => {
     window.location.hash = researchHref(study.id, next)
@@ -311,7 +333,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
               </Button>
               {hasThreads && (
                 <Button
-                  disabled={busy || inactive}
+                  disabled={busy || !!stopped}
                   onClick={() => void refreshReplies()}
                   data-testid="research-action-refresh"
                 >
@@ -332,6 +354,8 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
             </>
           }
         />
+
+        {stopped && <Hint tone="warn" data-testid="research-stopped-reason">{stopped}</Hint>}
 
         <dl className="study-header-meta" data-testid="research-header-meta">
           <div>
@@ -382,9 +406,6 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
 
       {analysisView?.labelIssue && <Hint tone="warn">{analysisView.labelIssue}</Hint>}
 
-      {study.paused && (
-        <Hint tone="warn">Study paused. No new searches or reply reads will start.</Hint>
-      )}
       {study.summaryStale && (
         <div className="row research-stale-bar">
           <Hint tone="warn">
@@ -440,8 +461,9 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
         <div className="tabs research-tabs" role="tablist" aria-label="Study sections">
           {RESEARCH_TABS.map((id) => {
             const selected = tab === id
-            const tabBadge =
-              id === 'assumptions'
+            const tabBadge = !analysisView
+              ? null
+              : id === 'assumptions'
                 ? filteredAssumptions.length
                 : id === 'answers'
                   ? visibleAnswers.length
@@ -480,7 +502,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
           })}
         </div>
 
-        <SharedFilterBar
+        {analysisView && <SharedFilterBar
           study={study}
           stories={allStories}
           filters={filters}
@@ -490,7 +512,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
           totalIncluded={totalIncluded}
           onChange={handleFilterChange}
           onClearDrilldown={() => setDrilldown(null)}
-        />
+        />}
       </div>
 
       {RESEARCH_TABS.filter((id) => id !== tab).map((id) => (
@@ -502,10 +524,17 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
         id={`research-panel-${tab}`}
         aria-labelledby={`research-tab-${tab}`}
       >
-        {analysis.error ? (
-          <Button onClick={analysis.reload}>Retry analysis</Button>
-        ) : !analysisView || !filteredSample ? (
-          <Loading what="Loading analysis" />
+        {!analysisView || !filteredSample ? (
+          // Drafts, linked threads and replies do not need the analysis: the Questions tab works while it loads or after it failed.
+          tab === 'questions' ? (
+            <QuestionsTab
+              study={study}
+              assumptions={[]}
+              filteredStories={[]}
+              analysisPending={analysisGate}
+              onDrilldown={openDrilldown}
+            />
+          ) : analysisGate
         ) : (
           <>
             {tab === 'assumptions' && (

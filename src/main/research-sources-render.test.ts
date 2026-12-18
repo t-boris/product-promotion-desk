@@ -6,13 +6,17 @@ import type * as JSXRuntime from 'react/jsx-runtime'
 import type * as JSXDevRuntime from 'react/jsx-dev-runtime'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AnalysisStory, Evidence, ResearchClarificationDraft, ResearchDraftTarget, ResearchLinkedThreadStatus, ResearchReplyStory, ResearchSample, StudyDetail } from '../shared/research'
+import type { AnalysisStory, StoryStance, AssumptionSummary, Evidence, ResearchClarificationDraft, ResearchDraftTarget, ResearchLinkedThreadStatus, ResearchReplyStory, ResearchSample, StudyDetail } from '../shared/research'
 import { translateText } from '../shared/i18n'
 import type { Conclusions as ConclusionsComponent } from '../renderer/src/pages/research/Sources'
 import type * as Ui from '../renderer/src/ui'
 import type * as Hooks from '../renderer/src/hooks'
 import type { Product } from '../shared/types'
 import type { ResearchDrilldown } from '../shared/research-filters'
+import {
+  DEFAULT_RESEARCH_FILTERS as REVIEW_DEFAULT_FILTERS, computeFilteredAssumptions, computeFilteredSample as filteredSampleOf,
+  computeFilteredThemes as filteredThemesOf, filterCountedStories, sampleCounts
+} from '../shared/research-filters'
 
 const product = { id: 'p', name: 'VIVAA' } as Product
 let queryAnswers: Record<string, { data?: unknown; error?: string }> | undefined
@@ -401,7 +405,7 @@ describe('the sources of a study', () => {
   it('keeps the manual link form filled after an existing grouped reply is refused', async () => {
     const { ManualLinkCard } = await import('../renderer/src/pages/research/RepliesPanel')
     const reload = vi.fn()
-    const props = { study: studyFixture, view: { threads: [], manualLinks: [], manualChannels: [], clarificationSuggestion: '' }, inactive: false, reload }
+    const props = { study: studyFixture, view: { threads: [], manualLinks: [], manualChannels: [], clarificationSuggestion: '' }, stopped: null, reload }
     preserveFormState = true
     const screen = () => { hookNumber = 0; return renderToStaticMarkup(createElement(ManualLinkCard, props)) }
     screen()
@@ -480,10 +484,9 @@ describe('the sources of a study', () => {
       'Continue to conclusions', 'Retry this step', 'Read through', 'Save plan', 'Add thread link',
       'Sources', 'Web search', 'Chosen community', 'Reply to your question', 'Link you added',
       'Original deleted · no longer verifiable', 'Excluded by you', 'Corrected by you', 'Exclude', 'Restore', 'Region unknown', 'Date unknown',
-      'Not used in new conclusions. Earlier conclusions are unchanged.', 'Details', 'Why included', 'key quote, personal data removed', 'Not stated', 'Open the original',
+      'Details', 'Why included', 'key quote, personal data removed', 'Not stated', 'Open the original',
       'Correct', 'Undo my corrections', 'Save corrections', 'Earlier conclusions', 'Situation', 'Difficulty', 'Action', 'Outcome', 'Spending', 'Region', 'Key quote',
       'The source holds a password or a key.', 'The source has no summary.', 'Unknown question version.',
-      'Could not refresh the thread: Research work could not finish. Try again when the source and AI engine are available.',
       'Source not found in this study.', 'A source needs a summary.', 'That part of a source cannot be corrected.',
       'Linked thread replies', 'Refresh replies', 'Last successful read', 'Not refreshed yet', 'Stories', 'Unique messages',
       'Own messages excluded', 'Deleted or unavailable', 'Reply context', 'Your message', 'Buyer reply', 'Clarification draft',
@@ -517,7 +520,7 @@ describe('the sources of a study', () => {
       study,
       suggestion: 'Did you end up paying?',
       busy: false,
-      inactive: false,
+      stopped: null,
       onRefresh,
       reload: () => {},
       thread: {
@@ -554,7 +557,7 @@ describe('the sources of a study', () => {
 
     const manualMarkup = renderToStaticMarkup(createElement(ManualLinkCard, {
       study,
-      inactive: false,
+      stopped: null,
       reload: () => {},
       view: {
         threads: [],
@@ -829,5 +832,174 @@ describe('the sources of a study', () => {
       'Choose an available tool-free AI engine in Settings to read research stories.',
       'Disclosure: I am affiliated with', 'Could you share a relevant past experience?'
     ]) expect(russian(text), text).not.toBe(text)
+  })
+})
+
+describe('what the study tabs show after the third review', () => {
+  const study: StudyDetail = {
+    id: 's', productId: 'p', question: 'What was difficult?', version: 1,
+    audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: 'Cleanup matters', pendingDecision: '',
+    stage: 'summary', paused: false, newReplies: 0, summaryVersion: null, summaryStale: false,
+    createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z',
+    history: [{ version: 1, question: 'What was difficult?', createdAt: '2026-12-17T10:00:00.000Z' }],
+    scheduledPosts: []
+  }
+  const evidenceOf = (id: string, over: Partial<Evidence> = {}): Evidence => ({
+    id, studyId: 's', url: `https://reddit.com/comments/${id}`, origin: 'community', channel: 'r/Miami', title: `Story ${id}`, publishedAt: '2025-08-02T10:00:00.000Z',
+    summary: `Summary ${id}`, relevance: 'Describes an actual payment', region: 'Miami', situation: 'Home party', difficulty: '', action: '', outcome: '', spending: 'Paid $150',
+    quote: '', included: true, source: 'verifiable', unverifiableAt: null, counts: true, corrected: [],
+    firstSeenAt: '2026-12-17T10:00:00.000Z', lastSeenAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z', ...over
+  })
+  const link = (over: Partial<StoryStance> = {}): StoryStance => ({ id: 'a1', statement: 'Cleanup matters', questionVersion: 1, stance: 'unclear', review: 'unconfirmed', ...over })
+  const story = (id: string, over: Partial<AnalysisStory> = {}, evidence: Partial<Evidence> = {}): AnalysisStory => ({
+    evidence: evidenceOf(id, evidence), questionVersion: 1, labelled: true, payment: 'paid', price: null, scenario: 'purchase', theme: 'Cleanup',
+    reviews: { situation: 'unconfirmed', difficulty: 'unconfirmed', action: 'unconfirmed', outcome: 'unconfirmed',
+      spending: 'unconfirmed', payment: 'unconfirmed', price: 'unconfirmed', scenario: 'unconfirmed', theme: 'unconfirmed' },
+    stances: [link()], ...over
+  })
+  const sampleOf = (stories: AnalysisStory[]): ResearchSample => ({ threads: [], messages: [], ...sampleCounts(stories, new Set(), new Set()) })
+  const empty = { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 }
+  const assumption = (over: Partial<AssumptionSummary> = {}): AssumptionSummary => ({
+    id: 'a1', statement: 'Cleanup matters', questionVersions: [1], inCurrentQuestion: true, suggestedState: 'supported',
+    ownerState: null, ownerConfirmedAt: null, state: 'supported', linked: empty, support: empty, counter: empty, unclear: empty, ...over
+  })
+  const russian = (text: string) => translateText(text, 'ru')
+
+  it('R130: the Answers detail offers no Confirm and no "AI · not confirmed" on labels the AI has not produced', async () => {
+    const { AnswersTab } = await import('../renderer/src/pages/research/AnswersTab')
+    const render = (item: AnalysisStory) => renderToStaticMarkup(createElement(AnswersTab, {
+      study, allStories: [item], visibleStories: [item], assumptions: [assumption()], repliesView: undefined,
+      sample: sampleOf([item]), filters: REVIEW_DEFAULT_FILTERS, drilldown: null, searchOpen: false,
+      onToggleSearch: () => {}, onClearFilters: () => {}, onClearDrilldown: () => {},
+      onContinueToConclusions: async () => {}, onReload: () => {}
+    }))
+    const detail = (markup: string) => markup.slice(markup.indexOf('data-testid="research-story-labels"'))
+    const waiting = detail(render(story('w', { labelled: false, payment: 'no_data', scenario: 'other', theme: '' })))
+    expect(waiting).toContain('data-testid="research-story-stances"')
+    expect(waiting).not.toContain('>Confirm<')
+    expect(waiting).not.toContain('AI · not confirmed')
+    expect(waiting).toContain('Labels awaiting extraction')
+    expect(waiting).not.toMatch(/aria-pressed="true"/)
+    // The owner can still set a value of their own.
+    expect(waiting).toContain('data-testid="research-label-correct"')
+    expect(waiting).toContain('data-testid="research-stance-for"')
+    // A value the owner set on a waiting story is shown as theirs.
+    const owned = detail(render(story('o', { labelled: false, payment: 'paid', reviews: { ...story('o').reviews, payment: 'corrected' },
+      stances: [link({ stance: 'against', review: 'corrected' })] })))
+    expect(owned).toContain('Corrected by you')
+    expect(owned).toMatch(/aria-pressed="true"[^>]*data-testid="research-stance-against"|data-testid="research-stance-against"[^>]*aria-pressed="true"/)
+    // A labelled story with one question version still pending: only that version's stance waits.
+    const partly = detail(render(story('p', { pendingQuestionVersions: [2], stances: [link({ stance: 'for' }), link({ questionVersion: 2 })] })))
+    expect(partly.match(/data-testid="research-stance-row"/g)).toHaveLength(2)
+    const rows = partly.split('data-testid="research-stance-row"').slice(1)
+    expect(rows[0]).toContain('AI · not confirmed')
+    expect(rows[0]).toContain('>Confirm<')
+    expect(rows[1]).toContain('Labels awaiting extraction')
+    expect(rows[1]).not.toContain('>Confirm<')
+    // Once the AI has labelled the story, every label can be confirmed.
+    const labelled = detail(render(story('l')))
+    expect(labelled.match(/>Confirm</g)!.length).toBe(10)
+    expect(labelled).toContain('AI · not confirmed')
+  })
+
+  it('R132: the card of a confirmed assumption says when the evidence no longer is what was confirmed', async () => {
+    const { AssumptionsTab } = await import('../renderer/src/pages/research/AssumptionsTab')
+    const render = (item: AssumptionSummary, filters = REVIEW_DEFAULT_FILTERS) => renderToStaticMarkup(createElement(AssumptionsTab, {
+      study, assumptions: [item], filters, totalIncluded: 7, filteredIncludedCount: 7, onDrilldown: () => {}, onReload: () => {}
+    }))
+    const confirmed = { ownerState: 'supported' as const, state: 'supported' as const, ownerConfirmedAt: '2026-12-18T10:00:00.000Z' }
+    const contested = render(assumption({ ...confirmed, suggestedState: 'contested', evidenceChangedSinceConfirmation: true }))
+    expect(contested).toContain('Confirmed by owner')
+    expect(contested).toContain('data-testid="research-assumption-outdated"')
+    expect(contested).toContain('The stories counted for or against changed after you confirmed this state.')
+    expect(contested).toMatch(/AI suggestion now<\/span>: <strong>Contested<\/strong>/)
+    expect(contested).toContain('data-testid="research-assumption-reconfirm"')
+    // Same suggestion, other stories than the owner confirmed for.
+    const moved = render(assumption({ ...confirmed, suggestedState: 'supported', evidenceChangedSinceConfirmation: true }))
+    expect(moved).toContain('data-testid="research-assumption-outdated"')
+    expect(moved).toContain('data-testid="research-assumption-reconfirm"')
+    // The owner chose another state than the evidence suggests, for the evidence still counted: said, with nothing to confirm again.
+    const chosen = render(assumption({ ...confirmed, suggestedState: 'mixed', evidenceChangedSinceConfirmation: false }))
+    expect(chosen).toContain('The evidence does not suggest the state you confirmed.')
+    expect(chosen).not.toContain('data-testid="research-assumption-reconfirm"')
+    for (const quiet of [assumption({ ...confirmed, evidenceChangedSinceConfirmation: false }), assumption({ ...confirmed }), assumption()]) {
+      expect(render(quiet)).not.toContain('data-testid="research-assumption-outdated"')
+    }
+    for (const text of ['Confirm again', 'The stories counted for or against changed after you confirmed this state.',
+      'The evidence does not suggest the state you confirmed.', 'AI suggestion now',
+      'This label is still waiting for the AI. Set it yourself, or recalculate to get the AI label first.',
+      'A question must be at most 1000 characters.', 'Each study detail must be at most 500 characters.',
+      'The assumptions must be at most 6000 characters in total.',
+      'Each story is counted once: a purchase, a payment or willingness to pay comes first, then an alternative or a search without a deal.'
+    ]) expect(russian(text), text).not.toBe(text)
+  })
+
+  it('R62: under a filter the card keeps the state of the complete study and Confirm stays unavailable', async () => {
+    const { AssumptionsTab } = await import('../renderer/src/pages/research/AssumptionsTab')
+    const stories = [
+      story('paid', { payment: 'paid', stances: [link({ stance: 'for' })] }),
+      story('free', { payment: 'free', scenario: 'alternative', stances: [link({ stance: 'against' })] })
+    ]
+    const base = [assumption({ suggestedState: 'mixed', state: 'mixed', linked: { evidenceIds: ['paid', 'free'], unconfirmed: 2, unconfirmedLabels: 2 } })]
+    for (const filters of [{ ...REVIEW_DEFAULT_FILTERS, payment: 'paid' as const }, { ...REVIEW_DEFAULT_FILTERS, region: 'Nowhere' }]) {
+      const counted = filterCountedStories(stories, filters)
+      const shown = computeFilteredAssumptions(base, counted)
+      expect(shown[0]).toMatchObject({ suggestedState: 'mixed', state: 'mixed' })
+      expect(shown[0]!.linked.evidenceIds).toHaveLength(counted.length)
+      const markup = renderToStaticMarkup(createElement(AssumptionsTab, {
+        study, assumptions: shown, filters, totalIncluded: 2, filteredIncludedCount: counted.length, onDrilldown: () => {}, onReload: () => {}
+      }))
+      expect(markup.match(/<span class="badge[^"]*">([^<]*)<\/span>/g)).toEqual([
+        '<span class="badge badge-warn">Mixed</span>', '<span class="badge badge-warn">AI suggestion · not confirmed</span>'])
+      expect(markup).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-assumption-confirm"/)
+      expect(markup).toMatch(/<select[^>]*disabled=""[^>]*data-testid="research-assumption-state-select"|<select[^>]*data-testid="research-assumption-state-select"[^>]*disabled=""/)
+      expect(markup).toContain('Clear the filters to confirm an assumption state for the complete sample.')
+    }
+  })
+
+  it('R63 and R134: the region control shows the region that is applied, and one option per region whatever form it was typed in', async () => {
+    const { SharedFilterBar } = await import('../renderer/src/pages/research/SharedFilterBar')
+    const render = (stories: AnalysisStory[], region: string) => renderToStaticMarkup(createElement(SharedFilterBar, {
+      study, stories, filters: { ...REVIEW_DEFAULT_FILTERS, region }, drilldown: null, shownCount: 0, totalIncluded: stories.length,
+      onChange: () => {}, onClearDrilldown: () => {}
+    }))
+    const region = (markup: string) => /<select[^>]*data-testid="research-filter-region"[^>]*>(.*?)<\/select>/s.exec(markup)![1]!
+    // The only Miami story was corrected to Orlando while the Miami filter stays applied.
+    const corrected = region(render([story('a', {}, { region: 'Orlando' })], 'Miami'))
+    expect(corrected).toMatch(/<option value="miami"[^>]*selected=""[^>]*>Miami<\/option>/)
+    expect(corrected).not.toMatch(/<option value="\*"[^>]*selected/)
+    // The same with a filter on the unknown region when every story has one.
+    expect(region(render([story('a', {}, { region: 'Orlando' })], ''))).toMatch(/<option value=""[^>]*selected=""[^>]*>Region unknown<\/option>/)
+    const forms = [story('a', {}, { region: 'S\u00e3o Paulo' }), story('b', {}, { region: 'Sa\u0303o  paulo' }), story('c', {}, { region: 'Miam\u00ed' }), story('d', {}, { region: 'Miami\u0301' })]
+    const options = region(render(forms, 'SA\u0303O PAULO'))
+    expect(options.match(/<option/g)).toHaveLength(3)
+    expect(options).toMatch(/<option value="s\u00e3o paulo"[^>]*selected=""/)
+    expect(sampleOf(forms).regions.map((row) => row.count.evidenceIds)).toEqual([['c', 'd'], ['a', 'b']])
+  })
+
+  it('R60 and R135: a theme card lists each story once and its unconfirmed labels reach zero by reviewing theme, payment and scenario', async () => {
+    const { ConclusionsTab } = await import('../renderer/src/pages/research/ConclusionsTab')
+    const render = (stories: AnalysisStory[]) => {
+      const sample = sampleOf(stories)
+      const result = { questionVersion: 1, stories, sample, assumptions: [], themes: [], collectionIssues: [] }
+      const themes = filteredThemesOf(result, stories)
+      const markup = renderToStaticMarkup(createElement(ConclusionsTab, {
+        study, view: { current: { ...result, themes }, snapshots: [], decisions: [], metrics: { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 0, correctedConclusions: 0 } },
+        legacyConclusions: [], filteredCounted: stories, filteredSample: filteredSampleOf(sample, stories), filteredThemes: themes,
+        filters: REVIEW_DEFAULT_FILTERS, onDrilldown: () => {}, onClearFilters: () => {}, onReload: () => {}
+      }))
+      return markup.slice(markup.indexOf('data-testid="research-theme-card"'))
+    }
+    const stories = [
+      story('one', { payment: 'paid', scenario: 'alternative', stances: [] }),
+      story('two', { payment: 'no_data', scenario: 'purchase', stances: [] })
+    ]
+    const card = render(stories)
+    expect(card).toMatch(/Paid or willing stories<\/span>: 2 \(6 <span>unconfirmed labels/)
+    expect(card).toMatch(/Alternatives and unconfirmed searches<\/span>: 0 \(0 <span>unconfirmed labels/)
+    expect(card).toMatch(/Unclear stories<\/span>: 0 \(0 <span>unconfirmed labels/)
+    expect(card).toContain('data-testid="research-theme-precedence"')
+    const reviewed = render(stories.map((item) => ({ ...item, reviews: { ...item.reviews, theme: 'confirmed', payment: 'confirmed', scenario: 'corrected' } }) as AnalysisStory))
+    expect(reviewed).toMatch(/Paid or willing stories<\/span>: 2 \(0 <span>unconfirmed labels/)
   })
 })

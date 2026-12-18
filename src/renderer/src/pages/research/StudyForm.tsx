@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { EVIDENCE_LIMITS, RESEARCH_STAGES, type ResearchStage, type StudyContext, type StudyDetail } from '../../../../shared/research'
+import { EVIDENCE_LIMITS, RESEARCH_STAGES, visibleText, type ResearchStage, type StudyContext, type StudyDetail } from '../../../../shared/research'
 import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { Button, Card, Disclosure, ErrorNote, Field, Hint, useOpenForm } from '../../ui'
@@ -9,9 +9,14 @@ export const STAGE_LABELS: Record<ResearchStage, string> = {
   summary: 'Summary', decision: 'Decision', ended: 'Reading only — ended'
 }
 
-export const CONTEXT_FIELDS: [keyof StudyContext, string][] = [
-  ['audience', 'Audience'], ['geography', 'Geography'], ['language', 'Language'], ['period', 'Period'],
-  ['hypothesis', 'Hypothesis'], ['pendingDecision', 'Decision this should inform']
+/** The optional details of a study: the field, its label, and what the application does with it (said under the field). */
+const CONTEXT_FIELDS: [keyof StudyContext, string, string][] = [
+  ['audience', 'Audience', 'Whose experience you want to hear. The AI uses it to choose stories and the first search phrases.'],
+  ['geography', 'Geography', 'The place you care about. The AI reads it as context; a story that names no place is never counted as this place.'],
+  ['language', 'Language', 'The language of the sources to search. It fills the search plan, where you can change it.'],
+  ['period', 'Period', 'How far back to look, for example 2025 or 2025-06-01. It fills the search plan, where you can change it.'],
+  ['hypothesis', 'Hypothesis', 'What you expect to be true, one assumption per line. Each story is marked for, against or unclear on every assumption.'],
+  ['pendingDecision', 'Decision this should inform', 'The decision this study should help you make. It is shown in the study header as the goal; the AI does not read it.']
 ]
 
 interface StudyFormProps {
@@ -27,7 +32,8 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
   const [stage, setStage] = useState<ResearchStage>(study?.stage ?? 'question')
   const [changes, setChanges] = useState<Partial<StudyContext>>({})
   const [touched, setTouched] = useState(false)
-  const blank = !question.trim()
+  // The same rule as the application: a question of spaces or invisible characters only is blank.
+  const blank = !visibleText(question)
   const hypothesis = changes.hypothesis ?? study?.hypothesis ?? ''
   const hypothesisChanged = !study || hypothesis.trim() !== study.hypothesis
   const assumptionTooLong = hypothesisChanged && hypothesis.split(/\r?\n/).some((line) => line.trim().length > EVIDENCE_LIMITS.field)
@@ -72,11 +78,11 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
         )}
         <Disclosure title="Optional details" defaultOpen>
           <div className="form-row study-fields">
-            {CONTEXT_FIELDS.map(([key, label]) => (
-              <Field key={key} label={label}>
+            {CONTEXT_FIELDS.map(([key, label, purpose]) => (
+              <Field key={key} label={label} hint={purpose}>
                 {key === 'hypothesis'
-                  ? <><textarea className="input" name={key} rows={2} value={changes[key] ?? study?.[key] ?? ''} disabled={saving.busy}
-                      onChange={(event) => setChanges({ ...changes, [key]: event.target.value })} /><Hint>One assumption per line.</Hint></>
+                  ? <textarea className="input" name={key} rows={2} value={changes[key] ?? study?.[key] ?? ''} disabled={saving.busy}
+                      onChange={(event) => setChanges({ ...changes, [key]: event.target.value })} />
                   : <input className="input" name={key} value={changes[key] ?? study?.[key] ?? ''} disabled={saving.busy}
                       onChange={(event) => setChanges({ ...changes, [key]: event.target.value })} />}
               </Field>

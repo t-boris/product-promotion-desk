@@ -6,7 +6,7 @@ import { call, useAction, useQuery } from '../../hooks'
 import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, ErrorNote, Field, Hint, Loading, useMainVariant } from '../../ui'
 
-import { STATUS_LABELS } from './labels'
+import { STATUS_LABELS, studyStoppedReason } from './labels'
 
 export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onContinue: () => Promise<void> }) {
   const ref = { productId: study.productId, studyId: study.id }
@@ -36,18 +36,20 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
   const view = query.data
   if (!view || view.version !== study.version) return <Loading what="Loading search plan" />
   const busy = action.busy || view.running
-  const stopped = study.paused || study.stage === 'ended'
+  const stopped = studyStoppedReason(study)
   const plan = draft ?? view.plan
   const change = (fields: Partial<SearchPlan>) => setDraft({ ...plan, ...fields })
   const hasSource = searchSources(plan).length > 0
-  const incomplete = plan.links.some((link) => !link.url.trim()) || (plan.web && !plan.phrases.some((line) => line.trim()))
-  const blocked = stopped ? 'Study paused or ended.' : !hasSource ? 'Choose at least one source to search.' :
-    plan.links.some((link) => !link.url.trim()) ? 'Enter each attached thread link.' :
+  // One sentence per disabled button, from the same condition that disables it.
+  const incompleteReason = plan.links.some((link) => !link.url.trim()) ? 'Enter each attached thread link.' :
     plan.web && !plan.phrases.some((line) => line.trim()) ? 'Add a phrase or turn off web search.' : null
+  const blocked = stopped ?? (!hasSource ? 'Choose at least one source to search.' : incompleteReason)
+  const saveReason = !draft ? 'No changes to save.' : incompleteReason
+  const retryReason = stopped ?? (draft ? 'Save or discard the plan edits before retrying a step.' : null)
   const missing = plan.channelIds.filter((id) => !view.channels.some((channel) => channel.id === id))
   const uncheck = (id: string) => change({ channelIds: plan.channelIds.filter((selected) => selected !== id) })
   return (
-    <Card title="Search plan" className="study-search">
+    <Card title="Search plan">
       <Hint>Read only. Nothing will be posted or sent.</Hint>
       <fieldset className="search-fields" disabled={busy}>
         <Field label="Search phrases" hint="One phrase per line. Use up to 12.">
@@ -103,23 +105,25 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
       <ErrorNote error={action.error} />
       <div className="row study-form-actions">
         {draft && <Button variant="quiet" disabled={busy} onClick={() => setDraft(undefined)}>Discard edits</Button>}
-        <Button disabled={busy || incomplete || !draft} onClick={() => void invoke('save')} data-testid="research-plan-save">Save plan</Button>
+        <Button disabled={busy || !!saveReason} onClick={() => void invoke('save')} data-testid="research-plan-save">Save plan</Button>
         <Button variant={variant} disabled={busy || !!blocked} onClick={() => void invoke('run')} data-testid="research-run">
           Search for stories
         </Button>
       </div>
-      {blocked && <Hint>{blocked}</Hint>}
+      {saveReason && saveReason !== blocked && <Hint>{saveReason}</Hint>}
+      {blocked && <Hint data-testid="research-run-reason">{blocked}</Hint>}
       {(runningSearch || view.running) && <><Hint>Searching…</Hint><AiProgressPanel subject={study.id} /></>}
       {!!view.results.length && (
-        <SearchResults view={view} disabled={busy || stopped || !!draft} onRetry={(index) => void invoke(index)}
-          onContinue={() => void invoke('continue')} continueDisabled={busy || study.stage === 'ended'} />
+        <SearchResults view={view} disabled={busy || !!retryReason} retryReason={retryReason} onRetry={(index) => void invoke(index)}
+          onContinue={() => void invoke('continue')} continueDisabled={busy} />
       )}
     </Card>
   )
 }
 
-export function SearchResults({ view, disabled, onRetry, onContinue, continueDisabled }: {
-  view: SearchView; disabled: boolean; onRetry: (index: number) => void; onContinue: () => void; continueDisabled: boolean
+export function SearchResults({ view, disabled, retryReason = null, onRetry, onContinue, continueDisabled }: {
+  view: SearchView; disabled: boolean; /** Why a failed step cannot be retried now, shown beside the retry buttons. */ retryReason?: string | null
+  onRetry: (index: number) => void; onContinue: () => void; continueDisabled: boolean
 }) {
   const sources = searchSources(view.plan)
   const trouble = view.results.some((step) => retryable(step.status))
@@ -142,6 +146,7 @@ export function SearchResults({ view, disabled, onRetry, onContinue, continueDis
           </div>
         )
       })}
+      {trouble && retryReason && <Hint data-testid="research-retry-reason">{retryReason}</Hint>}
       {!view.running && <>
         {trouble && <Hint>Saved stories are still available. Retry a failed step or continue with the evidence you have.</Hint>}
         <Button variant="secondary" disabled={continueDisabled} onClick={onContinue} data-testid="research-continue">Continue to conclusions</Button>

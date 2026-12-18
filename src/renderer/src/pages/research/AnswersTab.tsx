@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   PAYMENT_STATES,
   STANCES,
@@ -30,6 +30,7 @@ import {
   hasClassification,
   matchesNonInclusionFilters,
   storyUnconfirmedLabelCount,
+  stanceAwaitingAi,
   storyLabelsPending,
   type ResearchDrilldown,
   type ResearchFilters
@@ -38,7 +39,12 @@ import type { Id } from '../../../../shared/types'
 import { useLanguage, useT } from '../../i18n'
 import { AiProgressPanel } from '../../AiProgress'
 import { call, useAction } from '../../hooks'
+import { usePaging } from '../../list-paging'
+import { SELECTION_KEYS, selectionAfterKey, type SelectionKey } from '../../list-selection'
+import { useListSelection } from '../../use-list-selection'
 import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Hint, formatTime } from '../../ui'
+import { selectionAfterDismiss } from '../inbox/inbox-groups'
+import { ShowMore } from '../ShowMore'
 import {
   LABEL_NAMES,
   ORIGIN_LABELS,
@@ -50,12 +56,21 @@ import {
   publicationDate,
   EvidenceSummary,
   ResearchAddressLink,
-  evidenceDisplayText
+  evidenceDisplayText,
+  studyStoppedReason
 } from './labels'
 import { ClarificationEditor, clarificationEditorKey } from './RepliesPanel'
 import { SearchPanel } from './SearchPanel'
 import { CorrectionForm } from './Sources'
 import { DrilldownLabel } from './SharedFilterBar'
+
+const ANSWERS_LIST = 'research-answers-list'
+
+/** True while the key goes to a field the owner is typing in: the arrow keys then belong to the caret. */
+function isEditable(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  return element !== null && (element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName))
+}
 
 const VALUE_NAMES: Record<string, string> = {
   ...PAYMENT_LABELS,
@@ -98,8 +113,6 @@ export function AnswersTab({
 }) {
   const ref = { productId: study.productId, studyId: study.id }
   const questionVersion = drilldown?.questionVersion ?? filters.questionVersion
-  const [selectedId, setSelectedId] = useState<Id | null>(() => visibleStories[0]?.evidence.id ?? null)
-  const [editingMeta, setEditingMeta] = useState(false)
 
   const [setIncluded, including] = useAction(async (item: Evidence, included: boolean) => {
     await call('research.evidence.setIncluded', { ...ref, evidenceId: item.id, included })
@@ -137,24 +150,51 @@ export function AnswersTab({
       ? allStories.filter((story) => !story.evidence.counts && matchesNonInclusionFilters(story, filters)).map((story) => versionScopedStory(story, filters.questionVersion))
       : []
 
-  const selectableStories = [...visibleStories, ...hiddenExcluded]
-  const selected =
-    selectableStories.find((story) => story.evidence.id === selectedId) ??
-    visibleStories[0] ??
-    hiddenExcluded[0] ??
-    null
-
-  // Commit the fallback row's identity so a newer story cannot replace an open editor.
-  if ((selected?.evidence.id ?? null) !== selectedId) {
-    setSelectedId(selected?.evidence.id ?? null)
-    setEditingMeta(false)
-  }
-
   const repliesGroup = visibleStories.filter((story) => effectiveStoryOrigin(story) === 'reply')
   const foundGroup = visibleStories.filter(
     (story) => effectiveStoryOrigin(story) === 'web_search' || effectiveStoryOrigin(story) === 'community'
   )
   const manualGroup = visibleStories.filter((story) => effectiveStoryOrigin(story) === 'owner_link')
+
+  // Each group is a list of its own and is shown a page at a time; new filters or another exact selection start again from the top.
+  const pageKey = JSON.stringify([filters, drilldown?.label ?? '', drilldown?.snapshotId ?? '', drilldown?.evidenceIds.length ?? 0])
+  const pagedReplies = usePaging(repliesGroup, pageKey)
+  const pagedFound = usePaging(foundGroup, pageKey)
+  const pagedManual = usePaging(manualGroup, pageKey)
+  const pagedExcluded = usePaging(hiddenExcluded, pageKey)
+  const pagedSaved = usePaging(visibleStories, pageKey)
+
+  // The story beside the list is a committed choice: it stays while its row is listed, and when the row leaves (excluded under a
+  // filter) the row that took its place is chosen, never the first row of a list that re-sorted under an open editor.
+  const listed = [...pagedReplies.visible, ...pagedFound.visible, ...pagedManual.visible, ...pagedExcluded.visible]
+  const order = listed.map((story) => story.evidence.id)
+  const [selectedId, setChosen] = useListSelection(order, selectionAfterDismiss)
+  const selected = listed.find((story) => story.evidence.id === selectedId) ?? null
+
+  // Up, Down, Home and End walk the stories while the focus is in the list; the focus follows the chosen row so the next key continues.
+  const latest = useRef({ order, selectedId })
+  latest.current = { order, selectedId }
+  const focusRow = useRef<Id | null>(null)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!SELECTION_KEYS.includes(event.key) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isEditable(event.target)) return
+      if (!(event.target as HTMLElement | null)?.closest?.(`[data-testid="${ANSWERS_LIST}"]`)) return
+      const next = selectionAfterKey(latest.current.order, latest.current.selectedId, event.key as SelectionKey)
+      if (next === null) return
+      event.preventDefault()
+      focusRow.current = next
+      setChosen(next)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [setChosen])
+  useEffect(() => {
+    if (focusRow.current === null || focusRow.current !== selectedId) return
+    focusRow.current = null
+    const rows = document.querySelectorAll<HTMLElement>(`[data-testid="${ANSWERS_LIST}"] [data-testid="research-answer-row"]`)
+    for (const row of rows) if (row.dataset.evidenceId === selectedId) row.querySelector<HTMLElement>('[data-testid="research-answer-select"]')?.focus()
+  }, [selectedId])
+
   const replyIds = new Set(repliesGroup.map((story) => story.evidence.id))
   const replyMessageCount = sample.messages.filter((unit) => unit.evidenceIds.some((id) => replyIds.has(id))).length
   const countLabels = (stories: AnalysisStory[]) => countStories(stories.map((story) => versionScopedStory(story, questionVersion))).unconfirmedLabels
@@ -187,10 +227,7 @@ export function AnswersTab({
             type="button"
             className="link-btn research-answer-select"
             aria-current={isSelected ? 'true' : undefined}
-            onClick={() => {
-              setSelectedId(evidence.id)
-              setEditingMeta(false)
-            }}
+            onClick={() => setChosen(evidence.id)}
             data-testid="research-answer-select"
           >
             <EvidenceSummary text={evidence.title || evidence.summary} />
@@ -246,7 +283,7 @@ export function AnswersTab({
         <Hint>These records show the evidence and labels as they were when this conclusion was saved.</Hint>
         {privacyRedacted && <Hint tone="warn">Personal details have been removed from this saved conclusion. Its historical counts and findings are retained.</Hint>}
         <Button variant="quiet" onClick={onClearDrilldown}>Clear selection</Button>
-        {visibleStories.map((story) => (
+        {pagedSaved.visible.map((story) => (
           <div className="stack source-row" key={story.evidence.id} data-testid="research-saved-record">
             <strong><EvidenceSummary text={story.evidence.summary} /></strong>
             <ResearchAddressLink url={story.evidence.url} />
@@ -269,6 +306,7 @@ export function AnswersTab({
             ))}
           </div>
         ))}
+        <ShowMore hidden={pagedSaved.hidden} total={pagedSaved.total} onMore={pagedSaved.more} testId="research-saved-more" />
       </Card>
     )
   }
@@ -345,7 +383,7 @@ export function AnswersTab({
         </EmptyState>
       ) : (
         <div className="research-answers-split">
-          <div className="stack research-answers-list" data-testid="research-answers-list">
+          <div className="stack" data-testid={ANSWERS_LIST}>
             {visibleStories.length === 0 && (
               <Card>
                 <Hint tone="warn">
@@ -370,7 +408,8 @@ export function AnswersTab({
                 }
               >
                 <div className="stack">
-                  {repliesGroup.map(renderRow)}
+                  {pagedReplies.visible.map(renderRow)}
+                  <ShowMore hidden={pagedReplies.hidden} total={pagedReplies.total} onMore={pagedReplies.more} testId="research-replies-more" />
                   {totalOwnMessages > 0 && (
                     <div className="muted small research-own-note" data-testid="research-own-excluded-note">
                       <Badge>Own message — not evidence</Badge>{' '}
@@ -393,7 +432,10 @@ export function AnswersTab({
                   </span>
                 }
               >
-                <div className="stack">{foundGroup.map(renderRow)}</div>
+                <div className="stack">
+                  {pagedFound.visible.map(renderRow)}
+                  <ShowMore hidden={pagedFound.hidden} total={pagedFound.total} onMore={pagedFound.more} testId="research-found-more" />
+                </div>
               </Card>
             )}
 
@@ -402,7 +444,10 @@ export function AnswersTab({
                 title="Manually added links"
                 actions={<span className="muted small">{manualGroup.length} <span>stories</span> · {countLabels(manualGroup)} <span>unconfirmed labels</span></span>}
               >
-                <div className="stack">{manualGroup.map(renderRow)}</div>
+                <div className="stack">
+                  {pagedManual.visible.map(renderRow)}
+                  <ShowMore hidden={pagedManual.hidden} total={pagedManual.total} onMore={pagedManual.more} testId="research-manual-more" />
+                </div>
               </Card>
             )}
 
@@ -413,12 +458,15 @@ export function AnswersTab({
                 defaultOpen
                 testId="research-excluded-drawer"
               >
-                <div className="stack">{hiddenExcluded.map(renderRow)}</div>
+                <div className="stack">
+                  {pagedExcluded.visible.map(renderRow)}
+                  <ShowMore hidden={pagedExcluded.hidden} total={pagedExcluded.total} onMore={pagedExcluded.more} testId="research-excluded-more" />
+                </div>
               </Disclosure>
             )}
           </div>
 
-          <div className="stack research-answer-detail" data-testid="research-answer-detail">
+          <div className="stack" data-testid="research-answer-detail">
             {selected ? (
               <StoryDetailPane
                 key={selected.evidence.id}
@@ -429,12 +477,8 @@ export function AnswersTab({
                 replyEntry={replyLookup.get(selected.evidence.id)}
                 clarificationSuggestion={repliesView?.clarificationSuggestion ?? ''}
                 busy={busy}
-                editingMeta={editingMeta}
-                onEditMeta={setEditingMeta}
                 onInclude={(included) => void setIncluded(selected.evidence, included)}
-                onCorrectMeta={async (changes) => {
-                  if ((await correctMeta(selected.evidence, changes)) === true) setEditingMeta(false)
-                }}
+                onCorrectMeta={async (changes) => (await correctMeta(selected.evidence, changes)) === true}
                 onReviewLabel={(input) => reviewLabel(selected.evidence.id, input)}
                 onReload={onReload}
               />
@@ -458,13 +502,15 @@ function StoryTranslation({ study, evidence }: { study: StudyDetail; evidence: E
     setTranslated({ language, value })
   })
   const translation = translated?.language === language ? translated.value : null
+  const stopped = studyStoppedReason(study)
   return (
     <div className="stack">
       <div className="row">
-        <Button variant="quiet" disabled={translating.busy || study.paused || study.stage === 'ended'}
+        <Button variant="quiet" disabled={translating.busy || !!stopped}
           onClick={() => void translate()} data-testid="research-translate-story">Translate</Button>
         {translation && <Button variant="quiet" onClick={() => setTranslated(null)}>Show original</Button>}
       </div>
+      {stopped && <Hint>{stopped}</Hint>}
       {translating.busy && <AiProgressPanel subject={study.id} />}
       <ErrorNote error={translating.error} />
       {translation && <Card title="Translated story">
@@ -511,7 +557,8 @@ export function LabelRow({
           )}
         </div>
       </div>
-      <Badge tone={review === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[review]}</Badge>
+      {/* A placeholder is not an AI label: there is nothing to confirm until the AI has labelled the story. */}
+      {!pending && <Badge tone={review === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[review]}</Badge>}
       {editing ? (
         <form
           className="row research-label-edit"
@@ -558,8 +605,6 @@ function StoryDetailPane({
   replyEntry,
   clarificationSuggestion,
   busy,
-  editingMeta,
-  onEditMeta,
   onInclude,
   onCorrectMeta,
   onReviewLabel,
@@ -572,14 +617,15 @@ function StoryDetailPane({
   replyEntry: { thread: ResearchLinkedThreadStatus; story: ResearchReplyStory } | undefined
   clarificationSuggestion: string
   busy: boolean
-  editingMeta: boolean
-  onEditMeta: (open: boolean) => void
   onInclude: (included: boolean) => void
-  onCorrectMeta: (changes: EvidenceCorrections) => Promise<void>
+  /** Resolves true when the correction was saved, so the form closes only then. */
+  onCorrectMeta: (changes: EvidenceCorrections) => Promise<boolean>
   onReviewLabel: (input: LabelReviewInput) => Promise<unknown>
   onReload: () => void
 }) {
   const t = useT()
+  // The pane is keyed by the story, so an open correction form belongs to this story and closes when another one is chosen.
+  const [editingMeta, setEditingMeta] = useState(false)
   const { evidence } = story
   const gone = evidence.source === 'unverifiable'
   const values: Record<StoryLabel, string> = {
@@ -660,12 +706,14 @@ function StoryDetailPane({
           <CorrectionForm
             item={evidence}
             busy={busy}
-            onCancel={() => onEditMeta(false)}
-            onSave={onCorrectMeta}
+            onCancel={() => setEditingMeta(false)}
+            onSave={async (changes) => {
+              if (await onCorrectMeta(changes)) setEditingMeta(false)
+            }}
           />
         ) : (
           <div className="row">
-            <Button variant="quiet" disabled={busy} onClick={() => onEditMeta(true)} data-testid="research-source-correct">
+            <Button variant="quiet" disabled={busy} onClick={() => setEditingMeta(true)} data-testid="research-source-correct">
               Correct source metadata
             </Button>
           </div>
@@ -695,7 +743,7 @@ function StoryDetailPane({
             <Hint>No assumptions in this study yet. Add assumptions in the Assumptions tab.</Hint>
           ) : (
             <>
-              {story.stances.map((stance) => (
+              {story.stances.map((stance) => { const waiting = stanceAwaitingAi(story, stance); return (
                 <div
                   key={`${stance.id}:${stance.questionVersion}`}
                   className="research-stance-row"
@@ -705,7 +753,7 @@ function StoryDetailPane({
                     <span translate="no">{stance.statement}</span>
                     <span className="muted small">v{stance.questionVersion}</span>
                     <Badge tone={stance.review === 'unconfirmed' ? 'warn' : 'good'}>
-                      {REVIEW_LABELS[stance.review]}
+                      {waiting ? 'Labels awaiting extraction' : REVIEW_LABELS[stance.review]}
                     </Badge>
                   </div>
                   <div className="row research-stance-controls">
@@ -715,8 +763,8 @@ function StoryDetailPane({
                           key={choice}
                           type="button"
                           disabled={busy}
-                          aria-pressed={stance.stance === choice}
-                          className={`segmented-option${stance.stance === choice ? ' on' : ''}`}
+                          aria-pressed={!waiting && stance.stance === choice}
+                          className={`segmented-option${!waiting && stance.stance === choice ? ' on' : ''}`}
                           onClick={() =>
                             void onReviewLabel({
                               label: 'stance',
@@ -732,7 +780,7 @@ function StoryDetailPane({
                         </button>
                       ))}
                     </div>
-                    {stance.review === 'unconfirmed' && (
+                    {stance.review === 'unconfirmed' && !waiting && (
                       <Button
                         variant="quiet"
                         disabled={busy}
@@ -767,7 +815,7 @@ function StoryDetailPane({
                     )}
                   </div>
                 </div>
-              ))}
+              ) })}
               {unlinkedCurrentAssumptions.map((assumption) => (
                   <div key={`${assumption.id}:${study.version}`} className="research-stance-row" data-testid="research-stance-row">
                     <div className="research-stance-head">

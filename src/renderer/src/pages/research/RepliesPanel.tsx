@@ -9,9 +9,11 @@ import {
 } from '../../../../shared/research'
 import type { Id } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
+import { usePaging } from '../../list-paging'
 import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
-import { EvidenceSummary, ResearchAddressLink } from './labels'
+import { EvidenceSummary, ResearchAddressLink, studyStoppedReason } from './labels'
+import { ShowMore } from '../ShowMore'
 import { DraftAuthor } from './QuestionsPanel'
 
 export function RepliesPanel({ study }: { study: ResearchStudy }) {
@@ -25,7 +27,7 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
   const view = query.data
   if (!view) return <Loading what="Loading thread replies" />
 
-  const inactive = study.paused || study.stage === 'ended'
+  const stopped = studyStoppedReason(study)
   return (
     <div className="stack" data-testid="research-replies-panel">
       <Card
@@ -33,7 +35,7 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
         actions={view.threads.length > 1 && (
           <Button
             type="button"
-            disabled={refreshing.busy || inactive}
+            disabled={refreshing.busy || !!stopped}
             onClick={() => void refreshThread()}
             data-testid="research-replies-refresh-all"
           >
@@ -57,7 +59,7 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
                 thread={thread}
                 suggestion={thread.clarificationSuggestion ?? view.clarificationSuggestion}
                 busy={refreshing.busy}
-                inactive={inactive}
+                stopped={stopped}
                 onRefresh={() => void refreshThread(thread.id)}
                 reload={query.reload}
               />
@@ -65,7 +67,7 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
           </div>
         )}
       </Card>
-      <ManualLinkCard study={study} view={view} inactive={inactive} reload={query.reload} />
+      <ManualLinkCard study={study} view={view} stopped={stopped} reload={query.reload} />
     </div>
   )
 }
@@ -75,7 +77,7 @@ export function LinkedThreadCard({
   thread,
   suggestion,
   busy,
-  inactive,
+  stopped,
   onRefresh,
   reload
 }: {
@@ -83,10 +85,12 @@ export function LinkedThreadCard({
   thread: ResearchLinkedThreadStatus
   suggestion: string
   busy: boolean
-  inactive: boolean
+  /** Why the study starts no new work (paused or ended), or null: disables the refresh and is shown beside it. */
+  stopped: string | null
   onRefresh: () => void
   reload: () => void
 }) {
+  const stories = usePaging(thread.stories, thread.id)
   return (
     <section className="stack source-row" data-testid="research-reply-thread">
       <div className="row source-top">
@@ -96,7 +100,7 @@ export function LinkedThreadCard({
         <span className="source-actions">
           <Button
             type="button"
-            disabled={busy || inactive}
+            disabled={busy || !!stopped}
             onClick={onRefresh}
             data-testid="research-replies-refresh"
           >
@@ -104,6 +108,7 @@ export function LinkedThreadCard({
           </Button>
         </span>
       </div>
+      {stopped && <Hint data-testid="research-replies-refresh-reason">{stopped}</Hint>}
       <div className="row muted small source-counts" data-testid="research-reply-thread-meta">
         <span><span>Last verified</span> · {formatTime(thread.verifiedAt)}</span>
         <span><span>Last successful read</span> · {thread.lastSuccessAt ? formatTime(thread.lastSuccessAt) : <span>Not refreshed yet</span>}</span>
@@ -127,7 +132,7 @@ export function LinkedThreadCard({
         <Hint>No buyer replies collected from this thread yet.</Hint>
       ) : (
         <ul className="source-list" data-testid="research-reply-stories">
-          {thread.stories.map((story) => (
+          {stories.visible.map((story) => (
             <ReplyStoryRow
               key={story.storyKey}
               study={study}
@@ -139,6 +144,7 @@ export function LinkedThreadCard({
           ))}
         </ul>
       )}
+      <ShowMore hidden={stories.hidden} total={stories.total} onMore={stories.more} testId="research-reply-stories-more" />
     </section>
   )
 }
@@ -357,12 +363,13 @@ export function ClarificationEditor({
 export function ManualLinkCard({
   study,
   view,
-  inactive,
+  stopped,
   reload
 }: {
   study: ResearchStudy
   view: ResearchRepliesView
-  inactive: boolean
+  /** Why the study starts no new work (paused or ended), or null. */
+  stopped: string | null
   reload: () => void
 }) {
   const ref = { productId: study.productId, studyId: study.id }
@@ -372,9 +379,8 @@ export function ManualLinkCard({
   const [summary, setSummary] = useState('')
   const [quote, setQuote] = useState('')
   const [region, setRegion] = useState('')
-  const attachReason = inactive
-    ? 'Resume the study before starting new work.'
-    : !url.trim() ? 'Enter a verifiable URL.' : !summary.trim() ? 'Enter a summary.' : null
+  const attachReason = stopped ?? (!url.trim() ? 'Enter a verifiable URL.' : !summary.trim() ? 'Enter a summary.' : null)
+  const links = usePaging(view.manualLinks, '')
 
   const [attach, action] = useAction(async () => {
     await call('research.replies.attachManualLink', {
@@ -403,7 +409,7 @@ export function ManualLinkCard({
       </Hint>
       {view.manualLinks.length > 0 && (
         <ul className="source-list" data-testid="research-manual-links">
-          {view.manualLinks.map((item) => (
+          {links.visible.map((item) => (
             <li key={item.id} className="source-row">
               <div className="row source-top">
                 <Badge tone="info">Link you added</Badge>
@@ -416,6 +422,7 @@ export function ManualLinkCard({
           ))}
         </ul>
       )}
+      <ShowMore hidden={links.hidden} total={links.total} onMore={links.more} testId="research-manual-links-more" />
       <form
         className="stack"
         data-testid="research-manual-form"
@@ -424,7 +431,7 @@ export function ManualLinkCard({
           if (!action.busy && !attachReason) void attach()
         }}
       >
-        <fieldset className="search-fields" disabled={action.busy || inactive}>
+        <fieldset className="search-fields" disabled={action.busy || !!stopped}>
           <div className="form-row search-pair">
             <Field label="Channel">
               <select
