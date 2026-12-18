@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CORRECTABLE_FIELDS, EVIDENCE_FIELDS, EVIDENCE_LIMITS, type ConclusionSnapshot, type CorrectableField, type Evidence, type EvidenceCorrections, type EvidenceOrigin } from '../../../../shared/research'
 import type { Id } from '../../../../shared/types'
+import { getLocaleTag } from '../../i18n'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
 import { AddressLink } from '../AddressLink'
@@ -111,6 +112,12 @@ export function SourceList({ items, ...actions }: { items: Evidence[] } & Source
   )
 }
 
+function publicationDate(value: string): string {
+  return value.length === 10
+    ? new Date(value).toLocaleDateString(getLocaleTag(), { dateStyle: 'medium', timeZone: 'UTC' })
+    : formatTime(value)
+}
+
 function SourceRow({ item, busy, onInclude, onCorrect }: { item: Evidence } & SourceActions) {
   const [editing, setEditing] = useState(false)
   const gone = item.source === 'unverifiable'
@@ -131,7 +138,7 @@ function SourceRow({ item, busy, onInclude, onCorrect }: { item: Evidence } & So
       <div className="muted small">
         {item.region ? <span translate="no">{item.region}</span> : <span>Region unknown</span>}
         {' · '}
-        {item.publishedAt ? formatTime(item.publishedAt) : <span>Date unknown</span>}
+        {item.publishedAt ? publicationDate(item.publishedAt) : <span>Date unknown</span>}
         {item.channel && <>{' · '}<span translate="no">{item.channel}</span></>}
       </div>
       {gone && <Hint tone="warn">Not used in new conclusions. Earlier conclusions are unchanged.</Hint>}

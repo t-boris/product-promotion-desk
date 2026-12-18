@@ -73,6 +73,13 @@ describe('the sources of a study', () => {
     expect(onInclude.mock.calls).toEqual([[items[0], false], [items[1], true]])
   })
 
+  it('keeps a publication day on that day without inventing a time', () => {
+    const markup = renderToStaticMarkup(createElement(SourceList, {
+      items: [source('day', { publishedAt: '2025-10-02' })], busy: false, onInclude: () => {}, onCorrect: async () => true
+    }))
+    expect(markup).toContain('Oct 2, 2025 · ')
+  })
+
   it('shows a region filter and takes only usable evidence to the conclusions stage', async () => {
     const { ConclusionSources } = await import('../renderer/src/pages/research/Sources')
     const markup = renderToStaticMarkup(createElement(SourceList, { items, busy: false, onInclude: () => {}, onCorrect: async () => true }))

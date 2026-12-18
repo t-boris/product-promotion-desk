@@ -137,8 +137,12 @@ const flat = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ')
 
 function publishedAt(value: unknown): IsoTime | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return null
-  const time = Date.parse(value.trim())
-  return Number.isNaN(time) ? null : new Date(time).toISOString()
+  const iso = value.trim()
+  const day = iso.slice(0, 10)
+  const time = Date.parse(iso)
+  if (Number.isNaN(time) || Number.isNaN(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) return null
+  // Keep day precision. Converting a publication day to midnight UTC moves it to yesterday for some readers.
+  return iso === day ? day : new Date(time).toISOString()
 }
 
 /** Turns what was extracted from one source into the only record research may keep of it. Refuses instead of guessing. */

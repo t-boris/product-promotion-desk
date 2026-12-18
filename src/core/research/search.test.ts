@@ -143,7 +143,7 @@ describe('read-only story collection (I-2)', () => {
     expect(app.engine.calls).toHaveLength(before)
     app.engine.on(web, answer({ ...story, url: 'https://down.test/t', publishedAt: '2024-07-03' }))
     expect((await retry(runId, 2)).results[2]).toEqual({ status: 'found', found: 1 })
-    expect(items()).toMatchObject([{ origin: 'owner_link', publishedAt: '2024-07-03T00:00:00.000Z' }, { origin: 'web_search' }])
+    expect(items()).toMatchObject([{ origin: 'owner_link', publishedAt: '2024-07-03' }, { origin: 'web_search' }])
   })
 
   it('rejects invented citations on attached links, preserves valid siblings and suppresses raw engine diagnostics', async () => {

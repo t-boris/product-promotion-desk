@@ -73,7 +73,7 @@ export interface Evidence extends Record<CorrectableField, string> {
   origin: EvidenceOrigin
   channel: string
   title: string
-  /** Null when the source does not say. */
+  /** YYYY-MM-DD when only the day is known, an ISO timestamp when given, null when the source does not say. */
   publishedAt: IsoTime | null
   included: boolean
   source: SourceState
