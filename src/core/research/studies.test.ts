@@ -245,11 +245,18 @@ describe('product research (REQ-018)', () => {
       await expect(router.call('research.cancelScheduled', { ...request, ...mismatch })).rejects.toBeDefined()
     }
     expect(world.opportunity(id).scheduledAt).toBe(at)
+    // A study with a post still scheduled is not deleted: the post would be left to go out without its study.
+    await expect(router.call('research.delete', ref)).rejects.toMatchObject({ code: 'invalid_state', message: 'Cancel the scheduled posts of this study first, then delete it.' })
+    expect(studies.get(ref).scheduledPosts).toHaveLength(1)
     const call = vi.spyOn(router, 'call')
     expect((await router.call('research.cancelScheduled', request)).scheduledPosts).toEqual([])
     expect(call).toHaveBeenCalledWith('publications.schedule', { id, at: null })
     expect(world.opportunity(id)).toMatchObject({ state: 'ready', scheduledAt: null })
     expect(world.opportunity(unlinked).scheduledAt).toBe(at)
     expect(world.connector.published).toHaveLength(0)
+    // Once nothing is scheduled the study goes, and the post it had made stays the owner's ordinary post.
+    await router.call('research.delete', ref)
+    await expect(router.call('research.get', ref)).rejects.toMatchObject({ code: 'not_found' })
+    expect(world.opportunity(id)).toMatchObject({ state: 'ready', scheduledAt: null })
   })
 })

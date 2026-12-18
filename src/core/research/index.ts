@@ -1,3 +1,4 @@
+import { ApiError } from '../../shared/api'
 import type { Core } from '../core'
 import { ResearchAnalysis } from './analysis'
 import { canonicalAddress } from './intake'
@@ -28,6 +29,11 @@ export function register(core: Core): void {
     'research.create': (input) => studies.create(input),
     'research.update': (ref) => studies.update(ref, ref.version, ref.changes),
     'research.setPaused': (ref) => studies.setPaused(ref, ref.paused),
+    'research.delete': (ref) => {
+      const study = studies.require(ref)
+      if (search.isRunning(study.id)) throw new ApiError('invalid_state', 'A search is running in this study. Wait until it finishes, then delete the study.')
+      studies.remove(ref)
+    },
     'research.cancelScheduled': (ref) => studies.cancelScheduled(ref, ref.opportunityId, ref.scheduledAt),
     'research.search': (ref) => search.view(ref),
     'research.search.save': (ref) => search.save(ref, ref.version, ref.plan),
