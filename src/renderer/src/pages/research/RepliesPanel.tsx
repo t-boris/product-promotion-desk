@@ -211,7 +211,7 @@ function ReplyStoryRow({
   )
 }
 
-function ClarificationEditor({
+export function ClarificationEditor({
   study,
   thread,
   story,

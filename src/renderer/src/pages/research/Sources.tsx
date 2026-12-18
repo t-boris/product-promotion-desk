@@ -168,7 +168,7 @@ function SourceRow({ item, busy, onInclude, onCorrect }: { item: Evidence } & So
   )
 }
 
-function CorrectionForm({ item, busy, onCancel, onSave }: { item: Evidence; busy: boolean; onCancel: () => void; onSave: (changes: EvidenceCorrections) => Promise<void> }) {
+export function CorrectionForm({ item, busy, onCancel, onSave }: { item: Evidence; busy: boolean; onCancel: () => void; onSave: (changes: EvidenceCorrections) => Promise<void> }) {
   const [changes, setChanges] = useState<EvidenceCorrections>({})
   const value = (field: CorrectableField): string => (changes[field] === undefined || changes[field] === null ? item[field] : (changes[field] as string))
   const undo = Object.fromEntries(item.corrected.map((field) => [field, null])) as EvidenceCorrections

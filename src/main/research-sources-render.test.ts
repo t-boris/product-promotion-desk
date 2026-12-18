@@ -210,4 +210,170 @@ describe('the sources of a study', () => {
     expect(manualMarkup).toContain('Manual IG story.')
     expect(manualMarkup).toContain('Attach verifiable link')
   })
+
+  it('renders Assumptions, Questions, Statistics, Conclusions and SharedFilterBar with qualitative states, exact drill-down, disabled publishing and Russian strings (I-7)', async () => {
+    const { AssumptionsTab } = await import('../renderer/src/pages/research/AssumptionsTab')
+    const { QuestionsTab } = await import('../renderer/src/pages/research/QuestionsTab')
+    const { StatisticsTab } = await import('../renderer/src/pages/research/StatisticsTab')
+    const { ConclusionsTab } = await import('../renderer/src/pages/research/ConclusionsTab')
+    const { SharedFilterBar } = await import('../renderer/src/pages/research/SharedFilterBar')
+    const { DEFAULT_RESEARCH_FILTERS, computeFilteredSample } = await import('../shared/research-filters')
+
+    const study = {
+      id: 's1', productId: 'p1', question: 'What should VIVAA offer Miami parents first?', version: 2,
+      audience: 'Parents of 3–8 y.o.', geography: 'Miami', language: 'English', period: 'Last 24 months',
+      hypothesis: 'Parents pay for cleanup\nFinding a venue is hardest', pendingDecision: 'Pick first paid offer',
+      stage: 'summary' as const, paused: false, newReplies: 2, summaryVersion: 1, summaryStale: true,
+      createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-18T10:00:00.000Z',
+      history: [
+        { version: 2, question: 'What should VIVAA offer Miami parents first?', createdAt: '2026-12-18T09:00:00.000Z' },
+        { version: 1, question: 'What did Miami parents struggle with?', createdAt: '2026-12-17T10:00:00.000Z' }
+      ],
+      scheduledPosts: []
+    }
+    const baseStory = (id: string, over: Record<string, unknown> = {}, ev: Partial<Evidence> = {}) => ({
+      evidence: source(id, ev),
+      questionVersion: 1,
+      labelled: true,
+      payment: 'paid' as const,
+      price: null,
+      scenario: 'purchase' as const,
+      theme: 'Cleanup',
+      reviews: {
+        situation: 'unconfirmed' as const, difficulty: 'unconfirmed' as const, action: 'unconfirmed' as const,
+        outcome: 'unconfirmed' as const, spending: 'unconfirmed' as const, payment: 'unconfirmed' as const,
+        price: 'unconfirmed' as const, scenario: 'unconfirmed' as const, theme: 'unconfirmed' as const
+      },
+      stances: [{ id: 'a1', statement: 'Parents pay for cleanup', questionVersion: 1, stance: 'for' as const, review: 'unconfirmed' as const }],
+      ...over
+    })
+    const stories = [
+      baseStory('e1', { payment: 'paid', scenario: 'purchase' }, { region: 'Miami', origin: 'reply' }),
+      baseStory('e2', { payment: 'free', scenario: 'alternative', stances: [{ id: 'a1', statement: 'Parents pay for cleanup', questionVersion: 1, stance: 'against' as const, review: 'unconfirmed' as const }] }, { region: '', origin: 'web_search' }),
+      baseStory('e3', { questionVersion: 2, payment: 'no_data', scenario: 'search', theme: 'Venue', stances: [{ id: 'a2', statement: 'Finding a venue is hardest', questionVersion: 2, stance: 'for' as const, review: 'unconfirmed' as const }] }, { region: 'Orlando', origin: 'community' })
+    ]
+    const assumptions = [
+      {
+        id: 'a1', statement: 'Parents pay for cleanup', questionVersions: [1, 2], inCurrentQuestion: true,
+        suggestedState: 'mixed' as const, ownerState: 'supported' as const, ownerConfirmedAt: '2026-12-18T10:00:00.000Z', state: 'supported' as const,
+        linked: { evidenceIds: ['e1', 'e2'], unconfirmed: 2, unconfirmedLabels: 2 },
+        support: { evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 1 },
+        counter: { evidenceIds: ['e2'], unconfirmed: 1, unconfirmedLabels: 1 },
+        unclear: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 }
+      },
+      {
+        id: 'a2', statement: 'Finding a venue is hardest', questionVersions: [2], inCurrentQuestion: true,
+        suggestedState: 'supported' as const, ownerState: null, ownerConfirmedAt: null, state: 'supported' as const,
+        linked: { evidenceIds: ['e3'], unconfirmed: 1, unconfirmedLabels: 1 },
+        support: { evidenceIds: ['e3'], unconfirmed: 1, unconfirmedLabels: 1 },
+        counter: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 },
+        unclear: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 }
+      }
+    ]
+    const baseSample = {
+      stories: { evidenceIds: ['e1', 'e2', 'e3'], unconfirmed: 3, unconfirmedLabels: 30 },
+      threads: [
+        { id: 't1', url: 'https://reddit.com/comments/t1', evidenceIds: ['e1', 'e2'] },
+        { id: 't2', url: 'https://reddit.com/comments/t2', evidenceIds: ['e3'] }
+      ],
+      messages: [{ id: 'm1', url: 'https://reddit.com/comments/t1/_/1', evidenceIds: ['e1'] }],
+      found: { evidenceIds: ['e2', 'e3'], unconfirmed: 2, unconfirmedLabels: 20 },
+      replies: { evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 10 },
+      manual: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 },
+      payment: {
+        paid: { evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 1 },
+        willing: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 },
+        free: { evidenceIds: ['e2'], unconfirmed: 1, unconfirmedLabels: 1 },
+        no_data: { evidenceIds: ['e3'], unconfirmed: 1, unconfirmedLabels: 1 }
+      },
+      scenarios: {
+        purchase: { evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 1 },
+        alternative: { evidenceIds: ['e2'], unconfirmed: 1, unconfirmedLabels: 1 },
+        search: { evidenceIds: ['e3'], unconfirmed: 1, unconfirmedLabels: 1 },
+        other: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 }
+      },
+      regions: [
+        { region: '', count: { evidenceIds: ['e2'], unconfirmed: 1, unconfirmedLabels: 10 } },
+        { region: 'Miami', count: { evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 10 } },
+        { region: 'Orlando', count: { evidenceIds: ['e3'], unconfirmed: 1, unconfirmedLabels: 10 } }
+      ],
+      unknownDate: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 },
+      unknownPrice: { evidenceIds: ['e1', 'e2', 'e3'], unconfirmed: 3, unconfirmedLabels: 3 },
+      unknownMessages: { evidenceIds: ['e2', 'e3'], unconfirmed: 2, unconfirmedLabels: 20 },
+      pendingLabels: { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 },
+      earliestDate: '2025-08-02', latestDate: '2025-08-02'
+    }
+
+    const assumptionsHtml = renderToStaticMarkup(createElement(AssumptionsTab, {
+      study, assumptions, filters: DEFAULT_RESEARCH_FILTERS, totalIncluded: 3, filteredIncludedCount: 3,
+      onDrilldown: () => {}, onReload: () => {}
+    }))
+    expect(assumptionsHtml).toContain('Parents pay for cleanup')
+    expect(assumptionsHtml).toContain('Confirmed by owner')
+    expect(assumptionsHtml).toContain('AI suggestion · not confirmed')
+    expect(assumptionsHtml).toContain('No numeric confidence score is shown')
+    expect(assumptionsHtml).not.toMatch(/\d+\s*%|confidence[:\s]+\d/i)
+
+    const questionsHtml = renderToStaticMarkup(createElement(QuestionsTab, {
+      study, assumptions, filteredStories: stories, onDrilldown: () => {}
+    }))
+    expect(questionsHtml).toContain('Research publishing is disabled')
+    expect(questionsHtml).toContain('Question versions and tested assumptions')
+    expect(questionsHtml).toContain('v2')
+    expect(questionsHtml).toContain('v1')
+    expect(questionsHtml).not.toContain('Approve and send')
+    expect(questionsHtml).not.toContain('Posting allowed')
+
+    const sample = computeFilteredSample(baseSample, stories)
+    const statsHtml = renderToStaticMarkup(createElement(StatisticsTab, {
+      study, allStories: stories, filteredCounted: stories, sample,
+      metrics: { correctedLabels: 2, labelCorrectionEvents: 3, decisionCorrections: 1, correctedConclusions: 1 },
+      filters: DEFAULT_RESEARCH_FILTERS, onDrilldown: () => {}, onClearFilters: () => {}, onShowIncluded: () => {}, onFindStories: () => {}
+    }))
+    expect(statsHtml).toContain('Source threads')
+    expect(statsHtml).toContain('Unique messages')
+    expect(statsHtml).toContain('Selected stories')
+    expect(statsHtml).toContain('not counted as')
+    expect(statsHtml).toContain('Miami')
+    expect(statsHtml).toContain('Price unknown (not treated as zero)')
+
+    const emptyStatsHtml = renderToStaticMarkup(createElement(StatisticsTab, {
+      study, allStories: stories, filteredCounted: [], sample: computeFilteredSample(baseSample, []),
+      metrics: { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 0, correctedConclusions: 0 },
+      filters: { ...DEFAULT_RESEARCH_FILTERS, region: 'Miami', origin: 'found' },
+      onDrilldown: () => {}, onClearFilters: () => {}, onShowIncluded: () => {}, onFindStories: () => {}
+    }))
+    expect(emptyStatsHtml).toContain('No records match these filters')
+    expect(emptyStatsHtml).toContain('This is not evidence of zero demand')
+
+    const filterHtml = renderToStaticMarkup(createElement(SharedFilterBar, {
+      study, stories, filters: DEFAULT_RESEARCH_FILTERS, drilldown: null, shownCount: 3, totalIncluded: 3,
+      onChange: () => {}, onClearDrilldown: () => {}
+    }))
+    expect(filterHtml).toContain('Filters kept across tabs')
+    expect(filterHtml).toContain('Region unknown')
+
+    const conclusionsHtml = renderToStaticMarkup(createElement(ConclusionsTab, {
+      study,
+      view: {
+        current: { questionVersion: 2, stories, sample, themes: [], assumptions, collectionIssues: [] },
+        snapshots: [], decisions: [],
+        metrics: { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 0, correctedConclusions: 0 }
+      },
+      legacyConclusions: [], filteredCounted: stories, filteredSample: sample, filteredThemes: [],
+      filters: DEFAULT_RESEARCH_FILTERS, onDrilldown: () => {}, onClearFilters: () => {}, onReload: () => {}
+    }))
+    expect(conclusionsHtml).toContain('Recalculating keeps your decision below and never changes the product passport or posts.')
+    expect(conclusionsHtml).toContain('End study')
+
+    for (const text of [
+      'Assumptions', 'Questions', 'Answers', 'Statistics', 'Find stories', 'Ask a question',
+      'Filters kept across tabs', 'No data', 'Supported', 'Contested', 'Mixed',
+      'AI suggestion · not confirmed', 'Confirmed by owner', 'Add assumption',
+      'Research publishing is disabled. You can prepare and locally review drafts, or verify and attach an existing thread to collect replies.',
+      'Question versions and tested assumptions', 'Selected stories', 'This is not evidence of zero demand',
+      'Price unknown (not treated as zero)', 'Owner work (pilot metrics)', 'End study',
+      'Choose an assumption.', 'Choose a valid assumption evidence state.', 'Assumption not found in this study.'
+    ]) expect(translateText(text, 'ru'), text).not.toBe(text)
+  })
 })

@@ -378,6 +378,44 @@ export function parseAccountsHash(hash: string): AccountsRoute {
   }
 }
 
+/** The five linked tabs of a research study (REQ-023). */
+export const RESEARCH_TABS = ['assumptions', 'questions', 'answers', 'statistics', 'conclusions'] as const
+export type ResearchTab = (typeof RESEARCH_TABS)[number]
+
+export const DEFAULT_RESEARCH_TAB: ResearchTab = 'assumptions'
+
+export function isResearchTab(value: string | undefined): value is ResearchTab {
+  return RESEARCH_TABS.some((tab) => tab === value)
+}
+
+/** Link to Research, one study, or one tab of a study. */
+export function researchHref(studyId?: string | null, tab?: ResearchTab): string {
+  if (!studyId) return '#/research'
+  return `#/research/${encodeURIComponent(studyId)}${tab && tab !== DEFAULT_RESEARCH_TAB ? `/${tab}` : ''}`
+}
+
+/** Link to the new-study form inside Research. */
+export const RESEARCH_NEW_HREF = '#/research/new'
+
+export interface ResearchRoute {
+  studyId: string | null
+  tab: ResearchTab
+  creating: boolean
+}
+
+/** What Research was asked to show: the list, the new-study form, or one study on one of its five tabs. */
+export function parseResearchHash(hash: string): ResearchRoute {
+  const route = resolveRoute(hash)
+  if (route.page !== 'research') return { studyId: null, tab: DEFAULT_RESEARCH_TAB, creating: false }
+  const [, second, third] = splitHash(route.hash).segments
+  const creating = second === 'new'
+  return {
+    studyId: creating ? null : idOf(second),
+    tab: isResearchTab(third) ? third : DEFAULT_RESEARCH_TAB,
+    creating
+  }
+}
+
 /** The hash a `navigate` event from the main process asks the window to show (the "Settings…" menu item), or null for any other event or a malformed hash. */
 export function navigateHashOf(event: ApiEvent): string | null {
   return event.type === 'navigate' && /^#\/\S*$/.test(event.hash) ? event.hash : null

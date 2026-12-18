@@ -1,0 +1,734 @@
+import { useState } from 'react'
+import {
+  PAYMENT_STATES,
+  STANCES,
+  STORY_LABELS,
+  STORY_SCENARIOS,
+  type AnalysisStory,
+  type AssumptionSummary,
+  type Evidence,
+  type EvidenceCorrections,
+  type LabelReview,
+  type LabelReviewInput,
+  type ResearchLinkedThreadStatus,
+  type ResearchRepliesView,
+  type ResearchReplyStory,
+  type Stance,
+  type StoryLabel,
+  type StudyDetail
+} from '../../../../shared/research'
+import {
+  emptySetReason,
+  hasActiveFilters,
+  matchesNonInclusionFilters,
+  storyUnconfirmedLabelCount,
+  type ResearchDrilldown,
+  type ResearchFilters
+} from '../../../../shared/research-filters'
+import type { Id } from '../../../../shared/types'
+import { call, useAction } from '../../hooks'
+import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Hint, formatTime } from '../../ui'
+import { AddressLink } from '../AddressLink'
+import {
+  LABEL_NAMES,
+  ORIGIN_LABELS,
+  PAYMENT_LABELS,
+  PAYMENT_TONE,
+  REVIEW_LABELS,
+  SCENARIO_LABELS,
+  STANCE_LABELS,
+  publicationDate
+} from './labels'
+import { ClarificationEditor } from './RepliesPanel'
+import { SearchPanel } from './SearchPanel'
+import { CorrectionForm } from './Sources'
+
+const VALUE_NAMES: Record<string, string> = {
+  ...PAYMENT_LABELS,
+  ...SCENARIO_LABELS,
+  ...STANCE_LABELS
+}
+
+export function AnswersTab({
+  study,
+  allStories,
+  visibleStories,
+  assumptions,
+  repliesView,
+  filters,
+  drilldown,
+  searchOpen,
+  onToggleSearch,
+  onClearFilters,
+  onClearDrilldown,
+  onContinueToConclusions,
+  onReload
+}: {
+  study: StudyDetail
+  allStories: AnalysisStory[]
+  visibleStories: AnalysisStory[]
+  assumptions: AssumptionSummary[]
+  repliesView: ResearchRepliesView | undefined
+  filters: ResearchFilters
+  drilldown: ResearchDrilldown | null
+  searchOpen: boolean
+  onToggleSearch: (open: boolean) => void
+  onClearFilters: () => void
+  onClearDrilldown: () => void
+  onContinueToConclusions: () => Promise<void>
+  onReload: () => void
+}) {
+  const ref = { productId: study.productId, studyId: study.id }
+  const [selectedId, setSelectedId] = useState<Id | null>(null)
+  const [editingMeta, setEditingMeta] = useState(false)
+
+  const [setIncluded, including] = useAction(async (item: Evidence, included: boolean) => {
+    await call('research.evidence.setIncluded', { ...ref, evidenceId: item.id, included })
+    onReload()
+  })
+
+  const [correctMeta, correctingMeta] = useAction(async (item: Evidence, changes: EvidenceCorrections) => {
+    await call('research.evidence.correct', { ...ref, evidenceId: item.id, changes })
+    onReload()
+    return true
+  })
+
+  const [reviewLabel, reviewing] = useAction(async (evidenceId: Id, input: LabelReviewInput) => {
+    await call('research.analysis.review', { ...ref, evidenceId, input })
+    onReload()
+    return true
+  })
+
+  const busy = including.busy || correctingMeta.busy || reviewing.busy
+
+  // Map evidenceId -> reply story + parent linked thread for message counts, context & clarification drafts
+  const replyLookup = new Map<Id, { thread: ResearchLinkedThreadStatus; story: ResearchReplyStory }>()
+  let totalOwnMessages = 0
+  for (const thread of repliesView?.threads ?? []) {
+    totalOwnMessages += thread.ownMessages
+    for (const rStory of thread.stories) {
+      replyLookup.set(rStory.evidenceId, { thread, story: rStory })
+    }
+  }
+
+  // When default 'included' filter is active (and not in drilldown), keep excluded/unverifiable stories
+  // accessible in a clearly separated muted section below so Restore is always 1 click away.
+  const hiddenExcluded =
+    !drilldown && filters.inclusion === 'included'
+      ? allStories.filter((story) => !story.evidence.counts && matchesNonInclusionFilters(story, filters))
+      : []
+
+  const selectableStories = [...visibleStories, ...hiddenExcluded]
+  const selected =
+    selectableStories.find((story) => story.evidence.id === selectedId) ??
+    visibleStories[0] ??
+    hiddenExcluded[0] ??
+    null
+
+  const repliesGroup = visibleStories.filter((story) => story.evidence.origin === 'reply')
+  const foundGroup = visibleStories.filter(
+    (story) => story.evidence.origin === 'web_search' || story.evidence.origin === 'community'
+  )
+  const manualGroup = visibleStories.filter((story) => story.evidence.origin === 'owner_link')
+  const replyMessageCount = repliesGroup.reduce(
+    (sum, story) => sum + (replyLookup.get(story.evidence.id)?.story.messages.length ?? 1),
+    0
+  )
+
+  const emptyReason = emptySetReason(allStories, visibleStories.filter((s) => s.evidence.counts), filters)
+
+  const renderRow = (story: AnalysisStory) => {
+    const { evidence } = story
+    const gone = evidence.source === 'unverifiable'
+    const isSelected = selected?.evidence.id === evidence.id
+    const unconfCount = storyUnconfirmedLabelCount(story)
+    const replyEntry = replyLookup.get(evidence.id)
+    const msgCount = replyEntry?.story.messages.length ?? 0
+
+    return (
+      <div
+        key={evidence.id}
+        className={`research-answer-row${isSelected ? ' selected' : ''}${evidence.counts ? '' : ' source-out'}`}
+        data-testid="research-answer-row"
+        data-evidence-id={evidence.id}
+      >
+        <div className="row source-top">
+          <Badge tone={evidence.origin === 'reply' ? 'info' : 'neutral'}>
+            {ORIGIN_LABELS[evidence.origin]}
+            {story.questionVersion !== null ? ` · v${story.questionVersion}` : ''}
+          </Badge>
+          <button
+            type="button"
+            className="link-btn research-answer-select"
+            aria-current={isSelected ? 'true' : undefined}
+            onClick={() => {
+              setSelectedId(evidence.id)
+              setEditingMeta(false)
+            }}
+            data-testid="research-answer-select"
+          >
+            <span translate="no">{evidence.title || evidence.summary}</span>
+          </button>
+          <span className="source-actions">
+            {evidence.included ? (
+              <Button
+                variant="quiet"
+                disabled={busy}
+                onClick={() => void setIncluded(evidence, false)}
+                data-testid="research-source-exclude"
+              >
+                Exclude
+              </Button>
+            ) : (
+              <Button
+                variant="quiet"
+                disabled={busy}
+                onClick={() => void setIncluded(evidence, true)}
+                data-testid="research-source-restore"
+              >
+                Restore
+              </Button>
+            )}
+          </span>
+        </div>
+        <div className="row muted small research-answer-meta">
+          <Badge tone={PAYMENT_TONE[story.payment]}>{PAYMENT_LABELS[story.payment]}</Badge>
+          <span>{evidence.region ? <span translate="no">{evidence.region}</span> : 'Region unknown'}</span>
+          <span>·</span>
+          <span>{evidence.publishedAt ? publicationDate(evidence.publishedAt) : 'Date unknown'}</span>
+          {msgCount > 1 && (
+            <>
+              <span>·</span>
+              <span>{msgCount} <span>messages in one story</span></span>
+            </>
+          )}
+          {unconfCount > 0 && (
+            <Badge tone="warn">{unconfCount} <span>unconfirmed labels</span></Badge>
+          )}
+          {!story.labelled && <Badge tone="warn">Labels awaiting extraction</Badge>}
+          {gone && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
+          {!evidence.included && <Badge>Excluded by you</Badge>}
+          {evidence.corrected.length > 0 && <Badge tone="good">Corrected by you</Badge>}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="stack" data-testid="research-panel-answers">
+      <div className="row research-answers-bar">
+        <Button
+          variant={searchOpen ? 'secondary' : 'ghost'}
+          onClick={() => onToggleSearch(!searchOpen)}
+          data-testid="research-toggle-search"
+        >
+          {searchOpen ? 'Hide search plan' : 'Search plan'}
+        </Button>
+        {drilldown && (
+          <div className="row research-drilldown-banner" data-testid="research-drilldown-banner">
+            <Badge tone="info">Exact record selection</Badge>
+            <strong translate="no">{drilldown.label}</strong>
+            <span className="muted small">({drilldown.evidenceIds.length})</span>
+            <Button variant="quiet" onClick={onClearDrilldown} data-testid="research-drilldown-clear">
+              Clear selection
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {searchOpen && (
+        <SearchPanel
+          key={study.version}
+          study={study}
+          onContinue={onContinueToConclusions}
+        />
+      )}
+
+      <ErrorNote error={including.error ?? correctingMeta.error ?? reviewing.error} />
+
+      {visibleStories.length === 0 && hiddenExcluded.length === 0 ? (
+        <EmptyState
+          title={hasActiveFilters(filters) || drilldown ? 'No records match these filters' : 'No stories collected yet'}
+          art="list"
+          action={
+            drilldown ? (
+              <Button variant="secondary" onClick={onClearDrilldown}>Clear selection</Button>
+            ) : hasActiveFilters(filters) ? (
+              <Button variant="secondary" onClick={onClearFilters}>Clear filters</Button>
+            ) : (
+              <Button variant="primary" onClick={() => onToggleSearch(true)}>Find stories</Button>
+            )
+          }
+        >
+          {drilldown
+            ? 'None of the selected records remain in this study.'
+            : emptyReason === 'filtered_out'
+              ? 'This is not evidence of zero demand — only that the active filters match no story in the current sample.'
+              : emptyReason === 'excluded_only_filter'
+                ? 'There are no excluded or unverifiable stories matching the active filters.'
+                : 'Run a read-only search, link an existing thread, or attach a manual verifiable link to collect buyer stories.'}
+        </EmptyState>
+      ) : (
+        <div className="research-answers-split">
+          <div className="stack research-answers-list" data-testid="research-answers-list">
+            {visibleStories.length === 0 && (
+              <Card>
+                <Hint tone="warn">
+                  No included stories match the active filters. This is not evidence of zero demand.
+                </Hint>
+                {hasActiveFilters(filters) && (
+                  <Button variant="quiet" onClick={onClearFilters}>Clear filters</Button>
+                )}
+              </Card>
+            )}
+
+            {repliesGroup.length > 0 && (
+              <Card
+                title="Replies to your question"
+                actions={
+                  <span className="muted small">
+                    {repliesGroup.length} <span>stories</span> · {replyMessageCount} <span>Unique messages</span>
+                  </span>
+                }
+              >
+                <div className="stack">
+                  {repliesGroup.map(renderRow)}
+                  {totalOwnMessages > 0 && (
+                    <div className="muted small research-own-note" data-testid="research-own-excluded-note">
+                      <Badge>Own message — not evidence</Badge>{' '}
+                      {totalOwnMessages} <span>Own messages excluded</span>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            )}
+
+            {foundGroup.length > 0 && (
+              <Card
+                title="Found discussions"
+                actions={
+                  <span className="muted small">
+                    {foundGroup.filter((s) => s.evidence.counts).length} <span>included</span>
+                    {foundGroup.some((s) => !s.evidence.counts) && (
+                      <> · {foundGroup.filter((s) => !s.evidence.counts).length} <span>excluded or unverifiable</span></>
+                    )}
+                  </span>
+                }
+              >
+                <div className="stack">{foundGroup.map(renderRow)}</div>
+              </Card>
+            )}
+
+            {manualGroup.length > 0 && (
+              <Card
+                title="Manually added links"
+                actions={<span className="muted small">{manualGroup.length} <span>stories</span></span>}
+              >
+                <div className="stack">{manualGroup.map(renderRow)}</div>
+              </Card>
+            )}
+
+            {hiddenExcluded.length > 0 && (
+              <Disclosure
+                title="Excluded or unverifiable — not counted in totals"
+                aside={String(hiddenExcluded.length)}
+                defaultOpen
+                testId="research-excluded-drawer"
+              >
+                <div className="stack">{hiddenExcluded.map(renderRow)}</div>
+              </Disclosure>
+            )}
+          </div>
+
+          <div className="stack research-answer-detail" data-testid="research-answer-detail">
+            {selected ? (
+              <StoryDetailPane
+                key={selected.evidence.id}
+                study={study}
+                story={selected}
+                assumptions={assumptions}
+                replyEntry={replyLookup.get(selected.evidence.id)}
+                clarificationSuggestion={repliesView?.clarificationSuggestion ?? ''}
+                busy={busy}
+                editingMeta={editingMeta}
+                onEditMeta={setEditingMeta}
+                onInclude={(included) => void setIncluded(selected.evidence, included)}
+                onCorrectMeta={async (changes) => {
+                  if ((await correctMeta(selected.evidence, changes)) === true) setEditingMeta(false)
+                }}
+                onReviewLabel={(input) => reviewLabel(selected.evidence.id, input)}
+                onReload={onReload}
+              />
+            ) : (
+              <Card>
+                <Hint>Select a story on the left to inspect its labels, stances and source link.</Hint>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function LabelRow({
+  title,
+  value,
+  review,
+  options,
+  busy,
+  onReview
+}: {
+  title: string
+  value: string
+  review: LabelReview
+  options?: readonly string[]
+  busy: boolean
+  onReview: (value?: string | null) => Promise<unknown>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+  return (
+    <div className="research-label">
+      <div>
+        <span className="muted small">{title}</span>
+        <div>
+          {value ? (
+            options ? <span>{VALUE_NAMES[value] ?? value}</span> : <span translate="no">{value}</span>
+          ) : (
+            <span className="muted">Not stated</span>
+          )}
+        </div>
+      </div>
+      <Badge tone={review === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[review]}</Badge>
+      {editing ? (
+        <form
+          className="row research-label-edit"
+          onSubmit={async (event) => {
+            event.preventDefault()
+            if (await onReview(draft)) setEditing(false)
+          }}
+        >
+          {options ? (
+            <select aria-label={title} className="input" value={draft} onChange={(e) => setDraft(e.target.value)}>
+              {options.map((option) => (
+                <option key={option} value={option}>{VALUE_NAMES[option] ?? option}</option>
+              ))}
+            </select>
+          ) : (
+            <input aria-label={title} className="input" value={draft} onChange={(e) => setDraft(e.target.value)} />
+          )}
+          <Button type="submit" variant="primary" disabled={busy}>Save</Button>
+          <Button variant="quiet" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
+        </form>
+      ) : (
+        <div className="row">
+          {review === 'unconfirmed' && (
+            <Button variant="quiet" disabled={busy} onClick={() => void onReview()}>Confirm</Button>
+          )}
+          <Button variant="quiet" disabled={busy} onClick={() => { setDraft(value); setEditing(true) }}>
+            Correct
+          </Button>
+          {review !== 'unconfirmed' && (
+            <Button variant="quiet" disabled={busy} onClick={() => void onReview(null)}>Revert to AI</Button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function StoryDetailPane({
+  study,
+  story,
+  assumptions,
+  replyEntry,
+  clarificationSuggestion,
+  busy,
+  editingMeta,
+  onEditMeta,
+  onInclude,
+  onCorrectMeta,
+  onReviewLabel,
+  onReload
+}: {
+  study: StudyDetail
+  story: AnalysisStory
+  assumptions: AssumptionSummary[]
+  replyEntry: { thread: ResearchLinkedThreadStatus; story: ResearchReplyStory } | undefined
+  clarificationSuggestion: string
+  busy: boolean
+  editingMeta: boolean
+  onEditMeta: (open: boolean) => void
+  onInclude: (included: boolean) => void
+  onCorrectMeta: (changes: EvidenceCorrections) => Promise<void>
+  onReviewLabel: (input: LabelReviewInput) => Promise<unknown>
+  onReload: () => void
+}) {
+  const { evidence } = story
+  const gone = evidence.source === 'unverifiable'
+  const values: Record<StoryLabel, string> = {
+    ...evidence,
+    payment: story.payment,
+    price: story.price ?? '',
+    scenario: story.scenario,
+    theme: story.theme
+  }
+
+  // Show all existing stances on this story (preserving their original questionVersion),
+  // plus any current-question assumption not yet linked to this story at any version.
+  const unlinkedCurrentAssumptions = assumptions.filter(
+    (a) => a.inCurrentQuestion && !story.stances.some((s) => s.id === a.id)
+  )
+
+  return (
+    <Card
+      title={evidence.title || evidence.summary}
+      actions={
+        <div className="row">
+          <Badge tone={evidence.counts ? 'good' : 'warn'}>
+            {evidence.counts ? 'Included' : gone ? 'No longer verifiable' : 'Excluded by you'}
+          </Badge>
+          {evidence.included ? (
+            <Button variant="quiet" disabled={busy} onClick={() => onInclude(false)} data-testid="research-detail-exclude">
+              Exclude
+            </Button>
+          ) : (
+            <Button variant="secondary" disabled={busy} onClick={() => onInclude(true)} data-testid="research-detail-restore">
+              Restore
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <div className="stack">
+        <div className="row muted small">
+          <Badge tone="info">{ORIGIN_LABELS[evidence.origin]}</Badge>
+          {story.questionVersion !== null ? (
+            <span><span>Question version</span> v{story.questionVersion}</span>
+          ) : (
+            <span>Version unknown</span>
+          )}
+          <span>·</span>
+          <span>{evidence.region ? <span translate="no">{evidence.region}</span> : 'Region unknown'}</span>
+          <span>·</span>
+          <span>{evidence.publishedAt ? publicationDate(evidence.publishedAt) : 'Date unknown'}</span>
+          {evidence.channel && <><span>·</span><span translate="no">{evidence.channel}</span></>}
+        </div>
+
+        <div>
+          <AddressLink url={evidence.url} testId="research-source-link">Open the original</AddressLink>
+        </div>
+
+        {gone && (
+          <Hint tone="warn">
+            Original deleted · no longer verifiable. Not used in new conclusions. Earlier conclusions are unchanged.
+          </Hint>
+        )}
+
+        <p translate="no">{evidence.summary}</p>
+        {evidence.relevance && (
+          <p className="small">
+            <strong>Why included</strong>: <span translate="no">{evidence.relevance}</span>
+          </p>
+        )}
+        {evidence.quote && (
+          <p className="source-quote">
+            <span translate="no">“{evidence.quote}”</span>{' '}
+            <span className="muted small">key quote, personal data removed</span>
+          </p>
+        )}
+        <p className="muted small">
+          Only the summary, these fields, one short quote and the link are stored. Full text, children's names, contacts and exact birth dates are never kept.
+        </p>
+
+        {editingMeta ? (
+          <CorrectionForm
+            item={evidence}
+            busy={busy}
+            onCancel={() => onEditMeta(false)}
+            onSave={onCorrectMeta}
+          />
+        ) : (
+          <div className="row">
+            <Button variant="quiet" disabled={busy} onClick={() => onEditMeta(true)} data-testid="research-source-correct">
+              Correct source metadata
+            </Button>
+          </div>
+        )}
+
+        <div className="stack" data-testid="research-story-labels">
+          <h4>Story labels</h4>
+          {!story.labelled && <Badge tone="warn">Labels awaiting extraction</Badge>}
+          {STORY_LABELS.map((label) => (
+            <LabelRow
+              key={label}
+              title={LABEL_NAMES[label]}
+              value={values[label]}
+              review={story.reviews[label]}
+              options={label === 'payment' ? PAYMENT_STATES : label === 'scenario' ? STORY_SCENARIOS : undefined}
+              busy={busy}
+              onReview={(value) => onReviewLabel({ label, expectedValue: values[label], value })}
+            />
+          ))}
+        </div>
+
+        <div className="stack" data-testid="research-story-stances">
+          <h4>Stance toward assumptions</h4>
+          {story.stances.length === 0 && unlinkedCurrentAssumptions.length === 0 ? (
+            <Hint>No assumptions in this study yet. Add assumptions in the Assumptions tab.</Hint>
+          ) : (
+            <>
+              {story.stances.map((stance) => (
+                <div
+                  key={`${stance.id}:${stance.questionVersion}`}
+                  className="research-stance-row"
+                  data-testid="research-stance-row"
+                >
+                  <div className="research-stance-head">
+                    <span translate="no">{stance.statement}</span>
+                    <span className="muted small">v{stance.questionVersion}</span>
+                    <Badge tone={stance.review === 'unconfirmed' ? 'warn' : 'good'}>
+                      {REVIEW_LABELS[stance.review]}
+                    </Badge>
+                  </div>
+                  <div className="row research-stance-controls">
+                    <div className="segmented" role="group" aria-label={stance.statement}>
+                      {STANCES.map((choice) => (
+                        <button
+                          key={choice}
+                          type="button"
+                          disabled={busy}
+                          aria-pressed={stance.stance === choice}
+                          className={`segmented-option${stance.stance === choice ? ' on' : ''}`}
+                          onClick={() =>
+                            void onReviewLabel({
+                              label: 'stance',
+                              assumptionId: stance.id,
+                              questionVersion: stance.questionVersion,
+                              expectedValue: stance.stance,
+                              value: choice
+                            })
+                          }
+                          data-testid={`research-stance-${choice}`}
+                        >
+                          {STANCE_LABELS[choice]}
+                        </button>
+                      ))}
+                    </div>
+                    {stance.review === 'unconfirmed' && (
+                      <Button
+                        variant="quiet"
+                        disabled={busy}
+                        onClick={() =>
+                          void onReviewLabel({
+                            label: 'stance',
+                            assumptionId: stance.id,
+                            questionVersion: stance.questionVersion,
+                            expectedValue: stance.stance
+                          })
+                        }
+                      >
+                        Confirm
+                      </Button>
+                    )}
+                    {stance.review !== 'unconfirmed' && (
+                      <Button
+                        variant="quiet"
+                        disabled={busy}
+                        onClick={() =>
+                          void onReviewLabel({
+                            label: 'stance',
+                            assumptionId: stance.id,
+                            questionVersion: stance.questionVersion,
+                            expectedValue: stance.stance,
+                            value: null
+                          })
+                        }
+                      >
+                        Revert to AI
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {unlinkedCurrentAssumptions.map((assumption) => (
+                  <div key={`${assumption.id}:${study.version}`} className="research-stance-row" data-testid="research-stance-row">
+                    <div className="research-stance-head">
+                      <span translate="no">{assumption.statement}</span>
+                      <span className="muted small">v{study.version}</span>
+                      <Badge>Not linked yet</Badge>
+                    </div>
+                    <div className="row research-stance-controls">
+                      <div className="segmented" role="group" aria-label={assumption.statement}>
+                        {STANCES.map((choice: Stance) => (
+                          <button
+                            key={choice}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={false}
+                            className="segmented-option"
+                            onClick={() =>
+                              void onReviewLabel({
+                                label: 'stance',
+                                assumptionId: assumption.id,
+                                questionVersion: study.version,
+                                expectedValue: '',
+                                value: choice
+                              })
+                            }
+                            data-testid={`research-stance-${choice}`}
+                          >
+                            {STANCE_LABELS[choice]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+            </>
+          )}
+        </div>
+
+        {replyEntry && (
+          <Disclosure title="Reply context" aside={String(replyEntry.story.context.length)} testId="research-reply-context">
+            <div className="stack">
+              <ol className="reply-context-list">
+                {replyEntry.story.context.map((msg) => (
+                  <li
+                    key={msg.id}
+                    className={`reply-context-item${msg.isOwn ? ' reply-context-own' : ''}`}
+                    data-testid="research-reply-message"
+                  >
+                    <div className="row">
+                      <Badge tone={msg.isOwn ? 'good' : 'info'}>
+                        {msg.isOwn ? 'Your message' : 'Buyer reply'}
+                      </Badge>
+                      {msg.state === 'deleted' && <Badge tone="warn">Deleted</Badge>}
+                      {msg.state === 'unavailable' && <Badge tone="warn">Unavailable</Badge>}
+                      <span className="muted small">{msg.postedAt ? formatTime(msg.postedAt) : formatTime(msg.firstSeenAt)}</span>
+                      <AddressLink url={msg.url}>Open the original</AddressLink>
+                    </div>
+                    {msg.excerpt ? (
+                      <p translate="no">{msg.excerpt}</p>
+                    ) : (
+                      <p className="muted small">Original text is no longer available.</p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+              <ClarificationEditor
+                key={`${replyEntry.story.evidenceId}:${replyEntry.story.clarifications[0]?.id ?? ''}:${replyEntry.story.clarifications[0]?.rejectedAt ?? ''}`}
+                study={study}
+                thread={replyEntry.thread}
+                story={replyEntry.story}
+                suggestion={clarificationSuggestion}
+                reload={onReload}
+              />
+            </div>
+          </Disclosure>
+        )}
+      </div>
+    </Card>
+  )
+}

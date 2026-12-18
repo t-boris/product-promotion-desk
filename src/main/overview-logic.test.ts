@@ -4,7 +4,17 @@
 import { describe, expect, it } from 'vitest'
 import type { MetricSeries, ProductUpdate, ResultsHistory } from '../shared/types'
 import { NOTE_GIVE_UP, mainMetric, suggestionHref, tileLine, unusedNoteCount, valuesOver } from '../renderer/src/pages/overview/overview-data'
-import { channelHref, channelsNewHref, parseChannelHash, peopleNewHref, peoplePrefillOf } from '../renderer/src/route'
+import {
+  RESEARCH_NEW_HREF,
+  RESEARCH_TABS,
+  channelHref,
+  channelsNewHref,
+  parseChannelHash,
+  parseResearchHash,
+  peopleNewHref,
+  peoplePrefillOf,
+  researchHref
+} from '../renderer/src/route'
 import { platformOfAddress } from '../renderer/src/pages/channels/add-channel'
 
 const DAYS = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']
@@ -158,6 +168,25 @@ describe('channel routes', () => {
   it('keeps the account asked for beside a channel list, and the old product address', () => {
     expect(parseChannelHash('#/products/p1/channels?account=a1')).toMatchObject({ channelId: null, adding: true, accountId: 'a1' })
     for (const tab of ['status', 'plan', 'mix', 'settings'] as const) expect(parseChannelHash(channelHref('c9', tab))).toMatchObject({ channelId: 'c9', tab, adding: false })
+  })
+})
+
+describe('research routes (I-7)', () => {
+  it('writes and parses study list, new study and five linked tabs with fallback', () => {
+    expect(researchHref()).toBe('#/research')
+    expect(researchHref('s1')).toBe('#/research/s1')
+    expect(researchHref('s1', 'assumptions')).toBe('#/research/s1')
+    expect(researchHref('s1', 'statistics')).toBe('#/research/s1/statistics')
+    expect(RESEARCH_NEW_HREF).toBe('#/research/new')
+
+    expect(parseResearchHash('#/research')).toEqual({ studyId: null, tab: 'assumptions', creating: false })
+    expect(parseResearchHash('#/research/new')).toEqual({ studyId: null, tab: 'assumptions', creating: true })
+    expect(parseResearchHash('#/research/s1')).toEqual({ studyId: 's1', tab: 'assumptions', creating: false })
+    for (const tab of RESEARCH_TABS) {
+      expect(parseResearchHash(researchHref('s9', tab))).toEqual({ studyId: 's9', tab, creating: false })
+    }
+    expect(parseResearchHash('#/research/s1/unknown')).toEqual({ studyId: 's1', tab: 'assumptions', creating: false })
+    expect(parseResearchHash('#/posts')).toEqual({ studyId: null, tab: 'assumptions', creating: false })
   })
 })
 
