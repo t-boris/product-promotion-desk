@@ -540,6 +540,7 @@ export const RU_RESEARCH: Record<string, string> = {
   'The source does not say where it was found.': 'Не указано, где найден источник.',
   'The summary copies the source text.': 'Краткое описание копирует исходный текст.',
   'The summary still gives personal details that could not be removed.': 'В кратком описании остались личные данные, которые не удалось убрать.',
+  'The correction still gives personal details that could not be removed. Write it without the name or contact.': 'В правке остались личные данные, которые не удалось убрать. Напишите её без имени и контакта.',
   'Return the translated fields without credentials.': 'Верните переведённые поля без данных для входа.',
   'Translate every nonempty field.': 'Переведите все непустые поля.',
   'Study unavailable': 'Исследование недоступно',

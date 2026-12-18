@@ -248,6 +248,20 @@ describe('research evidence (I-3)', () => {
     expect(() => world.core.db.prepare("UPDATE research_conclusions SET text = 'rewritten'").run()).toThrow(/never rewritten/)
   })
 
+  // R4: the owner's own words are held to the same rules as a source's, including the refusal of what the rules cannot remove with confidence.
+  it('refuses an owner correction that still names a child or gives a contact the rules could not remove, and keeps the earlier text', () => {
+    const [id] = evidence.intake(ref, [story({ url: 'https://example.com/blog/a', origin: 'web_search', channel: '', publishedAt: null, title: '', quote: '' })]).added as [string]
+    const target = { ...ref, evidenceId: id }
+    expect(() => evidence.correct(target, { quote: 'my son liam loved it' })).toThrow(/could not be removed/)
+    expect(() => evidence.correct(target, { summary: 'my number is five five five' })).toThrow(/could not be removed/)
+    expect(() => evidence.correct(target, { action: 'my insta is the same as my name' })).toThrow(/could not be removed/)
+    expect(evidence.list(ref)[0]).toMatchObject({ corrected: [], action: 'Hired a cleaner' })
+    // The same words with the name written as a name, and an ordinary lower-case quote, are kept as the rules read them.
+    expect(evidence.correct(target, { quote: 'My son Liam loved it' }).quote).toBe('My son [name] loved it')
+    expect(evidence.correct(target, { action: 'hired a cleaner for the kids menu' }).action).toBe('hired a cleaner for the kids menu')
+    expect(withoutIds(stored('research_corrections'))).not.toMatch(/liam|five five five|insta/i)
+  })
+
   it('retires old aliases once and scrubs each past row without reinstating their curations', () => {
     const [first, second] = evidence.intake(ref, [
       story({ url: 'https://reddit.com/comments/abc/_/c1', summary: 'Toby chose a venue', title: '' }),

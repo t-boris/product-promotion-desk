@@ -139,6 +139,12 @@ function press(id: string, index = 0): unknown {
   return handler!.onClick!(event())
 }
 const type = (id: string, value: string): unknown => shared.handlers.get(id)![0]!.onChange!(event(value))
+/** Submits the form as the owner would with its submit button: a form that is not the one on screen has no handler. */
+const submit = (id: string): unknown => {
+  const handler = shared.handlers.get(id)?.[0]
+  expect(handler?.onSubmit, `no form ${id}`).toBeTypeOf('function')
+  return handler!.onSubmit!(event())
+}
 const disabled = (id: string, index = 0): boolean => shared.handlers.get(id)![index]!.disabled
 const count = (markup: string, part: string): number => markup.split(part).length - 1
 
@@ -510,6 +516,45 @@ describe('the Research actions that start the AI', () => {
     await finish(analysisOf([story('a')]))
     expect(screen()).not.toContain('Calculating…')
     expect(shared.reloads).toContain('research.analysis')
+  })
+
+  // R144: the last of the actions that start the AI was only checked to be enabled or disabled; here it is submitted.
+  it('Attach verifiable link: sends what was typed, shows the progress with Stop, and clears the form when it ends', async () => {
+    answer()
+    shared.answers['ai.activity'] = { data: [task('Labelling research story')] }
+    window.location.hash = '#/research/s/questions'
+    screen()
+    expect(disabled('research-manual-attach')).toBe(true)
+    type('research-manual-url', 'https://example.com/forum/thread-9')
+    screen()
+    expect(disabled('research-manual-attach')).toBe(true)
+    type('research-manual-summary', 'A family paid a cleaner after the party.')
+    type('research-manual-quote', 'paid a cleaner')
+    type('research-manual-region', 'Miami')
+    const filled = screen()
+    expect(filled).toContain('https://example.com/forum/thread-9')
+    expect(disabled('research-manual-attach')).toBe(false)
+    const finish = hold('research.replies.attachManualLink')
+    void submit('research-manual-form')
+    expect(callsOf('research.replies.attachManualLink')).toEqual([{
+      ...ref,
+      input: { channelId: null, channel: '', url: 'https://example.com/forum/thread-9', summary: 'A family paid a cleaner after the party.', quote: 'paid a cleaner', region: 'Miami' }
+    }])
+    const running = screen()
+    expect(running).toContain('Attaching link…')
+    working(running, 'Labelling research story')
+    expect(disabled('research-manual-attach')).toBe(true)
+    press('ai-task-stop-t1')
+    expect(callsOf('ai.stop')).toEqual([{ id: 't1' }])
+    shared.answers['ai.activity'] = { data: [] }
+    await finish({ threads: [thread], manualLinks: [], manualChannels: [], clarificationSuggestion: '' })
+    const done = screen()
+    expect(done).not.toContain('Attaching link…')
+    expect(done).not.toContain('ai-progress-s')
+    expect(done).not.toContain('https://example.com/forum/thread-9')
+    expect(done).not.toContain('A family paid a cleaner after the party.')
+    expect(shared.reloads).toContain('research.replies')
+    expect(disabled('research-manual-attach')).toBe(true)
   })
 
   it('Translate: asks for the chosen story, shows the progress, then the translation with the way back', async () => {

@@ -742,6 +742,11 @@ export class ResearchEvidence {
         if (typeof value !== 'string') throw new ApiError('invalid_input', 'A correction must be text.')
         // The owner's own words are held to the same rules: no child's name, contact or exact date is kept even when typed in.
         const text = scrubText(value, LIMIT[known], { names })
+        // What the rules cannot remove with confidence (a lower-case name after "my son", a contact without a handle) is refused, as it is
+        // on the way in from a source: the owner rewrites it without the name.
+        if (unresolvedCue(text, known === 'quote' ? 'quote' : 'field')) {
+          throw new ApiError('invalid_input', 'The correction still gives personal details that could not be removed. Write it without the name or contact.')
+        }
         if (known === 'summary' && text === '') throw new ApiError('invalid_input', 'A source needs a summary.')
         if (text === evidence[known]) continue
         this.core.db.prepare(`

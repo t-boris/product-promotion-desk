@@ -23,6 +23,10 @@ describe('children\'s names', () => {
     ['our newborn son Leo', `our newborn son ${NAME}`],
     ['twin boys Liam and Noah', `twin boys ${NAME} and ${NAME}`],
     ['baby girl Mia', `baby girl ${NAME}`],
+    ['Our daughter Emma and her brother Jack', `Our daughter ${NAME} and her brother ${NAME}`],
+    ['my son Liam and his little sister Zoe came', `my son ${NAME} and his little sister ${NAME} came`],
+    ['my twins Ava and Ben and their brother Max', `my twins ${NAME} and ${NAME} and their brother ${NAME}`],
+    ['mi hija Sofía y su hermano Mateo', `mi hija ${NAME} y su hermano ${NAME}`],
     ['Liam, our son, hated the clown', `${NAME}, our son, hated the clown`],
     ['We planned Emma\'s 5th birthday at home', `We planned ${NAME}'s 5th birthday at home`],
     ['Zoe turned 7 last spring', `${NAME} turned 7 last spring`],
@@ -75,6 +79,20 @@ describe('contacts, addresses and dates', () => {
     expect(clean('Offer Liam a package for 1500-2000 and ask if kids enjoy parties.', ['Liam']))
       .toBe(`Offer ${NAME} a package for 1500-2000 and ask if kids enjoy parties.`)
     expect(clean('Call 5555-1234 for a quote.')).toBe(`Call ${CONTACT} for a quote.`)
+  })
+
+  // R29: a bare local number in two groups of four, with no word beside it, was kept to spare price ranges.
+  it('removes a local number written in two groups of four, and keeps a range beside a word for money and two years', () => {
+    expect(clean('9123 4567')).toBe(CONTACT)
+    expect(clean('9123.4567')).toBe(CONTACT)
+    expect(clean('It cost 9123 4567 in total')).toBe(`It cost ${CONTACT} in total`)
+    expect(clean('Reach the planner on 9123 4567 after 6')).toBe(`Reach the planner on ${CONTACT} after 6`)
+    for (const kept of ['Paid 1500 2000 for the venue', 'budget 1500 2000', 'between 2019 2024', 'Paid 1500-2000', 'cost about 1500000']) expect(clean(kept)).toBe(kept)
+  })
+
+  it('does not take the sibling of an adult, or a brother-in-law, for a child', () => {
+    for (const kept of ['my wife and her brother Tom came to the party', 'my husband and his sister Anna paid', 'Our venue and her brother Jack']) expect(clean(kept)).toBe(kept)
+    expect(clean('my son Liam and his brother-in-law Tom came')).toBe(`my son ${NAME} and his brother-in-law Tom came`)
   })
 
   it('keeps what is not personal: money, counts, spans of years, a month with a year, a community', () => {

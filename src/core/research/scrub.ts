@@ -139,6 +139,12 @@ const AGED_SAID = new RegExp(
   `\\s*,?\\s+(?:is|was|tiene|de|will\\s+be|будет)\\s+(?:only\\s+|now\\s+|almost\\s+|nearly\\s+)?${AGE_NUMBER}\\s*-?\\s*${AGE_UNIT}${AFTER})`, 'giu')
 const SHORTHAND = new RegExp(`${BEFORE}(?:[Mm]y|[Oo]ur)\\s+(?:DD|DS|DC|LO)\\d?\\s+`, 'gu')
 const LIST_LINK = /^(?:\s*,\s*(?:(?:and|и|y|e)\s+)?|\s+(?:and|и|y|e|&)\s+)/iu
+/**
+ * "Our daughter Emma and her brother Jack": a brother or sister of a child who has just been named is a child too. Only directly after a name
+ * the text has already given away, and never for "brother-in-law".
+ */
+const SIBLING_LINK = new RegExp(
+  `^\\s*,?\\s+(?:and|и|y|e|&)\\s+(?:her|his|their|su|его|е[её]|их)\\s+(?:${DESCRIBING}\\s+){0,2}(?:brother|sister|twin|sibling|hermano|hermana|брат|сестр[аыуе])(?![-\\p{L}\\p{N}_])\\s*,?\\s+(?:(?:named|called)\\s+)?`, 'iu')
 
 /**
  * Names a line gives away. `strict` trusts capital letters: only a capitalised word is a name, except directly after a naming word. Otherwise
@@ -164,7 +170,8 @@ function namesIn(line: string, strict: boolean): string[] {
       names.push(token)
       const second = strict && isCapital(token.name) ? tokenAt(line, token.end + 1) : null
       if (second && line[token.end] === ' ' && isCapital(second.name) && !ordinary(second.name)) names.push(second)
-      const link = many ? LIST_LINK.exec(line.slice(names.at(-1)!.end)) : null
+      const rest = line.slice(names.at(-1)!.end)
+      const link = SIBLING_LINK.exec(rest) ?? (many ? LIST_LINK.exec(rest) : null)
       if (!link) break
       next = names.at(-1)!.end + link[0].length
     }
@@ -309,8 +316,13 @@ function withoutPhones(text: string): string {
     // Two groups of digits are as often a range ("1500-2000", "2019-2024") as a local number, and a long figure beside a word for money is a
     // price: either is a telephone number only when the text says so.
     const groups = match.match(/\d+/g) ?? []
-    const shaped = match.startsWith('+') || /\(\d+\)/.test(match) || groups.length >= 3 || groups.length === 1
-    if (!said && (!shaped || PRICE_BEFORE.test(before) || PRICE_AFTER.test(after))) return match
+    // Eight digits in two groups of four ("9123 4567") are a local number: nobody writes a price or a range that way, except as an ascending
+    // range beside a word for money ("paid 1500 2000") or as two years.
+    const pair = /^(\d{4})[ .](\d{4})$/.exec(match)
+    const years = pair !== null && /^(?:19|20)\d{2}$/.test(pair[1]!) && /^(?:19|20)\d{2}$/.test(pair[2]!)
+    const shaped = match.startsWith('+') || /\(\d+\)/.test(match) || groups.length >= 3 || groups.length === 1 || (pair !== null && !years)
+    const priced = (PRICE_BEFORE.test(before) || PRICE_AFTER.test(after)) && (pair === null || Number(pair[1]) < Number(pair[2]))
+    if (!said && (!shaped || priced)) return match
     // A bracket that only opens belongs to the sentence, not to the number.
     return match.startsWith('(') && !match.includes(')') ? `(${CONTACT}` : CONTACT
   })
