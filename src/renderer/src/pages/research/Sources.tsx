@@ -26,7 +26,7 @@ export interface SourceActions {
 }
 
 /** The sources of a study with the owner's curation. Loaded apart from the card, so a press here does not redraw the study. */
-export function Sources({ productId, studyId }: { productId: Id; studyId: Id }) {
+export function Sources({ productId, studyId, summary }: { productId: Id; studyId: Id; summary?: boolean }) {
   const ref = { productId, studyId }
   const view = useQuery('research.evidence', ref, ['research'])
   const [include, including] = useAction(async (item: Evidence, included: boolean) => {
@@ -43,6 +43,7 @@ export function Sources({ productId, studyId }: { productId: Id; studyId: Id }) 
   return (
     <>
       <ErrorNote error={including.error ?? correcting.error} />
+      {summary && <ConclusionSources items={view.data.items} />}
       <SourceList
         items={view.data.items}
         busy={including.busy || correcting.busy}
@@ -54,7 +55,28 @@ export function Sources({ productId, studyId }: { productId: Id; studyId: Id }) 
   )
 }
 
+/** Handoff to the summary stage, including when a search found nothing or could not finish. */
+export function ConclusionSources({ items }: { items: Evidence[] }) {
+  const usable = items.filter((item) => item.counts)
+  return (
+    <Card title="Conclusions">
+      {usable.length ? <>
+        <Hint>Only included stories with verifiable originals can support a new conclusion.</Hint>
+        <ul className="study-history" data-testid="research-conclusion-sources">
+          {usable.map((item) => (
+            <li key={item.id}><span translate="no">{item.summary}</span>{' '}<AddressLink url={item.url}>Open the original</AddressLink></li>
+          ))}
+        </ul>
+      </> : <Hint>No verifiable stories included yet. There is too little evidence to draw a conclusion.</Hint>}
+    </Card>
+  )
+}
+
 export function SourceList({ items, ...actions }: { items: Evidence[] } & SourceActions) {
+  const [region, setRegion] = useState('*')
+  const regions = [...new Set(items.map((item) => item.region))].sort()
+  const selected = regions.includes(region) ? region : '*'
+  const visible = selected === '*' ? items : items.filter((item) => item.region === selected)
   const gone = items.filter((item) => item.source === 'unverifiable').length
   const excluded = items.filter((item) => !item.included).length
   const counted = items.filter((item) => item.counts).length
@@ -69,8 +91,18 @@ export function SourceList({ items, ...actions }: { items: Evidence[] } & Source
             <span>{excluded} <span>excluded by you</span></span>
             <span>{gone} <span>no longer verifiable</span></span>
           </div>
+          <div className="source-region">
+            <Field label="Filter by region">
+              <select className="input" data-testid="research-region" value={selected} onChange={(event) => setRegion(event.target.value)}>
+                <option value="*">All regions</option>
+                {regions.map((name) => name
+                  ? <option key={name} value={name} translate="no">{name}</option>
+                  : <option key="" value="">Region unknown</option>)}
+              </select>
+            </Field>
+          </div>
           <ul className="source-list" data-testid="research-sources">
-            {items.map((item) => <SourceRow key={item.id} item={item} {...actions} />)}
+            {visible.map((item) => <SourceRow key={item.id} item={item} {...actions} />)}
           </ul>
           <Hint>Only the summary, these fields, one short quote and the link are stored. Full text, children's names, contacts and exact birth dates are never kept.</Hint>
         </>
@@ -85,7 +117,7 @@ function SourceRow({ item, busy, onInclude, onCorrect }: { item: Evidence } & So
   return (
     <li className={`source-row${item.counts ? '' : ' source-out'}`} data-testid="research-source">
       <div className="row source-top">
-        <Badge tone="info">{item.origin === 'community' && item.channel ? <span translate="no">{item.channel}</span> : ORIGIN_LABELS[item.origin]}</Badge>
+        <Badge tone="info">{ORIGIN_LABELS[item.origin]}</Badge>
         <strong translate="no">{item.title || item.summary}</strong>
         {gone && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
         {!item.included && <Badge>Excluded by you</Badge>}
@@ -100,7 +132,7 @@ function SourceRow({ item, busy, onInclude, onCorrect }: { item: Evidence } & So
         {item.region ? <span translate="no">{item.region}</span> : <span>Region unknown</span>}
         {' · '}
         {item.publishedAt ? formatTime(item.publishedAt) : <span>Date unknown</span>}
-        {item.origin !== 'community' && item.channel && <>{' · '}<span translate="no">{item.channel}</span></>}
+        {item.channel && <>{' · '}<span translate="no">{item.channel}</span></>}
       </div>
       {gone && <Hint tone="warn">Not used in new conclusions. Earlier conclusions are unchanged.</Hint>}
       {editing ? (

@@ -5,6 +5,7 @@ import { call, useAction, useQuery } from '../hooks'
 import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, Hint, Loading, ObjectHeader, formatTime } from '../ui'
 import { ProductScreen } from './ProductScreen'
 import { STATE_LABEL, STATE_TONE } from './review/labels'
+import { SearchPanel } from './research/SearchPanel'
 import { Sources } from './research/Sources'
 import { CONTEXT_FIELDS, STAGE_LABELS, StudyForm } from './research/StudyForm'
 import './research.css'
@@ -110,7 +111,7 @@ function StudyCard({ productId, studyId, onBack }: { productId: Id; studyId: Id;
       {study.summaryStale && (
         <Hint tone="warn">{study.summaryVersion !== study.version
           ? 'The question changed. Review the summary against the new wording.'
-          : 'New replies have arrived since the last summary.'}</Hint>
+          : 'The evidence has changed since the last summary.'}</Hint>
       )}
       {study.scheduledPosts.length > 0 && (
         <Card title="Scheduled sends">
@@ -141,7 +142,16 @@ function StudyCard({ productId, studyId, onBack }: { productId: Id; studyId: Id;
           </dl>
         ) : <Hint>Use Edit study to add an audience, place, time period, hypothesis or decision.</Hint>}
       </Card>
-      <Sources productId={productId} studyId={studyId} />
+      <SearchPanel key={study.version} study={study} onContinue={async () => {
+        if (study.stage !== 'summary') {
+          await call('research.update', { ...ref, version: study.version, changes: { stage: 'summary' } })
+          detail.reload()
+        }
+        document.getElementById('study-evidence')?.focus()
+      }} />
+      <div id="study-evidence" tabIndex={-1} className="stack">
+        <Sources productId={productId} studyId={studyId} summary={study.stage === 'summary'} />
+      </div>
       {study.history.length > 1 && (
         <Disclosure title="Question history" aside={String(study.history.length)} testId="research-history">
           <ol className="study-history" reversed>

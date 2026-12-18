@@ -73,6 +73,37 @@ describe('the sources of a study', () => {
     expect(onInclude.mock.calls).toEqual([[items[0], false], [items[1], true]])
   })
 
+  it('shows a region filter and takes only usable evidence to the conclusions stage', async () => {
+    const { ConclusionSources } = await import('../renderer/src/pages/research/Sources')
+    const markup = renderToStaticMarkup(createElement(SourceList, { items, busy: false, onInclude: () => {}, onCorrect: async () => true }))
+    expect(markup).toMatch(/Filter by region.*All regions.*Region unknown.*Miami.*<\/select>/s)
+    const evidence = renderToStaticMarkup(createElement(ConclusionSources, { items }))
+    expect(evidence).toContain('Summary a')
+    expect(evidence).not.toMatch(/Summary [bc]/)
+    expect(renderToStaticMarkup(createElement(ConclusionSources, { items: items.slice(1) }))).toContain('too little evidence')
+  })
+
+  it('offers a separate retry only on each failed read and a direct continuation', async () => {
+    const { SearchResults } = await import('../renderer/src/pages/research/SearchPanel')
+    const onRetry = vi.fn()
+    const onContinue = vi.fn()
+    const markup = renderToStaticMarkup(createElement(SearchResults, {
+      disabled: false, continueDisabled: false, onRetry, onContinue,
+      view: {
+        version: 1, running: false, runId: 'r', channels: [{ id: 'c', target: 'r/Test', account: 'Main' }],
+        plan: { phrases: ['party'], period: '', language: '', web: true, channelIds: ['c'], links: [
+          { url: 'https://example.test/down', channelId: null }, { url: 'https://example.test/empty', channelId: null }
+        ] },
+        results: [{ status: 'found', found: 2 }, { status: 'login', found: 0 }, { status: 'unreachable', found: 0 }, { status: 'empty', found: 0 }]
+      }
+    }))
+    expect(markup).toMatch(/Partial results.*Web search.*Stories found.*r\/Test.*Sign-in required.*Page unreachable.*No matching stories/s)
+    for (const retry of presses.get('research-retry')!) retry()
+    expect(onRetry.mock.calls).toEqual([[1], [2]])
+    presses.get('research-continue')![0]()
+    expect(onContinue).toHaveBeenCalledOnce()
+  })
+
   it('says so when there is nothing yet, and lists earlier conclusions as they were recorded', () => {
     const empty = renderToStaticMarkup(createElement(SourceList, { items: [], busy: false, onInclude: () => {}, onCorrect: async () => true }))
     expect(empty).toContain('No sources yet.')
@@ -87,6 +118,8 @@ describe('the sources of a study', () => {
 
   it('has Russian for every line of the section and for every refusal the owner can meet', () => {
     for (const text of [
+      'Search plan', 'Search phrases', 'Search for stories', 'No matching stories', 'Page unreachable', 'Sign-in required', 'Partial results',
+      'Continue to conclusions', 'Retry this step', 'Read through', 'Filter by region', 'All regions', 'Save plan', 'Add thread link',
       'Sources', 'used in conclusions', 'excluded by you', 'no longer verifiable', 'Web search', 'Chosen community', 'Reply to your question', 'Link you added',
       'Original deleted · no longer verifiable', 'Excluded by you', 'Corrected by you', 'Exclude', 'Restore', 'Region unknown', 'Date unknown',
       'Not used in new conclusions. Earlier conclusions are unchanged.', 'Details', 'Why included', 'key quote, personal data removed', 'Not stated', 'Open the original',

@@ -53,3 +53,7 @@ I-3 built on the feature branch for #47, before any collector. Migration 418 add
 ### Cockpit implementation · 2026-12-18
 
 I-2 is in progress on #47 after I-3. REQ-019 still has search, re-search, deletion detection and recovery open. Listening.look assumes mentions and a recent window. Research will reuse its engine and search mode with the study’s own criteria. Reddit currently returns null both for a 404 and for an explicitly removed post. The reader needs a separate removal signal so a failed read cannot invalidate evidence. Verification will use controlled readers and no new account or real community selection.
+
+### Cockpit implementation · 2026-12-18
+
+I-2 service committed in 17e2c8c. The new English and Russian study card ran against the built renderer and an isolated, scripted test core. Its four saved sources included two with unknown regions, excluded by the Miami filter. One excluded source stayed out of the summary after re-search. Browser finding in progress: a publication given only as 2025-10-02 displayed as Oct 1 in Chicago because midnight UTC was localized. Preserve day precision and test this case before completing I-2.

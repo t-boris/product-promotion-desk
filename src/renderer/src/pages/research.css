@@ -110,3 +110,55 @@
 .source-form {
   margin-top: var(--space-3);
 }
+
+.search-fields {
+  border: 0;
+  min-width: 0;
+  margin: var(--space-2) 0;
+  padding: 0;
+}
+.search-pair,
+.search-link {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.search-link {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: center;
+  margin-top: var(--space-2);
+}
+.search-choices,
+.search-results .row {
+  flex-wrap: wrap;
+  margin-block: var(--space-2);
+}
+.search-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: var(--space-2);
+}
+.search-results {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.search-source {
+  flex: 1 1 180px;
+}
+.search-results > .btn {
+  margin-top: var(--space-2);
+}
+.source-region {
+  max-width: 300px;
+}
+@media (max-width: 800px) {
+  .search-link {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .search-link .btn {
+    justify-self: end;
+  }
+}
