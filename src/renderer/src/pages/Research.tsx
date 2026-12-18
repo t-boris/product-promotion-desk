@@ -6,6 +6,7 @@ import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, 
 import { ProductScreen } from './ProductScreen'
 import { STATE_LABEL, STATE_TONE } from './review/labels'
 import { QuestionsPanel } from './research/QuestionsPanel'
+import { RepliesPanel } from './research/RepliesPanel'
 import { SearchPanel } from './research/SearchPanel'
 import { Sources } from './research/Sources'
 import { CONTEXT_FIELDS, STAGE_LABELS, StudyForm } from './research/StudyForm'
@@ -151,6 +152,7 @@ function StudyCard({ productId, studyId, onBack }: { productId: Id; studyId: Id;
         document.getElementById('study-evidence')?.focus()
       }} />
       <QuestionsPanel key={`questions:${study.version}`} study={study} />
+      <RepliesPanel key={`replies:${study.version}`} study={study} />
       <div id="study-evidence" tabIndex={-1} className="stack">
         <Sources productId={productId} studyId={studyId} summary={study.stage === 'summary'} />
       </div>

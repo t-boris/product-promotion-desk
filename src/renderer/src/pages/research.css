@@ -177,3 +177,27 @@
 .research-draft-actions {
   flex-wrap: wrap;
 }
+.reply-context-list {
+  list-style: none;
+  margin: var(--space-2) 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.reply-context-item {
+  padding: var(--space-2);
+  border-left: 2px solid var(--line);
+}
+.reply-context-item p {
+  margin: var(--space-1) 0 0;
+  white-space: pre-wrap;
+}
+.reply-context-own {
+  border-left-color: var(--accent, var(--line));
+}
+.reply-clarification {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
