@@ -177,7 +177,9 @@ export class RedditApi {
       if (mapped.incomplete) out.incomplete = true
       for (const comment of mapped.comments) {
         const id = comment.externalId.replace(/^t1_/, '')
-        if (!delivered.has(id)) out.comments.push(comment)
+        const prior = out.comments.findIndex((item) => item.externalId === comment.externalId)
+        if (prior >= 0) out.comments[prior] = comment
+        else out.comments.push(comment)
         delivered.add(id)
       }
       for (const id of mapped.removedIds) {
@@ -188,6 +190,7 @@ export class RedditApi {
         delivered.add(id.replace(/^t1_/, ''))
       }
       out.skipped += mapped.skipped
+      if (mapped.moreIds.some((id) => !POST_ID.test(id))) out.incomplete = true
       // A successful response may silently omit requested IDs. Retry missing IDs
       // within the existing request budget, retaining every unaccounted-for ID.
       const unread = [...batch, ...mapped.moreIds].filter((id) => POST_ID.test(id) && !delivered.has(id))
@@ -197,6 +200,7 @@ export class RedditApi {
     }
     out.moreIds = pending
     if (pending.length > 0) out.incomplete = true
+    out.comments = out.comments.filter((comment) => !removed.has(comment.externalId))
     return out
   }
 

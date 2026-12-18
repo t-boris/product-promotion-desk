@@ -13,7 +13,7 @@
 //  - what the account's inbox lists (replies to it, mentions of it) is stored and queued by the same rules, once per comment (`ingestInbox`);
 //  - a post the AI triage found worth a reply (DEC-040) is stored with its comments as BASELINE (nothing in them is ever queued) and becomes the same
 //    `new_post` opportunity, under the same guards (`ingestTriagedPost`); every discussion keeps the time the post was written (`posted_at`).
-//  - a thread that belongs to a research study (DEC-066) keeps third parties' titles and texts only as a short excerpt without personal data, on
+//  - a thread that belongs to a research study (DEC-066) omits third parties' titles and texts on
 //    every write; its ids, authors, addresses, times and edit marks are kept as for any thread, our own messages are kept whole, and a comment's
 //    edit is still told by the hash of the text as it was read. Nothing sealed as a research read is accepted here at all. Any other thread is
 //    stored exactly as it was read.
@@ -118,8 +118,7 @@ export class Ingestor {
   }
 
   /**
-   * What is stored of a text of this thread. A third party's words in a thread of a research study are kept as a short excerpt without personal
-   * data (DEC-066); our own words, and every text of any other thread, are returned as they are. One lookup per thread.
+   * What is stored of a text of this thread. A third party's words in a thread of a research study are omitted (DEC-066); our own words, and every text of any other thread, are returned as they are. One lookup per thread.
    */
   private keeper(channelId: Id, threadExternalId: string): (text: string, isOwn: boolean) => string {
     if (!this.core.services.researchEvidence?.guardsThread(channelId, threadExternalId)) return (text) => text

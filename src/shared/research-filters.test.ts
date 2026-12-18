@@ -176,6 +176,26 @@ describe('research shared filters and consistent counts (REQ-023)', () => {
     collectionIssues: []
   }
 
+  it('groups trimmed case variants in one region while keeping its unknown membership separate', () => {
+    const stories = [s1, s2, { ...s3, evidence: { ...s3.evidence, region: ' miami ' } }]
+    const filters = { ...DEFAULT_RESEARCH_FILTERS, region: 'miami' }
+    const filtered = filterCountedStories(stories, filters)
+    const sample = computeFilteredSample(baseResult.sample, stories)
+    expect(sample.regions).toHaveLength(2)
+    expect(sample.regions.find((row) => row.region === 'Miami')?.count.evidenceIds).toEqual(['e1', 'e3'])
+    expect(sample.regions.find((row) => row.region === '')?.count.evidenceIds).toEqual(['e2'])
+    expect(filtered.map((story) => story.evidence.id)).toEqual(['e1', 'e3'])
+  })
+
+  it('uses the same version-scoped stances for counted stories and exact Answers selections', () => {
+    const story = { ...s1, questionVersions: [1, 2], stances: [
+      ...s1.stances, { ...s1.stances[0], questionVersion: 2, stance: 'against' as const }
+    ] }
+    const filters = { ...DEFAULT_RESEARCH_FILTERS, questionVersion: 1 }
+    expect(filterAnswerStories([story], filters, null)[0].stances.map((stance) => stance.questionVersion)).toEqual([1, 1])
+    expect(filterAnswerStories([story], filters, { label: 'For', evidenceIds: ['e1'] })[0].stances.map((stance) => stance.questionVersion)).toEqual([1, 1])
+  })
+
   it('counts 3 stories without double-counting a story linked to two assumptions, moving 3 -> 2 -> 3 on exclude/restore', () => {
     const all3 = filterCountedStories([s1, s2, s3], DEFAULT_RESEARCH_FILTERS)
     expect(computeFilteredSample(baseResult.sample, all3).stories.evidenceIds).toEqual(['e1', 'e2', 'e3'])

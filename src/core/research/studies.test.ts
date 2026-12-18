@@ -86,6 +86,17 @@ describe('product research (REQ-018)', () => {
     expect(router.has('research.linkPost')).toBe(false)
   })
 
+  it('does not update the time or emit change events for a no-op edit', async () => {
+    const ref = await create()
+    const before = await world.core.router.call('research.get', ref)
+    world.clock.advance(1000)
+    const listener = vi.fn()
+    world.core.events.subscribe(listener)
+    expect(await world.core.router.call('research.update', { ...ref, version: before.version,
+      changes: { question: ' ' + before.question, stage: before.stage } })).toEqual(before)
+    expect(listener).not.toHaveBeenCalled()
+  })
+
   it('supports partial changes, explicit clears, ordered lists and immutable earlier wording, even within one tick', async () => {
     const { router, services } = world.core
     const ref = await create()

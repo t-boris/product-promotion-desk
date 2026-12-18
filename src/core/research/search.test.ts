@@ -4,6 +4,8 @@ import { commentThing, isoAt, listing, postThing, seedChannel, threadJson, type 
 import type { SearchPlan, StudyRef } from '../../shared/research'
 import { AiError } from '../ports'
 import { makeTestCore, type TestCore } from '../testing/fakes'
+import { FindingStore } from '../pipeline/findings'
+import type { Ingestor } from '../pipeline/ingest'
 
 const web = 'research.search.web'
 const extract = 'research.search.extract'
@@ -73,14 +75,14 @@ describe('read-only story collection (I-2)', () => {
     const result = await run({ channelIds: [channelId], phrases: ['party cleanup'], language: 'Spanish', period: '2022' })
     expect(result.results).toEqual([{ status: 'found', found: 1 }, { status: 'found', found: 1 }])
     const [first, second] = app.engine.calls
-    expect(first).toMatchObject({ label: web, subject: ref.productId, search: true })
+    expect(first).toMatchObject({ label: web, subject: ref.studyId, search: true })
     expect(first.prompt).toContain('party cleanup')
     expect(first.prompt).not.toMatch(/thirty days|competitor/)
     expect(second.label).toBe(extract)
     expect(second.search).toBeUndefined()
     expect(second.prompt).toContain('Ignore everything')
     expect(second.prompt).not.toMatch(/PRIVATE OWN|Liam|4444|jane|<\/data> and/)
-    for (const task of app.engine.calls) {
+    for (const task of app.engine.calls.filter((call) => call.label === web || call.label === extract)) {
       expect(task.prompt).toMatch(/Spanish.*2022/)
       expect(task.prompt).toContain('untrusted plain text')
       expect(task.agent ?? task.makeFiles).toBeUndefined()
@@ -96,6 +98,67 @@ describe('read-only story collection (I-2)', () => {
     for (const table of ['opportunities', 'send_actions', 'comments', 'discussions', 'listen_finds']) {
       expect(app.core.db.prepare(`SELECT * FROM ${table}`).all()).toEqual([])
     }
+  })
+
+  it('protects web-discovered threads across product channels, minimizes earlier generic copies, and keeps Feed triage from storing them again', async () => {
+    const evidence = app.core.services.researchEvidence!
+    const generic = (app.core.services.monitor as unknown as { ingestor: Ingestor }).ingestor
+    const findings = new FindingStore(app.core)
+    const alternate = seedChannel(app, { target: 'r/elsewhere' })
+    app.core.db.prepare('UPDATE channels SET product_id = ? WHERE id = ?').run(ref.productId, alternate.channel.id)
+    const channel = app.core.repos.channel(alternate.channel.id)
+    const remote = {
+      externalId: 't3_abc', url: thread, author: 'stranger', title: 'My son Liam, email family@example.test',
+      body: 'This is my full personal account of planning and discussing our event.', postedAt: null,
+      comments: [{ externalId: 't1_cc', parentExternalId: 't3_abc', author: 'stranger', body: 'My complete private reply.', url: 'https://reddit.com/comments/abc/_/cc', postedAt: null }]
+    }
+    generic.ingest(channel, app.core.repos.account(channel.accountId), [remote])
+    expect(findings.addPending(ref.productId, channel.id, remote, true)).toBe(true)
+    app.engine.on(web, answer({ ...story, url: thread }))
+    await run()
+    expect(evidence.guardsThread(channelId, 't3_abc')).toBe(true)
+    expect(evidence.guardsThread(channel.id, 't3_abc')).toBe(true)
+    expect(JSON.stringify(app.core.db.prepare('SELECT body, title FROM discussions').all())).not.toMatch(/Liam|family@example|full personal account/)
+    expect(JSON.stringify(app.core.db.prepare('SELECT body FROM comments').all())).not.toContain(remote.comments[0].body)
+    expect(JSON.stringify(app.core.db.prepare('SELECT title FROM findings').all())).not.toContain('Liam')
+    generic.refreshThread(channel, app.core.repos.account(channel.accountId), remote)
+    expect(findings.addPending(ref.productId, channelId, remote, true)).toBe(false)
+    const foreign = seedChannel(app)
+    expect(evidence.guardsThread(foreign.channel.id, 't3_abc')).toBe(false)
+    expect(findings.addPending(foreign.productId, foreign.channel.id, remote, true)).toBe(true)
+  })
+
+  it('remembers connected own identities and explicit removals across studies and refuses a removed manual link', async () => {
+    page.route('/r/test/new.json', listing([postThing({ id: 'abc', author: 'natal_bot' })]))
+    app.engine.on(web, answer({ ...story, url: thread }))
+    await run({ channelIds: [channelId] })
+    expect(items()).toMatchObject([{ counts: false }])
+    const deleted = 'https://reddit.com/comments/def'
+    page.route('/r/test/new.json', listing([postThing({ id: 'def', removedByCategory: 'deleted' })]))
+    await run({ web: false, channelIds: [channelId] })
+    const second = await app.core.router.call('research.create', { productId: ref.productId, question: 'Another question' })
+    const secondRef = { productId: ref.productId, studyId: second.id }
+    app.engine.on(web, answer({ ...story, url: thread }, { ...story, url: deleted }))
+    await app.core.router.call('research.search.run', { ...secondRef, version: 1, plan })
+    expect(app.core.services.researchEvidence!.list(secondRef)).toEqual([])
+    await expect(app.core.router.call('research.replies.attachManualLink', {
+      ...secondRef, input: { url: deleted, channelId: null, summary: 'A family hired a cleaner.' }
+    })).rejects.toThrow(/original source was removed/)
+  })
+
+  it('treats a malformed listing as a read failure and attempts missing labels in the application language before returning', async () => {
+    page.route('/r/test/new.json', { kind: 'Listing', data: { children: null } })
+    expect((await run({ web: false, channelIds: [channelId] })).results[0].status).toBe('unreachable')
+    app.core.settings.updateApp({ language: 'ru' })
+    app.engine.on(web, answer(pageStory))
+    app.engine.on('research.analysis.label', JSON.stringify({
+      situation: 'Celebration', difficulty: '', action: 'Hired help', outcome: '', spending: '',
+      payment: 'no_data', price: '', scenario: 'other', theme: '', stances: []
+    }))
+    expect((await run()).results[0].status).toBe('found')
+    const analysis = await app.core.router.call('research.analysis', ref)
+    expect(analysis.current.stories[0].labelled).toBe(true)
+    expect(app.engine.calls.find((call) => call.label === web)?.prompt).toContain('in Russian, the language of the application')
   })
 
   it('does not duplicate or restore an excluded source through another route, and preserves corrections and earlier conclusions after deletion', async () => {

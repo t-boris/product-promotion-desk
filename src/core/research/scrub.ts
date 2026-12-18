@@ -23,7 +23,7 @@ const GIVEN = `\\p{L}{2,}(?:-\\p{L}{2,})?`
 
 const EN_KIN =
   '(?:grand)?(?:sons?|daughters?)|step(?:son|daughter)|kids?|kiddos?|child(?:ren)?|bab(?:y|ies)|boys?|girls?|toddlers?|twins?|triplets?|newborn|infant|little\\s+one|niece|nephew|' +
-  '\\d{1,2}\\s?-?\\s?(?:yo|y\\/o|yr\\.?\\s?old|years?[- ]old|months?[- ]old)'
+  '\\d{1,2}\\s?-?\\s?(?:yo|y\\/o|y\\.?o\\.?|yrs?\\.?[- ]?old|years?[- ]old|months?[- ]old)'
 const RU_KIN =
   'сын(?:а|у|ом|е|ок|очек|очка|ишка|ишку)?|доч(?:ь|ка|ери|ерью|ке|ку|кой|урка|урку|енька|еньку)|реб[её]н(?:ок|ка|ку|ком|ке)|малыш(?:а|у|ом|ка|ку|ке)?|' +
   'внук(?:а|у)?|внучк[аеуи]|мальчик(?:а|у)?|девочк[аеуи]|племянни(?:к|ка|ку|ца|цу|це)|двойняш(?:ки|ек)|близнец(?:ы|ов)'
@@ -37,15 +37,20 @@ const STREET_EN = '(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|
 const NOT_A_NAME = new Set([
   'i', 'and', 'but', 'the', 'he', 'she', 'we', 'they', 'it', 'so', 'then', 'when', 'who', 'which', 'is', 'was', 'are', 'were', 'be', 'has', 'have', 'had', 'will', 'did', 'does', 'do', 'in', 'on', 'at', 'for', 'to', 'my', 'our', 'a', 'an', 'of', 'with', 'as', 'after', 'before', 'by', 'because', 'around', 'home', 'her', 'his', 'their',
   'mom', 'mum', 'dad', 'mommy', 'daddy', 'grandma', 'grandpa', 'santa', 'parent', 'mother', 'father', 'brother', 'sister', 'kid', 'child', 'son', 'daughter', 'named', 'called', 'name', 'wanted', 'wants', 'needed', 'needs', 'went', 'goes', 'got', 'gets', 'asked', 'said', 'told', 'loved', 'likes', 'liked', 'hated', 'cried', 'played', 'turned', 'turns', 'turning', 'party', 'birthday', 'parties', 'today', 'tomorrow', 'yesterday', 'lives', 'live', 'from', 'under', 'over', 'all', 'each', 'not', 'never', 'always', 'only', 'also', 'joined', 'call', 'see',
+  'shower', 'showers', 'activities', 'activity', 'entertainment', 'games', 'game', 'play', 'playground', 'care', 'caregiver', 'sitting', 'sitter', 'friendly', 'food', 'room', 'rooms', 'products', 'clothes', 'clothing', 'toys', 'equipment', 'package', 'packages', 'venue', 'venues', 'events', 'event', 'planning', 'celebration', 'celebrations', 'decor', 'decorations',
   'он', 'она', 'мы', 'они', 'это', 'и', 'но', 'а', 'в', 'на', 'я', 'так', 'тогда', 'когда', 'не', 'зовут', 'по', 'имени', 'был', 'была', 'были', 'будет', 'хотел', 'хотела', 'сказал', 'сказала', 'ему', 'ей', 'им'
 ])
 
 /** Where a child's name stands beside the word that says it is a child. Capture the entire adjacent list of names. */
 const NAME_LIST = `(${GIVEN}(?:(?:\\s*,\\s*(?:(?:and|и)\\s+)?|\\s+(?:and|и|&)\\s+)${GIVEN})*)`
 const PLURAL_KIN = new RegExp(`${BEFORE}(?:sons|daughters|grandsons|granddaughters|kids|kiddos|children|boys|girls|toddlers|twins|triplets|babies|двойняшки|близнецы)${AFTER}`, 'iu')
+const KIN_WORD = new RegExp(`^(?:${KIN})$`, 'iu')
+// Age and family descriptors may occur in sequence ("my 5-year-old daughter Emma",
+// "our newborn son Leo", "twin boys Liam and Noah"). Consume them before the name.
+const CHILD_DESCRIPTION = `${KIN}${AFTER}(?:[,:]?\\s+${KIN}${AFTER})*`
 const NAME_FINDERS = [
   // "my son Liam", "our 5yo, Mia", "daughter named Emma", "сына зовут Миша", "дочка Аня"
-  new RegExp(`${BEFORE}${KIN}${AFTER}[,:]?\\s+(?:(?:is\\s+|was\\s+)?(?:named|called)\\s+|зовут\\s+|по\\s+имени\\s+)?${NAME_LIST}${AFTER}`, 'giu'),
+  new RegExp(`${BEFORE}${CHILD_DESCRIPTION}[,:]?\\s+(?:(?:is\\s+|was\\s+)?(?:named|called)\\s+|зовут\\s+|по\\s+имени\\s+)?${NAME_LIST}${AFTER}`, 'giu'),
   // "the kids, who are called Noah …": the naming word within the same sentence as the child
   new RegExp(`${BEFORE}${KIN}${AFTER}[^.!?\\n]{0,40}?${BEFORE}(?:named|called|name\\s+is|name['’]s|зовут|по\\s+имени)\\s+${NAME_LIST}${AFTER}`, 'giu'),
   // "Liam, our son"
@@ -65,7 +70,7 @@ export function childNames(text: string): string[] {
     for (const match of text.matchAll(finder)) {
       const list = match[1]?.split(/\s*,\s*(?:(?:and|и)\s+)?|\s+(?:and|и|&)\s+/iu) ?? []
       for (const name of PLURAL_KIN.test(match[0]) ? list : list.slice(0, 1)) {
-        if (NOT_A_NAME.has(name.toLocaleLowerCase())) break
+        if (NOT_A_NAME.has(name.toLocaleLowerCase()) || KIN_WORD.test(name)) break
         names.add(name)
       }
     }
@@ -94,7 +99,12 @@ const ADDRESS = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"')\]]+/gi
 const EMAIL = /[\p{L}\p{N}._%+-]+\s*(?:@|\(\s*at\s*\)|\[\s*at\s*\])\s*[\p{L}\p{N}-]+(?:\s*(?:\.|\(\s*dot\s*\)|\[\s*dot\s*\])\s*[\p{L}\p{N}-]+)+/giu
 const SOCIAL_LINK = /(?<![\p{L}\p{N}@.])(?:instagram\.com|facebook\.com|fb\.com|t\.me|telegram\.me|tiktok\.com|snapchat\.com|discord\.gg|wa\.me|x\.com|twitter\.com|linkedin\.com)\/[^\s<>"')\]]+/giu
 const HANDLE = new RegExp(`(?<![${L}\\p{N}_/@.])(?:@[${L}\\p{N}_.-]+|\\/?u\\/[${L}\\p{N}_-]+)`, 'gu')
-const SOCIAL_HANDLE = new RegExp(`${BEFORE}(?:(?:IG|Instagram|Discord|Telegram|TikTok|Snapchat)\\s*[:=]\\s*|Discord\\s+)(?:@)?[${L}\\p{N}_.-]+(?:#\\d{4})?`, 'giu')
+const SOCIAL_PLATFORM = '(?:IG|Instagram|Discord|Telegram|TikTok|Snapchat|Facebook|WhatsApp|Twitter|Reddit)'
+const SOCIAL_HANDLE = new RegExp(
+  `${BEFORE}(?:${SOCIAL_PLATFORM}(?:\\s+(?:handle|username|user\\s+name|account))?\\s*(?:[:=]\\s*|(?:is|as)\\s+)|` +
+  `${SOCIAL_PLATFORM}\\s+(?:handle|username|user\\s+name)\\s+|${SOCIAL_PLATFORM}\\s+(?=[${L}\\p{N}_.-]*${L})(?=[${L}\\p{N}_.-]*(?:[_.-][${L}\\p{N}]|\\d))|Discord\\s+(?=[${L}\\p{N}_.-]+#\\d{4})|` +
+  `(?:my|our)\\s+(?:handle|username|user\\s+name)\\s*(?:is\\s+|[:=]\\s*))(?:@)?[${L}\\p{N}_.-]+(?:#\\d{4})?`, 'giu'
+)
 const NUMERIC_DATE = /(?<![\d./-])(?:\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2}))(?![\d/-]|\.\d)/g
 const DATE_SEP = '(?:\\s+|[-./])'
 const DATE_YEAR = '(?:\\s*,?\\s+|[-./])\\d{4}(?!\\d)'
@@ -160,13 +170,9 @@ export function scrubText(raw: unknown, max: number, options: ScrubOptions = {})
   return plainText(withoutPersonalData(plainText(raw, 20_000), options), max)
 }
 
-/** What the generic reader may keep of a third party's post or comment in a thread that belongs to a study. */
+/** Keep only a marker in the generic reader. The research story already carries its one bounded quote. */
 export function researchExcerpt(text: string): string {
-  const scrubbed = scrubText(text, 10_000)
-  // The original link and identifiers remain available. A short body must not be stored verbatim just because it
-  // fits inside the excerpt limit.
-  if (!scrubbed) return ''
-  return scrubbed.length <= EVIDENCE_LIMITS.quote ? '[source text omitted]' : plainText(scrubbed, EVIDENCE_LIMITS.quote)
+  return text.trim() ? '[source text omitted]' : ''
 }
 
 /** A log line, a progress line or an error message of research work. */

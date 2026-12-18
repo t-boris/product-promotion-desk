@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CORRECTABLE_FIELDS, EVIDENCE_LIMITS, type ConclusionSnapshot, type CorrectableField, type Evidence, type EvidenceCorrections } from '../../../../shared/research'
-import { Button, Disclosure, Field, Hint, formatTime } from '../../ui'
+import { Button, Disclosure, Field, Hint, formatTime, useOpenForm } from '../../ui'
 import { FIELD_LABELS } from './labels'
 
 const LIMITS: Record<CorrectableField, number> = {
@@ -10,10 +10,13 @@ const LIMITS: Record<CorrectableField, number> = {
 
 export function CorrectionForm({ item, busy, onCancel, onSave }: { item: Evidence; busy: boolean; onCancel: () => void; onSave: (changes: EvidenceCorrections) => Promise<void> }) {
   const [changes, setChanges] = useState<EvidenceCorrections>({})
+  const variant = useOpenForm()
   const value = (field: CorrectableField): string => (changes[field] === undefined || changes[field] === null ? item[field] : (changes[field] as string))
+  const changedFields = Object.fromEntries(CORRECTABLE_FIELDS.flatMap((field) => value(field).trim() !== item[field].trim() ? [[field, value(field)]] : [])) as EvidenceCorrections
+  const changed = Object.keys(changedFields).length > 0
   const undo = Object.fromEntries(item.corrected.map((field) => [field, null])) as EvidenceCorrections
   return (
-    <form className="source-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void onSave(changes) }} data-testid="research-source-form">
+    <form className="source-form" onSubmit={(event) => { event.preventDefault(); if (!busy && changed && value("summary").trim()) void onSave(changedFields) }} data-testid="research-source-form">
       <div className="form-row study-fields">
         {CORRECTABLE_FIELDS.map((field) => (
           <Field key={field} label={FIELD_LABELS[field]}>
@@ -24,10 +27,11 @@ export function CorrectionForm({ item, busy, onCancel, onSave }: { item: Evidenc
         ))}
       </div>
       <Hint>Your corrections stay when the search runs again. Names of children, contacts and exact dates are removed from them too.</Hint>
+      {!changed && <Hint>No changes to save.</Hint>}
       <div className="row study-form-actions">
         {item.corrected.length > 0 && <Button variant="quiet" disabled={busy} onClick={() => void onSave(undo)} data-testid="research-source-undo">Undo my corrections</Button>}
         <Button onClick={onCancel} disabled={busy}>Cancel</Button>
-        <Button type="submit" variant="primary" disabled={busy || !value('summary').trim()} data-testid="research-source-save">Save corrections</Button>
+        <Button type="submit" variant={variant} disabled={busy || !changed || !value('summary').trim()} data-testid="research-source-save">Save corrections</Button>
       </div>
     </form>
   )

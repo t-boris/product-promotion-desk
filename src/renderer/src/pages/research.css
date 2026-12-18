@@ -18,7 +18,7 @@
 .study-list tr:hover {
   background: var(--hover-fill);
 }
-.study-card {
+.stack.study-card {
   gap: var(--space-3);
   overflow-wrap: anywhere;
 }
@@ -59,13 +59,13 @@
   padding-left: var(--space-5);
 }
 .study-history li + li,
-.study-form-actions {
+.row.study-form-actions {
   margin-top: var(--space-3);
 }
 .study-history .badge {
   margin-left: var(--space-2);
 }
-.study-form-actions {
+.row.study-form-actions {
   justify-content: flex-end;
 }
 
@@ -81,7 +81,7 @@
 .source-row:first-child {
   border-top: 0;
 }
-.source-top {
+.row.source-top {
   flex-wrap: wrap;
   align-items: center;
 }
@@ -97,7 +97,7 @@
   color: var(--muted);
   font-weight: var(--fw-regular);
 }
-.source-counts {
+.row.source-counts {
   gap: var(--space-4);
 }
 .source-quote {
@@ -167,7 +167,7 @@
 .research-draft-copy {
   white-space: pre-wrap;
 }
-.research-draft-actions {
+.row.research-draft-actions {
   flex-wrap: wrap;
 }
 .reply-context-list {
@@ -244,7 +244,7 @@
 }
 
 /* ───────────── Five linked tabs layout (REQ-023, I-7) ───────────── */
-.research-crumb-row {
+.row.research-crumb-row {
   justify-content: space-between;
   align-items: center;
 }
@@ -295,7 +295,7 @@
   font-weight: var(--fw-semibold);
   border-color: var(--accent, var(--text-1));
 }
-.research-stale-bar {
+.row.research-stale-bar {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
@@ -325,10 +325,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 999px;
+  min-width: 1.4em;
+  min-height: 1.4em;
+  padding: 0 var(--space-1);
+  border-radius: var(--control-radius);
   background: var(--hover-fill);
   font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
@@ -384,8 +384,8 @@ select.input.research-filter-select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  height: 26px;
+  min-width: var(--control-h);
+  min-height: var(--control-h);
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
@@ -400,12 +400,12 @@ select.input.research-filter-select {
   flex-direction: column;
   gap: var(--space-1);
 }
-.research-assumption-counts {
+.row.research-assumption-counts {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
 }
-.research-assumption-state {
+.row.research-assumption-state {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
@@ -422,7 +422,7 @@ select.input.research-state-select {
 }
 
 /* Questions tab */
-.research-chip-row {
+.row.research-chip-row {
   flex-wrap: wrap;
   align-items: center;
   margin-bottom: var(--space-2);
@@ -444,12 +444,12 @@ select.input.research-state-select {
 }
 
 /* Answers tab */
-.research-answers-bar {
+.row.research-answers-bar {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-.research-drilldown-banner {
+.row.research-drilldown-banner {
   flex: 1 1 240px;
   flex-wrap: wrap;
   align-items: center;
@@ -487,7 +487,7 @@ select.input.research-state-select {
   text-align: left;
   font-weight: var(--fw-medium);
 }
-.research-answer-meta {
+.row.research-answer-meta {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
@@ -509,7 +509,7 @@ select.input.research-state-select {
   align-items: center;
   gap: var(--space-2);
 }
-.research-stance-controls {
+.row.research-stance-controls {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
@@ -549,7 +549,7 @@ select.input.research-state-select {
   display: inline-block;
   width: 72px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   background: var(--hover-fill);
   vertical-align: middle;
   overflow: hidden;
@@ -568,7 +568,7 @@ select.input.research-state-select {
 .research-kv-row:first-child {
   border-top: 0;
 }
-.research-theme-counts {
+.row.research-theme-counts {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);

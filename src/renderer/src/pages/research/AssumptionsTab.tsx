@@ -5,7 +5,7 @@ import {
   type AssumptionSummary,
   type StudyDetail
 } from '../../../../shared/research'
-import { hasActiveFilters, type ResearchDrilldownOptions, type ResearchFilters } from '../../../../shared/research-filters'
+import { hasActiveFilters, hasNarrowingFilters, type ResearchDrilldownOptions, type ResearchFilters } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
 import { useT } from '../../i18n'
 import { call, useAction } from '../../hooks'
@@ -58,6 +58,7 @@ export function AssumptionsTab({
   })
 
   const busy = settingState.busy || addingAction.busy
+  const filtered = hasNarrowingFilters(filters) || filters.inclusion === "excluded"
 
   return (
     <div className="stack" data-testid="research-panel-assumptions">
@@ -66,6 +67,7 @@ export function AssumptionsTab({
         <Hint>
           <span>Story counts below reflect the active filters</span> ({filteredIncludedCount} <span>of</span> {totalIncluded} <span>included stories</span>).{' '}
           <span>Owner-confirmed states remain on the assumption.</span>
+          {filtered && <> <span>Clear the filters to confirm an assumption state for the complete sample.</span></>}
         </Hint>
       )}
       {assumptions.length === 0 ? (
@@ -135,7 +137,7 @@ export function AssumptionsTab({
                     {!confirmed && (
                       <Button
                         variant="quiet"
-                        disabled={busy}
+                        disabled={busy || filtered}
                         onClick={() => void setState(assumption.id, assumption.suggestedState)}
                         data-testid="research-assumption-confirm"
                       >
@@ -146,7 +148,7 @@ export function AssumptionsTab({
                       aria-label={t('Evidence state for {assumption}').replace('{assumption}', assumption.statement)}
                       className="input research-state-select"
                       value={assumption.ownerState ?? ''}
-                      disabled={busy}
+                      disabled={busy || filtered}
                       onChange={(event) => {
                         const val = event.target.value
                         if (val === '') void setState(assumption.id, null)

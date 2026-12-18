@@ -1,5 +1,5 @@
 import { PAYMENT_STATES, STORY_SCENARIOS, type AnalysisResult, type AnalysisStory, type ResearchCount } from '../../../../shared/research'
-import { effectiveStoryOrigin, countUnits } from '../../../../shared/research-filters'
+import { effectiveStoryOrigin, countStories, countUnits } from '../../../../shared/research-filters'
 import { Badge, Disclosure, Hint } from '../../ui'
 import { AddressLink } from '../AddressLink'
 import { ORIGIN_LABELS, PAYMENT_LABELS, SCENARIO_LABELS, CollectionIssue, EvidenceSummary } from './labels'
@@ -76,6 +76,7 @@ export function AnalysisSummary({ result }: { result: AnalysisResult }) {
           <div className="row">
             <strong translate="no">{theme.title}</strong>
             <Badge>{theme.sample.stories.evidenceIds.length} <span>stories</span></Badge>
+            {theme.kind === 'topic' && <Badge>{countStories(stories.filter((story) => theme.sample.stories.evidenceIds.includes(story.evidence.id)), 'theme').unconfirmedLabels} <span>unconfirmed theme labels</span></Badge>}
             <Badge tone="warn">{theme.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span></Badge>
           </div>
           <div className="muted small">{theme.sample.threads.length} <span>source threads</span> ({countUnits(theme.sample.threads, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {theme.sample.messages.length} <span>Identified buyer messages</span> ({countUnits(theme.sample.messages, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {Math.max(0, ...theme.sample.threads.map((t) => t.evidenceIds.length))} <span>stories from the same thread at most</span></div>

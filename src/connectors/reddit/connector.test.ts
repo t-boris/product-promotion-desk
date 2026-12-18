@@ -94,6 +94,21 @@ describe('Reddit activity collection', () => {
     expect(batch.discussions[0].comments.map((c) => c.externalId).sort()).toEqual(['t1_c1', 't1_x1'])
   })
 
+  it('honors a newer version or explicit deletion of a previously delivered comment during bounded expansion', async () => {
+    const { ctx, page } = setup()
+    page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, [
+      commentThing({ id: 'c1', body: 'Original' }), moreStub(['x1'])
+    ]))
+    page.route('/api/morechildren.json', { json: { errors: [], data: { things: [
+      commentThing({ id: 'x1' }), commentThing({ id: 'c1', body: 'Edited' })
+    ] } } })
+    expect((await connector.fetchThread(ctx, 't3_p1'))?.comments.find((c) => c.externalId === 't1_c1')?.body).toBe('Edited')
+    page.route('/api/morechildren.json', { json: { errors: [], data: { things: [
+      commentThing({ id: 'x1' }), commentThing({ id: 'c1', author: '[deleted]', body: '[deleted]' })
+    ] } } })
+    expect(await connector.fetchThread(ctx, 't3_p1')).toMatchObject({ comments: [{ externalId: 't1_x1' }], removedCommentIds: ['t1_c1'] })
+  })
+
   describe('threads that could not be read completely', () => {
     const manyIds = Array.from({ length: 350 }, (_, i) => `x${i}`) // 4 calls of 100 needed, only 3 are made
 
@@ -124,11 +139,17 @@ describe('Reddit activity collection', () => {
 
     it('does not flag a thread that was read completely', async () => {
       const { ctx, page } = setup()
-      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 3 }, [commentThing({ id: 'c1' }), moreStub(['x1'])]))
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, [commentThing({ id: 'c1' }), moreStub(['x1'])]))
       page.route('/api/morechildren.json', { json: { errors: [], data: { things: [commentThing({ id: 'x1', parent: 't3_p1' })] } } })
       const batch = await connector.fetchActivity(ctx, { limit: 10 })
       expect(batch.discussions[0].incomplete).toBeUndefined()
       expect(batch.discussions[0].comments).toHaveLength(2)
+    })
+
+    it('marks a valid but truncated comment listing as incomplete when its count contradicts the delivered IDs', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, []))
+      expect(await connector.fetchThread(ctx, 't3_p1')).toMatchObject({ comments: [], incomplete: true })
     })
   })
 

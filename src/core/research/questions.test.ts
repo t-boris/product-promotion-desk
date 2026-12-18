@@ -11,6 +11,7 @@ import { contentHash } from '../pipeline/hash'
 import { ReviewFlow } from '../pipeline/review'
 import { FlowStore } from '../pipeline/store'
 import { makeTestCore, type TestCore } from '../testing/fakes'
+import { ResearchRead } from './intake'
 
 const thread = 'https://www.reddit.com/r/test/comments/abc/title/?utm_source=share'
 const path = '/r/test/comments/abc.json'
@@ -60,6 +61,36 @@ describe('Research question preparation (I-4)', () => {
     const russian = (await view()).targets[0]!
     expect(russian.disclosure).toMatch(/[\u0400-\u04ff]/)
     expect(russian.suggestion?.text).toMatch(/[\u0400-\u04ff]/)
+  })
+
+  it('invalidates an old disclosure review through channel-language changes and reversal', async () => {
+    const draft = (await save()).drafts[0]
+    await review(draft.id)
+    const channel = app.core.repos.channel(seeded.channel.id)
+    const languages = (languages: string[]) => app.core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?')
+      .run(JSON.stringify({ ...channel.settings, languages }), channel.id)
+    languages(['ru'])
+    expect((await view()).drafts[0]).toMatchObject({ targetCurrent: false, review: { invalidatedAt: expect.any(String) } })
+    languages(channel.settings.languages)
+    expect((await view()).drafts[0]).toMatchObject({ targetCurrent: true, review: { invalidatedAt: expect.any(String) } })
+  })
+
+  it('requires an owner-written affiliation in a channel without a local template and binds its exact text to review', async () => {
+    const channel = app.core.repos.channel(seeded.channel.id)
+    app.core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?')
+      .run(JSON.stringify({ ...channel.settings, languages: ['es'] }), channel.id)
+    expect((await view()).targets[0]).toMatchObject({ disclosure: '', disclosureRequired: true })
+    const text = { title: 'Experiencias', text: '¿Qué pasó?' }
+    await expect(save(text)).rejects.toMatchObject({ code: 'invalid_input' })
+    const first = (await save({ ...text, disclosure: 'Trabajo con VIVAA.' })).drafts[0]
+    const reviewed = (await review(first.id)).drafts[0]
+    expect(reviewed.target.disclosure).toBe('Trabajo con VIVAA.')
+    expect(reviewed.review?.contentHash).toBe(contentHash({
+      title: first.title, text: researchDraftText(first.text, first.target.disclosure), link: null, attachments: []
+    }, { id: seeded.accountId, identity: 'maria_vivaa' }, first.target.destination, 'reddit'))
+    const second = (await save({ ...text, disclosure: 'Soy parte de VIVAA.' })).drafts[0]
+    expect(second.id).not.toBe(first.id)
+    expect((await view()).drafts[1].review?.invalidatedAt).toEqual(expect.any(String))
   })
 
   it('uses the selected product channel and role, keeps disclosure in the exact reviewed text, and retains immutable draft and question versions', async () => {
@@ -205,6 +236,22 @@ describe('Research question preparation (I-4)', () => {
     await expect(link(choice)).rejects.toMatchObject({ code: 'invalid_state' })
     expect(other.page.fetched).toEqual([])
     expect(table('research_posts')).toEqual([])
+  })
+
+  it('retires existing search evidence when verification in Questions sees an explicit deletion, but not a 404', async () => {
+    const evidence = app.core.services.researchEvidence!
+    const [evidenceId] = evidence.intake(ref, [{
+      origin: 'web_search', url: thread, source: ResearchRead.seal('We bought an all-inclusive birthday package last spring.'),
+      summary: 'A family described buying a party package.'
+    }]).added
+    expect(evidence.list(ref).find((item) => item.id === evidenceId)?.counts).toBe(true)
+    seeded.page.route(path, {}, 404)
+    await expect(link()).rejects.toMatchObject({ code: 'invalid_state' })
+    expect(evidence.list(ref).find((item) => item.id === evidenceId)?.counts).toBe(true)
+    seeded.page.route(path, threadJson({ id: 'abc', removedByCategory: 'deleted' }, []))
+    await expect(link()).rejects.toMatchObject({ code: 'invalid_state' })
+    expect(evidence.list(ref).find((item) => item.id === evidenceId)).toMatchObject({ source: 'unverifiable', counts: false })
+    expect(evidence.conclusionEvidence(ref)).toEqual([])
   })
 
   it('refuses unverifiable or mismatched links, respects pause and login, and distinguishes a third-party original', async () => {

@@ -9,6 +9,7 @@ import {
 } from '../../../../shared/research'
 import type { Id } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
+import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
 import { AddressLink } from '../AddressLink'
 import { EvidenceSummary } from './labels'
@@ -37,13 +38,14 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
             onClick={() => void refreshThread()}
             data-testid="research-replies-refresh-all"
           >
-            {refreshing.busy ? 'Refreshing replies…' : 'Refresh all threads'}
+            Refresh all threads
           </Button>
         )}
       >
         <Hint>
           Refreshes on the channel's standard monitoring schedule or on demand. Automatic replies are disabled for research threads.
         </Hint>
+        {refreshing.busy && <><Hint>Refreshing replies…</Hint><AiProgressPanel subject={study.id} /></>}
         <ErrorNote error={refreshing.error} />
         {view.threads.length === 0 ? (
           <Hint>Link an existing Reddit thread above to collect replies here, or attach a verifiable link manually below.</Hint>
@@ -99,7 +101,7 @@ export function LinkedThreadCard({
             onClick={onRefresh}
             data-testid="research-replies-refresh"
           >
-            {busy ? 'Refreshing replies…' : 'Refresh replies'}
+            Refresh replies
           </Button>
         </span>
       </div>
@@ -318,7 +320,6 @@ export function ClarificationEditor({
             </Button>
             <Button
               type="button"
-              variant="primary"
               disabled={action.busy || !unchanged || !current || (!!current.review && !current.review.invalidatedAt)}
               onClick={() => void invoke('review')}
               data-testid="research-clarification-review"
@@ -498,6 +499,7 @@ export function ManualLinkCard({
             </Field>
           </div>
         </fieldset>
+        {action.busy && <><Hint>Attaching link…</Hint><AiProgressPanel subject={study.id} /></>}
         <ErrorNote error={action.error} />
         <div className="row study-form-actions">
           <Button
@@ -505,7 +507,7 @@ export function ManualLinkCard({
             disabled={action.busy || inactive || !url.trim() || !summary.trim()}
             data-testid="research-manual-attach"
           >
-            {action.busy ? 'Attaching link…' : 'Attach verifiable link'}
+            Attach verifiable link
           </Button>
         </div>
       </form>

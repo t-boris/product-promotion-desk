@@ -5,7 +5,7 @@
 import type { PositioningAnswers } from './positioning'
 import type {
   AnalysisView, AssumptionState, DecisionStatus, Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, LabelReviewInput, ManualReplyLinkInput, NewStudy,
-  ResearchDraftInput, ResearchQuestionsView, ResearchRepliesView, ResearchStudy, SearchPlan, SearchView,
+  ResearchDraftInput, ResearchQuestionsView, ResearchRepliesView, ResearchStudy, ResearchTranslation, SearchPlan, SearchView,
   StudyChanges, StudyDetail, StudyRef
 } from './research'
 import type { PlaceStatus } from './post-location'
@@ -989,6 +989,7 @@ export interface ApiMethods {
   'research.clarifications.reject': [StudyRef & { clarificationId: Id }, ResearchRepliesView]
   'research.evidence': [StudyRef, EvidenceView]
   'research.evidence.setIncluded': [EvidenceRef & { included: boolean }, Evidence]
+  'research.evidence.translate': [EvidenceRef, ResearchTranslation]
   'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]
   'research.analysis': [StudyRef, AnalysisView]
   'research.analysis.review': [EvidenceRef & { input: LabelReviewInput }, AnalysisView]

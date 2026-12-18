@@ -64,14 +64,15 @@ export class ResearchQuestions {
     const profiles = new ChannelsStore(this.core.db, this.core.clock, this.core.repos)
     const profileKind = account.profileId ? profiles.profile(account.profileId)?.profile.kind ?? null : null
     const language = channelLanguage(channel.settings.languages)
-    const disclosure = `${translateText('Disclosure: I am affiliated with', language === 'Russian' ? 'ru' : 'en')} ${productName}.`
+    const disclosureRequired = language !== 'English' && language !== 'Russian'
+    const disclosure = disclosureRequired ? '' : `${translateText('Disclosure: I am affiliated with', language === 'Russian' ? 'ru' : 'en')} ${productName}.`
     const choice = {
       channelId: channel.id, platform: channel.platform, target: channel.target, destination: channel.url,
       accountId: account.id, author: account.identity || account.label, identity: account.identity,
       role: account.role?.name ?? null, profileKind,
-      disclosure
+      disclosure, ...(disclosureRequired ? { disclosureRequired: true } : {})
     }
-    return { ...choice, suggestion: suggestion(study, language), key: sha256(JSON.stringify({ ...choice, profileId: account.profileId, kind: account.kind, label: account.label })) }
+    return { ...choice, suggestion: suggestion(study, language), key: sha256(JSON.stringify({ ...choice, ...(disclosureRequired ? { language } : {}), profileId: account.profileId, kind: account.kind, label: account.label })) }
   }
 
   private choice(study: ResearchStudy, channelId: Id, key: string): ResearchDraftTarget {
@@ -125,13 +126,17 @@ export class ResearchQuestions {
       }
       if (!input || typeof input !== 'object') throw new ApiError('invalid_input', 'The draft is missing.')
       const target = this.choice(study, input.channelId, input.targetKey)
+      if (target.disclosureRequired) {
+        target.disclosure = requireText(input.disclosure, 'The affiliation disclosure')
+        if (target.disclosure.length > 1000) throw new ApiError('invalid_input', 'The affiliation disclosure is too long.')
+      }
       const title = requireText(input.title, 'The title')
       const text = requireText(input.text, 'The question text')
       if (title.length > 300 || researchDraftText(text, target.disclosure).length > 40000) {
         throw new ApiError('invalid_input', 'The research question is too long.')
       }
       if (previous && !previous.rejectedAt && previous.questionVersion === study.version &&
-        previous.title === title && previous.text === text && previous.target.key === target.key) return
+        previous.title === title && previous.text === text && previous.target.key === target.key && previous.target.disclosure === target.disclosure) return
       this.core.db.prepare(`
         INSERT INTO research_draft_versions (id, study_id, version, question_version, channel_id, account_id, target_json, title, text, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -199,7 +204,11 @@ export class ResearchQuestions {
     }
     const verified = await this.evidence.checkThread(ref, { channelId, externalId, url: address }, async () => {
       try {
-        const post = await connector.fetchThread(ctx, externalId, () => {})
+        const post = await connector.fetchThread(ctx, externalId, (removedId) => {
+          this.studies.startJob(ref, () => undefined)
+          if (removedId === externalId) this.evidence.observeRemoval(ref, address)
+          else if (/^t1_/.test(removedId)) this.evidence.observeRemoval(ref, address, removedId)
+        })
         // The returned permalink must identify the actual community, not merely the supplied post id.
         if (!post || post.externalId !== externalId || !publicAddress(post.url) ||
           redditThread(post.url, target.target) !== externalId ||
@@ -223,7 +232,7 @@ export class ResearchQuestions {
         VALUES (?, ?, ?, ?, ?, ?, 'owner_link', ?, ?, ?)
       `).run(newId(), study.id, version, JSON.stringify(target), externalId, address,
         Number(verified.originalAuthorMatches), this.core.clock.now().toISOString(), Number(verified.originalIsOwn))
-      if (verified.originalIsOwn) this.evidence.markMatchingSourceRemoved(ref, address, false)
+      if (verified.originalIsOwn) this.evidence.observeOwn(ref, address)
       this.evidence.quarantineGenericThread(study.productId, channelId, externalId)
     })
     if (!verified) throw new ApiError('invalid_state', 'The thread could not be verified. Try again when it is accessible.')

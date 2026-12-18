@@ -87,6 +87,7 @@ export interface Evidence extends Record<CorrectableField, string> {
 }
 
 export type EvidenceCorrections = Partial<Record<CorrectableField, string | null>>
+export type ResearchTranslation = Pick<Evidence, 'summary' | 'relevance' | EvidenceField>
 export type EvidenceRef = StudyRef & { evidenceId: Id }
 
 /** A conclusion as it was made: its text and the records it stood on then. Never rewritten afterwards. */
@@ -158,6 +159,8 @@ export interface ResearchDraftTarget {
   role: string | null
   profileKind: ProfileKind | null
   disclosure: string
+  /** Other channel languages require the owner to supply the affiliation sentence. */
+  disclosureRequired?: boolean
   suggestion?: { title: string; text: string }
   /** Fingerprint of the exact choice displayed to the owner. */
   key: string
@@ -168,6 +171,7 @@ export interface ResearchDraftInput {
   targetKey: string
   title: string
   text: string
+  disclosure?: string
 }
 
 export interface ResearchDraftReview {

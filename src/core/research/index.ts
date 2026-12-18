@@ -6,6 +6,7 @@ import { ResearchQuestions } from './questions'
 import { ResearchReplies } from './replies'
 import { ResearchSearch } from './search'
 import { ResearchStudies } from './studies'
+import { translateEvidence } from './translate'
 
 export function register(core: Core): void {
   const studies = new ResearchStudies(core)
@@ -50,6 +51,7 @@ export function register(core: Core): void {
     // Reading and the owner's curation only. Records enter through ResearchEvidence.intake, which no screen can call.
     'research.evidence': (ref) => evidence.overview(ref),
     'research.evidence.setIncluded': (ref) => evidence.setIncluded(ref, ref.included),
+    'research.evidence.translate': (ref) => translateEvidence(core, studies, evidence, ref),
     'research.evidence.correct': (ref) => evidence.correct(ref, ref.changes),
     'research.analysis': (ref) => analysis.view(ref),
     'research.analysis.review': (ref) => analysis.review(ref, ref.input),

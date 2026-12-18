@@ -28,6 +28,8 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
   const [changes, setChanges] = useState<Partial<StudyContext>>({})
   const [touched, setTouched] = useState(false)
   const blank = !question.trim()
+  const changed = !study || question.trim() !== study.question || stage !== study.stage ||
+    CONTEXT_FIELDS.some(([key]) => changes[key] !== undefined && changes[key]?.trim() !== study[key])
   const [save, saving] = useAction(async () => {
     const saved = study
       ? await call('research.update', {
@@ -40,7 +42,7 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
 
   return (
     <Card title={study ? 'Edit study' : 'New study'} className="study-form">
-      <form onSubmit={(event) => { event.preventDefault(); if (!blank && !saving.busy) void save() }}>
+      <form onSubmit={(event) => { event.preventDefault(); if (!blank && changed && !saving.busy) void save() }}>
         <Field label="Your question, in plain words">
           <textarea
             autoFocus className="input" required rows={3} value={question} disabled={saving.busy} data-testid="research-question"
@@ -78,10 +80,11 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
             ))}
           </div>
         </Disclosure>
+        {!changed && <Hint>No changes to save.</Hint>}
         <ErrorNote error={saving.error} />
         <div className="row study-form-actions">
           <Button onClick={onCancel} disabled={saving.busy}>Cancel</Button>
-          <Button type="submit" variant={variant} disabled={blank || saving.busy} data-testid="research-save">{study ? 'Save changes' : 'Create study'}</Button>
+          <Button type="submit" variant={variant} disabled={blank || !changed || saving.busy} data-testid="research-save">{study ? 'Save changes' : 'Create study'}</Button>
         </div>
       </form>
     </Card>

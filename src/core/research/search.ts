@@ -149,6 +149,9 @@ export class ResearchSearch {
         this.remember(study, plan, runId, results)
         if (results[i].status === 'interrupted') break
       }
+      if (reader.collected.size && !results.some((result) => result.status === 'interrupted')) {
+        await this.core.services.researchAnalysis?.labelPending(ref, [...reader.collected])
+      }
     } finally {
       this.running.delete(study.id)
       this.core.events.changed('research')

@@ -750,5 +750,118 @@ CREATE TABLE research_retired_reviews (
   retired_at TEXT NOT NULL
 );
 `
+  },
+  {
+    id: 425,
+    name: 'research product source observations and quote cleanup',
+    sql: `
+-- Persist source identities independently of a linked question or particular study.
+CREATE TABLE research_source_observations (
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  address TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('own', 'removed')),
+  revision INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (product_id, address, kind)
+);
+UPDATE research_evidence SET quote = '' WHERE id IN (SELECT evidence_id FROM research_corrections WHERE field = 'quote');
+DELETE FROM research_retired_reviews WHERE label = 'quote';
+-- The old guard covered only a subsequent connector write. Minimize copies
+-- already present in the generic reader, including shared product channels.
+CREATE TEMP TABLE research_migration_guard AS
+SELECT DISTINCT s.product_id, c.platform, t.external_id, t.url
+FROM research_threads t JOIN research_studies s ON s.id = t.study_id JOIN channels c ON c.id = t.channel_id
+UNION
+SELECT s.product_id, 'reddit',
+  't3_' || replace(CASE WHEN instr(e.address, '/_/') > 0 THEN substr(e.address, 1, instr(e.address, '/_/') - 1) ELSE e.address END,
+                  'https://reddit.com/comments/', ''), e.address
+FROM research_evidence e JOIN research_studies s ON s.id = e.study_id
+WHERE e.address LIKE 'https://reddit.com/comments/%';
+CREATE TEMP TABLE research_migration_accounts AS
+SELECT DISTINCT product_id, account_id FROM (
+  SELECT product_id, id AS account_id FROM accounts
+  UNION SELECT product_id, account_id FROM channels
+  UNION SELECT o.product_id, a.account_id FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id WHERE a.state = 'confirmed'
+);
+CREATE TEMP TABLE research_migration_identities AS
+SELECT DISTINCT m.product_id,
+  CASE WHEN lower(trim(a.identity)) LIKE '/u/%' THEN substr(lower(trim(a.identity)), 4)
+       WHEN lower(trim(a.identity)) LIKE 'u/%' THEN substr(lower(trim(a.identity)), 3)
+       WHEN lower(trim(a.identity)) LIKE '@%' THEN substr(lower(trim(a.identity)), 2)
+       ELSE lower(trim(a.identity)) END AS identity
+FROM research_migration_accounts m JOIN accounts a ON a.id = m.account_id
+WHERE trim(coalesce(a.identity, '')) <> '';
+CREATE TEMP TABLE research_migration_records AS
+SELECT 'discussion' AS kind, d.id, c.product_id, c.id AS channel_id, d.external_id, d.author, 0 AS own
+FROM discussions d JOIN channels c ON c.id = d.channel_id
+WHERE EXISTS (SELECT 1 FROM research_migration_guard g WHERE g.product_id = c.product_id AND g.platform = c.platform AND g.external_id = d.external_id)
+UNION ALL
+SELECT 'finding', f.id, c.product_id, c.id, f.external_id, f.author, f.is_own
+FROM findings f JOIN channels c ON c.id = f.channel_id
+WHERE EXISTS (SELECT 1 FROM research_migration_guard g WHERE g.product_id = c.product_id AND g.platform = c.platform
+  AND (g.external_id = f.external_id OR (g.url <> '' AND g.url = f.url)
+    OR (g.platform = 'reddit' AND substr(g.external_id, 1, 3) = 't3_'
+      AND instr(lower(f.url) || '/', '/comments/' || substr(g.external_id, 4) || '/') > 0)));
+UPDATE research_migration_records AS r SET own = 1 WHERE EXISTS (
+  SELECT 1 FROM research_migration_identities i WHERE i.product_id = r.product_id AND i.identity =
+    CASE WHEN lower(trim(r.author)) LIKE '/u/%' THEN substr(lower(trim(r.author)), 4)
+         WHEN lower(trim(r.author)) LIKE 'u/%' THEN substr(lower(trim(r.author)), 3)
+         WHEN lower(trim(r.author)) LIKE '@%' THEN substr(lower(trim(r.author)), 2)
+         ELSE lower(trim(r.author)) END
+) OR EXISTS (
+  SELECT 1 FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id
+  JOIN channels sc ON sc.id = o.channel_id JOIN channels rc ON rc.id = r.channel_id
+  WHERE a.state = 'confirmed' AND a.result_external_id = r.external_id
+  AND sc.platform = rc.platform AND (o.product_id = r.product_id OR a.account_id = rc.account_id)
+);
+UPDATE discussions SET
+  title = CASE WHEN trim(title) = '' THEN '' ELSE '[source text omitted]' END,
+  body = CASE WHEN trim(body) = '' THEN '' ELSE '[source text omitted]' END
+WHERE id IN (SELECT id FROM research_migration_records WHERE kind = 'discussion' AND own = 0);
+UPDATE comments AS m SET body = CASE WHEN trim(body) = '' THEN '' ELSE '[source text omitted]' END
+WHERE m.is_own = 0 AND EXISTS (
+  SELECT 1 FROM research_migration_records r WHERE r.kind = 'discussion' AND r.id = m.discussion_id
+    AND NOT EXISTS (
+      SELECT 1 FROM research_migration_identities i WHERE i.product_id = r.product_id AND i.identity =
+        CASE WHEN lower(trim(m.author)) LIKE '/u/%' THEN substr(lower(trim(m.author)), 4)
+             WHEN lower(trim(m.author)) LIKE 'u/%' THEN substr(lower(trim(m.author)), 3)
+             WHEN lower(trim(m.author)) LIKE '@%' THEN substr(lower(trim(m.author)), 2)
+             ELSE lower(trim(m.author)) END
+    ) AND NOT EXISTS (
+      SELECT 1 FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id
+      JOIN channels sc ON sc.id = o.channel_id JOIN channels rc ON rc.id = r.channel_id
+      WHERE a.state = 'confirmed' AND a.result_external_id = m.external_id
+      AND sc.platform = rc.platform AND (o.product_id = r.product_id OR a.account_id = rc.account_id)
+    )
+);
+UPDATE findings SET title = CASE WHEN trim(title) = '' THEN '' ELSE '[source text omitted]' END,
+  body = CASE WHEN trim(body) = '' THEN '' ELSE '[source text omitted]' END,
+  relation = CASE WHEN trim(relation) = '' THEN '' ELSE '[source text omitted]' END
+WHERE id IN (SELECT id FROM research_migration_records WHERE kind = 'finding' AND own = 0);
+UPDATE findings SET about = '', thread = '', reply_to = '', suggested_comment = '', analysis = '', topics_json = '[]'
+WHERE id IN (SELECT id FROM research_migration_records WHERE kind = 'finding');
+UPDATE finding_comments AS m SET text = CASE WHEN trim(text) = '' THEN '' ELSE '[source text omitted]' END
+WHERE EXISTS (SELECT 1 FROM research_migration_records r WHERE r.kind = 'finding' AND r.id = m.finding_id
+  AND NOT EXISTS (SELECT 1 FROM research_migration_identities i WHERE i.product_id = r.product_id AND i.identity =
+    CASE WHEN lower(trim(m.author)) LIKE '/u/%' THEN substr(lower(trim(m.author)), 4)
+         WHEN lower(trim(m.author)) LIKE 'u/%' THEN substr(lower(trim(m.author)), 3)
+         WHEN lower(trim(m.author)) LIKE '@%' THEN substr(lower(trim(m.author)), 2)
+         ELSE lower(trim(m.author)) END));
+DROP TABLE research_migration_records;
+DROP TABLE research_migration_identities;
+DROP TABLE research_migration_accounts;
+DROP TABLE research_migration_guard;
+`
+  },
+  {
+    id: 426,
+    name: 'invalidate research draft reviews on channel disclosure language change',
+    sql: `
+CREATE TRIGGER research_review_channel_language_changed AFTER UPDATE OF settings_json ON channels
+WHEN json_extract(OLD.settings_json, '$.languages') IS NOT json_extract(NEW.settings_json, '$.languages')
+BEGIN
+  UPDATE research_draft_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND draft_id IN (SELECT id FROM research_draft_versions WHERE channel_id = OLD.id);
+END;
+`
   }
 ]

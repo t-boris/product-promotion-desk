@@ -65,6 +65,7 @@ export function DraftEditor({ study, view, reload }: { study: ResearchStudy; vie
   const [key, setKey] = useState(current?.target.key ?? '')
   const [title, setTitle] = useState(current?.title ?? view.suggestion.title)
   const [text, setText] = useState(current?.text ?? view.suggestion.text)
+  const [disclosure, setDisclosure] = useState(current?.target.disclosure ?? "")
   const target = view.targets.find((choice) => choice.key === key)
   const selectTarget = (nextKey: string) => {
     const previous = target?.suggestion ?? view.suggestion
@@ -72,15 +73,17 @@ export function DraftEditor({ study, view, reload }: { study: ResearchStudy; vie
     // Once saved or edited, the draft remains the owner's text.
     if (!current && title === previous.title) setTitle(next.title)
     if (!current && text === previous.text) setText(next.text)
+    setDisclosure(view.targets.find((choice) => choice.key === nextKey)?.disclosure ?? "")
     setKey(nextKey)
   }
-  const unchanged = !!current && current.target.key === key && current.title === title.trim() && current.text === text.trim()
+  const effectiveDisclosure = target?.disclosureRequired ? disclosure.trim() : target?.disclosure ?? ""
+  const unchanged = !!current && current.target.key === key && current.title === title.trim() && current.text === text.trim() && current.target.disclosure === effectiveDisclosure
   const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
     if (operation === 'save') {
       if (!target) return
       await call('research.questions.save', {
         ...ref, questionVersion: study.version, expectedDraftId: latest?.id ?? null,
-        draft: { channelId: target.channelId, targetKey: target.key, title, text }
+        draft: { channelId: target.channelId, targetKey: target.key, title, text, ...(target.disclosureRequired ? { disclosure } : {}) }
       })
     } else if (operation === 'review' && current) {
       await call('research.questions.review', { ...ref, draftId: current.id })
@@ -90,6 +93,9 @@ export function DraftEditor({ study, view, reload }: { study: ResearchStudy; vie
     reload()
   })
   const busy = action.busy
+  const missing = !target ? 'Choose a community and account' : !title.trim() ? 'Enter a title.' : !text.trim() ? 'Enter the question text.' :
+    !effectiveDisclosure ? 'Write your affiliation disclosure in the channel language.' : null
+  const reviewReason = missing ?? (!unchanged ? 'Save a draft version before marking it reviewed.' : current?.review && !current.review.invalidatedAt ? 'This version is already reviewed locally.' : null)
   return (
     <Card title="Research question draft" actions={current && !unchanged ? <Badge tone="warn">Unsaved edits</Badge> : latest && <DraftStatus draft={latest} version={study.version} />}>
       <Hint>Prepare a question about past experience. Local review is available. Research publishing is disabled.</Hint>
@@ -101,15 +107,20 @@ export function DraftEditor({ study, view, reload }: { study: ResearchStudy; vie
           {target && !target.identity && <Hint tone="warn">Account identity has not been confirmed yet.</Hint>}
           <Field label="Title"><input className="input" value={title} maxLength={300} data-testid="research-draft-title" onChange={(event) => setTitle(event.target.value)} /></Field>
           <Field label="Text"><textarea className="input" value={text} rows={5} maxLength={39000} data-testid="research-draft-text" onChange={(event) => setText(event.target.value)} /></Field>
-          {target && <Field label="Affiliation disclosure" hint="Included at the end of the question."><div className="research-disclosure" translate="no" data-testid="research-disclosure">{target.disclosure}</div></Field>}
+          {target && <Field label="Affiliation disclosure" hint="Included at the end of the question.">
+            {target.disclosureRequired ? <textarea className="input" value={disclosure} rows={2} maxLength={1000} required
+              onChange={(event) => setDisclosure(event.target.value)} data-testid="research-disclosure" placeholder="State your connection to this product in the channel language." />
+              : <div className="research-disclosure" translate="no" data-testid="research-disclosure">{target.disclosure}</div>}
+          </Field>}
         </fieldset>
       ) : <Hint>Add a Reddit community and account to this product to prepare a draft.</Hint>}
       <ErrorNote error={action.error} />
       <div className="row study-form-actions research-draft-actions">
         {latest && !latest.rejectedAt && <Button variant="quiet" disabled={busy} onClick={() => void invoke('reject')} data-testid="research-draft-reject">Reject draft</Button>}
-        <Button disabled={busy || !target || unchanged || !title.trim() || !text.trim()} onClick={() => void invoke('save')} data-testid="research-draft-save">Save draft version</Button>
-        <Button variant="primary" disabled={busy || !target || !unchanged || (!!current?.review && !current.review.invalidatedAt)} onClick={() => void invoke('review')} data-testid="research-draft-review">Mark reviewed</Button>
+        <Button disabled={busy || !!missing || unchanged} onClick={() => void invoke('save')} data-testid="research-draft-save">Save draft version</Button>
+        <Button variant="primary" disabled={busy || !!reviewReason} onClick={() => void invoke('review')} data-testid="research-draft-review">Mark reviewed</Button>
       </div>
+      {reviewReason && <Hint>{reviewReason}</Hint>}
       {!!view.drafts.length && <Disclosure title="Draft history" aside={String(view.drafts.length)} testId="research-draft-history">
         <ol className="study-history" reversed>
           {view.drafts.map((draft) => (
@@ -163,9 +174,10 @@ export function ThreadLinks({ study, view, reload }: { study: ResearchStudy; vie
         <Field label="Existing thread URL"><input className="input" value={url} type="url" placeholder="https://…" maxLength={2000}
           data-testid="research-question-link" onChange={(event) => setUrl(event.target.value)} /></Field>
         <Button disabled={!target || !url.trim()} onClick={() => void link()} data-testid="research-question-link-verify">
-          {action.busy ? 'Verifying thread…' : 'Verify and link thread'}
+          Verify and link thread
         </Button>
       </fieldset>
+      {action.busy && <Hint>Verifying thread…</Hint>}
       <ErrorNote error={action.error} />
     </Card>
   )

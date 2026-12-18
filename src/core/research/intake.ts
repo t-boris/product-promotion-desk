@@ -10,7 +10,7 @@ import { ApiError } from '../../shared/api'
 import { EVIDENCE_FIELDS, EVIDENCE_LIMITS, EVIDENCE_ORIGINS, type EvidenceField, type EvidenceOrigin } from '../../shared/research'
 import type { Id, IsoTime } from '../../shared/types'
 import { holdsCredential, isRecord } from '../assist/kit'
-import { childNames, scrubText } from './scrub'
+import { childNames, scrubText, withoutPersonalData } from './scrub'
 import { cleanLabels, readLabels, type LabelInput } from './labels'
 
 const MARK = '[research read]'
@@ -86,12 +86,36 @@ export function canonicalAddress(raw: unknown): string | null {
   return `https://${host}${url.port ? `:${url.port}` : ''}${path}${query}`
 }
 
-/** The link the owner opens: the address as it was given, without credentials or a fragment. */
-function openLink(raw: string): string {
-  const url = new URL(raw.trim())
-  url.username = ''
-  url.password = ''
+/** A public citation, without title slugs on Reddit, tracking, contacts or credentials. */
+export function publicAddress(value: unknown, names: readonly string[] = []): string | null {
+  const address = canonicalAddress(value)
+  if (!address || typeof value !== 'string') return null
+  const url = new URL(value)
+  if (url.username || url.password || url.port || url.hostname.endsWith('.localhost')) return null
+  if (/^https:\/\/reddit\.com\/comments\/[a-z0-9]+(?:\/_\/[a-z0-9]+)?$/.test(address)) return address
+  try {
+    const host = url.hostname.toLowerCase().replace(/^www\./, '')
+    // A social profile can be a contact. Keep recognized publication addresses, with the same checks on their contents.
+    const publication = (host === 'instagram.com' && /^\/(?:p|reel|tv)\/[a-z0-9_-]+\/?$/i.test(url.pathname)) ||
+      (host === 'facebook.com' && /\/posts\/|\/permalink\.php$|\/watch\/?$/i.test(url.pathname)) ||
+      (host === 't.me' && /^\/[a-z0-9_]+\/\d+\/?$/i.test(url.pathname))
+    const canonical = new URL(address)
+    // A standalone numeric resource ID in a path (or an explicitly named ID parameter) is source metadata.
+    // Leave all other numbers, separated or embedded in slugs, subject to the contact check.
+    const path = decodeURIComponent(canonical.pathname).replace(/(^|\/)\d{7,15}(?=\/|$)/g, '$1')
+    const query = new URLSearchParams(canonical.search)
+    for (const [key, entry] of query) {
+      if (/^(?:id|[pt]|fbid|story_fbid|(?:post|thread|topic|story|message|comment|article|publication|video)(?:[_-]?id)?)$/i.test(key) && /^\d{7,15}$/.test(entry)) query.set(key, '')
+    }
+    const decoded = `${publication ? '' : host}${path}${query.size ? `?${decodeURIComponent(query.toString())}` : ''}`.replace(/[+_]/g, ' ')
+    if (holdsCredential(decoded) || /[<>@\\]|(?:^|[?&])(?:key|token|auth|signature|session|password|phone|telephone|tel|email|contact|handle|username)=/i.test(decoded) ||
+        withoutPersonalData(decoded, { names }) !== decoded) return null
+  } catch {
+    return null
+  }
+  // Keep the original public host and path for opening the citation, but strip tracking and fragments.
   url.hash = ''
+  url.search = new URL(address).search
   return url.toString()
 }
 
@@ -139,6 +163,18 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 const flat = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ').trim()
 const words = (value: string): string => flat(value.replace(/[^\p{L}\p{N}]+/gu, ' '))
 
+/** Context discovered in one part of the source protects every extracted value and retained owner correction. */
+export function sourceNames(input: unknown): string[] {
+  if (!isRecord(input)) return []
+  const given = Array.isArray(input.names) ? input.names.filter((name): name is string => typeof name === 'string') : []
+  const fields = ['title', 'channel', 'region', 'summary', 'relevance', ...EVIDENCE_FIELDS].map((field) => text(input[field]))
+  const quote = text(Array.isArray(input.quote) ? input.quote[0] : input.quote)
+  const theme = isRecord(input.labels) ? text(input.labels.theme) : ''
+  const original = input.source instanceof ResearchRead ? String(ResearchRead.open(input.source)) : ''
+  // Each field is a statement of its own: don't accidentally combine words from two fields into a name.
+  return [...new Set([...given, ...[...fields, quote, theme, original].flatMap(childNames)])]
+}
+
 /** Detect source passages in a field, including a longer copied passage hidden in an otherwise new sentence. */
 export function copiesSourceText(value: string, original: string): boolean {
   const passage = flat(value).replace(/…$/, '')
@@ -151,6 +187,8 @@ export function copiesSourceText(value: string, original: string): boolean {
   // Comparison by words also detects copying with changed punctuation or whitespace. Brief factual labels such as
   // "Paid $250" may still use the source's terms, but extended passages belong exclusively in the single quote field.
   const sourceWords = ` ${words(source)} `
+  const passageWords = ` ${words(passage)} `
+  if (complete.map(words).some((part) => part !== '' && passageWords.includes(` ${part} `))) return true
   const tokens = words(passage).split(' ')
   for (let index = 0; index < tokens.length; index++) {
     let chunk = tokens[index]!
@@ -165,7 +203,7 @@ function quotesWholeSource(quote: string, source: string): boolean {
   const quoted = words(quote)
   if (!quoted) return false
   const parts = [source, ...source.split('\n')].map(words).filter(Boolean)
-  return parts.some((part) => quoted === part || (part.length >= 32 && ` ${quoted} `.includes(` ${part} `)))
+  return parts.some((part) => ` ${quoted} `.includes(` ${part} `))
 }
 
 function publishedAt(value: unknown): IsoTime | null {
@@ -194,14 +232,14 @@ export function minimize(input: unknown): Minimized {
   if (Object.values(raw).some(holdsCredential)) return { ok: false, reason: 'The source holds a password or a key.' }
 
   // A name given away in one field is removed from all of them.
-  const given = Array.isArray(input.names) ? input.names.filter((name): name is string => typeof name === 'string') : []
-  // Each field is read as a statement of its own: the last word of one and the first word of the next are not "a child and its name".
   const theme = isRecord(input.labels) ? text(input.labels.theme) : ''
   const original = input.source instanceof ResearchRead ? String(ResearchRead.open(input.source)) : ''
-  const names = [...new Set([...given, ...Object.values(raw).flatMap(childNames), ...childNames(theme), ...childNames(original)])]
+  const names = sourceNames(input)
+  const url = publicAddress(input.url, names)
+  if (!url) return { ok: false, reason: 'Use a public thread link without personal data or credentials.' }
   const clean = (value: string, max: number): string => scrubText(value, max, { names })
   const record: MinimalEvidence = {
-    address, url: openLink(String(input.url)), origin,
+    address, url, origin,
     channelId: typeof input.channelId === 'string' && input.channelId !== '' ? input.channelId : null,
     channel: clean(raw.channel, EVIDENCE_LIMITS.channel), title: clean(raw.title, EVIDENCE_LIMITS.title),
     publishedAt: publishedAt(input.publishedAt), region: clean(raw.region, EVIDENCE_LIMITS.region),
@@ -216,7 +254,7 @@ export function minimize(input: unknown): Minimized {
     // The reader may have supplied a title, a short post and individual comments on separate lines. Compare both the
     // original and its scrubbed form, before the storage bounds remove part of a copied passage.
     const scrubbed = original.split('\n').map((part) => clean(part, 20_000)).join('\n')
-    const copied = (['summary', 'relevance', ...EVIDENCE_FIELDS] as const).some((field) =>
+    const copied = (['summary', 'relevance', 'region', ...EVIDENCE_FIELDS] as const).some((field) =>
       copiesSourceText(raw[field], original) || copiesSourceText(record[field], scrubbed)
     )
     if (copied) return { ok: false, reason: 'The summary copies the source text.' }

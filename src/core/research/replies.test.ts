@@ -348,6 +348,93 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await evidenceView()).items.every((item) => item.counts)).toBe(true)
   })
 
+  it('validates zero-count monitor listings against the actual thread and preserves replies on a truncated listing', async () => {
+    const comments = [
+      commentThing({ id: 'c1', author: 'buyer_a', body: 'We hired a team to help in Miami.' }),
+      commentThing({ id: 'c2', author: 'buyer_b', body: 'We hosted our celebration outdoors.' })
+    ]
+    await linkThread('maria_vivaa', comments)
+    await app.core.router.call('research.replies.refresh', ref)
+    seeded.page.route(listingPath, listing([postThing({ id: 'abc', author: 'maria_vivaa', numComments: 0 })]))
+    await app.core.services.monitor!.runChannel(seeded.channel.id, { scheduled: true })
+    expect((await repliesView()).threads[0]).toMatchObject({ activeMessages: 2, uniqueMessages: 2 })
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, []))
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await repliesView()).threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: true })
+  })
+
+  it('does not revive invalidated grouped facts until a surviving reply is actually read, then removes an edited-away region', async () => {
+    const first = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 in Miami for cleanup and decorations.' })
+    const second = commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'We hired a team in Miami to put everything away afterward.' })
+    await linkThread('maria_vivaa', [first, second])
+    await app.core.router.call('research.replies.refresh', ref)
+    const view = (await evidenceView()).items[0]!
+    expect(view).toMatchObject({ region: 'Miami', counts: true })
+    app.core.services.researchEvidence!.observeRemoval(ref, threadUrl, 't1_c1')
+    seeded.page.route(threadPath, [listing([postThing({ id: 'abc', author: 'maria_vivaa', numComments: 1 })]), null])
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items[0]).toMatchObject({ counts: false })
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 1 }, [second]))
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items[0]).toMatchObject({ region: 'Miami', counts: true })
+    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([])
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 1 }, [
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'We hired a team to take down a large canopy.' })
+    ]))
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items[0]).toMatchObject({ id: view.id, region: '', counts: true })
+  })
+
+  it('preserves a grouped story on an incomplete edit, records pending extraction, and processes the unchanged edited message on a complete retry', async () => {
+    const first = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 in Miami for a setup crew.' })
+    const second = commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'We were celebrating a birthday and wanted more time together.' })
+    await linkThread('maria_vivaa', [first, second])
+    await app.core.router.call('research.replies.refresh', ref)
+    const original = (await evidenceView()).items[0]!
+    const originalHash = app.core.db.prepare("SELECT content_hash FROM research_thread_messages WHERE message_external_id = 't1_c1'").get()
+    const edited = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'Actually we held a free park picnic and brought our own supplies.' })
+    const extractionCalls = engine.calls.filter((task) => task.label === 'research.replies.extract').length
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [edited]))
+    const partial = await app.core.router.call('research.replies.refresh', ref)
+    expect(partial.threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: true, lastErrorKind: 'failed' })
+    expect(engine.calls.filter((task) => task.label === 'research.replies.extract')).toHaveLength(extractionCalls)
+    expect((await evidenceView()).items[0]).toMatchObject({ id: original.id, summary: original.summary, region: 'Miami', counts: true })
+    expect(app.core.db.prepare("SELECT content_hash FROM research_thread_messages WHERE message_external_id = 't1_c1'").get()).not.toEqual(originalHash)
+    expect(app.core.db.prepare("SELECT COUNT(*) AS n FROM research_thread_messages WHERE extraction_pending = 1").get()).toEqual({ n: 2 })
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [edited, second]))
+    const completed = await app.core.router.call('research.replies.refresh', ref)
+    expect(completed.threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: false, lastError: null })
+    expect((await evidenceView()).items[0]).toMatchObject({ id: original.id, region: '', counts: true })
+    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([])
+    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.free.evidenceIds).toEqual([original.id])
+  })
+
+  it('rejects an older pending extraction after a connected search observes thread removal', async () => {
+    const comments = [commentThing({ id: 'c1', author: 'buyer', body: 'We paid $250 for setup in Miami.' })]
+    await linkThread('another_parent', comments)
+    let started!: () => void
+    let release!: (answer: string) => void
+    const ready = new Promise<void>((resolve) => { started = resolve })
+    engine.on('research.replies.extract', () => {
+      started()
+      return new Promise<string>((resolve) => { release = resolve })
+    })
+    const pending = app.core.router.call('research.replies.refresh', ref)
+    await ready
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'another_parent', removedByCategory: 'moderator' }, []))
+    const { plan } = await app.core.router.call('research.search', ref)
+    const result = await app.core.router.call('research.search.run', { ...ref, version: 1, plan: { ...plan, web: false, links: [{ url: threadUrl, channelId: seeded.channel.id }] } })
+    expect(result.results[0]?.status).toBe('removed')
+    release(JSON.stringify({ stories: [{
+      index: 0, summary: 'A parent purchased assistance.', relevance: 'Past experience', region: 'Miami', quote: '',
+      situation: 'Celebration', difficulty: '', action: 'Hired assistance', outcome: 'Finished', spending: '$250',
+      payment: 'paid', price: '$250', scenario: 'purchase', theme: '', stances: []
+    }] }))
+    await pending
+    expect((await repliesView()).threads[0]).toMatchObject({ threadState: 'removed', lastErrorKind: 'removed', activeMessages: 0 })
+    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([])
+  })
+
   it('recognizes deleted original threads in scheduled monitoring and retires matching source evidence', async () => {
     const evidence = app.core.services.researchEvidence!
     evidence.intake(ref, [{
@@ -796,6 +883,65 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
       for (const name of ['research_linked_threads', 'research_thread_messages', 'research_clarification_drafts', 'research_clarification_reviews']) {
         expect(core.db.prepare(`SELECT * FROM ${name}`).all()).toEqual([])
       }
+    } finally {
+      await core.shutdown()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('upgrades from 424 by minimizing guarded generic third-party rows across channels only, preserving own text and edit hashes on reopen', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'research-425-'))
+    const dbPath = join(dir, 'desk.sqlite')
+    const db = new Database(dbPath)
+    db.pragma('foreign_keys = ON')
+    db.exec('CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+    for (const m of MIGRATIONS.filter((migration) => migration.id < 425)) {
+      db.exec(m.sql)
+      db.prepare("INSERT INTO schema_migrations VALUES (?, ?, 'then')").run(m.id, m.name)
+    }
+    db.exec(`
+      INSERT INTO products (id, name, created_at, updated_at) VALUES ('p', 'VIVAA', 'then', 'then'), ('q', 'Natal Mystic', 'then', 'then');
+      INSERT INTO accounts (id, platform, label, status, identity, partition, created_at) VALUES ('a', 'reddit', 'Maria', 'ready', 'maria', 'persist:a', 'then');
+      INSERT INTO channels (id, product_id, account_id, connector_id, platform, target, url, settings_json, created_at) VALUES
+        ('c', 'p', 'a', 'reddit', 'reddit', 'r/test', 'https://reddit.com/r/test/', '{}', 'then'),
+        ('d', 'p', 'a', 'reddit', 'reddit', 'r/other', 'https://reddit.com/r/other/', '{}', 'then'),
+        ('f', 'q', 'a', 'reddit', 'reddit', 'r/test', 'https://reddit.com/r/test/', '{}', 'then');
+      INSERT INTO research_studies (id, product_id, created_at, updated_at) VALUES ('s', 'p', 'then', 'then');
+      INSERT INTO research_questions VALUES ('s', 1, 'Question', 'then');
+      INSERT INTO research_threads VALUES ('s', 'c', 't3_abc', 'https://reddit.com/comments/abc', 'then');
+      INSERT INTO discussions (id, channel_id, external_id, url, title, author, body, first_seen_at, last_seen_at) VALUES
+        ('guarded', 'd', 't3_abc', 'https://reddit.com/comments/abc', 'Private title', 'buyer', 'Private body', 'then', 'then'),
+        ('own', 'c', 't3_abc', 'https://reddit.com/comments/abc', 'Own title', 'u/maria', 'Own body', 'then', 'then'),
+        ('ordinary', 'c', 't3_other', 'https://reddit.com/comments/other', 'Ordinary title', 'buyer', 'Ordinary body', 'then', 'then'),
+        ('foreign', 'f', 't3_abc', 'https://reddit.com/comments/abc', 'Foreign title', 'buyer', 'Foreign body', 'then', 'then');
+      INSERT INTO comments (id, discussion_id, channel_id, external_id, author, body, url, is_own, content_hash, first_seen_at, last_seen_at) VALUES
+        ('buyer', 'guarded', 'd', 't1_c1', 'buyer', 'Private reply', 'https://reddit.com/comments/abc/_/c1', 0, 'buyer-hash', 'then', 'then'),
+        ('own', 'guarded', 'd', 't1_c2', 'maria', 'Own reply', 'https://reddit.com/comments/abc/_/c2', 0, 'own-hash', 'then', 'then');
+      INSERT INTO findings (id, product_id, channel_id, external_id, title, url, author, stage, created_at, updated_at, body)
+        VALUES ('find', 'p', 'd', 'https://reddit.com/r/test/comments/abc/title', 'Private Feed title', 'https://reddit.com/r/test/comments/abc/title', 'buyer', 'read', 'then', 'then', 'Private Feed body');
+    `)
+    db.close()
+    let core = makeTestCore({ dbPath, dataDir: dir }).core
+    const dump = () => ({
+      discussions: core.db.prepare('SELECT id, body FROM discussions ORDER BY id').all(),
+      comments: core.db.prepare('SELECT id, body, content_hash FROM comments ORDER BY id').all(),
+      findings: core.db.prepare('SELECT id, title, body FROM findings').all()
+    })
+    try {
+      const repaired = dump()
+      expect(repaired).toEqual({
+        discussions: [
+          { id: 'foreign', body: 'Foreign body' }, { id: 'guarded', body: '[source text omitted]' },
+          { id: 'ordinary', body: 'Ordinary body' }, { id: 'own', body: 'Own body' }
+        ],
+        comments: [{ id: 'buyer', body: '[source text omitted]', content_hash: 'buyer-hash' }, { id: 'own', body: 'Own reply', content_hash: 'own-hash' }],
+        findings: [{ id: 'find', title: '[source text omitted]', body: '[source text omitted]' }]
+      })
+      expect(core.db.pragma('foreign_key_check')).toEqual([])
+      await core.shutdown()
+      core = makeTestCore({ dbPath, dataDir: dir }).core
+      expect(dump()).toEqual(repaired)
+      expect(core.db.prepare('SELECT count(*) AS n FROM schema_migrations WHERE id = 425').get()).toEqual({ n: 1 })
     } finally {
       await core.shutdown()
       rmSync(dir, { recursive: true, force: true })

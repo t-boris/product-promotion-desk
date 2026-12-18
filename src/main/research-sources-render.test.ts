@@ -1,12 +1,85 @@
 // Render the study tabs used by the application and exercise their evidence, count and curation contracts.
 
 import { createElement } from 'react'
+import type * as React from 'react'
+import type * as JSXRuntime from 'react/jsx-runtime'
+import type * as JSXDevRuntime from 'react/jsx-dev-runtime'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AnalysisStory, Evidence, ResearchClarificationDraft, ResearchDraftTarget, ResearchLinkedThreadStatus, ResearchReplyStory, ResearchSample, StudyDetail } from '../shared/research'
 import { translateText } from '../shared/i18n'
 import type { Conclusions as ConclusionsComponent } from '../renderer/src/pages/research/Sources'
 import type * as Ui from '../renderer/src/ui'
+import type * as Hooks from '../renderer/src/hooks'
+import type { Product } from '../shared/types'
+import type { ResearchDrilldown } from '../shared/research-filters'
+
+const product = { id: 'p', name: 'VIVAA' } as Product
+let queryAnswers: Record<string, { data?: unknown; error?: string }> | undefined
+let preserveSelection = false
+let hookNumber = 0
+let selectionSlot: number | undefined
+let savedSelection: ResearchDrilldown | undefined
+
+// Server rendering doesn't preserve React state between renders. Retain only the drilldown action's
+// state when rerendering the routed workspace after pressing a count (no replacement tab components).
+vi.mock('react', async (original) => {
+  const real = await original<typeof React>()
+  return {
+    ...real,
+    useState: (initial: unknown) => {
+      const state = real.useState(initial)
+      if (!preserveSelection) return state
+      const slot = ++hookNumber
+      return [
+        slot === selectionSlot ? savedSelection : state[0],
+        (next: unknown) => {
+          if (next && typeof next === 'object' && 'evidenceIds' in next && 'label' in next) {
+            selectionSlot = slot
+            savedSelection = next as ResearchDrilldown
+          }
+          state[1](next)
+        }
+      ]
+    }
+  }
+})
+vi.mock('react/jsx-runtime', async (original) => {
+  const real = await original<typeof JSXRuntime>()
+  const wrap = (render: typeof real.jsx) => (type: Parameters<typeof real.jsx>[0], props: Record<string, unknown>, key?: React.Key) => {
+    const id = props['data-testid']
+    if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-')) && typeof props.onClick === 'function') {
+      presses.set(id, [...(presses.get(id) ?? []), props.onClick as () => void])
+    }
+    return render(type, props, key)
+  }
+  return { ...real, jsx: wrap(real.jsx), jsxs: wrap(real.jsxs) }
+})
+vi.mock('react/jsx-dev-runtime', async (original) => {
+  const real = await original<typeof JSXDevRuntime>()
+  return {
+    ...real,
+    jsxDEV: (...args: Parameters<typeof real.jsxDEV>) => {
+      const [type, rawProps] = args
+      const props = rawProps as Record<string, unknown>
+      const id = props['data-testid']
+      if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-')) && typeof props.onClick === 'function') {
+        presses.set(id, [...(presses.get(id) ?? []), props.onClick as () => void])
+      }
+      return real.jsxDEV(...args)
+    }
+  }
+})
+vi.mock('../renderer/src/hooks', async (original) => {
+  const real = await original<typeof Hooks>()
+  return {
+    ...real,
+    useQuery: (method: string) => ({ data: queryAnswers?.[method]?.data, error: queryAnswers?.[method]?.error ?? null, loading: !queryAnswers, reload: () => undefined })
+  }
+})
+vi.mock('../renderer/src/use-hash', () => ({ useHash: () => window.location.hash }))
+vi.mock('../renderer/src/product-context', () => ({ useCurrentProduct: () => ({ current: product, loading: false, error: null }) }))
+
 
 const presses = new Map<string, (() => void)[]>()
 vi.mock('../renderer/src/ui', async (original) => {
@@ -34,7 +107,7 @@ beforeAll(async () => {
   vi.stubGlobal('window', { ppd: { invoke, onEvent: () => () => {} }, location: { search: '', hash: '' } })
   ;({ Conclusions } = await import('../renderer/src/pages/research/Sources'))
 })
-beforeEach(() => { presses.clear(); invoke.mockClear() })
+beforeEach(() => { presses.clear(); invoke.mockClear(); queryAnswers = undefined; preserveSelection = false; selectionSlot = undefined; savedSelection = undefined; hookNumber = 0 })
 
 const studyFixture: StudyDetail = {
   id: 's', productId: 'p', question: 'What was difficult?', version: 1,
@@ -119,6 +192,112 @@ describe('the sources of a study', () => {
     ])
   })
 
+  it('renders the routed study from answered queries, presses a unit count and opens its exact records', async () => {
+    const { ResearchPage } = await import('../renderer/src/pages/Research')
+    const { computeFilteredSample } = await import('../shared/research-filters')
+    const a = storyFixture(source('a'), { effectiveOrigin: 'reply' })
+    const b = storyFixture(source('b'))
+    const stories = [a, b]
+    const sample = computeFilteredSample({
+      ...emptySample,
+      threads: [
+        { id: 't1', url: 'https://reddit.com/comments/a', evidenceIds: ['a'] },
+        { id: 't2', url: 'https://reddit.com/comments/b', evidenceIds: ['b'] }
+      ],
+      messages: [
+        { id: 'm1', url: 'https://reddit.com/comments/a/_/1', evidenceIds: ['a'] },
+        { id: 'm2', url: 'https://reddit.com/comments/a/_/2', evidenceIds: ['a'] }
+      ]
+    }, stories)
+    const view = {
+      current: { questionVersion: 1, stories, sample, themes: [], assumptions: [], collectionIssues: [] },
+      snapshots: [], decisions: [], metrics: { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 0, correctedConclusions: 0 }
+    }
+    // A just-created study may not yet exist in the list query; its owned detail is authoritative.
+    queryAnswers = { 'research.list': { data: [] }, 'research.get': { data: studyFixture },
+      'research.analysis': { data: view }, 'research.evidence': { data: { items: [a.evidence, b.evidence], conclusions: [] } },
+      'research.replies': { data: { threads: [], manualLinks: [], manualChannels: [], clarificationSuggestion: '' } } }
+    window.location.hash = '#/research/s/statistics'
+    preserveSelection = true
+    const screen = () => { hookNumber = 0; return renderToStaticMarkup(createElement(ResearchPage)) }
+    const stats = screen()
+    expect(stats).toContain('What was difficult?')
+    for (const tab of ['assumptions', 'questions', 'answers', 'statistics', 'conclusions']) {
+      expect(stats).toContain(`aria-controls="research-panel-${tab}"`)
+      expect(stats).toContain(`id="research-panel-${tab}"`)
+    }
+    expect(stats).toMatch(/data-testid="research-stat-messages"><strong>2<\/strong>/)
+    presses.get('research-stat-messages')![0]()
+    expect(window.location.hash).toBe('#/research/s/answers')
+    const answers = screen()
+    expect(answers).toContain('data-unit-id="m1"')
+    expect(answers).toContain('data-unit-id="m2"')
+    expect(answers).toContain('data-evidence-id="a"')
+    expect(answers).not.toContain('data-evidence-id="b"')
+    expect(savedSelection?.evidenceIds).toEqual(['a'])
+
+    // A saved count keeps its frozen story even when current owner changes the outcome.
+    queryAnswers['research.analysis'] = { data: { ...view, snapshots: [{ id: 'snap', createdAt: studyFixture.updatedAt, result: view.current }],
+      current: { ...view.current, stories: [storyFixture(a.evidence, { scenario: 'search' }), b] } } }
+    savedSelection = undefined
+    selectionSlot = undefined
+    window.location.hash = '#/research/s/conclusions'
+    presses.clear()
+    const conclusion = screen()
+    expect(conclusion).toMatch(/data-testid="research-conclusion-outcome-purchase"[^>]*>2<\/button>/)
+    presses.get('research-conclusion-outcome-purchase')![0]()
+    expect(savedSelection).toMatchObject({ snapshotId: 'snap', evidenceIds: ['a', 'b'] })
+    const frozen = screen()
+    expect(frozen).toContain('Saved conclusion records')
+    expect(frozen).toContain('Described purchases')
+    expect(frozen).not.toContain('Searches without confirmed deal')
+    expect(frozen).not.toContain('research-source-exclude')
+    preserveSelection = false
+    queryAnswers['research.get'] = { error: 'Study not found in this product.' }
+    const unavailable = screen()
+    expect(unavailable).toContain('Study unavailable')
+    expect(unavailable).toContain('All studies')
+    expect(unavailable).not.toContain('What was difficult?')
+    expect(window.location.hash).toBe('#/research/s/answers')
+    queryAnswers['research.get'] = { data: studyFixture }
+    queryAnswers['research.analysis'] = { error: 'Analysis failed.' }
+    const failure = screen()
+    expect(failure).toContain('Analysis failed.')
+    expect(failure).toContain('Retry analysis')
+    expect(failure).not.toContain('Loading analysis')
+  })
+
+  it('carries the owner decision forward while leaving a different snapshot correction empty', async () => {
+    const { ConclusionsTab } = await import('../renderer/src/pages/research/ConclusionsTab')
+    const { DEFAULT_RESEARCH_FILTERS } = await import('../shared/research-filters')
+    const result = { questionVersion: 1, stories: [], sample: emptySample, themes: [], assumptions: [], collectionIssues: [] }
+    const view = {
+      current: result, snapshots: [{ id: 'new', createdAt: studyFixture.updatedAt, result }, { id: 'old', createdAt: studyFixture.updatedAt, result }],
+      decisions: [{ id: 'd', snapshotId: 'old', questionVersion: 1, status: 'decided' as const, decision: 'Try cleanup', nextTest: 'Interview a family', conclusionCorrection: 'Earlier correction', createdAt: studyFixture.updatedAt }],
+      metrics: { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 1, correctedConclusions: 1 }
+    }
+    const props = { study: studyFixture, view, legacyConclusions: [], filteredCounted: [], filteredSample: emptySample,
+      filteredThemes: [], filters: DEFAULT_RESEARCH_FILTERS, onDrilldown: () => {}, onClearFilters: () => {}, onReload: () => {} }
+    const next = renderToStaticMarkup(createElement(ConclusionsTab, props))
+    expect(next).toContain('Try cleanup')
+    expect(next).toContain('Interview a family')
+    expect(next).not.toContain('Earlier correction')
+    expect(next).toMatch(/data-testid="research-conclusion-correction"><\/textarea>/)
+    const earlier = renderToStaticMarkup(createElement(ConclusionsTab, { ...props, view: { ...view, snapshots: view.snapshots.slice(1) } }))
+    expect(earlier).toContain('Earlier correction')
+  })
+
+  it('makes no-op study and source saves unavailable and shows why', async () => {
+    const { StudyForm } = await import('../renderer/src/pages/research/StudyForm')
+    const { CorrectionForm } = await import('../renderer/src/pages/research/Sources')
+    const study = renderToStaticMarkup(createElement(StudyForm, { productId: 'p', study: studyFixture, onCancel: () => {}, onSaved: () => {} }))
+    expect(study).toContain('No changes to save.')
+    expect(study).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-save"/)
+    const correction = renderToStaticMarkup(createElement(CorrectionForm, { item: source('a'), busy: false, onCancel: () => {}, onSave: async () => {} }))
+    expect(correction).toContain('No changes to save.')
+    expect(correction).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-source-save"/)
+  })
+
   it('keeps a publication day on the same day in the real Answers tab', async () => {
     const { AnswersTab } = await import('../renderer/src/pages/research/AnswersTab')
     const { DEFAULT_RESEARCH_FILTERS } = await import('../shared/research-filters')
@@ -170,6 +349,8 @@ describe('the sources of a study', () => {
       'Original deleted · no longer verifiable', 'Excluded by you', 'Corrected by you', 'Exclude', 'Restore', 'Region unknown', 'Date unknown',
       'Not used in new conclusions. Earlier conclusions are unchanged.', 'Details', 'Why included', 'key quote, personal data removed', 'Not stated', 'Open the original',
       'Correct', 'Undo my corrections', 'Save corrections', 'Earlier conclusions', 'Situation', 'Difficulty', 'Action', 'Outcome', 'Spending', 'Region', 'Key quote',
+      'The source holds a password or a key.', 'The source has no summary.', 'Unknown question version.',
+      'Could not refresh the thread: Research work could not finish. Try again when the source and AI engine are available.',
       'Source not found in this study.', 'A source needs a summary.', 'That part of a source cannot be corrected.',
       'Linked thread replies', 'Refresh replies', 'Last successful read', 'Not refreshed yet', 'Stories', 'Unique messages',
       'Own messages excluded', 'Deleted or unavailable', 'Reply context', 'Your message', 'Buyer reply', 'Clarification draft',
@@ -256,7 +437,7 @@ describe('the sources of a study', () => {
     const { StatisticsTab } = await import('../renderer/src/pages/research/StatisticsTab')
     const { ConclusionsTab } = await import('../renderer/src/pages/research/ConclusionsTab')
     const { SharedFilterBar } = await import('../renderer/src/pages/research/SharedFilterBar')
-    const { DEFAULT_RESEARCH_FILTERS, computeFilteredSample } = await import('../shared/research-filters')
+    const { DEFAULT_RESEARCH_FILTERS, computeFilteredSample, computeFilteredThemes } = await import('../shared/research-filters')
 
     const study = {
       id: 's1', productId: 'p1', question: 'What should VIVAA offer Miami parents first?', version: 2,
@@ -352,6 +533,13 @@ describe('the sources of a study', () => {
     expect(assumptionsHtml).toContain('AI suggestion · not confirmed')
     expect(assumptionsHtml).toContain('No numeric confidence score is shown')
     expect(assumptionsHtml).not.toMatch(/\d+\s*%|confidence[:\s]+\d/i)
+    const filteredHtml = renderToStaticMarkup(createElement(AssumptionsTab, {
+      study, assumptions, filters: { ...DEFAULT_RESEARCH_FILTERS, region: 'Miami' }, totalIncluded: 3, filteredIncludedCount: 1,
+      onDrilldown: () => {}, onReload: () => {}
+    }))
+    expect(filteredHtml).toContain('Clear the filters to confirm an assumption state')
+    expect(filteredHtml).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-assumption-confirm"/)
+
 
     const questionsHtml = renderToStaticMarkup(createElement(QuestionsTab, {
       study, assumptions, filteredStories: stories, onDrilldown: () => {}
@@ -408,6 +596,20 @@ describe('the sources of a study', () => {
       expect(conclusionsHtml).toMatch(new RegExp(`data-testid="research-conclusion-outcome-${scenario}"[^>]*>1</button>`))
     }
     expect(conclusionsHtml).toContain('unconfirmed labels')
+
+    const reviewedStories = stories.map((story, index) => index === 0 ? {
+      ...story, reviews: { ...story.reviews, theme: 'confirmed' as const }
+    } : story)
+    const reviewedSample = computeFilteredSample(baseSample, reviewedStories)
+    const reviewedResult = { questionVersion: 2, stories: reviewedStories, sample: reviewedSample, assumptions, themes: [], collectionIssues: [] }
+    const reviewedThemes = computeFilteredThemes(reviewedResult, reviewedStories)
+    const themedHtml = renderToStaticMarkup(createElement(ConclusionsTab, {
+      study, view: { current: { ...reviewedResult, themes: reviewedThemes }, snapshots: [], decisions: [], metrics: { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 0, correctedConclusions: 0 } },
+      legacyConclusions: [], filteredCounted: reviewedStories, filteredSample: reviewedSample, filteredThemes: reviewedThemes,
+      filters: DEFAULT_RESEARCH_FILTERS, onDrilldown: () => {}, onClearFilters: () => {}, onReload: () => {}
+    }))
+    expect(themedHtml).toMatch(/1 <span>unconfirmed theme labels<\/span>/)
+    expect(themedHtml).toMatch(/19 <span>unconfirmed labels<\/span>/)
 
     for (const text of [
       'Assumptions', 'Questions', 'Answers', 'Statistics', 'Find stories', 'Ask a question',

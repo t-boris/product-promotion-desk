@@ -37,6 +37,7 @@ export interface ResearchDrilldown {
   evidenceIds: Id[]
   detail?: string
   detailLiteral?: boolean
+  snapshotId?: Id
   units?: { kind: 'threads' | 'messages'; records: ResearchUnit[] }
 }
 
@@ -127,12 +128,27 @@ export function suggestAssumptionState(forCount: number, againstCount: number): 
 /**
  * Matches all non-inclusion filters. Stories without a region NEVER match a named region such as Miami.
  */
+export function regionKey(region: string): string {
+  return region.trim().toLocaleLowerCase()
+}
+
+/** One display spelling for every normalized region, including an explicit unknown key. */
+export function researchRegions(stories: AnalysisStory[]): string[] {
+  const names = new Map<string, string>()
+  for (const story of stories) {
+    const region = story.evidence.region.trim()
+    const key = regionKey(region)
+    if (!names.has(key)) names.set(key, region)
+  }
+  return [...names.values()].sort()
+}
+
 export function matchesNonInclusionFilters(story: AnalysisStory, filters: ResearchFilters): boolean {
   if (filters.region !== '*') {
     const region = story.evidence.region.trim()
     if (filters.region === '') {
       if (region !== '') return false
-    } else if (region.toLocaleLowerCase() !== filters.region.trim().toLocaleLowerCase()) {
+    } else if (regionKey(region) !== regionKey(filters.region)) {
       return false
     }
   }
@@ -188,8 +204,10 @@ export function filterAnswerStories(
   if (drilldown) {
     const wanted = new Set(drilldown.evidenceIds)
     return stories.filter((story) => wanted.has(story.evidence.id))
+      .map((story) => versionScopedStory(story, filters.questionVersion))
   }
   return stories.filter((story) => matchesResearchFilters(story, filters))
+    .map((story) => versionScopedStory(story, filters.questionVersion))
 }
 
 export function countStories(stories: AnalysisStory[], label?: StoryLabel): ResearchCount {
@@ -257,7 +275,7 @@ export function computeFilteredSample(
     (story) => !replyIds.has(story.evidence.id) && effectiveStoryOrigin(story) === 'owner_link'
   )
   const dates = filteredIncluded.flatMap((story) => (story.evidence.publishedAt ? [story.evidence.publishedAt] : [])).sort()
-  const regions = [...new Set(filteredIncluded.map((story) => story.evidence.region))].sort()
+  const regions = researchRegions(filteredIncluded)
   const payment = Object.fromEntries(
     PAYMENT_STATES.map((value) => [
       value,
@@ -287,7 +305,7 @@ export function computeFilteredSample(
     scenarios,
     regions: regions.map((region) => ({
       region,
-      count: countStories(filteredIncluded.filter((story) => story.evidence.region === region))
+      count: countStories(filteredIncluded.filter((story) => regionKey(story.evidence.region) === regionKey(region)))
     })),
     unknownDate: countStories(filteredIncluded.filter((story) => !story.evidence.publishedAt)),
     unknownPrice: countStories(

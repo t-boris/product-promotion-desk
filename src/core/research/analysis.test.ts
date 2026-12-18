@@ -140,6 +140,46 @@ describe('traceable research analysis (I-6)', () => {
     await expect(app.core.router.call('research.analysis', { ...ref, productId: foreign.productId })).rejects.toMatchObject({ code: 'not_found' })
   })
 
+  it('counts explicit corrections per conclusion snapshot, preserves decisions, and does not carry corrections to another snapshot', async () => {
+    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    await search()
+    const first = await recalculate()
+    const firstId = first.snapshots[0]!.id
+    const decision = 'Test a baby shower package with kids activities'
+    const nextTest = 'Ask about cleanup'
+    const correction = 'Check whether cleanup was included.'
+    const save = (snapshotId: string, expectedDecisionId: string | null, conclusionCorrection?: string) =>
+      app.core.router.call('research.analysis.decide', { ...ref, input: {
+        snapshotId, expectedDecisionId, decision, nextTest, status: 'decided', ...(conclusionCorrection !== undefined && { conclusionCorrection })
+      } })
+    const one = await save(firstId, null, correction)
+    expect(one.decisions[0]).toMatchObject({ decision, nextTest, conclusionCorrection: correction })
+    expect(one.metrics.correctedConclusions).toBe(1)
+    const second = await recalculate()
+    const secondId = second.snapshots[0]!.id
+    const carried = await save(secondId, one.decisions[0]!.id)
+    expect(carried.decisions[0]).toMatchObject({ decision, nextTest, conclusionCorrection: '' })
+    expect(carried.metrics.correctedConclusions).toBe(1)
+    const two = await save(secondId, carried.decisions[0]!.id, correction)
+    expect(two.metrics.correctedConclusions).toBe(2)
+    expect(two.decisions.find((d) => d.snapshotId === firstId)?.conclusionCorrection).toBe(correction)
+    const again = await save(secondId, two.decisions[0]!.id)
+    expect(again.decisions).toEqual(two.decisions)
+  })
+
+  it('groups case variants of a stated region into one exact count and retains unknown separately', async () => {
+    const found = families()
+    found[2]!.region = 'miami'
+    app.engine.on('research.search.web', JSON.stringify({ finds: found }))
+    await search()
+    const { sample, stories } = (await view()).current
+    const expected = stories.filter((s) => s.evidence.region.toLowerCase() === 'miami').map((s) => s.evidence.id)
+    expect(sample.regions).toHaveLength(2)
+    expect(sample.regions.find((r) => r.region.toLowerCase() === 'miami')?.count.evidenceIds).toEqual(expected)
+    expect(expected).toHaveLength(2)
+    expect(sample.regions.find((r) => r.region === '')?.count.evidenceIds).toHaveLength(1)
+  })
+
   it('keeps earlier assumption contexts, labels manual links from minimized text, and distinguishes pending labels from no data', async () => {
     const manual = { channelId: null, url: 'https://example.test/venue', summary: 'A family looked for a venue with Zoe. Contact mom@example.com.' }
     await app.core.router.call('research.replies.attachManualLink', { ...ref, input: manual })
@@ -187,6 +227,13 @@ describe('traceable research analysis (I-6)', () => {
     for (const version of [1, 2]) expect(matchesNonInclusionFilters(story, { ...DEFAULT_RESEARCH_FILTERS, questionVersion: version })).toBe(true)
     expect(versionScopedStory(story, 1).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'for', review: 'confirmed' })
     expect(versionScopedStory(story, 2).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'against', review: 'unconfirmed' })
+    const corrected = await review(id, { label: 'stance', assumptionId: assumption, questionVersion: 1, expectedValue: 'for', value: 'unclear' })
+    const reviewed = corrected.current.stories[0]!
+    expect(versionScopedStory(reviewed, 1).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'unclear', review: 'corrected' })
+    expect(versionScopedStory(reviewed, 2).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'against', review: 'unconfirmed' })
+    expect(corrected.current.assumptions.find((s) => s.id === assumption)?.counter.evidenceIds).toEqual([id])
+    const reverted = await review(id, { label: 'stance', assumptionId: assumption, questionVersion: 1, expectedValue: 'unclear', value: null })
+    expect(versionScopedStory(reverted.current.stories[0]!, 1).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'for', review: 'unconfirmed' })
   })
 
   it('tracks qualitative assumption states with owner confirmation, creates stances on existing stories, and isolates products (I-7)', async () => {

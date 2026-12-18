@@ -122,13 +122,15 @@ export class ResearchStudies {
 
   update(ref: StudyRef, version: number, changes: StudyChanges): StudyDetail {
     if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new ApiError('invalid_input', 'Study details are missing.')
-    tx(this.core.db, () => {
+    const changed = tx(this.core.db, () => {
       const study = this.require(ref)
       if (version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
       const question = changes.question === undefined ? study.question : questionText(changes.question)
       const stage = changes.stage === undefined ? study.stage : changes.stage
       if (!RESEARCH_STAGES.includes(stage)) throw new ApiError('invalid_input', 'Unknown research stage.')
       const fields = context(changes, study)
+      if (question === study.question && stage === study.stage &&
+        Object.entries(fields).every(([key, value]) => study[key as keyof StudyContext] === value)) return false
       const now = this.core.clock.now().toISOString()
       // A changed assumption set must not retarget an already collected answer or linked question.
       const contextUsed = fields.hypothesis !== study.hypothesis && this.core.db.prepare(`
@@ -146,8 +148,9 @@ export class ResearchStudies {
           summary_stale = CASE WHEN @edited AND summary_version IS NOT NULL THEN 1 ELSE summary_stale END
         WHERE id = @id AND product_id = @productId
       `).run({ ...fields, stage, now, edited: Number(edited || fields.hypothesis !== study.hypothesis), id: study.id, productId: study.productId })
+      return true
     })
-    return this.changed(ref)
+    return changed ? this.changed(ref) : this.get(ref)
   }
 
   setPaused(ref: StudyRef, paused: boolean): StudyDetail {

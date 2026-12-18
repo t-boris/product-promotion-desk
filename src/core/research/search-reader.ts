@@ -5,41 +5,18 @@ import { parseSubreddit } from '../../connectors/reddit/target'
 import { ApiError } from '../../shared/api'
 import { EVIDENCE_FIELDS, type Assumption, type ResearchStudy, type SearchPlan, type SearchResult, type SearchSource, type StudyRef } from '../../shared/research'
 import type { Channel } from '../../shared/types'
-import { appLanguageRule, askWithRepair, fence, holdsCredential, isRecord, type Parsed } from '../assist/kit'
+import { appLanguageRule, askWithRepair, fence, isRecord, type Parsed } from '../assist/kit'
 import type { Core } from '../core'
 import { FlowStore } from '../pipeline/store'
 import { normalizeIdentity } from '../pipeline/util'
 import { AiError, type AiTask, type RemoteDiscussion } from '../ports'
 import type { ResearchEvidence } from './evidence'
-import { canonicalAddress, ResearchRead, type EvidenceInput } from './intake'
-import { childNames, scrubText, withoutPersonalData } from './scrub'
+import { canonicalAddress, publicAddress, ResearchRead, type EvidenceInput } from './intake'
+import { childNames, scrubText } from './scrub'
 import type { ResearchStudies } from './studies'
 import { assumptionsFor, LABEL_EXAMPLE, LABEL_INSTRUCTIONS, readLabels } from './labels'
 
-/** Never keep tracking, title slugs on Reddit, contact details or secrets carried in a URL. */
-export function publicAddress(value: unknown, names: string[] = []): string | null {
-  const address = canonicalAddress(value)
-  if (!address || typeof value !== 'string') return null
-  const url = new URL(value)
-  if (url.username || url.password || url.port || url.hostname.endsWith('.localhost')) return null
-  if (/^https:\/\/reddit\.com\/comments\/[a-z0-9]+(?:\/_\/[a-z0-9]+)?$/.test(address)) return address
-  try {
-    // Social profile addresses can be contact details. Recognize publication paths separately, with the same checks on their path and query.
-    const host = url.hostname.toLowerCase().replace(/^www\./, '')
-    const publication = (host === 'instagram.com' && /^\/(?:p|reel|tv)\/[a-z0-9_-]+\/?$/i.test(url.pathname)) ||
-      (host === 'facebook.com' && /\/posts\/|\/permalink\.php$|\/watch\/?$/i.test(url.pathname)) ||
-      (host === 't.me' && /^\/[a-z0-9_]+\/\d+\/?$/i.test(url.pathname))
-    const decoded = decodeURIComponent(publication ? `${url.pathname}${url.search}` : address.slice(8)).replace(/[+_]/g, ' ')
-    if (holdsCredential(decoded) || /[<>@\\]|(?:^|[?&])(?:key|token|auth|signature|session|password)=/i.test(decoded) ||
-        withoutPersonalData(decoded, { names }) !== decoded) return null
-  } catch {
-    return null
-  }
-  // Preserve the actual host and path for opening the original. Only identity uses the folded address.
-  url.hash = ''
-  url.search = new URL(address).search
-  return url.toString()
-}
+export { publicAddress } from './intake'
 
 export function redditThread(url: string, target?: string): string | null {
   const sub = parseSubreddit(url)
@@ -60,7 +37,7 @@ interface Batch {
   issue?: 'failed' | 'unreachable' | 'login'
 }
 
-function taskFor(study: ResearchStudy, plan: SearchPlan, today: string, source: SearchSource, assumptions: Assumption[], posts?: Candidate[]): AiTask {
+function taskFor(study: ResearchStudy, plan: SearchPlan, today: string, source: SearchSource, assumptions: Assumption[], uiLanguage: 'en' | 'ru', posts?: Candidate[]): AiTask {
   const data = {
     question: study.question, audience: study.audience, geography: study.geography, phrases: plan.phrases,
     language: plan.language, period: plan.period, today, assumptions,
@@ -73,19 +50,19 @@ function taskFor(study: ResearchStudy, plan: SearchPlan, today: string, source: 
     posts ? 'Use only the supplied numbered posts. Return the zero-based index for each relevant one. Do not search or open pages.'
       : source.kind === 'link' ? 'Use web search to read ONLY the supplied public thread. Return its exact URL. Report an access failure if you cannot open it.'
         : 'Use web search. Return up to 12 distinct public discussions you actually opened. A product mention is unnecessary. Include contrary experiences.',
-    'One finding per discussion. Give a brief paraphrase and a specific reason it answers the question. No copied text, names, contacts, handles, birth dates or markup in the extracted fields.',
+    'One finding per discussion. Give a brief third-person paraphrase and a specific reason it answers the question. Summaries and every extracted field must use fresh phrasing. Do not repeat an entire source line, even a short one, or copy a passage of 32 characters or longer. Reword situations, actions and outcomes rather than quoting them. Keep literal place names, prices and fixed enum values when stated. No names, contacts, handles, birth dates or markup in the extracted fields.',
     posts ? '' : 'For every web finding, return the actual source text you read in sourceText (up to 10000 characters), transiently, so we can check that extracted fields are paraphrases. Do not invent text or return metadata as the source text.',
     'Give the region only if explicitly stated. Never infer it from the query or community. Use null for unknown region or publication date. Never substitute today.',
     'Return an empty list for no matches. Set issue to null for a complete read, "login" for a login wall, "unreachable" for inaccessible pages or "failed" for other failures. Keep successes on partial failure.',
     LABEL_INSTRUCTIONS,
-    appLanguageRule('summaries, relevance reasons and extracted fields'),
+    appLanguageRule('summaries, relevance reasons and extracted fields', uiLanguage),
     fence('data', JSON.stringify(data)),
     'Reply with JSON only. Use names only to flag any child names to remove from the output.',
     `{"issue":null,"finds":[{${posts ? '"index":0' : '"url":"https://…","publishedAt":"YYYY-MM-DD or null","sourceText":"…"'},"region":null,"summary":"…","relevance":"…","names":[],${LABEL_EXAMPLE}}]}`
   ].join('\n')
   return {
     label: posts ? 'research.search.extract' : 'research.search.web', title: posts ? 'Reading buyer stories' : 'Searching for buyer stories',
-    subject: study.productId, timeoutMs: 360_000, prompt, ...(posts ? {} : { search: true })
+    subject: study.id, timeoutMs: 360_000, prompt, ...(posts ? {} : { search: true })
   }
 }
 
@@ -134,6 +111,7 @@ function readBatch(raw: unknown, source: SearchSource, channel?: Channel, posts?
 const outcome = (status: SearchResult['status'], found = 0): SearchResult => ({ status, found })
 
 export class SearchReader {
+  readonly collected = new Set<string>()
   constructor(
     private readonly core: Core,
     private readonly studies: ResearchStudies,
@@ -187,7 +165,9 @@ export class SearchReader {
           for (const id of removed) dispatch(() => this.evidence.observeRemoval(ref, `https://reddit.com/comments/${id.slice(3)}`))
           if (source.kind === 'link') return outcome('removed')
         }
-        const own = new Set(new FlowStore(this.core).productAccounts(study.productId, channel.accountId).map((a) => normalizeIdentity(a.identity)))
+        const flow = new FlowStore(this.core)
+        const own = new Set(flow.productAccounts(study.productId, channel.accountId).map((a) => normalizeIdentity(a.identity)))
+        const ownIds = new Set([...flow.confirmedExternalIds(channel.accountId), ...flow.productConfirmedExternalIds(channel)])
         own.delete('')
         posts = []
         for (const thread of ResearchRead.open(read)) {
@@ -197,8 +177,15 @@ export class SearchReader {
           }
           incomplete ||= Boolean(thread.incomplete)
           for (const id of thread.removedCommentIds ?? []) dispatch(() => this.evidence.observeRemoval(ref, thread.url, id))
-          if (own.has(normalizeIdentity(thread.author))) continue
-          const parts = [thread.title, thread.body, ...thread.comments.filter((c) => !own.has(normalizeIdentity(c.author))).slice(0, 12).map((c) => c.body)]
+          const ownComment = (c: RemoteDiscussion['comments'][number]) => own.has(normalizeIdentity(c.author)) || ownIds.has(c.externalId)
+          for (const comment of thread.comments.filter(ownComment)) {
+            dispatch(() => this.evidence.observeOwn(ref, `${canonicalAddress(thread.url)}/_/${comment.externalId.replace(/^t1_/, '')}`))
+          }
+          if (own.has(normalizeIdentity(thread.author)) || ownIds.has(thread.externalId)) {
+            dispatch(() => this.evidence.observeOwn(ref, thread.url))
+            continue
+          }
+          const parts = [thread.title, thread.body, ...thread.comments.filter((c) => !ownComment(c)).slice(0, 12).map((c) => c.body)]
           const names = parts.flatMap(childNames)
           const text = parts.map((part) => scrubText(part, 2000, { names })).filter(Boolean).join('\n').slice(0, 5000)
           if (text) posts.push({ url: canonicalAddress(thread.url)!, postedAt: thread.postedAt, text: ResearchRead.seal(text), names })
@@ -213,7 +200,7 @@ export class SearchReader {
     let batch: Batch
     try {
       const engine = await this.core.engines.requireToolFree()
-      const task = taskFor(study, plan, this.core.clock.now().toISOString().slice(0, 10), source, assumptions, posts)
+      const task = taskFor(study, plan, this.core.clock.now().toISOString().slice(0, 10), source, assumptions, this.core.settings.app().language, posts)
       // The format repair is another AI call. The owner may have paused while the first one ran.
       batch = await askWithRepair({
         run: (attempt, options) => dispatch(() => engine.run(attempt, options))
@@ -233,6 +220,7 @@ export class SearchReader {
       throw error
     }
     const count = result.added.length + result.updated.length + result.unchanged.length
+    for (const id of [...result.added, ...result.updated, ...result.unchanged]) this.collected.add(id)
     const issue = readIssue ?? batch.issue ?? (result.refused.length ? 'failed' : null)
     if (issue && count) return { ...outcome('partial', count), ...(issue !== 'failed' ? { issue } : {}) }
     if (incomplete && !issue) return outcome('partial', count)

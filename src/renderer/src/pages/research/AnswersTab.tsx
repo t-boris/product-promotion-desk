@@ -12,6 +12,7 @@ import {
   type LabelReviewInput,
   type ResearchLinkedThreadStatus,
   type ResearchSample,
+  type ResearchTranslation,
   type ResearchRepliesView,
   type ResearchReplyStory,
   type Stance,
@@ -32,7 +33,8 @@ import {
   type ResearchFilters
 } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
-import { useT } from '../../i18n'
+import { useLanguage, useT } from '../../i18n'
+import { AiProgressPanel } from '../../AiProgress'
 import { call, useAction } from '../../hooks'
 import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Hint, formatTime } from '../../ui'
 import { AddressLink } from '../AddressLink'
@@ -91,7 +93,7 @@ export function AnswersTab({
   onReload: () => void
 }) {
   const ref = { productId: study.productId, studyId: study.id }
-  const [selectedId, setSelectedId] = useState<Id | null>(null)
+  const [selectedId, setSelectedId] = useState<Id | null>(() => visibleStories[0]?.evidence.id ?? null)
   const [editingMeta, setEditingMeta] = useState(false)
 
   const [setIncluded, including] = useAction(async (item: Evidence, included: boolean) => {
@@ -127,7 +129,7 @@ export function AnswersTab({
   // accessible in a clearly separated muted section below so Restore is always 1 click away.
   const hiddenExcluded =
     !drilldown && filters.inclusion === 'included'
-      ? allStories.filter((story) => !story.evidence.counts && matchesNonInclusionFilters(story, filters))
+      ? allStories.filter((story) => !story.evidence.counts && matchesNonInclusionFilters(story, filters)).map((story) => versionScopedStory(story, filters.questionVersion))
       : []
 
   const selectableStories = [...visibleStories, ...hiddenExcluded]
@@ -136,6 +138,12 @@ export function AnswersTab({
     visibleStories[0] ??
     hiddenExcluded[0] ??
     null
+
+  // Commit the fallback row's identity so a newer story cannot replace an open editor.
+  if ((selected?.evidence.id ?? null) !== selectedId) {
+    setSelectedId(selected?.evidence.id ?? null)
+    setEditingMeta(false)
+  }
 
   const repliesGroup = visibleStories.filter((story) => effectiveStoryOrigin(story) === 'reply')
   const foundGroup = visibleStories.filter(
@@ -225,6 +233,35 @@ export function AnswersTab({
     )
   }
 
+  if (drilldown?.snapshotId) {
+    return (
+      <Card title="Saved conclusion records">
+        <Hint>These records show the evidence and labels as they were when this conclusion was saved.</Hint>
+        <Button variant="quiet" onClick={onClearDrilldown}>Clear selection</Button>
+        {visibleStories.map((story) => (
+          <div className="stack source-row" key={story.evidence.id} data-testid="research-saved-record">
+            <strong><EvidenceSummary text={story.evidence.summary} /></strong>
+            <AddressLink url={story.evidence.url}>Open the original</AddressLink>
+            {allStories.find((live) => live.evidence.id === story.evidence.id)?.evidence.source === 'unverifiable' &&
+              <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
+            <div className="row">
+              <Badge>{SCENARIO_LABELS[story.scenario]}</Badge>
+              <Badge>{PAYMENT_LABELS[story.payment]}</Badge>
+            </div>
+            <p translate="no">{story.evidence.relevance}</p>
+            {story.stances.map((stance) => (
+              <div key={`${stance.id}:${stance.questionVersion}`} className="row">
+                <span translate="no">{stance.statement}</span>
+                <span>v{stance.questionVersion}</span>
+                <Badge>{STANCE_LABELS[stance.stance]}</Badge>
+              </div>
+            ))}
+          </div>
+        ))}
+      </Card>
+    )
+  }
+
   return (
     <div className="stack" data-testid="research-panel-answers">
       <div className="row research-answers-bar">
@@ -281,7 +318,7 @@ export function AnswersTab({
             ) : hasActiveFilters(filters) ? (
               <Button variant="secondary" onClick={onClearFilters}>Clear filters</Button>
             ) : (
-              <Button variant="primary" onClick={() => onToggleSearch(true)}>Find stories</Button>
+              <Button variant={searchOpen ? "secondary" : "primary"} onClick={() => onToggleSearch(true)}>Find stories</Button>
             )
           }
         >
@@ -372,6 +409,7 @@ export function AnswersTab({
                 study={study}
                 story={selected}
                 assumptions={assumptions}
+                questionVersion={filters.questionVersion}
                 replyEntry={replyLookup.get(selected.evidence.id)}
                 clarificationSuggestion={repliesView?.clarificationSuggestion ?? ''}
                 busy={busy}
@@ -392,6 +430,35 @@ export function AnswersTab({
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+function StoryTranslation({ study, evidence }: { study: StudyDetail; evidence: Evidence }) {
+  const language = useLanguage()
+  const [translated, setTranslated] = useState<{ language: string; value: ResearchTranslation } | null>(null)
+  const [translate, translating] = useAction(async () => {
+    const value = await call('research.evidence.translate', { productId: study.productId, studyId: study.id, evidenceId: evidence.id })
+    setTranslated({ language, value })
+  })
+  const translation = translated?.language === language ? translated.value : null
+  return (
+    <div className="stack">
+      <div className="row">
+        <Button variant="quiet" disabled={translating.busy || study.paused || study.stage === 'ended'}
+          onClick={() => void translate()} data-testid="research-translate-story">Translate</Button>
+        {translation && <Button variant="quiet" onClick={() => setTranslated(null)}>Show original</Button>}
+      </div>
+      {translating.busy && <AiProgressPanel subject={study.id} />}
+      <ErrorNote error={translating.error} />
+      {translation && <Card title="Translated story">
+        <p translate="no">{translation.summary}</p>
+        <dl className="study-context">
+          {Object.entries(translation).filter(([field, value]) => field !== 'summary' && value).map(([field, value]) => (
+            <div key={field}><dt>{LABEL_NAMES[field as StoryLabel] ?? 'Why included'}</dt><dd translate="no">{value}</dd></div>
+          ))}
+        </dl>
+      </Card>}
     </div>
   )
 }
@@ -443,7 +510,7 @@ function LabelRow({
           ) : (
             <input aria-label={title} className="input" value={draft} onChange={(e) => setDraft(e.target.value)} />
           )}
-          <Button type="submit" variant="primary" disabled={busy}>Save</Button>
+          <Button type="submit" disabled={busy}>Save</Button>
           <Button variant="quiet" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
         </form>
       ) : (
@@ -467,6 +534,7 @@ function StoryDetailPane({
   study,
   story,
   assumptions,
+  questionVersion,
   replyEntry,
   clarificationSuggestion,
   busy,
@@ -480,6 +548,7 @@ function StoryDetailPane({
   study: StudyDetail
   story: AnalysisStory
   assumptions: AssumptionSummary[]
+  questionVersion: ResearchFilters['questionVersion']
   replyEntry: { thread: ResearchLinkedThreadStatus; story: ResearchReplyStory } | undefined
   clarificationSuggestion: string
   busy: boolean
@@ -504,7 +573,7 @@ function StoryDetailPane({
   // Show all existing stances on this story (preserving their original questionVersion),
   // plus any current-question assumption not yet linked to this story at any version.
   const unlinkedCurrentAssumptions = assumptions.filter(
-    (a) => a.inCurrentQuestion && !story.stances.some((s) => s.id === a.id)
+    (a) => (questionVersion === 'all' || questionVersion === study.version) && a.inCurrentQuestion && !story.stances.some((s) => s.id === a.id)
   )
 
   return (
@@ -584,6 +653,7 @@ function StoryDetailPane({
           </div>
         )}
 
+        <StoryTranslation key={evidence.updatedAt} study={study} evidence={evidence} />
         <div className="stack" data-testid="research-story-labels">
           <h4>Story labels</h4>
           {!story.labelled && <Badge tone="warn">Labels awaiting extraction</Badge>}

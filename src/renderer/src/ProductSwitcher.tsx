@@ -4,7 +4,7 @@ import { launchStages } from './pages/products/launch-path'
 import { LaunchDots, useLaunchCounts } from './pages/products/LaunchPath'
 import { productLabels } from './pages/products/product-labels'
 import { useCurrentProduct } from './product-context'
-import { NEW_PRODUCT_HREF } from './route'
+import { NEW_PRODUCT_HREF, parseResearchHash, researchHref } from './route'
 import { usePopover } from './ui'
 import './product-switcher.css'
 
@@ -93,6 +93,8 @@ export function ProductSwitcher() {
                 className={`switcher-item${chosen ? ' on' : ''}`}
                 title={label}
                 onClick={() => {
+                  const research = parseResearchHash(window.location.hash)
+                  if (!chosen && (research.studyId || research.creating)) window.location.hash = researchHref()
                   setCurrent(product.id)
                   close()
                 }}

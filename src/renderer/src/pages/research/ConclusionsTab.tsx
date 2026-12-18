@@ -13,6 +13,7 @@ import type {
   StudyDetail
 } from '../../../../shared/research'
 import {
+  countStories,
   countUnits,
   effectiveStoryOrigin,
   emptySetReason,
@@ -23,7 +24,8 @@ import {
 } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
-import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime } from '../../ui'
+import { AiProgressPanel } from '../../AiProgress'
+import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
 import { AddressLink } from '../AddressLink'
 import { AnalysisSummary } from './AnalysisPanel'
 import { CollectionIssue, EvidenceSummary, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS } from './labels'
@@ -54,6 +56,7 @@ export function ConclusionsTab({
 }) {
   const ref = { productId: study.productId, studyId: study.id }
   const saved = view.snapshots[0]
+  const variant = useMainVariant()
   const narrowed = hasNarrowingFilters(filters) || filters.inclusion === 'excluded'
 
   const [recalculate, calculating] = useAction(async () => {
@@ -75,6 +78,9 @@ export function ConclusionsTab({
       }
     : (saved?.result ?? view.current)
 
+  const openResultRecords: typeof onDrilldown = (label, ids, options) => {
+    onDrilldown(label, ids, { ...options, ...(!narrowed && saved ? { snapshotId: saved.id } : {}) })
+  }
   const totalIncludedAll = view.current.sample.stories.evidenceIds.length
   const reason = emptySetReason(view.current.stories, filteredCounted, filters)
 
@@ -84,15 +90,16 @@ export function ConclusionsTab({
         title="Research conclusions"
         actions={
           <Button
-            variant="primary"
+            variant={variant}
             disabled={study.paused || study.stage === 'ended' || calculating.busy}
             onClick={() => void recalculate()}
             data-testid="research-recalculate"
           >
-            {calculating.busy ? 'Calculating…' : saved ? 'Recalculate' : 'Calculate conclusion'}
+            {saved ? 'Recalculate' : 'Calculate conclusion'}
           </Button>
         }
       >
+        {calculating.busy && <><Hint>Calculating…</Hint><AiProgressPanel subject={study.id} /></>}
         <ErrorNote error={calculating.error ?? ending.error} />
         {saved && study.summaryStale && (
           <Hint tone="warn">
@@ -152,7 +159,7 @@ export function ConclusionsTab({
                       <div className="row research-kv-row" key={scenario}>
                         <span>{SCENARIO_LABELS[scenario]}</span>
                         <button type="button" className="link-btn" disabled={!count.evidenceIds.length}
-                          onClick={() => onDrilldown(SCENARIO_LABELS[scenario], count.evidenceIds)}
+                          onClick={() => openResultRecords(SCENARIO_LABELS[scenario], count.evidenceIds)}
                           data-testid={`research-conclusion-outcome-${scenario}`}>
                           {count.evidenceIds.length}
                         </button>
@@ -172,7 +179,7 @@ export function ConclusionsTab({
                         study={study}
                         theme={theme}
                         stories={activeResult.stories}
-                        onDrilldown={onDrilldown}
+                        onDrilldown={openResultRecords}
                       />
                     ))}
                   </div>
@@ -215,7 +222,7 @@ export function ConclusionsTab({
       </Card>
 
       <DecisionCard
-        key={view.decisions[0]?.id ?? 'new'}
+        key={`${view.snapshots[0]?.id ?? 'none'}:${view.decisions[0]?.id ?? 'new'}`}
         study={study}
         view={view}
         endingBusy={ending.busy}
@@ -262,6 +269,7 @@ function ThemeCard({
       <div className="row source-top">
         <strong translate="no">{theme.title}</strong>
         <Badge>{theme.sample.stories.evidenceIds.length} <span>stories</span></Badge>
+        {theme.kind === 'topic' && <Badge>{countStories(stories.filter((story) => theme.sample.stories.evidenceIds.includes(story.evidence.id)), 'theme').unconfirmedLabels} <span>unconfirmed theme labels</span></Badge>}
         <Badge tone={theme.sample.stories.unconfirmedLabels ? 'warn' : 'neutral'}>{theme.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span></Badge>
         <span className="source-actions">
           <Button
@@ -353,7 +361,10 @@ function DecisionCard({
   const latest: ResearchDecision | undefined = view.decisions[0]
   const [decision, setDecision] = useState(latest?.decision ?? '')
   const [nextTest, setNext] = useState(latest?.nextTest ?? '')
-  const [correction, setCorrection] = useState(latest?.conclusionCorrection ?? '')
+  const snapshotId = view.snapshots[0]?.id ?? null
+  const savedCorrection = view.decisions.find((entry) => entry.snapshotId === snapshotId)?.conclusionCorrection ?? ''
+  const [correction, setCorrection] = useState(savedCorrection)
+  const correctionChanged = correction.trim() !== savedCorrection
 
   const [save, saving] = useAction(async (status: DecisionStatus) => {
     await call('research.analysis.decide', {
@@ -361,11 +372,11 @@ function DecisionCard({
       studyId: study.id,
       input: {
         expectedDecisionId: latest?.id ?? null,
-        snapshotId: view.snapshots[0]?.id ?? null,
+        snapshotId,
         status,
         decision,
         nextTest,
-        conclusionCorrection: correction
+        ...(snapshotId && correctionChanged ? { conclusionCorrection: correction } : {})
       }
     })
     onSaved()
@@ -440,7 +451,7 @@ function DecisionCard({
           )}
           {view.snapshots.length > 0 && (
             <Button
-              disabled={busy || !correction.trim()}
+              disabled={busy || !correctionChanged}
               onClick={() => void save(latest?.status ?? 'open')}
               data-testid="research-save-correction"
             >
@@ -449,7 +460,6 @@ function DecisionCard({
           )}
           <Button
             type="submit"
-            variant="primary"
             disabled={busy || !decision.trim() || !nextTest.trim()}
             data-testid="research-save-decision"
           >

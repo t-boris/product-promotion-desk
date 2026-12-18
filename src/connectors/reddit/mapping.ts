@@ -93,7 +93,9 @@ export function mapPost(thing: unknown): RedditPost | null {
 export function mapListing(json: unknown): RedditPost[] | null {
   const root = asRecord(json)
   if (!root || root.kind !== 'Listing') return null
-  return childrenOf(root).flatMap((child) => {
+  const children = commentChildren(root)
+  if (!children) return null
+  return children.flatMap((child) => {
     const post = mapPost(child)
     return post ? [post] : []
   })

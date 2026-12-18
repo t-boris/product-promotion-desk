@@ -214,8 +214,11 @@ export class RedditConnector implements Connector {
     const pendingIds = mapped.moreIds.filter((id) => !alreadyRead.has(id))
     if (pendingIds.length > 0) {
       const more = await api.expandMore(post.fullname, pendingIds, post.permalink)
-      const seen = new Set(comments.map((c) => c.externalId))
-      for (const comment of more.comments) if (!seen.has(comment.externalId)) comments.push(comment)
+      for (const comment of more.comments) {
+        const prior = comments.findIndex((item) => item.externalId === comment.externalId)
+        if (prior >= 0) comments[prior] = comment
+        else comments.push(comment)
+      }
       for (const id of more.removedIds) {
         if (!removedSet.has(id)) {
           removedSet.add(id)
@@ -224,7 +227,12 @@ export class RedditConnector implements Connector {
       }
       incomplete = incomplete || more.incomplete
     }
-    return { comments, incomplete, removedIds }
+    // A syntactically valid listing can still be truncated. A reported count
+    // exceeding the unique delivered comments and explicit removal markers
+    // does not establish that omitted comments have disappeared.
+    const delivered = new Set([...comments.map((comment) => comment.externalId), ...removedIds])
+    incomplete ||= post.numComments !== null && post.numComments > delivered.size
+    return { comments: comments.filter((comment) => !removedSet.has(comment.externalId)), incomplete, removedIds }
   }
 
   async fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void): Promise<RemoteDiscussion | null> {

@@ -4,6 +4,8 @@ import {
   drilldownSize,
   hasActiveFilters,
   storyVersions,
+  researchRegions,
+  regionKey,
   type InclusionFilter,
   type LabelsFilter,
   type OriginFilter,
@@ -36,7 +38,7 @@ export function SharedFilterBar({
   onChange: (next: ResearchFilters) => void
   onClearDrilldown: () => void
 }) {
-  const regions = [...new Set(stories.map((story) => story.evidence.region.trim()))].sort((a, b) => {
+  const regions = researchRegions(stories).sort((a, b) => {
     if (a === '') return 1
     if (b === '') return -1
     return a.localeCompare(b)
@@ -78,14 +80,17 @@ export function SharedFilterBar({
           <select
             aria-label="Region"
             className="input research-filter-select"
-            value={filters.region}
+            value={filters.region === '*' ? '*' : regionKey(filters.region)}
             onChange={(event) => patch({ region: event.target.value })}
             data-testid="research-filter-region"
           >
             <option value="*">Region: any</option>
             {namedRegions.map((name) => (
-              <option key={name} value={name} translate="no">{name}</option>
+              <option key={name} value={regionKey(name)} translate="no">{name}</option>
             ))}
+            {filters.region !== '*' && filters.region !== '' && !namedRegions.some((name) => regionKey(name) === regionKey(filters.region)) && (
+              <option value={regionKey(filters.region)} translate="no">{filters.region}</option>
+            )}
             {(hasUnknownRegion || filters.region === '') && (
               <option value="">Region unknown</option>
             )}

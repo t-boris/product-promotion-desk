@@ -220,7 +220,7 @@ export class TriageFlow {
     this.core.db.transaction(() => {
       for (const post of listed) {
         if (!post.externalId || !post.url || isOwn(post)) continue
-        if (this.core.services.researchEvidence?.isLinkedThread(channel.id, post.externalId)) continue
+        if (this.core.services.researchEvidence?.guardsThread(channel.id, post.externalId)) continue
         // The connector filters by time; a post it let through that is older than what was asked for is not judged.
         const written = post.postedAt === null ? Number.NaN : Date.parse(post.postedAt)
         if (Number.isFinite(written) && written < since) continue
@@ -368,6 +368,7 @@ export class TriageFlow {
     const candidates = this.findings.waiting(channel.id, MAX_READ_TRIES_PER_PASS)
     let tried = 0
     for (const finding of candidates) {
+      if (this.core.services.researchEvidence?.guardsThread(channel.id, finding.externalId)) continue
       if (tally.reads >= MAX_READS_PER_PASS) return
       if (this.overBudget(tally)) return
       if (tried > 0) await this.core.sleep(TRIAGE_PACING_MS)
@@ -384,6 +385,7 @@ export class TriageFlow {
         continue
       }
       tally.reads++
+      if (this.core.services.researchEvidence?.guardsThread(channel.id, finding.externalId)) continue
       if (thread === null) {
         if (this.findings.settleRead(finding.id, { label: 'skip', relation: POST_GONE, opportunityId: null })) tally.touched.add(finding.id)
         continue
@@ -406,6 +408,7 @@ export class TriageFlow {
 
   /** Writes the verdict on a read post. A `reply` opens the ordinary opportunity; when it cannot be opened the post is only worth noticing, and says why. */
   private settle(channel: Channel, account: Account, finding: Finding, thread: RemoteDiscussion, answer: { label: 'reply' | 'notice' | 'skip'; relation: string }, tally: Tally): void {
+    if (this.core.services.researchEvidence?.guardsThread(channel.id, finding.externalId)) return
     // A post that has aged past the look-back while it waited can no longer become a reply: it is only worth noticing, and says so.
     const written = Date.parse(thread.postedAt ?? finding.postedAt ?? '')
     const tooOld = Number.isFinite(written) && written < this.core.clock.now().getTime() - MAX_LOOK_BACK_DAYS * DAY_MS

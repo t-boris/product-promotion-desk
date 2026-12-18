@@ -3,7 +3,7 @@
 import { inspect } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { EVIDENCE_LIMITS } from '../../shared/research'
-import { ResearchRead, canonicalAddress, holdsResearchRead, minimize, refuseResearchRead } from './intake'
+import { ResearchRead, canonicalAddress, holdsResearchRead, minimize, publicAddress, refuseResearchRead } from './intake'
 import { NAME } from './scrub'
 
 describe('the canonical address', () => {
@@ -22,6 +22,13 @@ describe('the canonical address', () => {
   it.each(['', 'not an address', 'ftp://example.com/a', 'javascript:alert(1)', 'file:///etc/passwd', 'http://localhost/a', 'http://127.0.0.1/a', 'https://desk.local/a', 42, null])(
     'refuses %s', (raw) => expect(canonicalAddress(raw)).toBeNull()
   )
+
+  it('keeps ordinary publication IDs but refuses numbers supplied as contacts', () => {
+    expect(publicAddress('https://forum.test/topics/123456789')).toBe('https://forum.test/topics/123456789')
+    expect(publicAddress('https://forum.test/view?thread_id=123456789')).toBe('https://forum.test/view?thread_id=123456789')
+    expect(publicAddress('https://forum.test/view?phone=3055551234')).toBeNull()
+    expect(publicAddress('https://forum.test/venue-305-555-1234')).toBeNull()
+  })
 })
 
 describe('what was read for research', () => {
@@ -56,7 +63,7 @@ describe('minimising one source', () => {
     expect(result).toEqual({
       ok: true,
       record: {
-        address: 'https://reddit.com/comments/1abc2', url: 'https://www.reddit.com/r/Miami/comments/1abc2/party/?utm_source=share', origin: 'community', channelId: null,
+        address: 'https://reddit.com/comments/1abc2', url: 'https://reddit.com/comments/1abc2', origin: 'community', channelId: null,
         channel: 'r/Miami', title: `${NAME}'s 5th birthday was chaos`, publishedAt: '2024-03-16T10:00:00.000Z', region: 'Miami',
         summary: `A parent hired a clown for their son ${NAME} and paid for cleanup afterwards.`, relevance: 'Describes paying for cleanup.',
         situation: 'Home party for 20 kids', difficulty: 'Cleanup took hours', action: 'Hired a cleaner', outcome: 'Would pay again', spending: 'Paid $150',
@@ -104,7 +111,7 @@ describe('minimising one source', () => {
   it('rejects copied portions below the quote size, including passages surrounded by new words', () => {
     const body = 'A family celebrated outside with rented tables and chairs. The cleaning crew charged three hundred dollars after the guests left, because the venue required a licensed contractor. They arranged payment the next morning.'
     const read = ResearchRead.seal(body)
-    for (const field of ['summary', 'relevance', 'situation', 'difficulty', 'action', 'outcome', 'spending']) {
+    for (const field of ['summary', 'relevance', 'region', 'situation', 'difficulty', 'action', 'outcome', 'spending']) {
       const passage = body.slice(56, 152)
       expect(passage.length).toBeLessThan(EVIDENCE_LIMITS.quote)
       expect(minimize({ ...source, [field]: `The source states: ${passage.toUpperCase()}`, source: read })).toEqual({ ok: false, reason: 'The summary copies the source text.' })
@@ -117,5 +124,19 @@ describe('minimising one source', () => {
     const labels = { payment: 'paid', price: '$250', scenario: 'purchase', theme: body, stances: [] }
     const result = minimize({ ...source, quote: body, labels, source: ResearchRead.seal(body) })
     expect(result).toMatchObject({ ok: true, record: { quote: '', labels: { theme: '', price: '$250', payment: 'paid' } } })
+  })
+
+  it('rejects a complete short source embedded in longer text and checks copied location fields', () => {
+    expect(minimize({ ...source, summary: 'Parent says: I paid $150.', source: ResearchRead.seal('I paid $150.') })).toMatchObject({ ok: false, reason: 'The summary copies the source text.' })
+    const body = 'A family held a celebration after months of planning.'
+    expect(minimize({ ...source, region: body, source: ResearchRead.seal(body) })).toMatchObject({ ok: false, reason: 'The summary copies the source text.' })
+    expect(minimize({ ...source, quote: 'Parent says: I paid $150.', source: ResearchRead.seal('I paid $150.') })).toMatchObject({ ok: true, record: { quote: '' } })
+  })
+
+  it('refuses a citation carrying a child name identified only in the transient source', () => {
+    const url = 'https://forum.test/t/brunch-for-Liam'
+    const text = ResearchRead.seal('My 5-year-old son Liam wanted brunch with everybody at the restaurant.')
+    expect(minimize({ ...source, url, title: '', summary: 'A family preferred a restaurant.', source: text })).toMatchObject({ ok: false })
+    expect(minimize({ ...source, url: 'https://reddit.com/r/test/comments/abc/brunch-for-Liam', title: '', summary: 'A family preferred a restaurant.', source: text })).toMatchObject({ ok: true, record: { url: 'https://reddit.com/comments/abc' } })
   })
 })

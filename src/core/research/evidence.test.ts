@@ -59,7 +59,7 @@ describe('research evidence (I-3)', () => {
     expect(items).toHaveLength(2)
     const found = items.find((item) => item.origin === 'community')!
     expect(found).toMatchObject({
-      url: 'https://www.reddit.com/r/Miami/comments/1abc2/party/?utm_source=share', channel: 'r/Miami', publishedAt: '2024-03-16T10:00:00.000Z', region: '',
+      url: 'https://reddit.com/comments/1abc2', channel: 'r/Miami', publishedAt: '2024-03-16T10:00:00.000Z', region: '',
       summary: 'A parent hired a clown for their son [name] (born [date]) and paid for cleanup.', title: "[name]'s 5th birthday", quote: 'best $150 I spent, email [contact]',
       included: true, source: 'verifiable', counts: true, corrected: [], unverifiableAt: null
     })
@@ -153,6 +153,34 @@ describe('research evidence (I-3)', () => {
     expect(evidence.conclusions(ref)).toEqual([later, before])
   })
 
+  it('removes names recognized on re-search from retained owner corrections and all extracted fields', async () => {
+    const item = story({ url: 'https://forum.test/t/childrens-celebration', origin: 'web_search', summary: 'The family wanted a celebration.' })
+    const [id] = evidence.intake(ref, [item]).added
+    const one = { ...ref, evidenceId: id! }
+    await world.core.router.call('research.evidence.correct', { ...one, changes: { summary: 'Toby asked for a separate play area', action: 'Toby helped plan it.' } })
+    evidence.intake(ref, [{ ...item, source: ResearchRead.seal('Our newborn son Toby was there and we needed a playground.'), names: ['Toby'] }])
+    expect(evidence.list(ref)[0]).toMatchObject({ summary: '[name] asked for a separate play area', action: '[name] helped plan it.', corrected: ['summary', 'action'] })
+    expect(everything()).not.toContain('Toby')
+
+    const corrected = await world.core.router.call('research.evidence.correct', { ...one, changes: { summary: 'My 5yo son Liam liked this.', action: 'Liam tried this.' } })
+    expect(corrected).toMatchObject({ summary: 'My 5yo son [name] liked this.', action: '[name] tried this.' })
+    evidence.recordConclusion(ref, { questionVersion: 1, text: 'The parent reported that her 5-year-old daughter Emma enjoyed it.', evidenceIds: [id!] })
+    expect(everything()).not.toMatch(/Liam|Toby|Emma/)
+  })
+
+  it('keeps only the owner-corrected bounded quote through repeated collection', async () => {
+    const item = story({ quote: 'staff would clean up', origin: 'reply' })
+    const [id] = evidence.intake(ref, [item]).added
+    const one = { ...ref, evidenceId: id! }
+    const changed = await world.core.router.call('research.evidence.correct', { ...one, changes: { quote: 'we could save time' } })
+    expect(changed.quote).toBe('we could save time')
+    evidence.intake(ref, [{ ...item, quote: 'the staff cleans up' }])
+    expect(stored('research_evidence')).not.toMatch(/staff would clean up|staff cleans up/)
+    expect(stored('research_corrections')).toContain('we could save time')
+    expect(evidence.list(ref)[0]!.quote).toBe('we could save time')
+    expect((await world.core.router.call('research.evidence.correct', { ...one, changes: { quote: null } })).quote).toBe('')
+  })
+
   it('isolates evidence by product even when one login serves both, and takes nothing for a paused study', async () => {
     const { router, services } = world.core
     const other = world.addProduct('Natal Mystic')
@@ -210,7 +238,7 @@ describe('research evidence (I-3)', () => {
       comments: world.core.db.prepare('SELECT external_id, parent_external_id, author, body, url, posted_at, is_own, content_hash FROM comments WHERE channel_id = ? ORDER BY external_id').all(channel.id) as { external_id: string; body: string; content_hash: string; is_own: number; author: string }[]
     })
 
-    it('keeps third parties\' words as a short scrubbed excerpt on every write path, and our own words, the ids and the edit marks whole', () => {
+    it('omits third parties\' words on every generic write path, and keeps our own words, the ids and the edit marks whole', () => {
       const channel = world.refresh()
       const account = world.core.repos.account(channel.accountId)
       evidence.registerThread(ref, { channelId: channel.id, externalId: 'rt1', url: 'https://fake.test/r/test/comments/rt1' })
@@ -223,12 +251,11 @@ describe('research evidence (I-3)', () => {
       expect(first).toMatchObject({ discussions: 1, comments: 2, newComments: 2 })
       let kept = rows(channel)
       const stranger = kept.comments.find((c) => c.external_id === 'rt1_a')!
-      expect(stranger).toMatchObject({ author: 'party_mom', is_own: 0, body: expect.stringMatching(/^My son \[name\] turned 5 on \[date\] and we did it all at home\./) })
-      expect(stranger.body.length).toBeLessThanOrEqual(200)
+      expect(stranger).toMatchObject({ author: 'party_mom', is_own: 0, body: '[source text omitted]' })
       expect(kept.comments.find((c) => c.external_id === 'rt1_own')).toMatchObject({ is_own: 1, body: `Thanks! ${'Our own reply stays whole. '.repeat(20)}` })
       expect(kept.discussions).toEqual([expect.objectContaining({ external_id: 'rt1', title: 'How did you handle cleanup after a party?', body: 'Our own question, kept whole. '.repeat(20) })])
 
-      // Read again unchanged: nothing is new or changed. An edit far beyond the excerpt is still an edit, and the stored text stays an excerpt.
+      // Read again unchanged: nothing is new or changed. The content hash still detects an edit to the omitted text.
       expect(ingestor().ingest(channel, account, [thread('rt1')])).toMatchObject({ newComments: 0, changedComments: 0 })
       const edited = thread('rt1')
       edited.comments[0]!.body = `${body} PS: Emma says hi, mail jane@example.com`

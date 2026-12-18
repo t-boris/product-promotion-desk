@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { ResearchStage, ResearchStudy, StudyDetail, StudyPost } from '../../../shared/research'
 import {
   DEFAULT_RESEARCH_FILTERS,
@@ -13,6 +13,7 @@ import {
 } from '../../../shared/research-filters'
 import type { Id, Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
+import { AiProgressPanel } from '../AiProgress'
 import {
   RESEARCH_NEW_HREF,
   RESEARCH_TABS,
@@ -65,43 +66,24 @@ export function ResearchPage() {
 }
 
 // ProductScreen keys the entire subtree by product. Switching products unmounts the previous study,
-// clears incompatible hash routes and resets all filters, drill-downs and forms.
+// loads only the product-scoped study and resets all filters, drill-downs and forms.
 function Studies({ product }: { product: Product }) {
   const route = parseResearchHash(useHash())
   const studies = useQuery('research.list', { productId: product.id }, ['research'])
-
-  const studyExists = route.studyId !== null && (studies.data?.some((item) => item.id === route.studyId) ?? false)
-  const incompatibleStudy = route.studyId !== null && studies.data !== undefined && !studyExists
-
-  useEffect(() => {
-    if (incompatibleStudy) {
-      window.location.hash = researchHref()
-    }
-  }, [incompatibleStudy])
 
   if (route.creating) {
     return (
       <StudyForm
         productId={product.id}
         onCancel={() => (window.location.hash = researchHref())}
-        onSaved={(id) => (window.location.hash = researchHref(id, 'assumptions'))}
+        onSaved={(id) => { studies.reload(); window.location.hash = researchHref(id, 'assumptions') }}
       />
     )
   }
 
   if (route.studyId) {
-    if (studies.error) return <ErrorNote error={studies.error} />
-    if (!studies.data) return <Loading what="Loading studies" />
-    if (studyExists) {
-      return (
-        <StudyWorkspace
-          key={`${product.id}:${route.studyId}`}
-          product={product}
-          studyId={route.studyId}
-          tab={route.tab}
-        />
-      )
-    }
+    // The product-scoped detail route is authoritative. The list may be stale immediately after creation.
+    return <StudyWorkspace key={`${product.id}:${route.studyId}`} product={product} studyId={route.studyId} tab={route.tab} />
   }
 
   return (
@@ -197,6 +179,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
   const [filters, setFilters] = useState<ResearchFilters>(DEFAULT_RESEARCH_FILTERS)
   const [drilldown, setDrilldown] = useState<ResearchDrilldown | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [saved, setSaved] = useState(false)
 
   const reloadAll = (): void => {
     detail.reload()
@@ -221,14 +204,19 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
   const study = detail.data
   const analysisView = analysis.data
 
+  const selectedSnapshot = drilldown?.snapshotId
+    ? analysisView?.snapshots.find((snapshot) => snapshot.id === drilldown.snapshotId)
+    : undefined
   const allStories = analysisView?.current.stories ?? []
   const filteredCounted = useMemo(
     () => filterCountedStories(allStories, filters),
     [allStories, filters]
   )
   const visibleAnswers = useMemo(
-    () => filterAnswerStories(allStories, filters, drilldown),
-    [allStories, filters, drilldown]
+    () => drilldown?.snapshotId
+      ? (selectedSnapshot?.result.stories ?? []).filter((story) => drilldown.evidenceIds.includes(story.evidence.id))
+      : filterAnswerStories(allStories, filters, drilldown),
+    [allStories, filters, drilldown, selectedSnapshot]
   )
   const filteredSample = useMemo(
     () => (analysisView ? computeFilteredSample(analysisView.current.sample, filteredCounted) : null),
@@ -249,7 +237,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
     </Button>
   )
 
-  if (detail.error) return <div className="stack"><div>{back}</div><ErrorNote error={detail.error} /></div>
+  if (detail.error) return <EmptyState title="Study unavailable" art="list" action={back}>This study could not be opened for the selected product.</EmptyState>
   if (!study) return <Loading what="Loading study" />
   if (editing) {
     return (
@@ -259,6 +247,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
         onCancel={() => setEditing(null)}
         onSaved={() => {
           setEditing(null)
+          setSaved(true)
           reloadAll()
         }}
       />
@@ -326,7 +315,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
                   onClick={() => void refreshReplies()}
                   data-testid="research-action-refresh"
                 >
-                  {refreshingReplies.busy ? 'Refreshing replies…' : 'Refresh replies'}
+                  Refresh replies
                 </Button>
               )}
               <Button
@@ -337,7 +326,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
               >
                 {study.paused ? 'Resume' : 'Pause'}
               </Button>
-              <Button variant="primary" disabled={busy} onClick={() => setEditing(study)} data-testid="research-edit">
+              <Button disabled={busy} onClick={() => { setSaved(false); setEditing(study) }} data-testid="research-edit">
                 Edit study
               </Button>
             </>
@@ -387,6 +376,8 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
         </ol>
       </div>
 
+      {saved && <Hint role="status">Study changes saved.</Hint>}
+      {refreshingReplies.busy && <><Hint>Refreshing replies…</Hint><AiProgressPanel subject={studyId} /></>}
       <ErrorNote error={pausing.error ?? cancelling.error ?? refreshingReplies.error ?? analysis.error ?? evidence.error ?? replies.error} />
 
       {analysisView?.labelIssue && <Hint tone="warn">{analysisView.labelIssue}</Hint>}
@@ -462,6 +453,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
                 role="tab"
                 id={`research-tab-${id}`}
                 aria-selected={selected}
+                aria-controls={`research-panel-${id}`}
                 tabIndex={selected ? 0 : -1}
                 className={`tab research-tab${selected ? ' active' : ''}`}
                 onClick={() => selectTab(id)}
@@ -501,13 +493,18 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
         />
       </div>
 
+      {RESEARCH_TABS.filter((id) => id !== tab).map((id) => (
+        <div key={id} hidden role="tabpanel" id={`research-panel-${id}`} aria-labelledby={`research-tab-${id}`} />
+      ))}
       <div
         className="stack research-tabpanel"
         role="tabpanel"
         id={`research-panel-${tab}`}
         aria-labelledby={`research-tab-${tab}`}
       >
-        {!analysisView || !filteredSample ? (
+        {analysis.error ? (
+          <Button onClick={analysis.reload}>Retry analysis</Button>
+        ) : !analysisView || !filteredSample ? (
           <Loading what="Loading analysis" />
         ) : (
           <>

@@ -3,7 +3,8 @@ import {
   retryable, searchSources, type ResearchStudy, type SearchPlan, type SearchView
 } from '../../../../shared/research'
 import { call, useAction, useQuery } from '../../hooks'
-import { Badge, Button, Card, ErrorNote, Field, Hint, Loading } from '../../ui'
+import { AiProgressPanel } from '../../AiProgress'
+import { Badge, Button, Card, ErrorNote, Field, Hint, Loading, useMainVariant } from '../../ui'
 
 import { STATUS_LABELS } from './labels'
 
@@ -11,17 +12,25 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
   const ref = { productId: study.productId, studyId: study.id }
   const query = useQuery('research.search', ref, ['research', 'channels', 'accounts'])
   const [draft, setDraft] = useState<SearchPlan>()
+  const [runningSearch, setRunningSearch] = useState(false)
+  const variant = useMainVariant()
   const [invoke, action] = useAction(async (operation: 'save' | 'run' | 'continue' | number) => {
     const current = query.data!
     if (operation === 'continue') return onContinue()
-    if (typeof operation === 'number') {
-      await call('research.search.retry', { ...ref, runId: current.runId!, index: operation })
-    } else {
-      const args = { ...ref, version: current.version, plan: draft ?? current.plan }
-      await call(operation === 'run' ? 'research.search.run' : 'research.search.save', args)
-      setDraft(undefined)
+    const searches = operation === 'run' || typeof operation === 'number'
+    if (searches) setRunningSearch(true)
+    try {
+      if (typeof operation === 'number') {
+        await call('research.search.retry', { ...ref, runId: current.runId!, index: operation })
+      } else {
+        const args = { ...ref, version: current.version, plan: draft ?? current.plan }
+        await call(operation === 'run' ? 'research.search.run' : 'research.search.save', args)
+        setDraft(undefined)
+      }
+      query.reload()
+    } finally {
+      if (searches) setRunningSearch(false)
     }
-    query.reload()
   })
   if (query.error) return <ErrorNote error={query.error} />
   const view = query.data
@@ -32,6 +41,9 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
   const change = (fields: Partial<SearchPlan>) => setDraft({ ...plan, ...fields })
   const hasSource = searchSources(plan).length > 0
   const incomplete = plan.links.some((link) => !link.url.trim()) || (plan.web && !plan.phrases.some((line) => line.trim()))
+  const blocked = stopped ? 'Study paused or ended.' : !hasSource ? 'Choose at least one source to search.' :
+    plan.links.some((link) => !link.url.trim()) ? 'Enter each attached thread link.' :
+    plan.web && !plan.phrases.some((line) => line.trim()) ? 'Add a phrase or turn off web search.' : null
   const missing = plan.channelIds.filter((id) => !view.channels.some((channel) => channel.id === id))
   const uncheck = (id: string) => change({ channelIds: plan.channelIds.filter((selected) => selected !== id) })
   return (
@@ -92,10 +104,12 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
       <div className="row study-form-actions">
         {draft && <Button variant="quiet" disabled={busy} onClick={() => setDraft(undefined)}>Discard edits</Button>}
         <Button disabled={busy || incomplete || !draft} onClick={() => void invoke('save')} data-testid="research-plan-save">Save plan</Button>
-        <Button variant="primary" disabled={busy || stopped || incomplete || !hasSource} onClick={() => void invoke('run')} data-testid="research-run">
-          {view.running ? 'Searching…' : 'Search for stories'}
+        <Button variant={variant} disabled={busy || !!blocked} onClick={() => void invoke('run')} data-testid="research-run">
+          Search for stories
         </Button>
       </div>
+      {blocked && <Hint>{blocked}</Hint>}
+      {(runningSearch || view.running) && <><Hint>Searching…</Hint><AiProgressPanel subject={study.id} /></>}
       {!!view.results.length && (
         <SearchResults view={view} disabled={busy || stopped || !!draft} onRetry={(index) => void invoke(index)}
           onContinue={() => void invoke('continue')} continueDisabled={busy || study.stage === 'ended'} />

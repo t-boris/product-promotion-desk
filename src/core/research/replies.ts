@@ -183,7 +183,7 @@ function clarificationHash(draft: { text: string; targetUrl: string; author: Res
   )
 }
 
-function extractionTask(study: ResearchStudy, community: string, stories: { index: number; publishedAt: string | null; text: ResearchRead<string> }[], assumptions: Assumption[]): AiTask {
+function extractionTask(study: ResearchStudy, community: string, stories: { index: number; publishedAt: string | null; text: ResearchRead<string> }[], assumptions: Assumption[], uiLanguage: 'en' | 'ru'): AiTask {
   const data = {
     question: study.question,
     audience: study.audience,
@@ -198,7 +198,7 @@ function extractionTask(study: ResearchStudy, community: string, stories: { inde
     LABEL_INSTRUCTIONS,
     'Give region only if explicitly stated in the reply; never infer it from the study geography or community. Use null for unknown region.',
     'Flag any children\'s names you notice in the names array so they are scrubbed everywhere.',
-    appLanguageRule('summaries, relevance and extracted fields'),
+    appLanguageRule('summaries, relevance and extracted fields', uiLanguage),
     fence('data', JSON.stringify(data)),
     'Reply with JSON only:',
     `{"stories":[{"index":0,"summary":"…","relevance":"…","quote":"","region":null,"names":[],${LABEL_EXAMPLE}}]}`
@@ -206,7 +206,7 @@ function extractionTask(study: ResearchStudy, community: string, stories: { inde
   return {
     label: 'research.replies.extract',
     title: 'Summarizing thread replies',
-    subject: study.productId,
+    subject: study.id,
     timeoutMs: 180_000,
     prompt
   }
@@ -548,7 +548,7 @@ export class ResearchReplies {
         if (study.paused || study.stage === 'ended' || !this.core.acceptsNewWork()) continue
         const candidate = byExternal.get(row.externalId)
         const target = JSON.parse(row.targetJson) as ResearchDraftTarget
-        const validPrefetch = candidate &&
+        const validPrefetch = candidate && candidate.comments.length > 0 &&
           candidate.externalId === row.externalId &&
           redditThread(candidate.url, target.target) === row.externalId &&
           parseSubreddit(candidate.url)?.toLowerCase() === parseSubreddit(target.target)?.toLowerCase()
@@ -689,8 +689,9 @@ export class ResearchReplies {
 
     let removedThread = false
     const removedCommentIds = new Set<string>()
+    const revision = this.evidence.removalRevision(ref, row.url)
     let sealed: ResearchRead<RemoteDiscussion | null>
-    if (options.prefetched) {
+    if (options.prefetched && revision === 0) {
       sealed = ResearchRead.seal(options.prefetched)
     } else {
       try {
@@ -701,15 +702,19 @@ export class ResearchReplies {
         const fetched = await connector.fetchThread(ctx, row.externalId, onRemoved)
         sealed = ResearchRead.seal(fetched)
       } catch (error) {
+        if (this.evidence.removalRevision(ref, row.url) !== revision) return { added: 0, failed: false }
         if (error instanceof TakeoverError) {
           return fail('You are controlling the browser; refresh resumes when you hand it back.', 'takeover')
         }
         if (authIssueOf(error) === 'login') {
           return fail('Sign in to the selected Reddit account to refresh replies.', 'login')
         }
-        return fail(`Could not refresh the thread: ${this.evidence.failure(error, [row.url])}`, 'unreachable')
+        return fail('The thread could not be reached. Accumulated replies are kept.', 'unreachable')
       }
     }
+
+    // A newer connector read already saw a removal while this read was in flight.
+    if (this.evidence.removalRevision(ref, row.url) !== revision) return { added: 0, failed: false }
 
     const discussion = ResearchRead.open(sealed)
     if (!discussion) {
@@ -735,38 +740,18 @@ export class ResearchReplies {
     for (const id of discussion.removedCommentIds ?? []) {
       if (/^t1_[a-z0-9]{1,12}$/i.test(id)) removedCommentIds.add(id)
     }
+    this.studies.startJob(ref, () => {
+      for (const id of removedCommentIds) this.evidence.observeRemoval(ref, row.url, id)
+    })
 
-    return this.applyThreadRead(ref, study, row, target, channel, sealed, ownIdentities, ownResultIds, removedCommentIds)
+    return this.applyThreadRead(ref, study, row, target, channel, sealed, ownIdentities, ownResultIds, removedCommentIds, this.evidence.removalRevision(ref, row.url))
   }
 
   private markThreadRemoved(ref: StudyRef, row: LinkedThreadRow, now: IsoTime): void {
     tx(this.core.db, () => {
       this.studies.startJob(ref, (current) => current)
-      this.core.db.prepare(`
-        UPDATE research_linked_threads
-           SET thread_state = 'removed',
-               removed_at = COALESCE(removed_at, ?),
-               last_run_at = ?,
-               last_error = 'The original thread was deleted or removed.',
-               last_error_kind = 'removed'
-         WHERE id = ?
-      `).run(now, now, row.id)
-
-      this.core.db.prepare(`
-        UPDATE research_thread_messages
-           SET state = 'unavailable',
-               unavailable_at = COALESCE(unavailable_at, ?),
-               updated_at = ?, excerpt = '', extraction_pending = 0
-         WHERE linked_thread_id = ? AND state = 'active'
-      `).run(now, now, row.id)
-
-      const evidenceIds = this.core.db.prepare(
-        'SELECT DISTINCT evidence_id AS id FROM research_thread_messages WHERE linked_thread_id = ? AND evidence_id IS NOT NULL'
-      ).all(row.id) as { id: Id }[]
-      for (const item of evidenceIds) {
-        this.evidence.setSourceState({ ...ref, evidenceId: item.id }, 'unverifiable')
-      }
-      this.evidence.markMatchingSourceRemoved(ref, row.url, true)
+      this.evidence.observeRemoval(ref, row.url)
+      this.core.db.prepare('UPDATE research_linked_threads SET last_run_at = ? WHERE id = ?').run(now, row.id)
     })
     this.core.events.changed('research')
   }
@@ -780,7 +765,8 @@ export class ResearchReplies {
     sealed: ResearchRead<RemoteDiscussion | null>,
     ownIdentities: Set<string>,
     ownResultIds: Set<string>,
-    removedCommentIds: Set<string>
+    removedCommentIds: Set<string>,
+    revision: number
   ): Promise<{ added: number; failed: boolean }> {
     const discussion = ResearchRead.open(sealed)!
     const incomplete = discussion.incomplete === true
@@ -937,8 +923,7 @@ export class ResearchReplies {
       // A search reader may have observed a deletion since the last reply
       // refresh. It invalidates the story and marks surviving messages pending;
       // the next live extraction must replace facts derived from lost support.
-      supportRemoved ||= existing?.sourceState === 'unverifiable' &&
-        prior.some((m) => m.state !== 'active') && prior.some((m) => m.extractionPending)
+      supportRemoved ||= existing?.sourceState === 'unverifiable' && prior.some((m) => m.extractionPending)
       const anchorUrl = existing?.url ?? activeParts[0]!.url
       const rawTexts = activeParts.flatMap((p) => p.body ? [p.body] : [])
       const regexNames = [...new Set(rawTexts.flatMap(childNames))]
@@ -974,7 +959,7 @@ export class ResearchReplies {
     if (storiesForAi.length > 0) {
       try {
         const engine = await this.core.engines.requireToolFree()
-        const task = extractionTask({ ...study, question: question.question }, target.target, storiesForAi, assumptions)
+        const task = extractionTask({ ...study, question: question.question }, target.target, storiesForAi, assumptions, this.core.settings.app().language)
         const parsed = await askWithRepair(
           {
             run: (attempt, opts) => this.studies.startJob(ref, () => engine.run(attempt, opts))
@@ -1034,6 +1019,7 @@ export class ResearchReplies {
 
     // Commit atomically: evidence intake -> thread messages -> story verifiability -> thread status -> study reply count.
     const now = this.core.clock.now().toISOString()
+    if (this.evidence.removalRevision(ref, row.url) !== revision) return { added: 0, failed: false }
     tx(this.core.db, () => {
       // Recheck pause/end/ownership at the write boundary after awaited extraction.
       this.studies.startJob(ref, (current) => current)
@@ -1043,6 +1029,7 @@ export class ResearchReplies {
 
       const evidenceByStory = new Map<string, Id>()
       const pendingByStory = new Map<string, boolean>()
+      const replacedSupport = new Set<Id>()
       for (const item of evidenceInputs) {
         const b = item.bundle
         let evidenceId = b.existingEvidenceId
@@ -1052,6 +1039,7 @@ export class ResearchReplies {
             questionVersion: row.questionVersion, assumptions, replaceReplyFacts: b.supportRemoved
           })
           evidenceId = result.added[0] ?? result.updated[0] ?? result.unchanged[0] ?? evidenceId
+          if (evidenceId && b.allObserved && !result.refused.length) replacedSupport.add(evidenceId)
         }
         if (evidenceId) evidenceByStory.set(b.storyKey, evidenceId)
         pendingByStory.set(b.storyKey, item.pending || !evidenceId)
@@ -1150,7 +1138,9 @@ export class ResearchReplies {
          GROUP BY story_key, evidence_id
       `).all(row.id) as { storyKey: string; evidenceId: Id; activeCount: number }[]
       for (const st of storyStates) {
-        this.evidence.setSourceState({ ...ref, evidenceId: st.evidenceId }, st.activeCount > 0 ? 'verifiable' : 'unverifiable')
+        const prior = knownById.get(st.evidenceId)
+        const stillSupported = prior?.sourceState !== 'unverifiable' || replacedSupport.has(st.evidenceId)
+        this.evidence.setSourceState({ ...ref, evidenceId: st.evidenceId }, st.activeCount > 0 && stillSupported ? 'verifiable' : 'unverifiable')
       }
 
       // Reclassification may detach the only message of a previous buyer
@@ -1167,12 +1157,12 @@ export class ResearchReplies {
       // Explicit deletions are meaningful even for sources collected by
       // search before any reply message was attached. Own messages may
       // likewise have been previously rediscovered as public evidence.
-      if (originalIsOwn) this.evidence.markMatchingSourceRemoved(ref, row.url, false)
+      if (originalIsOwn) this.evidence.observeOwn(ref, row.url)
       for (const message of incoming) {
-        if (message.isOwn) this.evidence.markMatchingSourceRemoved(ref, message.url, false)
+        if (message.isOwn) this.evidence.observeOwn(ref, message.url)
       }
       for (const message of existingRows) {
-        if (reclassifiedOwn.has(message.messageExternalId)) this.evidence.markMatchingSourceRemoved(ref, message.url, false)
+        if (reclassifiedOwn.has(message.messageExternalId)) this.evidence.observeOwn(ref, message.url)
       }
       for (const id of new Set([...removedCommentIds, ...toMarkUnavailable])) {
         this.evidence.markMatchingSourceRemoved(ref,
