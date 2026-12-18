@@ -30,6 +30,8 @@ export interface MappedComments {
   comments: RemoteComment[]
   /** Ids (without prefix) hidden behind "load more" stubs that can still be expanded. */
   moreIds: string[]
+  /** Fullnames (e.g. "t1_abc") explicitly marked deleted or removed in this read. */
+  removedIds: string[]
   /** Deleted or removed comments that were left out. */
   skipped: number
   /**
@@ -50,6 +52,13 @@ export function absoluteUrl(permalink: string): string {
 function childrenOf(listing: unknown): unknown[] {
   const data = asRecord(asRecord(listing)?.data)
   return Array.isArray(data?.children) ? data.children : []
+}
+
+function commentChildren(listing: unknown): unknown[] | null {
+  const root = asRecord(listing)
+  if (root?.kind !== 'Listing') return null
+  const data = asRecord(root.data)
+  return Array.isArray(data?.children) ? data.children : null
 }
 
 export function mapPost(thing: unknown): RedditPost | null {
@@ -75,7 +84,7 @@ export function mapPost(thing: unknown): RedditPost | null {
     upvoteRatio: num(data.upvote_ratio),
     locked: data.locked === true,
     archived: data.archived === true,
-    removed: (typeof removedCategory === 'string' && removedCategory !== '') || selftext === '[removed]',
+    removed: (typeof removedCategory === 'string' && removedCategory !== '') || DELETED_BODIES.has(selftext.trim()),
     removedBy: typeof removedCategory === 'string' && removedCategory !== '' ? removedCategory : null,
     subreddit: str(data.subreddit)
   }
@@ -84,7 +93,9 @@ export function mapPost(thing: unknown): RedditPost | null {
 export function mapListing(json: unknown): RedditPost[] | null {
   const root = asRecord(json)
   if (!root || root.kind !== 'Listing') return null
-  return childrenOf(root).flatMap((child) => {
+  const children = commentChildren(root)
+  if (!children) return null
+  return children.flatMap((child) => {
     const post = mapPost(child)
     return post ? [post] : []
   })
@@ -95,6 +106,8 @@ export interface ListingPage {
   posts: RedditPost[]
   /** Fullname to pass as `after` for the next page; null when the listing ends. */
   after: string | null
+  /** The page contained unusable post entries alongside any valid posts. */
+  incomplete?: true
 }
 
 /** What `after` may look like: a fullname. It goes into the next request's address, so nothing else is accepted. */
@@ -107,17 +120,23 @@ const AFTER_TOKEN = /^t[0-9]_[a-z0-9]{1,12}$/i
 export function mapListingPage(json: unknown): ListingPage | null {
   const posts = mapListing(json)
   if (!posts) return null
+  const children = commentChildren(json)!
+  const incomplete = posts.length < children.length ? true as const : undefined
   const after = asRecord(asRecord(json)?.data)?.after
-  if (after === undefined || after === null || after === '') return { posts, after: null }
-  return typeof after === 'string' && AFTER_TOKEN.test(after) ? { posts, after } : null
+  if (after !== undefined && after !== null && after !== '' && (typeof after !== 'string' || !AFTER_TOKEN.test(after))) return null
+  return { posts, after: typeof after === 'string' && after !== '' ? after : null, ...(incomplete ? { incomplete } : {}) }
 }
 
-function mapComment(data: Record<string, unknown>, fallbackBase: string): RemoteComment | 'skipped' | null {
+function mapComment(data: Record<string, unknown>, fallbackBase: string, strict: boolean): RemoteComment | { skipped: string; explicit: boolean } | null {
   const fullname = str(data.name) || (str(data.id) ? `t1_${str(data.id)}` : '')
   if (!fullname) return null
   const author = str(data.author)
   const body = str(data.body)
-  if (DELETED_NAMES.has(author) || DELETED_BODIES.has(body.trim()) || data.removal_reason || data.banned_by) return 'skipped'
+  if (DELETED_BODIES.has(body.trim()) || data.removal_reason || data.banned_by) return { skipped: fullname, explicit: true }
+  // A deleted account whose message is still there: an ordinary reader leaves it out as it always did (nobody is there to answer); a reader that
+  // needs every message takes it, and never reads it as a deleted message.
+  if (!strict && DELETED_NAMES.has(author)) return { skipped: fullname, explicit: false }
+  if (strict && (typeof data.author !== 'string' || typeof data.body !== 'string')) return null
   const permalink = str(data.permalink)
   return {
     externalId: fullname,
@@ -131,11 +150,20 @@ function mapComment(data: Record<string, unknown>, fallbackBase: string): Remote
 
 /**
  * Flattens a comment tree. Nested replies become entries with `parentExternalId`; deleted and removed
- * comments are skipped (their replies are kept); "load more" stubs are reported in `moreIds`.
+ * comments are skipped (their replies are kept) and their ids are recorded in `removedIds`; "load more" stubs are reported in `moreIds`.
+ *
+ * `strict` is for a reader that must know whether it saw every message (research): anything in the answer that it cannot account for (a node of
+ * an unknown kind, a comment without an author or a text, a stub that names something else than ids, a listing of an unexpected shape) makes the
+ * read `incomplete`, and a message of a deleted account is delivered. Without it the tree is read exactly as the ordinary pipeline always read it:
+ * what cannot be mapped is left out silently, and only stubs that hide comments make the read incomplete.
  */
-export function flattenComments(listing: unknown, postPermalink: string): MappedComments {
-  const out: MappedComments = { comments: [], moreIds: [], skipped: 0, incomplete: false }
+export function flattenComments(listing: unknown, postPermalink: string, strict = false): MappedComments {
+  const out: MappedComments = { comments: [], moreIds: [], removedIds: [], skipped: 0, incomplete: false }
   const seen = new Set<string>()
+  const removed = new Set<string>()
+  const doubt = (): void => {
+    if (strict) out.incomplete = true
+  }
   const visit = (nodes: unknown[], depth: number): void => {
     if (depth > 60) {
       // Pathological nesting: stop instead of overflowing the stack, and say that the rest was not read.
@@ -145,26 +173,45 @@ export function flattenComments(listing: unknown, postPermalink: string): Mapped
     for (const node of nodes) {
       const thing = asRecord(node)
       const data = asRecord(thing?.data)
-      if (!thing || !data) continue
+      if (!thing || !data) {
+        doubt()
+        continue
+      }
       if (thing.kind === 'more') {
         const ids = (Array.isArray(data.children) ? data.children : []).filter((id): id is string => typeof id === 'string' && id !== '' && id !== '_')
         out.moreIds.push(...ids)
         // A stub without expandable ids ("continue this thread") hides comments that only a deeper page load would show.
         if (ids.length === 0) out.incomplete = true
+        else if (!Array.isArray(data.children) || ids.length !== data.children.length) doubt()
         continue
       }
-      if (thing.kind !== 't1') continue
-      const mapped = mapComment(data, postPermalink)
-      if (mapped === 'skipped') out.skipped += 1
-      else if (mapped && !seen.has(mapped.externalId)) {
+      if (thing.kind !== 't1') {
+        doubt()
+        continue
+      }
+      const mapped = mapComment(data, postPermalink, strict)
+      if (mapped && 'skipped' in mapped) {
+        out.skipped += 1
+        if (mapped.explicit && !removed.has(mapped.skipped)) {
+          removed.add(mapped.skipped)
+          out.removedIds.push(mapped.skipped)
+        }
+      } else if (mapped && !seen.has(mapped.externalId)) {
         seen.add(mapped.externalId)
         out.comments.push(mapped)
       }
+      if (!mapped) doubt()
       // Replies of a skipped comment are still real discussion content.
-      if (data.replies) visit(childrenOf(data.replies), depth + 1)
+      if (data.replies) {
+        const replies = commentChildren(data.replies)
+        if (!replies) doubt()
+        visit(replies ?? (strict ? [] : childrenOf(data.replies)), depth + 1)
+      }
     }
   }
-  visit(childrenOf(listing), 0)
+  const children = commentChildren(listing)
+  if (!children) doubt()
+  visit(children ?? (strict ? [] : childrenOf(listing)), 0)
   return out
 }
 
@@ -173,30 +220,45 @@ export interface MappedThread {
   mapped: MappedComments
 }
 
-/** Maps the two-listing response of /comments/<id>.json. */
-export function mapThread(json: unknown): MappedThread | null {
+/** Maps the two-listing response of /comments/<id>.json. `strict`: see `flattenComments`. */
+export function mapThread(json: unknown, strict = false): MappedThread | null {
   if (!Array.isArray(json) || json.length < 2) return null
   const posts = mapListing(json[0])
   const post = posts?.[0]
   if (!post) return null
-  return { post, mapped: flattenComments(json[1], post.permalink) }
+  return { post, mapped: flattenComments(json[1], post.permalink, strict) }
 }
 
-/** Items of /api/morechildren.json (a flat list of things). */
-export function mapMoreChildren(json: unknown, postPermalink: string): MappedComments {
-  const things = asRecord(asRecord(asRecord(json)?.json)?.data)?.things
-  const wrapped = { data: { children: Array.isArray(things) ? things : [] } }
-  const mapped = flattenComments(wrapped, postPermalink)
+/** Items of /api/morechildren.json (a flat list of things). `strict`: see `flattenComments`. */
+export function mapMoreChildren(json: unknown, postPermalink: string, strict = false): MappedComments {
+  const payload = asRecord(asRecord(json)?.json)
+  const things = asRecord(payload?.data)?.things
+  const wrapped = { kind: 'Listing', data: { children: Array.isArray(things) ? things : [] } }
+  const mapped = flattenComments(wrapped, postPermalink, strict)
   // An error answer or an unexpected shape means the requested ids were not delivered.
-  if (!Array.isArray(things)) mapped.incomplete = true
+  if (!Array.isArray(things) || (strict && Array.isArray(payload?.errors) && payload.errors.length > 0)) mapped.incomplete = true
   return mapped
+}
+
+/**
+ * The comments of one post that `/api/info.json` returned for the ids asked: each is read as in a strict tree read (a deleted or removed one is
+ * named in `removedIds`). A comment of another post is left out. An id the answer does not hold is simply absent: nothing is known of it.
+ */
+export function mapInfoComments(json: unknown, postFullname: string, postPermalink: string): MappedComments | null {
+  const children = commentChildren(json)
+  if (!children) return null
+  const own = children.filter((child) => {
+    const thing = asRecord(child)
+    return thing?.kind === 't1' && str(asRecord(thing.data)?.link_id) === postFullname
+  })
+  return flattenComments({ kind: 'Listing', data: { children: own } }, postPermalink, true)
 }
 
 /**
  * `incomplete`, `locked` and `archived` are set only when true, so an ordinary thread looks exactly like it did before the flags existed. `locked` and
  * `archived` are what the ingest reads to open no reply for a post that cannot be answered: without them here that guard saw nothing on Reddit.
  */
-export function toDiscussion(post: RedditPost, comments: RemoteComment[], incomplete = false): RemoteDiscussion {
+export function toDiscussion(post: RedditPost, comments: RemoteComment[], incomplete = false, removedCommentIds: string[] = []): RemoteDiscussion {
   return {
     externalId: post.fullname,
     url: post.permalink,
@@ -206,6 +268,7 @@ export function toDiscussion(post: RedditPost, comments: RemoteComment[], incomp
     postedAt: post.createdAt,
     comments,
     ...(incomplete ? { incomplete: true } : {}),
+    ...(removedCommentIds.length > 0 ? { removedCommentIds } : {}),
     ...(post.locked ? { locked: true } : {}),
     ...(post.archived ? { archived: true } : {})
   }

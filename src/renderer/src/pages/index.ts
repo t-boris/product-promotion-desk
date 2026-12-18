@@ -7,6 +7,7 @@ import { InboxPage } from './Inbox'
 import { LogsPage } from './Logs'
 import { OverviewPage } from './Overview'
 import { PostsPage } from './Posts'
+import { ResearchPage } from './Research'
 import { ReviewPage } from './Review'
 import { SettingsPage } from './Settings'
 import { PeoplePage } from './People'
@@ -24,6 +25,7 @@ const SCREENS: Record<PageId, { label: string; component: ComponentType }> = {
   review: { label: 'Review', component: ReviewPage },
   inbox: { label: 'Inbox', component: InboxPage },
   feed: { label: 'Feed', component: FeedPage },
+  research: { label: 'Research', component: ResearchPage },
   people: { label: 'People', component: PeoplePage },
   studio: { label: 'Studio', component: StudioPage },
   posts: { label: 'Posts', component: PostsPage },

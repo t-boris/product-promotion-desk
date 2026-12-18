@@ -13,6 +13,7 @@ import {
   mapListing,
   mapListingPage,
   mapMe,
+  mapInfoComments,
   mapMoreChildren,
   mapOwnComments,
   mapThread,
@@ -133,12 +134,13 @@ export class RedditApi {
     return page ? { ok: true, value: page } : { ok: false, status: res.status, reason: 'unexpected listing format' }
   }
 
-  async thread(subreddit: string, postFullnameOrId: string): Promise<ApiOutcome<MappedThread>> {
+  /** `strict`: the comments are read for a caller that must know whether it saw every message (see `flattenComments`). */
+  async thread(subreddit: string, postFullnameOrId: string, strict = false): Promise<ApiOutcome<MappedThread>> {
     const id = postFullnameOrId.replace(/^t3_/, '')
     if (!POST_ID.test(id)) return { ok: false, status: 0, reason: 'invalid post id' }
     const res = await this.get(`/r/${subreddit}/comments/${id}.json?limit=500&depth=10&sort=new&raw_json=1`)
     if (res.status !== 200) return failure(res)
-    const thread = mapThread(res.json)
+    const thread = mapThread(res.json, strict)
     return thread ? { ok: true, value: thread } : { ok: false, status: res.status, reason: 'unexpected thread format' }
   }
 
@@ -156,9 +158,16 @@ export class RedditApi {
    * Expands "load more" stubs, at most `maxRequests` calls of 100 ids each. Failures keep what was read so far.
    * `moreIds` of the result lists every id that was NOT read (also those of a failed call), and `incomplete` is set
    * whenever anything was left unread, so the caller can tell a whole thread from a partial one.
+   *
+   * `strict` is for a caller that must know whether it saw every message (research): an id that a successful answer leaves out is asked for
+   * again within the same budget and, when it never comes, reported as unread; a comment delivered twice is kept in its later version; a comment
+   * a later answer marks deleted is left out. Without it the stubs are expanded exactly as the ordinary pipeline always did: one request per
+   * 100 ids, and an id the site leaves out of its answer is not asked for again and does not make the read incomplete.
    */
-  async expandMore(postFullname: string, moreIds: string[], postPermalink: string, maxRequests = 3): Promise<MappedComments> {
-    const out: MappedComments = { comments: [], moreIds: [], skipped: 0, incomplete: false }
+  async expandMore(postFullname: string, moreIds: string[], postPermalink: string, maxRequests = 3, strict = false): Promise<MappedComments> {
+    const out: MappedComments = { comments: [], moreIds: [], removedIds: [], skipped: 0, incomplete: false }
+    const removed = new Set<string>()
+    const delivered = new Set<string>()
     const unique = [...new Set(moreIds)]
     const pending = unique.filter((id) => POST_ID.test(id))
     if (pending.length < unique.length) out.incomplete = true // ids that cannot be requested at all
@@ -171,15 +180,52 @@ export class RedditApi {
         pending.unshift(...batch) // not read: must stay visible as unread
         break
       }
-      const mapped = mapMoreChildren(res.json, postPermalink)
+      const mapped = mapMoreChildren(res.json, postPermalink, strict)
       if (mapped.incomplete) out.incomplete = true
-      out.comments.push(...mapped.comments)
+      for (const id of mapped.removedIds) {
+        if (!removed.has(id)) {
+          removed.add(id)
+          out.removedIds.push(id)
+        }
+        delivered.add(id.replace(/^t1_/, ''))
+      }
       out.skipped += mapped.skipped
-      pending.push(...mapped.moreIds.filter((id) => POST_ID.test(id)))
+      if (!strict) {
+        out.comments.push(...mapped.comments)
+        pending.push(...mapped.moreIds.filter((id) => POST_ID.test(id)))
+        continue
+      }
+      for (const comment of mapped.comments) {
+        const prior = out.comments.findIndex((item) => item.externalId === comment.externalId)
+        if (prior >= 0) out.comments[prior] = comment
+        else out.comments.push(comment)
+        delivered.add(comment.externalId.replace(/^t1_/, ''))
+      }
+      if (mapped.moreIds.some((id) => !POST_ID.test(id))) out.incomplete = true
+      // A successful response may silently omit requested IDs. Retry missing IDs
+      // within the existing request budget, retaining every unaccounted-for ID.
+      const unread = [...batch, ...mapped.moreIds].filter((id) => POST_ID.test(id) && !delivered.has(id))
+      pending.push(...unread)
+      const remaining = [...new Set(pending)].filter((id) => !delivered.has(id))
+      pending.splice(0, pending.length, ...remaining)
     }
     out.moreIds = pending
     if (pending.length > 0) out.incomplete = true
+    if (strict) out.comments = out.comments.filter((comment) => !removed.has(comment.externalId))
     return out
+  }
+
+  /**
+   * Comments of one post read directly by their fullnames (`/api/info.json`, at most 100 per call), as a strict read maps them: a live one is
+   * delivered, a deleted or removed one is named in `removedIds`, and one the answer leaves out is absent (nothing is known of it). Read-only.
+   */
+  async commentsById(postFullname: string, commentFullnames: string[], postPermalink: string): Promise<ApiOutcome<MappedComments>> {
+    const ids = [...new Set(commentFullnames)].filter((id) => /^t1_[a-z0-9]{1,12}$/i.test(id)).slice(0, 100)
+    if (ids.length === 0) return { ok: true, value: { comments: [], moreIds: [], removedIds: [], skipped: 0, incomplete: false } }
+    const res = await this.get(`/api/info.json?id=${ids.join(',')}&raw_json=1`)
+    if (res.status !== 200) return failure(res)
+    const mapped = mapInfoComments(res.json, postFullname, postPermalink)
+    return mapped ? { ok: true, value: mapped } : { ok: false, status: res.status, reason: 'unexpected listing format' }
   }
 
   async about(subreddit: string): Promise<ApiOutcome<AboutInfo>> {

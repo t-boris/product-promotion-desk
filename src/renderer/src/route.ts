@@ -4,7 +4,7 @@
 import type { ApiEvent } from '../../shared/api'
 
 /** The screens of the main menu in the order of the sidebar; Log and Settings are pinned to its bottom. */
-export const PAGE_IDS = ['overview', 'review', 'inbox', 'feed', 'people', 'studio', 'posts', 'channels', 'accounts', 'setup', 'logs', 'settings'] as const
+export const PAGE_IDS = ['overview', 'review', 'inbox', 'feed', 'research', 'people', 'studio', 'posts', 'channels', 'accounts', 'setup', 'logs', 'settings'] as const
 export type PageId = (typeof PAGE_IDS)[number]
 
 export function isPageId(value: string | undefined): value is PageId {
@@ -375,6 +375,44 @@ export function parseAccountsHash(hash: string): AccountsRoute {
     productId: adding ? params.get('product')?.trim() || null : null,
     role: adding && name ? { name, voice: params.get('voice')?.trim() ?? '' } : null,
     ...(adding && params.get('platform')?.trim() ? { platform: params.get('platform')!.trim() } : {})
+  }
+}
+
+/** The five linked tabs of a research study (REQ-023). */
+export const RESEARCH_TABS = ['assumptions', 'questions', 'answers', 'statistics', 'conclusions'] as const
+export type ResearchTab = (typeof RESEARCH_TABS)[number]
+
+export const DEFAULT_RESEARCH_TAB: ResearchTab = 'assumptions'
+
+export function isResearchTab(value: string | undefined): value is ResearchTab {
+  return RESEARCH_TABS.some((tab) => tab === value)
+}
+
+/** Link to Research, one study, or one tab of a study. */
+export function researchHref(studyId?: string | null, tab?: ResearchTab): string {
+  if (!studyId) return '#/research'
+  return `#/research/${encodeURIComponent(studyId)}${tab && tab !== DEFAULT_RESEARCH_TAB ? `/${tab}` : ''}`
+}
+
+/** Link to the new-study form inside Research. */
+export const RESEARCH_NEW_HREF = '#/research/new'
+
+export interface ResearchRoute {
+  studyId: string | null
+  tab: ResearchTab
+  creating: boolean
+}
+
+/** What Research was asked to show: the list, the new-study form, or one study on one of its five tabs. */
+export function parseResearchHash(hash: string): ResearchRoute {
+  const route = resolveRoute(hash)
+  if (route.page !== 'research') return { studyId: null, tab: DEFAULT_RESEARCH_TAB, creating: false }
+  const [, second, third] = splitHash(route.hash).segments
+  const creating = second === 'new'
+  return {
+    studyId: creating ? null : idOf(second),
+    tab: isResearchTab(third) ? third : DEFAULT_RESEARCH_TAB,
+    creating
   }
 }
 

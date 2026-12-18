@@ -9,6 +9,7 @@ import type {
   Membership,
   NormalizedTarget,
   PostForm,
+  PostListOptions,
   PublishedRef,
   PublishOutcome,
   PublishRequest,
@@ -16,15 +17,16 @@ import type {
   RemoteDiscussion,
   RemoteInboxItem,
   SendTicket,
-  StandingReading
+  StandingReading,
+  ThreadReadOptions
 } from '../../core/ports'
-import type { Capability, Channel, IsoTime, MetricReading } from '../../shared/types'
+import type { Capability, Channel, MetricReading } from '../../shared/types'
 import { LoginRequiredError } from '../errors'
 import { gateProbeScript, type GateProbe } from '../page-scripts'
 import { ensureRedditOrigin, RedditApi } from './api'
 import { refusalError } from './auth'
 import { assessSubreddit } from './assess'
-import { membershipOf, toDiscussion, REDDIT_ORIGIN, type RedditPost } from './mapping'
+import { membershipOf, toDiscussion, REDDIT_ORIGIN, type MappedComments, type RedditPost } from './mapping'
 import { collectMetrics } from './metrics'
 import { DEFAULT_RUNTIME, findOwnPublication, publishToReddit, type RedditRuntime } from './publish'
 import { OWN_POSTS_READ, standingOfPost } from './standing'
@@ -130,13 +132,15 @@ export class RedditConnector implements Connector {
       if (!listing.ok) throw await refusalError(page, api, listing, `Could not read the r/${sub} listing: ${listing.reason}`)
 
       const discussions: RemoteDiscussion[] = []
+      const removedDiscussionIds = listing.value.filter((post) => post.removed).map((post) => post.fullname)
       for (const post of listing.value.filter((p) => !p.removed).slice(0, options.limit)) {
         // Partial results would make a later cycle look like "new" activity for old comments (REQ-003),
         // so any failure to read a thread fails the whole batch instead of dropping it silently.
         const read = await this.readComments(page, api, sub, post, discussions.length > 0)
-        discussions.push(toDiscussion(post, read.comments, read.incomplete))
+        if (read.post.removed) removedDiscussionIds.push(read.post.fullname)
+        else discussions.push(toDiscussion(read.post, read.comments, read.incomplete, read.removedIds))
       }
-      return { discussions, fetchedAt: ctx.clock.now().toISOString() }
+      return { discussions, fetchedAt: ctx.clock.now().toISOString(), ...(removedDiscussionIds.length ? { removedDiscussionIds } : {}) }
     })
   }
 
@@ -151,12 +155,10 @@ export class RedditConnector implements Connector {
    * taken as newest first, so one out-of-order post ends the read there and the posts after it are not read), `max` posts collected, no next page,
    * the page ceiling. Removed posts are left out, as `fetchActivity` leaves them out.
    *
-   * All or nothing: a page that cannot be read fails the whole call (through `refusalError`, so a signed-out account or a human check is told
-   * apart), also after earlier pages were read. The result cannot say that it is partial, and the posts a partial list leaves out are the OLDEST of
-   * the window: a caller that took it for the whole window would move its "last look" past them and they would never be judged. This is the same
-   * rule as `fetchActivity` (a partial read is never passed on as a whole one); the cost of a failed read is a repeat of at most 10 cheap requests.
+   * Only callers that explicitly handle a partial read (research) can take the posts from the completed pages on failure.
+   * Triage needs the entire window before advancing its cursor, so the default is still all or nothing.
    */
-  async listPosts(ctx: ConnectorContext, options: { since: IsoTime; max: number }): Promise<RemoteDiscussion[]> {
+  async listPosts(ctx: ConnectorContext, options: PostListOptions): Promise<RemoteDiscussion[]> {
     const sub = this.subreddit(ctx)
     if (!(options.max >= 1)) return []
     const sinceMs = Date.parse(options.since)
@@ -168,17 +170,33 @@ export class RedditConnector implements Connector {
       let after: string | null = null
       for (let number = 1; number <= LIST_MAX_PAGES; number += 1) {
         if (number > 1 && this.pacingMs > 0) await this.runtime.sleep(this.pacingMs)
-        const read = await api.listingPage(sub, LIST_PAGE_SIZE, after)
-        if (!read.ok) throw await refusalError(page, api, read, `Could not read page ${number} of the posts of r/${sub}: ${read.reason}`)
+        let read
+        try {
+          read = await api.listingPage(sub, LIST_PAGE_SIZE, after)
+          if (!read.ok) throw await refusalError(page, api, read, `Could not read page ${number} of the posts of r/${sub}: ${read.reason}`)
+        } catch (error) {
+          if (!posts.length || !options.onPartial) throw error
+          options.onPartial(error)
+          return posts
+        }
+        if (read.value.incomplete && options.onPartial) {
+          const error = new Error('The community listing contains unreadable posts.')
+          if (read.value.posts.length === 0 && posts.length === 0) throw error
+          options.onPartial(error)
+        }
         for (const post of read.value.posts) {
           if (post.createdAt !== null && Date.parse(post.createdAt) < sinceMs) return posts
-          if (post.removed || seen.has(post.fullname)) continue
+          if (post.removed) {
+            options.onRemoved?.(post.fullname)
+            continue
+          }
+          if (seen.has(post.fullname)) continue
           seen.add(post.fullname)
           posts.push(toDiscussion(post, [], false))
           if (posts.length >= options.max) return posts
         }
         // A page with no post cannot lead anywhere: stop, whatever token it carries.
-        if (read.value.after === null || read.value.posts.length === 0) break
+        if (read.value.after === null || read.value.posts.length === 0 || (read.value.incomplete && options.onPartial)) break
         after = read.value.after
       }
       return posts
@@ -186,37 +204,86 @@ export class RedditConnector implements Connector {
   }
 
   /** The comments of a post and whether the read is partial (stubs left unexpanded, nesting cut off, a call failed). */
-  private async readComments(page: BrowserPage, api: RedditApi, sub: string, post: RedditPost, paced: boolean): Promise<{ comments: RemoteComment[]; incomplete: boolean }> {
-    if ((post.numComments ?? 0) === 0) return { comments: [], incomplete: false }
+  private async readComments(page: BrowserPage, api: RedditApi, sub: string, post: RedditPost, paced: boolean): Promise<{ post: RedditPost; comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
+    if (post.numComments === 0) return { post, comments: [], incomplete: false, removedIds: [] }
     if (paced && this.pacingMs > 0) await this.runtime.sleep(this.pacingMs)
     const thread = await api.thread(sub, post.fullname)
     if (!thread.ok) throw await refusalError(page, api, thread, `Could not read comments of ${post.fullname}: ${thread.reason}`)
-    const { mapped } = thread.value
-    const comments = [...mapped.comments]
-    let incomplete = mapped.incomplete
-    if (mapped.moreIds.length > 0) {
-      const more = await api.expandMore(post.fullname, mapped.moreIds, post.permalink)
-      const seen = new Set(comments.map((c) => c.externalId))
-      for (const comment of more.comments) if (!seen.has(comment.externalId)) comments.push(comment)
-      incomplete = incomplete || more.incomplete
-    }
-    return { comments, incomplete }
+    if (thread.value.post.fullname !== post.fullname) throw new Error('The returned post did not match the requested thread.')
+    return { post: thread.value.post, ...await this.expandComments(api, thread.value.post, thread.value.mapped) }
   }
 
-  async fetchThread(ctx: ConnectorContext, discussionExternalId: string): Promise<RemoteDiscussion | null> {
+  /**
+   * The comments of a thread read whole: its stubs expanded, and whether anything was left unread.
+   *
+   * Without `research` this is the ordinary read, unchanged: every stub id is asked for once, a comment delivered twice is kept as it came first,
+   * and only what could not be expanded makes the read incomplete. `research` is for the reader that must know whether it saw every message: ids a
+   * successful answer leaves out are asked for again, a comment count above what was delivered makes the read incomplete, and the messages the
+   * caller already knows (`knownCommentIds`) that an incomplete read did not deliver are read directly, so that each of them is either delivered or
+   * named as removed instead of staying unknown for as long as the thread cannot be read whole.
+   */
+  private async expandComments(api: RedditApi, post: RedditPost, mapped: MappedComments, research?: { knownCommentIds?: readonly string[] }): Promise<{ comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
+    const comments = [...mapped.comments]
+    const removedIds = [...mapped.removedIds]
+    const removedSet = new Set(removedIds)
+    let incomplete = mapped.incomplete
+    const put = (comment: RemoteComment): void => {
+      const prior = comments.findIndex((item) => item.externalId === comment.externalId)
+      if (prior < 0) comments.push(comment)
+      else if (research) comments[prior] = comment
+    }
+    const remove = (id: string): void => {
+      if (removedSet.has(id)) return
+      removedSet.add(id)
+      removedIds.push(id)
+    }
+    const alreadyRead = new Set([...comments.map((comment) => comment.externalId), ...removedIds].map((id) => id.replace(/^t1_/, '')))
+    const pendingIds = research ? mapped.moreIds.filter((id) => !alreadyRead.has(id)) : mapped.moreIds
+    if (pendingIds.length > 0) {
+      const more = await api.expandMore(post.fullname, pendingIds, post.permalink, 3, Boolean(research))
+      more.comments.forEach(put)
+      more.removedIds.forEach(remove)
+      incomplete = incomplete || more.incomplete
+    }
+    if (!research) return { comments, incomplete, removedIds }
+    // A syntactically valid listing can still be truncated. A reported count
+    // exceeding the unique delivered comments and explicit removal markers
+    // does not establish that omitted comments have disappeared.
+    const delivered = new Set([...comments.map((comment) => comment.externalId), ...removedIds])
+    incomplete ||= post.numComments !== null && post.numComments > delivered.size
+    if (incomplete) {
+      // Up to three direct reads of 100 known messages each; a failed one leaves its messages unknown, as before.
+      const unknown = [...new Set(research.knownCommentIds ?? [])].filter((id) => !delivered.has(id)).slice(0, 300)
+      for (let start = 0; start < unknown.length; start += 100) {
+        const direct = await api.commentsById(post.fullname, unknown.slice(start, start + 100), post.permalink)
+        if (!direct.ok) break
+        direct.value.comments.forEach(put)
+        direct.value.removedIds.forEach(remove)
+      }
+    }
+    return { comments: comments.filter((comment) => !removedSet.has(comment.externalId)), incomplete, removedIds }
+  }
+
+  async fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: ThreadReadOptions): Promise<RemoteDiscussion | null> {
     const sub = this.subreddit(ctx)
     return ctx.session.withAgentControl(`thread:${ctx.channel.id}`, async (page) => {
       await ensureRedditOrigin(page, ctx.channel.url)
       const api = new RedditApi(page)
-      const thread = await api.thread(sub, discussionExternalId)
+      const research = options?.requireCompleteComments ? { knownCommentIds: options.knownCommentIds } : undefined
+      const thread = await api.thread(sub, discussionExternalId, Boolean(research))
       if (!thread.ok) {
         if (thread.status === 404) return null
         throw await refusalError(page, api, thread, `Could not read the thread ${discussionExternalId}: ${thread.reason}`)
       }
       const { post } = thread.value
-      if (post.removed) return null
-      const read = await this.readComments(page, api, sub, post, false)
-      return toDiscussion(post, read.comments, read.incomplete)
+      if (post.removed) {
+        if (post.fullname === discussionExternalId) onRemoved?.(post.fullname)
+        return null
+      }
+      // Reuse the comments already returned with this post. A second GET could lose a successful read.
+      const read = await this.expandComments(api, post, thread.value.mapped, research)
+      for (const id of read.removedIds) onRemoved?.(id)
+      return toDiscussion(post, read.comments, read.incomplete, read.removedIds)
     })
   }
 

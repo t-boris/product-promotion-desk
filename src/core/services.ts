@@ -6,6 +6,12 @@ import type { PostMissionService } from './browser-agent/post-submit'
 import type { PublicFiles } from './ports'
 import type { WatchMissionService } from './browser-agent/watch'
 import type { ResearchMissionService } from './browser-agent/research'
+import type { ResearchQuestions } from './research/questions'
+import type { ResearchReplies } from './research/replies'
+import type { ResearchSearch } from './research/search'
+import type { ResearchEvidence } from './research/evidence'
+import type { ResearchAnalysis } from './research/analysis'
+import type { ResearchStudies } from './research/studies'
 import type { MediaService } from './media/service'
 import type { DownloadDeps } from './pipeline/picture-download'
 import type { PeopleBook } from './pipeline/people-book'
@@ -177,6 +183,14 @@ export interface CoreServices {
   publicFiles?: { ready(): boolean; open(): Promise<PublicFiles | null> }
   /** Implemented by the channels module; the quick-post helper has the AI search a platform for trends, in the account's browser, on the owner's press (REQ-004). */
   researchMissions?: ResearchMissionService
+  /** Product studies (REQ-018), including the entry point for manual and scheduled work. */
+  research?: ResearchStudies
+  /** The only writer of research records, and what the generic reader asks about a thread (DEC-066). */
+  researchEvidence?: ResearchEvidence
+  researchAnalysis?: ResearchAnalysis
+  researchSearch?: ResearchSearch
+  researchQuestions?: ResearchQuestions
+  researchReplies?: ResearchReplies
   /** How a picture of a post is fetched (the network and the name lookup); absent means the real ones. A seam for tests: nothing sets it in the application. */
   pictureDeps?: DownloadDeps
   channels?: ChannelsService

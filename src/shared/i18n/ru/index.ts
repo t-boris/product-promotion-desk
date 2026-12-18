@@ -18,6 +18,7 @@ import { RU_OVERVIEW } from './overview'
 import { RU_POSTS } from './posts'
 import { RU_PRODUCTS } from './products'
 import { RU_REVIEW } from './review'
+import { RU_RESEARCH } from './research'
 import { RU_SETTINGS } from './settings'
 import { RU_SHARED } from './shared'
 import { RU_SHELL } from './shell'
@@ -397,6 +398,7 @@ const MODULES: readonly Record<string, string>[] = [
   RU_PRODUCTS,
   RU_CHANNELS,
   RU_REVIEW,
+  RU_RESEARCH,
   RU_SETTINGS,
   RU_SHELL,
   RU_AUDIENCE,

@@ -15,6 +15,10 @@ export function openDatabase(path: string): Db {
 }
 
 export function migrate(db: Db): void {
+  // Persistent triggers are compiled on every connection, even when a bulk restore UPDATE
+  // matches no conclusion rows. The default is fail-closed; only ResearchEvidence's scoped
+  // privacy operation on its live connection can temporarily authorize a historical redaction.
+  db.function('research_privacy_redaction_allowed', () => 0)
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
   const applied = new Set(db.prepare('SELECT id FROM schema_migrations').all().map((r) => (r as { id: number }).id))
   for (const m of MIGRATIONS) {

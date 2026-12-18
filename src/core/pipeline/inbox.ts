@@ -100,6 +100,7 @@ async function readThreads(
   let asked = 0
   for (const item of items) {
     if (threads.has(item.discussionExternalId)) continue
+    if (core.services.researchEvidence?.isLinkedThread(channel.id, item.discussionExternalId)) continue
     if (store.commentByExternalId(channel.id, item.comment.externalId)) continue // read before: nothing to store
     if (store.discussionByExternalId(channel.id, item.discussionExternalId)) continue // its post is stored already
     if (asked >= INBOX_THREAD_LIMIT) break

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CapabilityKey, Opportunity } from '../../shared/types'
 import { TakeoverError, TicketError, type PublishRequest } from '../ports'
+import { ResearchRead } from '../research/intake'
 import { SendBlockedError, SendGate, type GateBlock } from './gate'
 import { contentHash } from './hash'
 import { NOT_FOUND_REASON, UNKNOWN_WAIT_MS, type SendingFlow } from './sending'
@@ -132,6 +133,37 @@ describe('SendGate (a): approval is bound to the exact content, account and dest
 
     expect(block.code).toBe('auto_rule_refused')
     expect(publishCalls()).toBe(0)
+  })
+
+  // R124: other people's text in a thread a research search keeps is not stored, so nothing there is sent without the owner.
+  it('refuses an automatic approval in a thread that a research search keeps as a buyer story', async () => {
+    world = makeWorld({ mode: 'auto', settings: { autoCategories: ['thanks', 'faq'] } })
+    const opp = await world.newOpportunity()
+    world.core.db.prepare("UPDATE opportunities SET category = 'thanks' WHERE id = ?").run(opp.id)
+    await world.core.router.call('opportunities.saveDraft', { id: opp.id, draft: { text: 'Thank you!' } })
+    const draft = world.core.repos.latestDraft(opp.id)!
+    world.store.insertApproval({ draftId: draft.id, contentHash: contentHash(draft, world.account, commentOf(opp).url, 'fake'), accountId: world.account.id, identity: world.account.identity, destination: commentOf(opp).url, approvedBy: 'auto_rule', ruleId: 'auto:thanks:v1' })
+    world.store.updateOpportunity(opp.id, { state: 'ready' })
+    const research = 'Automatic replies are disabled for research threads.'
+    // Without research the same approval is not refused for this reason.
+    const before = await gateDecision(world.opportunity(opp.id), true)
+    expect(JSON.stringify(before)).not.toContain(research)
+
+    const address = 'https://forum.test/threads/party-costs'
+    world.core.db.prepare('UPDATE discussions SET external_id = ? WHERE id = ?').run(address, opp.discussionId)
+    const study = await world.core.router.call('research.create', { productId: world.channel.productId, question: 'What did parents pay for?' })
+    world.core.services.researchEvidence!.intake({ productId: study.productId, studyId: study.id }, [
+      { url: address, origin: 'web_search', summary: 'A family hired a cleaner.', relevance: 'A purchase.', source: ResearchRead.seal('We paid somebody to tidy up after the party at home.') }
+    ])
+    expect(world.core.services.researchEvidence!.guardsThread(world.channel.id, address)).toBe(true)
+
+    const block = await sendBlocked(world.opportunity(opp.id), true)
+    expect(block).toMatchObject({ code: 'auto_rule_refused', effect: 'review' })
+    expect(block.reasons).toEqual([research])
+    expect(publishCalls()).toBe(0)
+    // The owner's own approval of the same reply is not refused for being in a research thread.
+    await world.core.router.call('opportunities.approve', { id: opp.id })
+    expect(JSON.stringify(await gateDecision(world.opportunity(opp.id)))).not.toContain(research)
   })
 
   it('refuses an automatic approval for a standalone publication, whatever the channel mode', async () => {

@@ -19,11 +19,17 @@ import { buildReplyPrompt, parseReplyProposal, REPLY_LABEL, REPLY_SYSTEM, type R
 import { SendBlockedError } from './gate'
 import { autoEligibility, TOOL_FREE_REQUIRED_REASON } from './modes'
 import { NEW_POST_NEVER_AUTO_REASON } from './reply-target'
+import { researchExcerpt } from '../research/scrub'
 import type { ReviewFlow } from './review'
 import { allowedHostsFor, checkDraftSafety } from './safety'
 import type { SendingFlow } from './sending'
 import { OTHER_LOGIN_SPEAKS_REASON, type FlowStore } from './store'
 import { errorMessage } from './util'
+
+/** Why a reply in a research thread waits for the owner. Shown as written. */
+const RESEARCH_THREAD_NEVER_AUTO_REASON = 'Automatic replies are disabled for research threads.'
+/** Why a reply in a research-kept thread has no AI draft: what the other person wrote is not stored, only a marker of it. Shown as written. */
+export const RESEARCH_TEXT_KEPT_OUT_REASON = 'The text of this conversation is kept out for research, so the AI wrote no draft. Write the reply yourself.'
 
 export const NO_KNOWLEDGE_REASON = 'no approved product knowledge'
 
@@ -118,6 +124,10 @@ export class DraftingFlow implements DraftingService {
         this.review.returnToReview(opp.id, TOOL_FREE_REQUIRED_REASON)
         continue
       }
+      if (this.isLinkedResearchOpportunity(opp) || this.isGuardedResearchOpportunity(opp)) {
+        this.review.returnToReview(opp.id, RESEARCH_THREAD_NEVER_AUTO_REASON)
+        continue
+      }
       if (this.core.clock.now().getTime() - Date.parse(approval.approvedAt) > AUTO_HOLD_MAX_MS) {
         this.review.returnToReview(opp.id, 'The automatic reply waited too long to be sent; review it again.')
         continue
@@ -127,6 +137,22 @@ export class DraftingFlow implements DraftingService {
     this.store.notify()
   }
 
+  private isLinkedResearchOpportunity(opp: Opportunity): boolean {
+    if (!opp.discussionId) return false
+    const discussion = this.store.discussion(opp.discussionId)
+    return !!discussion && this.core.services.researchEvidence?.isLinkedThread(opp.channelId, discussion.externalId) === true
+  }
+
+  /**
+   * True for a reply in a thread a research search keeps as a buyer story. The text of other people in such a thread is not stored (the
+   * reply is drafted from a marker), so nothing there is approved or sent without the owner.
+   */
+  private isGuardedResearchOpportunity(opp: Opportunity): boolean {
+    if (!opp.discussionId) return false
+    const discussion = this.store.discussion(opp.discussionId)
+    return !!discussion && this.core.services.researchEvidence?.guardsThread(opp.channelId, discussion.externalId) === true
+  }
+
   /**
    * Prepares the draft for one reply opportunity. `explicit` is the owner asking for it: then it never sends
    * anything and can restart from most states.
@@ -134,6 +160,13 @@ export class DraftingFlow implements DraftingService {
   async prepareOne(id: Id, options: { explicit: boolean }): Promise<PrepareOutcome> {
     const opp = this.store.requireOpportunity(id)
     if (opp.kind !== 'reply') throw new ApiError('invalid_state', 'Only replies are prepared from comments; standalone posts are suggested per channel.')
+    if (this.isLinkedResearchOpportunity(opp)) {
+      const reason = RESEARCH_THREAD_NEVER_AUTO_REASON
+      if (options.explicit) throw new ApiError('invalid_state', reason)
+      this.store.updateOpportunity(id, { state: 'cancelled', reason })
+      this.store.notify()
+      return 'skipped'
+    }
     // One login of a product speaks per discussion (DEC-010). The item keeps its place and is picked up again once the
     // other login's item is rejected or deferred; the owner is told why nothing happens meanwhile.
     if (this.store.otherLoginSpeakingFor(opp)) {
@@ -178,6 +211,9 @@ export class DraftingFlow implements DraftingService {
     } catch (error) {
       return this.toNeedsUser(id, `The conversation is not available: ${errorMessage(error)}`)
     }
+    // In a thread a research search keeps, other people's text is stored as a marker only. The AI is not asked to answer a marker.
+    const marker = researchExcerpt('text')
+    if (ctx.comment.body.includes(marker) && this.isGuardedResearchOpportunity(opp)) return this.toNeedsUser(id, RESEARCH_TEXT_KEPT_OUT_REASON)
     if (ctx.knowledge.approved.length === 0) return this.toNeedsUser(id, NO_KNOWLEDGE_REASON)
 
     let raw: string
@@ -257,7 +293,7 @@ export class DraftingFlow implements DraftingService {
 
     const eligibility =
       channel.mode === 'auto' && !explicit
-        ? autoEligibility({
+        ? this.isGuardedResearchOpportunity(opp) ? { eligible: false as const, why: RESEARCH_THREAD_NEVER_AUTO_REASON } : autoEligibility({
             channel,
             category: proposal.category,
             decision: proposal.decision,
@@ -272,7 +308,7 @@ export class DraftingFlow implements DraftingService {
     // Safe defaults: a draft in 'draft' mode stays a draft; everything else waits for approval.
     const mode = explicit ? (channel.mode === 'draft' || channel.mode === 'observe' ? 'draft' : 'approval') : channel.mode
     const target: OpportunityState = mode === 'draft' ? 'draft' : 'awaiting_approval'
-    const verbatim = [TOOL_FREE_REQUIRED_REASON, NEW_POST_NEVER_AUTO_REASON]
+    const verbatim = [TOOL_FREE_REQUIRED_REASON, NEW_POST_NEVER_AUTO_REASON, RESEARCH_THREAD_NEVER_AUTO_REASON]
     const reason =
       eligibility && !eligibility.eligible
         ? verbatim.includes(eligibility.why)

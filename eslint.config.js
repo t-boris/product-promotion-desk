@@ -23,6 +23,11 @@ export default tseslint.config(
     languageOptions: { globals: { process: 'readonly', console: 'readonly' } }
   },
   {
+    // MarkView feature previews are plain scripts loaded by their HTML pages.
+    files: ['docs/features/*/preview/*.js'],
+    languageOptions: { globals: { document: 'readonly', location: 'readonly', window: 'readonly' } }
+  },
+  {
     // Core, AI adapters, connectors and shared code must stay testable without Electron.
     files: ['src/core/**', 'src/ai/**', 'src/connectors/**', 'src/shared/**'],
     rules: { 'no-restricted-imports': ['error', electronBan] }

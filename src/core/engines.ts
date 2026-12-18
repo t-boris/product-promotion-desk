@@ -1,6 +1,7 @@
 import type { EngineId, EngineModel, EngineStatus } from '../shared/types'
 import { AiError, type AiEngine, type AiRunOptions, type AiTask } from './ports'
 import { titleOf, type AiActivity } from './ai-activity'
+import { isResearchTask } from './research/scrub'
 import type { SettingsStore } from './settings'
 
 /**
@@ -41,6 +42,9 @@ class TrackedEngine implements AiEngine {
   }
 
   async run(task: AiTask, options: AiRunOptions = {}): Promise<string> {
+    // Even a scrubbed engine progress/error line can reproduce an entire short post or a name that has not yet been
+    // identified. Research tasks expose only application-owned status messages (DEC-066).
+    const research = isResearchTask(task.label)
     const handle = this.activity.start({ title: titleOf(task.label, task.title), engineLabel: this.inner.label, subject: task.subject ?? null }, options.signal)
     const startedAt = Date.now()
     handle.line(`Sent to ${this.inner.label}`)
@@ -49,6 +53,7 @@ class TrackedEngine implements AiEngine {
         ...options,
         signal: handle.signal,
         onProgress: (message) => {
+          if (research) return
           handle.line(message)
           options.onProgress?.(message)
         }
@@ -57,11 +62,27 @@ class TrackedEngine implements AiEngine {
       handle.finish()
       return answer
     } catch (error) {
+      const message = research
+        ? researchFailure(error)
+        : error instanceof Error ? error.message : String(error)
       if (error instanceof AiError && error.kind === 'cancelled') handle.fail('Stopped', true)
-      else handle.fail(error instanceof Error ? error.message : String(error))
-      throw error
+      else handle.fail(message)
+      if (!research) throw error
+      throw error instanceof AiError ? new AiError(error.kind, message) : new Error(message)
     }
   }
+}
+
+function researchFailure(error: unknown): string {
+  if (error instanceof AiError) {
+    switch (error.kind) {
+      case 'cancelled': return 'The research AI task was stopped.'
+      case 'timeout': return 'The research AI task timed out. Try again.'
+      case 'unavailable': return 'The research AI is unavailable. Check the AI engine in Settings.'
+      case 'invalid_output': return 'The research AI returned an unreadable answer. Try again.'
+    }
+  }
+  return 'The research AI task failed. Try again.'
 }
 
 /**
@@ -141,6 +162,23 @@ export class EngineRegistry {
     const engine = this.selected()
     if (!engine) throw new AiError('unavailable', 'No AI engine is selected. Choose Codex or Claude Code in Settings, or enter data manually.')
     return engine
+  }
+
+  /** Read untrusted research text with a ready tool-free engine. Keep the owner's global engine selection intact. */
+  async requireToolFree(): Promise<AiEngine> {
+    const selected = this.selected()
+    if (selected) {
+      const candidates = [selected, ...this.all().filter((engine) => engine.id !== selected.id)]
+      for (const engine of candidates.filter((engine) => engine.toolFree)) {
+        try {
+          const status = await engine.check()
+          if (status.installed && status.ready) return engine
+        } catch {
+          // An availability check may fail. Try another tool-free engine without exposing its diagnostic output.
+        }
+      }
+    }
+    throw new AiError('unavailable', 'Choose an available tool-free AI engine in Settings to read research stories.')
   }
 
   async checkAll(): Promise<EngineStatus[]> {

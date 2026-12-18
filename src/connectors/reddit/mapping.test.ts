@@ -94,14 +94,40 @@ describe('Reddit comment tree flattening', () => {
     expect(comments[0].postedAt).not.toBeNull()
   })
 
-  it('skips deleted and removed comments but keeps their replies and counts them', () => {
+  it('skips deleted and removed comments, records their ids, keeps their replies and counts them', () => {
     const tree = listing([
       commentThing({ id: 'd1', author: '[deleted]', body: '[deleted]', replies: [commentThing({ id: 'k1', parent: 't1_d1', body: 'still here' })] }),
       commentThing({ id: 'm1', body: '[removed]' })
     ])
     const result = flattenComments(tree, permalink)
     expect(result.comments.map((c) => c.externalId)).toEqual(['t1_k1'])
+    expect(result.removedIds).toEqual(['t1_d1', 't1_m1'])
     expect(result.skipped).toBe(2)
+    const sample = mapThread(threadJson({ id: 'p1', numComments: 2 }, []))!.post
+    expect(toDiscussion(sample, result.comments, false, result.removedIds)).toMatchObject({ removedCommentIds: ['t1_d1', 't1_m1'] })
+    expect(toDiscussion(sample, result.comments, false, [])).not.toHaveProperty('removedCommentIds')
+  })
+
+  it('keeps a readable comment with an unavailable author distinct from a deleted body for the reader that needs every message', () => {
+    const tree = listing([
+      commentThing({ id: 'c1', author: '[deleted]', body: 'Still readable.' }),
+      commentThing({ id: 'c2', author: '[deleted]', body: '[deleted]' })
+    ])
+    const result = flattenComments(tree, permalink, true)
+    expect(result.comments).toEqual([expect.objectContaining({ externalId: 't1_c1', body: 'Still readable.' })])
+    expect(result.removedIds).toEqual(['t1_c2'])
+    // The ordinary read leaves the message of a deleted account out, as before, and never names it as a removed message.
+    const ordinary = flattenComments(tree, permalink)
+    expect(ordinary).toMatchObject({ comments: [], removedIds: ['t1_c2'], skipped: 2, incomplete: false })
+  })
+
+  it('reads a tree it cannot fully account for as partial only for the reader that needs every message', () => {
+    const tree = listing([commentThing({ id: 'c1' }), null, { kind: 't9', data: {} }, { kind: 't1', data: {} }, moreStub(['x1', '_'])])
+    expect(flattenComments(tree, permalink)).toMatchObject({ comments: [{ externalId: 't1_c1' }], moreIds: ['x1'], incomplete: false })
+    expect(flattenComments(tree, permalink, true)).toMatchObject({ comments: [{ externalId: 't1_c1' }], moreIds: ['x1'], incomplete: true })
+    const answer = { json: { errors: ['noise'], data: { things: [commentThing({ id: 'x1' })] } } }
+    expect(mapMoreChildren(answer, permalink).incomplete).toBe(false)
+    expect(mapMoreChildren(answer, permalink, true).incomplete).toBe(true)
   })
 
   it('reports "load more" stubs without failing and ignores the placeholder id of continue-thread stubs', () => {

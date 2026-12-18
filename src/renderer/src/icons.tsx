@@ -33,6 +33,12 @@ const GLYPHS = {
       <path d="M3.75 12.75h.01" />
     </>
   ),
+  research: (
+    <>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5 14 14" />
+    </>
+  ),
   people: (
     <>
       <circle cx="6" cy="5.5" r="2.25" />

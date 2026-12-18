@@ -613,6 +613,28 @@ export interface RemoteComment {
   hidden?: boolean
 }
 
+export interface PostListOptions {
+  since: IsoTime
+  max: number
+  onRemoved?: (externalId: string) => void
+  /** Opt in to receiving posts from completed pages if a later page fails. Other callers require a complete listing. */
+  onPartial?: (error: unknown) => void
+}
+
+/**
+ * How a thread is read for a caller that must know whether it saw every message (research). Without these the thread is read as the ordinary
+ * pipeline reads it, and nothing below applies.
+ */
+export interface ThreadReadOptions {
+  /** A comment count above the comments delivered, an id the site left out of an answer, or anything else unaccounted for makes the read `incomplete`. */
+  requireCompleteComments?: boolean
+  /**
+   * With `requireCompleteComments`: the comments the caller already knows. One that an incomplete read does not deliver is read directly, so it is
+   * either among the comments or among `removedCommentIds`; it is absent from both only when that direct read told nothing of it.
+   */
+  knownCommentIds?: readonly string[]
+}
+
 export interface RemoteDiscussion {
   externalId: string
   url: string
@@ -629,10 +651,14 @@ export interface RemoteDiscussion {
    * conclude "no reply by the account exists" from an incomplete snapshot.
    */
   incomplete?: boolean
+  /** Comment external IDs explicitly marked deleted or removed in this thread read. Omitted when empty. */
+  removedCommentIds?: string[]
 }
 
 export interface ActivityBatch {
   discussions: RemoteDiscussion[]
+  /** Roots explicitly marked removed by the platform; inaccessible or omitted posts are absent. */
+  removedDiscussionIds?: string[]
   fetchedAt: IsoTime
 }
 
@@ -864,13 +890,14 @@ export interface Connector {
   assess(ctx: ConnectorContext): Promise<Capability[]>
   /** Recent discussions with their comments, newest first. */
   fetchActivity(ctx: ConnectorContext, options: { limit: number }): Promise<ActivityBatch>
-  fetchThread(ctx: ConnectorContext, discussionExternalId: string): Promise<RemoteDiscussion | null>
+  // onRemoved (here and on listPosts) reports only explicit removal markers. A missing thread or a 404 alone tells us nothing.
+  fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: ThreadReadOptions): Promise<RemoteDiscussion | null>
   /**
    * Optional (DEC-040): the posts of the channel written since `since`, newest first, at most `max`, each WITHOUT its comments (`comments` is empty): a cheap
    * list the AI triage judges by title. Read-only. Absent means the connector cannot list a channel's posts, so no triage is made for it. A post whose
    * `postedAt` is null is never older than `since` as far as the list can tell and is kept.
    */
-  listPosts?(ctx: ConnectorContext, options: { since: IsoTime; max: number }): Promise<RemoteDiscussion[]>
+  listPosts?(ctx: ConnectorContext, options: PostListOptions): Promise<RemoteDiscussion[]>
   /**
    * Optional (DEC-039): what is in the account's inbox that belongs to the channel (replies to the account's comments and posts, mentions of it),
    * newest first, at most `limit`. Read-only, through the account's signed-in session; it changes nothing on the platform (nothing is marked as read).

@@ -431,6 +431,28 @@ describe('Schedule: the owner\'s press made ahead of time', () => {
     await expect(world.core.router.call('findings.unschedule', { opportunityId: opportunityId as string })).rejects.toMatchObject({ code: 'invalid_state' })
   })
 
+  it('uses the same cancellation for a scheduled Feed reply linked to a paused study (REQ-018)', async () => {
+    const { missions, findingId } = setup()
+    const { router, services } = world.core
+    const productId = world.product.id
+    const study = await router.call('research.create', { productId, question: 'How did buyers compare services?' })
+    const ref = { productId, studyId: study.id }
+    const scheduledAt = inMinutes(60)
+    const { opportunityId } = await schedule(findingId, null, 'Which was the first one you tried?', scheduledAt)
+    if (!opportunityId) throw new Error('Expected a scheduled reply')
+    services.research!.linkPost(ref, opportunityId)
+    const paused = await router.call('research.setPaused', { ...ref, paused: true })
+    expect(paused.scheduledPosts).toMatchObject([{ opportunityId, scheduledAt }])
+    expect(approvals()[0].invalidated).toBeNull()
+    const after = await router.call('research.cancelScheduled', { ...ref, opportunityId, scheduledAt })
+    expect(after.scheduledPosts).toEqual([])
+    expect(approvals()[0].invalidated).not.toBeNull()
+    expect(opportunities()).toMatchObject([{ state: 'draft', scheduled_at: null }])
+    world.clock.advance(2 * 60 * 60_000)
+    expect(await world.sending.sendDuePublications()).toBe(0)
+    expect(missions.requests).toHaveLength(0)
+  })
+
   it('does not cancel an item that is not an answer from the Feed', async () => {
     setup()
     const opp = await inboxReply()

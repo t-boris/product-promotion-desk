@@ -55,11 +55,36 @@ describe('Reddit activity collection', () => {
     expect(page.fetched.some((p) => p.includes('/comments/p2.json'))).toBe(false)
   })
 
+  it('reads the comment tree when the listing does not state a comment count', async () => {
+    const { ctx, page } = setup()
+    const post = postThing({ id: 'unknown' }) as { data: Record<string, unknown> }
+    delete post.data.num_comments
+    page.route('/r/test/new.json', listing([post]))
+    page.route('/r/test/comments/unknown.json', threadJson({ id: 'unknown', numComments: 1 }, [
+      commentThing({ id: 'c1', postId: 'unknown' })
+    ]))
+    const batch = await connector.fetchActivity(ctx, { limit: 10 })
+    expect(batch.discussions[0]?.comments.map((comment) => comment.externalId)).toEqual(['t1_c1'])
+  })
+
+  it('uses explicit deletion from the current thread read even when the listing was stale', async () => {
+    const { ctx, page } = setup()
+    page.route('/r/test/new.json', listing([postThing({ id: 'gone', numComments: 1 })]))
+    page.route('/r/test/comments/gone.json', threadJson({ id: 'gone', selftext: '[deleted]', numComments: 1 }, [
+      commentThing({ id: 'c1', postId: 'gone' })
+    ]))
+    expect(await connector.fetchActivity(ctx, { limit: 10 })).toMatchObject({ discussions: [], removedDiscussionIds: ['t3_gone'] })
+    const removed: string[] = []
+    expect(await connector.fetchThread(ctx, 't3_gone', (id) => { removed.push(id) })).toBeNull()
+    expect(removed).toEqual(['t3_gone'])
+  })
+
   it('skips removed posts', async () => {
     const { ctx, page } = setup()
     page.route('/r/test/new.json', listing([postThing({ id: 'p1', numComments: 2 }), postThing({ id: 'gone', removedByCategory: 'moderator' })]))
     const batch = await connector.fetchActivity(ctx, { limit: 10 })
     expect(batch.discussions.map((d) => d.externalId)).toEqual(['t3_p1'])
+    expect(batch.removedDiscussionIds).toEqual(['t3_gone'])
   })
 
   it('expands "load more" stubs and does not duplicate comments', async () => {
@@ -68,6 +93,24 @@ describe('Reddit activity collection', () => {
     page.route('/api/morechildren.json', { json: { errors: [], data: { things: [commentThing({ id: 'x1', parent: 't3_p1' }), commentThing({ id: 'c1' })] } } })
     const batch = await connector.fetchActivity(ctx, { limit: 10 })
     expect(batch.discussions[0].comments.map((c) => c.externalId).sort()).toEqual(['t1_c1', 't1_x1'])
+  })
+
+  it('honors a newer version or explicit deletion of a previously delivered comment during bounded expansion', async () => {
+    const strict = { requireCompleteComments: true }
+    const { ctx, page } = setup()
+    page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, [
+      commentThing({ id: 'c1', body: 'Original' }), moreStub(['x1'])
+    ]))
+    page.route('/api/morechildren.json', { json: { errors: [], data: { things: [
+      commentThing({ id: 'x1' }), commentThing({ id: 'c1', body: 'Edited' })
+    ] } } })
+    expect((await connector.fetchThread(ctx, 't3_p1', undefined, strict))?.comments.find((c) => c.externalId === 't1_c1')?.body).toBe('Edited')
+    // The ordinary read keeps the comment as it came first, as it always did.
+    expect((await connector.fetchThread(ctx, 't3_p1'))?.comments.find((c) => c.externalId === 't1_c1')?.body).toBe('Original')
+    page.route('/api/morechildren.json', { json: { errors: [], data: { things: [
+      commentThing({ id: 'x1' }), commentThing({ id: 'c1', author: '[deleted]', body: '[deleted]' })
+    ] } } })
+    expect(await connector.fetchThread(ctx, 't3_p1', undefined, strict)).toMatchObject({ comments: [{ externalId: 't1_x1' }], removedCommentIds: ['t1_c1'] })
   })
 
   describe('threads that could not be read completely', () => {
@@ -100,11 +143,130 @@ describe('Reddit activity collection', () => {
 
     it('does not flag a thread that was read completely', async () => {
       const { ctx, page } = setup()
-      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 3 }, [commentThing({ id: 'c1' }), moreStub(['x1'])]))
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, [commentThing({ id: 'c1' }), moreStub(['x1'])]))
       page.route('/api/morechildren.json', { json: { errors: [], data: { things: [commentThing({ id: 'x1', parent: 't3_p1' })] } } })
       const batch = await connector.fetchActivity(ctx, { limit: 10 })
       expect(batch.discussions[0].incomplete).toBeUndefined()
       expect(batch.discussions[0].comments).toHaveLength(2)
+    })
+
+    it('treats a contradictory comment count as partial only for research reads that need complete evidence', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, []))
+      expect(await connector.fetchThread(ctx, 't3_p1', undefined, { requireCompleteComments: true })).toMatchObject({ comments: [], incomplete: true })
+      expect((await connector.fetchThread(ctx, 't3_p1'))?.incomplete).toBeUndefined()
+      expect((await connector.fetchActivity(ctx, { limit: 10 })).discussions[0]?.incomplete).toBeUndefined()
+    })
+  })
+
+  // R58, R117, R118: what the ordinary pipeline gets from a thread is what origin/main gave it. The expectations of the ordinary reads below were
+  // taken from origin/main's connector run against the same scripted pages.
+  describe('ordinary reads are unchanged by what research needs', () => {
+    const strict = { requireCompleteComments: true }
+    const more = (page: { fetched: string[] }) => page.fetched.filter((path) => path.includes('/api/morechildren.json'))
+
+    it('asks once for a stub whose answer leaves an id out and does not call the thread partial', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 3 }, [commentThing({ id: 'c1' }), moreStub(['x1', 'x2'])]))
+      page.route('/api/morechildren.json', { json: { errors: [], data: { things: [commentThing({ id: 'x1', parent: 't3_p1' })] } } })
+
+      const single = await connector.fetchThread(ctx, 't3_p1')
+      expect(single?.incomplete).toBeUndefined()
+      expect(single?.comments.map((c) => c.externalId)).toEqual(['t1_c1', 't1_x1'])
+      expect(more(page)).toEqual(['/api/morechildren.json?api_type=json&raw_json=1&link_id=t3_p1&children=x1,x2'])
+
+      page.fetched.length = 0
+      const batch = await connector.fetchActivity(ctx, { limit: 10 })
+      expect(batch.discussions[0].incomplete).toBeUndefined()
+      expect(batch.discussions[0].comments.map((c) => c.externalId)).toEqual(['t1_c1', 't1_x1'])
+      expect(more(page)).toHaveLength(1)
+
+      // Only the reader that asks for complete evidence retries the omitted id and reports it unread.
+      page.fetched.length = 0
+      expect((await connector.fetchThread(ctx, 't3_p1', undefined, strict))?.incomplete).toBe(true)
+      expect(more(page)).toEqual([
+        '/api/morechildren.json?api_type=json&raw_json=1&link_id=t3_p1&children=x1,x2',
+        '/api/morechildren.json?api_type=json&raw_json=1&link_id=t3_p1&children=x2',
+        '/api/morechildren.json?api_type=json&raw_json=1&link_id=t3_p1&children=x2'
+      ])
+    })
+
+    it('asks for every id of a stub, also one the tree already delivered', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, [commentThing({ id: 'c1' }), moreStub(['c1', 'x1'])]))
+      page.route('/api/morechildren.json', { json: { errors: [], data: { things: [commentThing({ id: 'x1', parent: 't3_p1' })] } } })
+      await connector.fetchThread(ctx, 't3_p1')
+      expect(more(page)).toEqual(['/api/morechildren.json?api_type=json&raw_json=1&link_id=t3_p1&children=c1,x1'])
+    })
+
+    it('does not call a thread partial because the reported comment count is above the comments delivered', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 3 }, [commentThing({ id: 'c1' }), commentThing({ id: 'c2' })]))
+      expect((await connector.fetchThread(ctx, 't3_p1'))?.incomplete).toBeUndefined()
+      expect((await connector.fetchActivity(ctx, { limit: 10 })).discussions[0].incomplete).toBeUndefined()
+      expect((await connector.fetchThread(ctx, 't3_p1', undefined, strict))?.incomplete).toBe(true)
+    })
+
+    it('leaves out what it cannot map without calling the thread partial, and leaves out the message of a deleted account', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 4 }, [
+        commentThing({ id: 'c1' }), null, { kind: 't9', data: {} }, { kind: 't1', data: {} },
+        commentThing({ id: 'gone', author: '[deleted]', body: 'The text is still there.' }), moreStub(['x1', '_'])
+      ]))
+      page.route('/api/morechildren.json', { json: { errors: ['noise'], data: { things: [commentThing({ id: 'x1', parent: 't3_p1' })] } } })
+      const ordinary = await connector.fetchThread(ctx, 't3_p1')
+      expect(ordinary?.incomplete).toBeUndefined()
+      expect(ordinary?.comments.map((c) => c.externalId)).toEqual(['t1_c1', 't1_x1'])
+      expect(ordinary?.removedCommentIds).toBeUndefined()
+      const batch = await connector.fetchActivity(ctx, { limit: 10 })
+      expect(batch.discussions[0].incomplete).toBeUndefined()
+      expect(batch.discussions[0].comments.map((c) => c.externalId)).toEqual(['t1_c1', 't1_x1'])
+
+      const research = await connector.fetchThread(ctx, 't3_p1', undefined, strict)
+      expect(research?.incomplete).toBe(true)
+      expect(research?.comments.map((c) => c.externalId)).toEqual(['t1_c1', 't1_gone', 't1_x1'])
+    })
+
+    it('never reads a comment directly', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 5 }, [commentThing({ id: 'c1', replies: [moreStub(['_'])] })]))
+      expect((await connector.fetchThread(ctx, 't3_p1', undefined, { knownCommentIds: ['t1_c9'] }))?.incomplete).toBe(true)
+      expect(page.fetched.filter((path) => path.startsWith('/api/info.json'))).toEqual([])
+    })
+  })
+
+  // R119: a message the research reader already knows is confirmed by a direct read when the thread cannot be read whole.
+  describe('known comments of a thread that cannot be read whole', () => {
+    const post = { id: 'p1', numComments: 3 }
+
+    it('reads each known comment the partial read left out: a live one is delivered, a deleted one is named as removed, an unanswered one stays unknown', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson(post, [commentThing({ id: 'c2' })]))
+      page.route('/api/info.json', listing([
+        commentThing({ id: 'c1', author: '[deleted]', body: '[deleted]' }),
+        commentThing({ id: 'c3', body: 'Still here, edited.' }),
+        commentThing({ id: 'c5', body: 'A comment of another post.', postId: 'other' })
+      ]))
+      const read = await connector.fetchThread(ctx, 't3_p1', undefined, { requireCompleteComments: true, knownCommentIds: ['t1_c1', 't1_c2', 't1_c3', 't1_c4', 't1_c5', 'not an id'] })
+      expect(read?.incomplete).toBe(true)
+      expect(read?.comments.map((c) => [c.externalId, c.body])).toEqual([['t1_c2', expect.any(String)], ['t1_c3', 'Still here, edited.']])
+      expect(read?.removedCommentIds).toEqual(['t1_c1'])
+      expect(page.fetched.filter((path) => path.startsWith('/api/info.json'))).toEqual(['/api/info.json?id=t1_c1,t1_c3,t1_c4,t1_c5&raw_json=1'])
+      expect(page.writes).toEqual([])
+    })
+
+    it('makes no direct read when the thread was read whole, and keeps the partial read when the direct read fails', async () => {
+      const { ctx, page } = setup()
+      page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 1 }, [commentThing({ id: 'c2' })]))
+      const whole = await connector.fetchThread(ctx, 't3_p1', undefined, { requireCompleteComments: true, knownCommentIds: ['t1_c1'] })
+      expect(whole?.incomplete).toBeUndefined()
+      expect(page.fetched.filter((path) => path.startsWith('/api/info.json'))).toEqual([])
+
+      page.route('/r/test/comments/p1.json', threadJson(post, [commentThing({ id: 'c2' })]))
+      page.route('/api/info.json', {}, 500)
+      const partial = await connector.fetchThread(ctx, 't3_p1', undefined, { requireCompleteComments: true, knownCommentIds: ['t1_c1'] })
+      expect(partial).toMatchObject({ incomplete: true, comments: [{ externalId: 't1_c2' }] })
+      expect(partial?.removedCommentIds).toBeUndefined()
     })
   })
 
@@ -120,13 +282,31 @@ describe('Reddit activity collection', () => {
     await expect(connector.fetchActivity(ctx, { limit: 10 })).rejects.toThrow(/rate limited/)
   })
 
+  it('reports malformed community posts as a failure or a partial research listing with valid posts preserved', async () => {
+    const { ctx, page } = setup()
+    const partial: unknown[] = []
+    const options = { since: new Date(0).toISOString(), max: 10, onPartial: (error: unknown) => partial.push(error) }
+    page.route('/r/test/new.json', listing([{ kind: 't3', data: {} }, null]))
+    await expect(connector.listPosts(ctx, options)).rejects.toThrow('unreadable posts')
+    page.route('/r/test/new.json', listing([postThing({ id: 'live' }), null]))
+    expect((await connector.listPosts(ctx, options)).map((post) => post.externalId)).toEqual(['t3_live'])
+    expect(partial).toHaveLength(1)
+  })
+
   it('reads a single thread, returns null for a vanished or removed one', async () => {
     const { ctx, page } = setup()
     expect((await connector.fetchThread(ctx, 't3_p1'))?.comments).toHaveLength(2)
     page.route('/r/test/comments/gone.json', {}, 404)
-    expect(await connector.fetchThread(ctx, 't3_gone')).toBeNull()
+    const removed: string[] = []
+    const observe = (id: string) => { removed.push(id) }
+    expect(await connector.fetchThread(ctx, 't3_gone', observe)).toBeNull()
+    expect(removed).toEqual([])
     page.route('/r/test/comments/rm.json', threadJson({ id: 'rm', removedByCategory: 'moderator' }, []))
-    expect(await connector.fetchThread(ctx, 't3_rm')).toBeNull()
+    expect(await connector.fetchThread(ctx, 't3_rm', observe)).toBeNull()
+    page.route('/r/test/new.json', listing([postThing({ id: 'deleted', selftext: '[deleted]' }), postThing({ id: 'live' })]))
+    const posts = await connector.listPosts(ctx, { since: new Date(0).toISOString(), max: 10, onRemoved: observe })
+    expect(posts.map((post) => post.externalId)).toEqual(['t3_live'])
+    expect(removed).toEqual(['t3_rm', 't3_deleted'])
   })
 
   describe('refusals caused by the session', () => {

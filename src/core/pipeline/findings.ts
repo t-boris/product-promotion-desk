@@ -71,6 +71,7 @@ export class FindingStore {
 
   /** Stores a post found by a listing as `pending`. A post of the channel that already has a finding keeps it: a post is judged once. Returns whether a row was added. */
   addPending(productId: Id, channelId: Id, post: RemoteDiscussion, firstLook: boolean): boolean {
+    if (this.core.services.researchEvidence?.guardsThread(channelId, post.externalId)) return false
     const now = this.now()
     const info = this.db
       .prepare(
@@ -88,6 +89,7 @@ export class FindingStore {
    * carries none.
    */
   addWatched(productId: Id, channelId: Id, item: WatchItem, firstLook: boolean): boolean {
+    if (this.core.services.researchEvidence?.guardsThread(channelId, item.url)) return false
     return this.db.transaction((): boolean => {
       const now = this.now()
       const id = newId()
@@ -161,8 +163,10 @@ export class FindingStore {
    */
   applyRead(id: Id, item: WatchItem, now = this.now()): boolean {
     return this.db.transaction((): boolean => {
-      const row = this.db.prepare('SELECT relation FROM findings WHERE id = ?').get(id) as { relation: string } | undefined
+      const row = this.db.prepare('SELECT relation, channel_id AS channelId, external_id AS externalId FROM findings WHERE id = ?')
+        .get(id) as { relation: string; channelId: Id; externalId: string } | undefined
       if (!row) return false
+      if (this.core.services.researchEvidence?.guardsThread(row.channelId, row.externalId)) return false
       const becomesReply = item.relation.startsWith(WATCH_REPLY_PREFIX) && !row.relation.startsWith(WATCH_REPLY_PREFIX)
       this.db
         .prepare(
@@ -215,6 +219,7 @@ export class FindingStore {
    * never wipes a text that was read. Returns how many posts changed.
    */
   applyBody(channelId: Id, url: string, text: string): number {
+    if (this.core.services.researchEvidence?.guardsThread(channelId, url)) return 0
     const now = this.now()
     if (text === '') return this.db.prepare("UPDATE findings SET body = '', body_at = ? WHERE channel_id = ? AND (external_id = ? OR url = ?) AND body_at IS NULL").run(now, channelId, url, url).changes
     return this.db.prepare('UPDATE findings SET body = ?, body_at = ? WHERE channel_id = ? AND (external_id = ? OR url = ?) AND (body <> ? OR body_at IS NULL)').run(text, now, channelId, url, url, text).changes
@@ -320,10 +325,10 @@ export class FindingStore {
       .prepare(
         `SELECT external_id AS url, title FROM findings
           WHERE channel_id = ? AND label = 'notice' AND about = '' AND read_tries < ${WATCH_READ_TRIES} AND (relation LIKE '${WATCH_REPLY_PREFIX}%' OR starred_at IS NOT NULL OR created_at >= ?)
-          ORDER BY (is_own = 1) DESC, (relation LIKE '${WATCH_REPLY_PREFIX}%' OR starred_at IS NOT NULL) DESC, created_at DESC, rowid DESC LIMIT ?`
+          ORDER BY (is_own = 1) DESC, (relation LIKE '${WATCH_REPLY_PREFIX}%' OR starred_at IS NOT NULL) DESC, created_at DESC, rowid DESC`
       )
-      .all(channelId, since, limit) as { url: string; title: string }[]
-    return rows
+      .all(channelId, since) as { url: string; title: string }[]
+    return rows.filter((row) => !this.core.services.researchEvidence?.guardsThread(channelId, row.url)).slice(0, limit)
   }
 
   /**
@@ -424,9 +429,9 @@ export class FindingStore {
 
   private byStage(channelId: Id, condition: string, limit: number, firstBy = ''): Finding[] {
     const rows = this.db
-      .prepare(`SELECT * FROM findings WHERE channel_id = ? AND ${condition} ORDER BY ${firstBy}COALESCE(posted_at, created_at) DESC, rowid DESC LIMIT ?`)
-      .all(channelId, limit) as Row[]
-    return rows.map(mapFinding)
+      .prepare(`SELECT * FROM findings WHERE channel_id = ? AND ${condition} ORDER BY ${firstBy}COALESCE(posted_at, created_at) DESC, rowid DESC`)
+      .all(channelId) as Row[]
+    return rows.filter((row) => !this.core.services.researchEvidence?.guardsThread(channelId, String(row.external_id))).slice(0, limit).map(mapFinding)
   }
 
   // ───────────── how far the channel was listed ─────────────
@@ -444,7 +449,8 @@ export class FindingStore {
 
   /** How many posts of the channel still have no label (pending, or relevant by title and not yet read). */
   unlabelled(channelId: Id): number {
-    return (this.db.prepare('SELECT COUNT(*) AS c FROM findings WHERE channel_id = ? AND label IS NULL').get(channelId) as { c: number }).c
+    const rows = this.db.prepare('SELECT external_id AS externalId FROM findings WHERE channel_id = ? AND label IS NULL').all(channelId) as { externalId: string }[]
+    return rows.filter((row) => !this.core.services.researchEvidence?.guardsThread(channelId, row.externalId)).length
   }
 
   // ───────────── judging ─────────────
@@ -454,6 +460,7 @@ export class FindingStore {
    * as the relation until reading says more. Returns false when the finding was judged already (a second pass cannot overwrite a verdict).
    */
   judgeTitle(id: Id, verdict: { relevant: boolean; why: string }): boolean {
+    if (this.guarded(id)) return false
     const info = this.db
       .prepare("UPDATE findings SET stage = 'title', label = ?, relation = ?, updated_at = ? WHERE id = ? AND stage = 'pending'")
       .run(verdict.relevant ? null : 'skip', verdict.why, this.now(), id)
@@ -462,10 +469,17 @@ export class FindingStore {
 
   /** The verdict after reading. Only a post that waits to be read can be settled, once. */
   settleRead(id: Id, settlement: ReadSettlement): boolean {
+    if (this.guarded(id)) return false
     const info = this.db
       .prepare("UPDATE findings SET stage = 'read', label = ?, relation = ?, opportunity_id = ?, updated_at = ? WHERE id = ? AND stage = 'title' AND label IS NULL")
       .run(settlement.label, settlement.relation, settlement.opportunityId, this.now(), id)
     return info.changes === 1
+  }
+
+  private guarded(id: Id): boolean {
+    const finding = this.db.prepare('SELECT channel_id AS channelId, external_id AS externalId FROM findings WHERE id = ?').get(id) as
+      { channelId: Id; externalId: string } | undefined
+    return Boolean(finding && this.core.services.researchEvidence?.guardsThread(finding.channelId, finding.externalId))
   }
 
   /**
@@ -569,18 +583,25 @@ export class FindingStore {
     return map
   }
 
-  /** The counts of a product, or of one of its channels (the screen counts what it shows). */
+  /**
+   * The counts of a product, or of one of its channels (the screen counts what it shows). "Waiting for the AI" counts only what the AI will actually
+   * be given: a post of a thread that a research study guards is never judged, so it is not waiting (`waiting`, `unlabelled` and `byStage` skip it too).
+   */
   counts(productId: Id, channelId?: Id): FindingCounts {
+    const scope = [productId, channelId ?? null, channelId ?? null]
     const row = this.db
       .prepare(
         `SELECT COALESCE(SUM(label = 'notice' AND seen_at IS NULL), 0) AS unseen,
                 COALESCE(SUM(label = 'notice'), 0) AS notices,
-                COALESCE(SUM(label = 'skip'), 0) AS skipped,
-                COALESCE(SUM(label IS NULL), 0) AS pending
+                COALESCE(SUM(label = 'skip'), 0) AS skipped
            FROM findings WHERE product_id = ? AND (? IS NULL OR channel_id = ?)`
       )
-      .get(productId, channelId ?? null, channelId ?? null) as { unseen: number; notices: number; skipped: number; pending: number }
-    return { unseenNotices: row.unseen, notices: row.notices, skipped: row.skipped, pending: row.pending }
+      .get(...scope) as { unseen: number; notices: number; skipped: number }
+    const unlabelled = this.db
+      .prepare('SELECT channel_id AS channelId, external_id AS externalId FROM findings WHERE product_id = ? AND (? IS NULL OR channel_id = ?) AND label IS NULL')
+      .all(...scope) as { channelId: Id; externalId: string }[]
+    const pending = unlabelled.filter((post) => !this.core.services.researchEvidence?.guardsThread(post.channelId, post.externalId)).length
+    return { unseenNotices: row.unseen, notices: row.notices, skipped: row.skipped, pending }
   }
 
   /** Stars a post or takes the star off. Refused when there is no such post. `updated_at` stays: a star is the owner's mark, not the AI's judgment. */
