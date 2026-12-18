@@ -158,7 +158,8 @@ export class RedditApi {
    * whenever anything was left unread, so the caller can tell a whole thread from a partial one.
    */
   async expandMore(postFullname: string, moreIds: string[], postPermalink: string, maxRequests = 3): Promise<MappedComments> {
-    const out: MappedComments = { comments: [], moreIds: [], skipped: 0, incomplete: false }
+    const out: MappedComments = { comments: [], moreIds: [], removedIds: [], skipped: 0, incomplete: false }
+    const removed = new Set<string>()
     const unique = [...new Set(moreIds)]
     const pending = unique.filter((id) => POST_ID.test(id))
     if (pending.length < unique.length) out.incomplete = true // ids that cannot be requested at all
@@ -174,6 +175,12 @@ export class RedditApi {
       const mapped = mapMoreChildren(res.json, postPermalink)
       if (mapped.incomplete) out.incomplete = true
       out.comments.push(...mapped.comments)
+      for (const id of mapped.removedIds) {
+        if (!removed.has(id)) {
+          removed.add(id)
+          out.removedIds.push(id)
+        }
+      }
       out.skipped += mapped.skipped
       pending.push(...mapped.moreIds.filter((id) => POST_ID.test(id)))
     }

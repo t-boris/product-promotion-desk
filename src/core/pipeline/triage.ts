@@ -220,6 +220,7 @@ export class TriageFlow {
     this.core.db.transaction(() => {
       for (const post of listed) {
         if (!post.externalId || !post.url || isOwn(post)) continue
+        if (this.core.services.researchEvidence?.isLinkedThread(channel.id, post.externalId)) continue
         // The connector filters by time; a post it let through that is older than what was asked for is not judged.
         const written = post.postedAt === null ? Number.NaN : Date.parse(post.postedAt)
         if (Number.isFinite(written) && written < since) continue

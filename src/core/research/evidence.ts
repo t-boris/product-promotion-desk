@@ -19,7 +19,7 @@ import { requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId, tx } from '../db/database'
 import { minimize, type MinimalEvidence } from './intake'
-import { scrubDiagnostic, scrubText } from './scrub'
+import { researchExcerpt, scrubDiagnostic, scrubText } from './scrub'
 import type { ResearchStudies } from './studies'
 
 const EXTRACTED = ['channel', 'title', 'region', 'summary', 'relevance', 'quote', ...EVIDENCE_FIELDS] as const
@@ -316,6 +316,105 @@ export class ResearchEvidence {
   guardsThread(channelId: Id, externalId: string): boolean {
     for (const pending of this.checking) if (pending.channelId === channelId && pending.externalId === externalId) return true
     return this.core.db.prepare('SELECT 1 FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channelId, externalId) !== undefined
+  }
+
+  /**
+   * True when `externalId` is an owner-linked research question thread for the product of `channelId` on the same platform.
+   * Linked research threads are routed away from generic full-text ingestion, opportunity creation, triage and automatic replies (REQ-021).
+   */
+  isLinkedThread(channelId: Id, externalId: string): boolean {
+    return this.core.db.prepare(`
+      SELECT 1
+        FROM research_linked_threads l
+        JOIN research_studies s ON s.id = l.study_id
+        JOIN channels c ON c.id = ?
+       WHERE l.external_id = ?
+         AND s.product_id = c.product_id
+         AND json_extract(l.target_json, '$.platform') = c.platform
+       LIMIT 1
+    `).get(channelId, externalId) !== undefined
+  }
+
+  /**
+   * Cleans generic discussion/comment/finding/opportunity rows that monitoring may have stored BEFORE a thread was linked to a study (DEC-067, REQ-021).
+   * Pending generic opportunities are cancelled (approvals invalidated) so automatic replies can never run; unreferenced third-party rows are removed
+   * and any row still referenced by a sent/in-flight action has third-party text reduced to a scrubbed excerpt.
+   */
+  quarantineGenericThread(productId: Id, channelId: Id, externalId: string): void {
+    const channel = this.core.db.prepare('SELECT platform FROM channels WHERE id = ? AND product_id = ?').get(channelId, productId) as { platform: string } | undefined
+    if (!channel) return
+    const now = this.core.clock.now().toISOString()
+    const reason = 'This thread belongs to a research study; automatic replies are disabled.'
+    const withdrawable = "('discovered','analyzing','needs_user','no_reply','draft','awaiting_approval','ready','deferred','error')"
+    const locked = "('sending','confirmed','unknown_result')"
+
+    const discussions = this.core.db.prepare(`
+      SELECT d.id, d.channel_id, d.title, d.body
+        FROM discussions d
+        JOIN channels c ON c.id = d.channel_id
+       WHERE c.product_id = ? AND c.platform = ? AND d.external_id = ?
+    `).all(productId, channel.platform, externalId) as { id: Id; channel_id: Id; title: string; body: string }[]
+
+    for (const d of discussions) {
+      // Cancel all unsent opportunities on this discussion or its comments and invalidate their approvals.
+      const pendingOpps = this.core.db.prepare(`
+        SELECT id FROM opportunities
+         WHERE (discussion_id = ? OR comment_id IN (SELECT id FROM comments WHERE discussion_id = ?))
+           AND state IN ${withdrawable}
+      `).all(d.id, d.id) as { id: Id }[]
+      for (const opp of pendingOpps) {
+        this.core.db.prepare(`
+          UPDATE approvals SET invalidated_at = ?, invalid_reason = ?
+           WHERE invalidated_at IS NULL AND draft_id IN (SELECT id FROM drafts WHERE opportunity_id = ?)
+        `).run(now, reason, opp.id)
+        this.core.db.prepare('UPDATE opportunities SET state = ?, reason = ?, scheduled_at = NULL, updated_at = ? WHERE id = ?')
+          .run('cancelled', reason, now, opp.id)
+      }
+
+      // Remove people_interactions derived from this discussion's comments.
+      const comments = this.core.db.prepare('SELECT id, external_id, body, is_own FROM comments WHERE discussion_id = ?')
+        .all(d.id) as { id: Id; external_id: string; body: string; is_own: number }[]
+      for (const c of comments) {
+        this.core.db.prepare('DELETE FROM people_interactions WHERE product_id = ? AND source_key = ?')
+          .run(productId, `c:${d.channel_id}:${c.external_id}`)
+        const hasLocked = this.core.db.prepare(`SELECT 1 FROM opportunities WHERE comment_id = ? AND state IN ${locked} LIMIT 1`).get(c.id) !== undefined
+        if (hasLocked) {
+          if (!c.is_own) this.core.db.prepare('UPDATE comments SET body = ? WHERE id = ?').run(researchExcerpt(c.body), c.id)
+        } else {
+          this.core.db.prepare('DELETE FROM comments WHERE id = ?').run(c.id)
+        }
+      }
+
+      const stillReferenced =
+        this.core.db.prepare(`SELECT 1 FROM opportunities WHERE discussion_id = ? AND state IN ${locked} LIMIT 1`).get(d.id) !== undefined ||
+        this.core.db.prepare('SELECT 1 FROM comments WHERE discussion_id = ? LIMIT 1').get(d.id) !== undefined
+      if (stillReferenced) {
+        this.core.db.prepare('UPDATE discussions SET title = ?, body = ? WHERE id = ?').run(researchExcerpt(d.title), researchExcerpt(d.body), d.id)
+      } else {
+        this.core.db.prepare('DELETE FROM discussions WHERE id = ?').run(d.id)
+      }
+    }
+
+    // Clean any pre-existing Feed findings for this linked thread.
+    const findings = this.core.db.prepare(`
+      SELECT f.id, f.title, f.relation, f.about, f.thread, f.reply_to, f.suggested_comment, f.opportunity_id
+        FROM findings f
+        JOIN channels c ON c.id = f.channel_id
+       WHERE f.product_id = ? AND c.platform = ? AND f.external_id = ?
+    `).all(productId, channel.platform, externalId) as {
+      id: Id; title: string; relation: string; about: string; thread: string; reply_to: string; suggested_comment: string; opportunity_id: Id | null
+    }[]
+    for (const f of findings) {
+      this.core.db.prepare('DELETE FROM finding_comments WHERE finding_id = ?').run(f.id)
+      const hasLocked = f.opportunity_id !== null &&
+        this.core.db.prepare(`SELECT 1 FROM opportunities WHERE id = ? AND state IN ${locked} LIMIT 1`).get(f.opportunity_id) !== undefined
+      if (hasLocked) {
+        this.core.db.prepare('UPDATE findings SET title = ?, relation = ?, about = ?, thread = ?, reply_to = ?, suggested_comment = ? WHERE id = ?')
+          .run(researchExcerpt(f.title), researchExcerpt(f.relation), researchExcerpt(f.about), '', '', '', f.id)
+      } else {
+        this.core.db.prepare('DELETE FROM findings WHERE id = ?').run(f.id)
+      }
+    }
   }
 
   // ───────────── diagnostics ─────────────

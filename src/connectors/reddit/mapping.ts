@@ -30,6 +30,8 @@ export interface MappedComments {
   comments: RemoteComment[]
   /** Ids (without prefix) hidden behind "load more" stubs that can still be expanded. */
   moreIds: string[]
+  /** Fullnames (e.g. "t1_abc") explicitly marked deleted or removed in this read. */
+  removedIds: string[]
   /** Deleted or removed comments that were left out. */
   skipped: number
   /**
@@ -112,12 +114,12 @@ export function mapListingPage(json: unknown): ListingPage | null {
   return typeof after === 'string' && AFTER_TOKEN.test(after) ? { posts, after } : null
 }
 
-function mapComment(data: Record<string, unknown>, fallbackBase: string): RemoteComment | 'skipped' | null {
+function mapComment(data: Record<string, unknown>, fallbackBase: string): RemoteComment | { skipped: string } | null {
   const fullname = str(data.name) || (str(data.id) ? `t1_${str(data.id)}` : '')
   if (!fullname) return null
   const author = str(data.author)
   const body = str(data.body)
-  if (DELETED_NAMES.has(author) || DELETED_BODIES.has(body.trim()) || data.removal_reason || data.banned_by) return 'skipped'
+  if (DELETED_NAMES.has(author) || DELETED_BODIES.has(body.trim()) || data.removal_reason || data.banned_by) return { skipped: fullname }
   const permalink = str(data.permalink)
   return {
     externalId: fullname,
@@ -131,11 +133,12 @@ function mapComment(data: Record<string, unknown>, fallbackBase: string): Remote
 
 /**
  * Flattens a comment tree. Nested replies become entries with `parentExternalId`; deleted and removed
- * comments are skipped (their replies are kept); "load more" stubs are reported in `moreIds`.
+ * comments are skipped (their replies are kept) and their ids are recorded in `removedIds`; "load more" stubs are reported in `moreIds`.
  */
 export function flattenComments(listing: unknown, postPermalink: string): MappedComments {
-  const out: MappedComments = { comments: [], moreIds: [], skipped: 0, incomplete: false }
+  const out: MappedComments = { comments: [], moreIds: [], removedIds: [], skipped: 0, incomplete: false }
   const seen = new Set<string>()
+  const removed = new Set<string>()
   const visit = (nodes: unknown[], depth: number): void => {
     if (depth > 60) {
       // Pathological nesting: stop instead of overflowing the stack, and say that the rest was not read.
@@ -155,8 +158,13 @@ export function flattenComments(listing: unknown, postPermalink: string): Mapped
       }
       if (thing.kind !== 't1') continue
       const mapped = mapComment(data, postPermalink)
-      if (mapped === 'skipped') out.skipped += 1
-      else if (mapped && !seen.has(mapped.externalId)) {
+      if (mapped && 'skipped' in mapped) {
+        out.skipped += 1
+        if (!removed.has(mapped.skipped)) {
+          removed.add(mapped.skipped)
+          out.removedIds.push(mapped.skipped)
+        }
+      } else if (mapped && !seen.has(mapped.externalId)) {
         seen.add(mapped.externalId)
         out.comments.push(mapped)
       }
@@ -196,7 +204,7 @@ export function mapMoreChildren(json: unknown, postPermalink: string): MappedCom
  * `incomplete`, `locked` and `archived` are set only when true, so an ordinary thread looks exactly like it did before the flags existed. `locked` and
  * `archived` are what the ingest reads to open no reply for a post that cannot be answered: without them here that guard saw nothing on Reddit.
  */
-export function toDiscussion(post: RedditPost, comments: RemoteComment[], incomplete = false): RemoteDiscussion {
+export function toDiscussion(post: RedditPost, comments: RemoteComment[], incomplete = false, removedCommentIds: string[] = []): RemoteDiscussion {
   return {
     externalId: post.fullname,
     url: post.permalink,
@@ -206,6 +214,7 @@ export function toDiscussion(post: RedditPost, comments: RemoteComment[], incomp
     postedAt: post.createdAt,
     comments,
     ...(incomplete ? { incomplete: true } : {}),
+    ...(removedCommentIds.length > 0 ? { removedCommentIds } : {}),
     ...(post.locked ? { locked: true } : {}),
     ...(post.archived ? { archived: true } : {})
   }

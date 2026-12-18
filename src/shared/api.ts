@@ -3,7 +3,11 @@
 // Electron IPC or over the loopback HTTP server is invisible to it.
 
 import type { PositioningAnswers } from './positioning'
-import type { Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, NewStudy, ResearchDraftInput, ResearchQuestionsView, ResearchStudy, SearchPlan, SearchView, StudyChanges, StudyDetail, StudyRef } from './research'
+import type {
+  Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, ManualReplyLinkInput, NewStudy,
+  ResearchDraftInput, ResearchQuestionsView, ResearchRepliesView, ResearchStudy, SearchPlan, SearchView,
+  StudyChanges, StudyDetail, StudyRef
+} from './research'
 import type { PlaceStatus } from './post-location'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
@@ -977,6 +981,12 @@ export interface ApiMethods {
   'research.questions.review': [StudyRef & { draftId: Id }, ResearchQuestionsView]
   'research.questions.reject': [StudyRef & { draftId: Id }, ResearchQuestionsView]
   'research.questions.link': [StudyRef & { questionVersion: number; channelId: Id; targetKey: string; url: string }, ResearchQuestionsView]
+  'research.replies': [StudyRef, ResearchRepliesView]
+  'research.replies.refresh': [StudyRef & { linkedThreadId?: Id }, ResearchRepliesView]
+  'research.replies.attachManualLink': [StudyRef & { input: ManualReplyLinkInput }, ResearchRepliesView]
+  'research.clarifications.save': [StudyRef & { linkedThreadId: Id; targetMessageId: Id; expectedDraftId: Id | null; text: string }, ResearchRepliesView]
+  'research.clarifications.review': [StudyRef & { clarificationId: Id }, ResearchRepliesView]
+  'research.clarifications.reject': [StudyRef & { clarificationId: Id }, ResearchRepliesView]
   'research.evidence': [StudyRef, EvidenceView]
   'research.evidence.setIncluded': [EvidenceRef & { included: boolean }, Evidence]
   'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]

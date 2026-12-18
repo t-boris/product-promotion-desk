@@ -508,5 +508,121 @@ CREATE TABLE research_linked_threads (
 );
 CREATE INDEX research_link_by_thread ON research_linked_threads(external_id);
 `
+  },
+  {
+    id: 421,
+    name: 'linked thread reply collection, minimized message history and isolated original-author clarification drafts',
+    sql: `
+-- Monitoring state on each verified existing thread attached to a study (REQ-021).
+ALTER TABLE research_linked_threads ADD COLUMN last_run_at TEXT;
+ALTER TABLE research_linked_threads ADD COLUMN last_success_at TEXT;
+ALTER TABLE research_linked_threads ADD COLUMN last_error TEXT;
+ALTER TABLE research_linked_threads ADD COLUMN last_error_kind TEXT;
+ALTER TABLE research_linked_threads ADD COLUMN thread_state TEXT NOT NULL DEFAULT 'verifiable' CHECK (thread_state IN ('verifiable','removed'));
+ALTER TABLE research_linked_threads ADD COLUMN removed_at TEXT;
+ALTER TABLE research_linked_threads ADD COLUMN new_replies INTEGER NOT NULL DEFAULT 0 CHECK (new_replies >= 0);
+ALTER TABLE research_linked_threads ADD COLUMN incomplete_last_read INTEGER NOT NULL DEFAULT 0 CHECK (incomplete_last_read IN (0,1));
+
+-- Stable (channel, thread, message) records for linked threads.
+-- No full third-party body column and no third-party username/handle column exist here (DEC-066, REQ-021).
+-- author_key is a per-study salted hash used only to group multiple replies from one respondent into one story.
+CREATE TABLE research_thread_messages (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  linked_thread_id TEXT NOT NULL REFERENCES research_linked_threads(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL,
+  thread_external_id TEXT NOT NULL CHECK (length(thread_external_id) > 0),
+  message_external_id TEXT NOT NULL CHECK (length(message_external_id) > 0),
+  parent_external_id TEXT,
+  author_key TEXT NOT NULL,
+  story_key TEXT,
+  evidence_id TEXT REFERENCES research_evidence(id) ON DELETE SET NULL,
+  is_own INTEGER NOT NULL DEFAULT 0 CHECK (is_own IN (0,1)),
+  url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 2100),
+  posted_at TEXT,
+  content_hash TEXT NOT NULL,
+  excerpt TEXT NOT NULL DEFAULT '' CHECK ((is_own = 0 AND length(excerpt) <= 200) OR (is_own = 1 AND length(excerpt) <= 2000)),
+  state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','deleted','unavailable')),
+  unavailable_at TEXT,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (study_id, channel_id, thread_external_id, message_external_id)
+);
+CREATE INDEX research_thread_messages_by_thread ON research_thread_messages(linked_thread_id, first_seen_at);
+CREATE INDEX research_thread_messages_by_story ON research_thread_messages(linked_thread_id, story_key);
+CREATE INDEX research_thread_messages_by_evidence ON research_thread_messages(evidence_id);
+
+-- Isolated contextual clarification drafts tied to the linked thread's original author account.
+-- No opportunities, pipeline drafts, approvals, schedules or send actions reference these IDs.
+CREATE TABLE research_clarification_drafts (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  linked_thread_id TEXT NOT NULL REFERENCES research_linked_threads(id) ON DELETE CASCADE,
+  evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE,
+  target_message_id TEXT NOT NULL REFERENCES research_thread_messages(id) ON DELETE CASCADE,
+  target_url TEXT NOT NULL CHECK (length(target_url) BETWEEN 1 AND 2100),
+  version INTEGER NOT NULL CHECK (version > 0),
+  channel_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  author_json TEXT NOT NULL,
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0 AND length(text) <= 10000),
+  created_at TEXT NOT NULL,
+  rejected_at TEXT,
+  UNIQUE (target_message_id, version)
+);
+CREATE INDEX research_clarifications_by_study ON research_clarification_drafts(study_id, linked_thread_id);
+CREATE TRIGGER research_clarification_content_immutable BEFORE UPDATE OF id, study_id, linked_thread_id, evidence_id, target_message_id, target_url, version, channel_id, account_id, author_json, text, created_at ON research_clarification_drafts
+BEGIN SELECT RAISE(ABORT, 'Research clarification draft versions are immutable'); END;
+
+CREATE TABLE research_clarification_reviews (
+  id TEXT PRIMARY KEY,
+  clarification_id TEXT NOT NULL REFERENCES research_clarification_drafts(id) ON DELETE CASCADE,
+  content_hash TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL,
+  invalidated_at TEXT
+);
+CREATE UNIQUE INDEX research_one_current_clarification_review ON research_clarification_reviews(clarification_id) WHERE invalidated_at IS NULL;
+
+CREATE TRIGGER research_clarification_review_new_draft AFTER INSERT ON research_clarification_drafts
+BEGIN
+  UPDATE research_clarification_reviews SET invalidated_at = NEW.created_at WHERE invalidated_at IS NULL
+    AND clarification_id IN (SELECT id FROM research_clarification_drafts WHERE target_message_id = NEW.target_message_id AND id <> NEW.id);
+END;
+CREATE TRIGGER research_clarification_review_rejected AFTER UPDATE OF rejected_at ON research_clarification_drafts WHEN NEW.rejected_at IS NOT NULL
+BEGIN
+  UPDATE research_clarification_reviews SET invalidated_at = NEW.rejected_at WHERE clarification_id = NEW.id AND invalidated_at IS NULL;
+END;
+CREATE TRIGGER research_clarification_review_message_changed AFTER UPDATE OF content_hash, state, url ON research_thread_messages
+WHEN OLD.content_hash IS NOT NEW.content_hash OR OLD.state IS NOT NEW.state OR OLD.url IS NOT NEW.url
+BEGIN
+  UPDATE research_clarification_reviews SET invalidated_at = NEW.updated_at WHERE invalidated_at IS NULL
+    AND clarification_id IN (SELECT id FROM research_clarification_drafts WHERE target_message_id = OLD.id);
+END;
+CREATE TRIGGER research_clarification_review_channel_changed AFTER UPDATE OF account_id, product_id, platform, connector_id, target, url ON channels
+WHEN OLD.account_id IS NOT NEW.account_id OR OLD.product_id IS NOT NEW.product_id OR OLD.platform IS NOT NEW.platform
+  OR OLD.connector_id IS NOT NEW.connector_id OR OLD.target IS NOT NEW.target OR OLD.url IS NOT NEW.url
+BEGIN
+  UPDATE research_clarification_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND clarification_id IN (SELECT id FROM research_clarification_drafts WHERE channel_id = OLD.id);
+END;
+CREATE TRIGGER research_clarification_review_channel_deleted AFTER DELETE ON channels
+BEGIN
+  UPDATE research_clarification_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND clarification_id IN (SELECT id FROM research_clarification_drafts WHERE channel_id = OLD.id);
+END;
+CREATE TRIGGER research_clarification_review_account_changed AFTER UPDATE OF identity, label, platform, role_name, profile_id, kind ON accounts
+WHEN OLD.identity IS NOT NEW.identity OR OLD.label IS NOT NEW.label OR OLD.platform IS NOT NEW.platform
+  OR OLD.role_name IS NOT NEW.role_name OR OLD.profile_id IS NOT NEW.profile_id OR OLD.kind IS NOT NEW.kind
+BEGIN
+  UPDATE research_clarification_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND clarification_id IN (SELECT id FROM research_clarification_drafts WHERE account_id = OLD.id);
+END;
+CREATE TRIGGER research_clarification_review_profile_changed AFTER UPDATE OF role_name, kind ON profiles WHEN OLD.role_name IS NOT NEW.role_name OR OLD.kind IS NOT NEW.kind
+BEGIN
+  UPDATE research_clarification_reviews SET invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE invalidated_at IS NULL
+    AND clarification_id IN (SELECT id FROM research_clarification_drafts WHERE account_id IN (SELECT id FROM accounts WHERE profile_id = OLD.id));
+END;
+`
   }
 ]

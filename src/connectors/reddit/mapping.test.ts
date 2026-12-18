@@ -94,14 +94,18 @@ describe('Reddit comment tree flattening', () => {
     expect(comments[0].postedAt).not.toBeNull()
   })
 
-  it('skips deleted and removed comments but keeps their replies and counts them', () => {
+  it('skips deleted and removed comments, records their ids, keeps their replies and counts them', () => {
     const tree = listing([
       commentThing({ id: 'd1', author: '[deleted]', body: '[deleted]', replies: [commentThing({ id: 'k1', parent: 't1_d1', body: 'still here' })] }),
       commentThing({ id: 'm1', body: '[removed]' })
     ])
     const result = flattenComments(tree, permalink)
     expect(result.comments.map((c) => c.externalId)).toEqual(['t1_k1'])
+    expect(result.removedIds).toEqual(['t1_d1', 't1_m1'])
     expect(result.skipped).toBe(2)
+    const sample = mapThread(threadJson({ id: 'p1', numComments: 2 }, []))!.post
+    expect(toDiscussion(sample, result.comments, false, result.removedIds)).toMatchObject({ removedCommentIds: ['t1_d1', 't1_m1'] })
+    expect(toDiscussion(sample, result.comments, false, [])).not.toHaveProperty('removedCommentIds')
   })
 
   it('reports "load more" stubs without failing and ignores the placeholder id of continue-thread stubs', () => {

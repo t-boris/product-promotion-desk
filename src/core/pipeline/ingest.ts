@@ -110,6 +110,14 @@ export class Ingestor {
   }
 
   /**
+   * True when the thread is an owner-linked research question thread for this channel's product.
+   * Linked research threads are routed away from generic full-text ingestion, opportunity creation and automatic replies (REQ-021).
+   */
+  private isLinkedResearchThread(channelId: Id, threadExternalId: string): boolean {
+    return this.core.services.researchEvidence?.isLinkedThread(channelId, threadExternalId) === true
+  }
+
+  /**
    * What is stored of a text of this thread. A third party's words in a thread of a research study are kept as a short excerpt without personal
    * data (DEC-066); our own words, and every text of any other thread, are returned as they are. One lookup per thread.
    */
@@ -134,6 +142,7 @@ export class Ingestor {
     }
 
     for (const remote of discussions) {
+      if (this.isLinkedResearchThread(channel.id, remote.externalId)) continue
       const keep = this.keeper(channel.id, remote.externalId)
       const ownPost = ownIdentities.has(normalizeIdentity(remote.author)) || ownResultIds.has(remote.externalId)
       const seen = this.upsertDiscussion(channel.id, { ...remote, title: keep(remote.title, ownPost), body: keep(remote.body, ownPost) }, now)
@@ -282,6 +291,7 @@ export class Ingestor {
     const result: InboxIngestResult = { stored: 0, newOpportunities: 0, relabelled: 0 }
 
     for (const item of items) {
+      if (this.isLinkedResearchThread(channel.id, item.discussionExternalId)) continue
       const c = item.comment
       const existing = this.store.commentByExternalId(channel.id, c.externalId)
       if (existing) {
@@ -362,6 +372,7 @@ export class Ingestor {
 
   private applyTriagedPost(channel: Channel, account: Account, post: RemoteDiscussion, relation: string): TriagedPostResult {
     const blocked = (reason: string): TriagedPostResult => ({ opportunity: null, opened: false, blocked: reason })
+    if (this.isLinkedResearchThread(channel.id, post.externalId)) return blocked('This thread belongs to a research study; automatic replies are disabled.')
     if (normalizeIdentity(account.identity) === '') return blocked(IDENTITY_UNKNOWN_REASON)
     const { identities: ownIdentities, resultIds: ownResultIds } = this.ownMarks(channel, account)
     if (ownIdentities.has(normalizeIdentity(post.author)) || ownResultIds.has(post.externalId)) return blocked(OWN_POST_REASON)

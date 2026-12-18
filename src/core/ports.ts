@@ -637,6 +637,8 @@ export interface RemoteDiscussion {
    * conclude "no reply by the account exists" from an incomplete snapshot.
    */
   incomplete?: boolean
+  /** Comment external IDs explicitly marked deleted or removed in this thread read. Omitted when empty. */
+  removedCommentIds?: string[]
 }
 
 export interface ActivityBatch {

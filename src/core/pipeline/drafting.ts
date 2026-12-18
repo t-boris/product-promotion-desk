@@ -118,6 +118,10 @@ export class DraftingFlow implements DraftingService {
         this.review.returnToReview(opp.id, TOOL_FREE_REQUIRED_REASON)
         continue
       }
+      if (this.isLinkedResearchOpportunity(opp)) {
+        this.review.returnToReview(opp.id, 'Automatic replies are disabled for research threads.')
+        continue
+      }
       if (this.core.clock.now().getTime() - Date.parse(approval.approvedAt) > AUTO_HOLD_MAX_MS) {
         this.review.returnToReview(opp.id, 'The automatic reply waited too long to be sent; review it again.')
         continue
@@ -127,6 +131,12 @@ export class DraftingFlow implements DraftingService {
     this.store.notify()
   }
 
+  private isLinkedResearchOpportunity(opp: Opportunity): boolean {
+    if (!opp.discussionId) return false
+    const discussion = this.store.discussion(opp.discussionId)
+    return !!discussion && this.core.services.researchEvidence?.isLinkedThread(opp.channelId, discussion.externalId) === true
+  }
+
   /**
    * Prepares the draft for one reply opportunity. `explicit` is the owner asking for it: then it never sends
    * anything and can restart from most states.
@@ -134,6 +144,13 @@ export class DraftingFlow implements DraftingService {
   async prepareOne(id: Id, options: { explicit: boolean }): Promise<PrepareOutcome> {
     const opp = this.store.requireOpportunity(id)
     if (opp.kind !== 'reply') throw new ApiError('invalid_state', 'Only replies are prepared from comments; standalone posts are suggested per channel.')
+    if (this.isLinkedResearchOpportunity(opp)) {
+      const reason = 'Automatic replies are disabled for research threads.'
+      if (options.explicit) throw new ApiError('invalid_state', reason)
+      this.store.updateOpportunity(id, { state: 'cancelled', reason })
+      this.store.notify()
+      return 'skipped'
+    }
     // One login of a product speaks per discussion (DEC-010). The item keeps its place and is picked up again once the
     // other login's item is rejected or deferred; the owner is told why nothing happens meanwhile.
     if (this.store.otherLoginSpeakingFor(opp)) {

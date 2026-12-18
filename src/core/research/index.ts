@@ -1,6 +1,7 @@
 import type { Core } from '../core'
 import { ResearchEvidence } from './evidence'
 import { ResearchQuestions } from './questions'
+import { ResearchReplies } from './replies'
 import { ResearchSearch } from './search'
 import { ResearchStudies } from './studies'
 
@@ -9,7 +10,9 @@ export function register(core: Core): void {
   const evidence = new ResearchEvidence(core, studies)
   const search = new ResearchSearch(core, studies, evidence)
   const questions = new ResearchQuestions(core, studies, evidence)
+  const replies = new ResearchReplies(core, studies, evidence)
   core.services.researchQuestions = questions
+  core.services.researchReplies = replies
   core.services.researchSearch = search
   core.services.research = studies
   core.services.researchEvidence = evidence
@@ -29,6 +32,12 @@ export function register(core: Core): void {
     'research.questions.review': (ref) => questions.review(ref, ref.draftId),
     'research.questions.reject': (ref) => questions.reject(ref, ref.draftId),
     'research.questions.link': (ref) => questions.link(ref, ref.questionVersion, ref.channelId, ref.targetKey, ref.url),
+    'research.replies': (ref) => replies.view(ref),
+    'research.replies.refresh': (ref) => replies.refresh(ref, ref.linkedThreadId),
+    'research.replies.attachManualLink': (ref) => replies.attachManualLink(ref, ref.input),
+    'research.clarifications.save': (ref) => replies.saveClarification(ref, ref.linkedThreadId, ref.targetMessageId, ref.expectedDraftId, ref.text),
+    'research.clarifications.review': (ref) => replies.reviewClarification(ref, ref.clarificationId),
+    'research.clarifications.reject': (ref) => replies.rejectClarification(ref, ref.clarificationId),
     // Reading and the owner's curation only. Records enter through ResearchEvidence.intake, which no screen can call.
     'research.evidence': (ref) => evidence.overview(ref),
     'research.evidence.setIncluded': (ref) => evidence.setIncluded(ref, ref.included),

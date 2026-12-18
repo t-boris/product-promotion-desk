@@ -223,6 +223,7 @@ export class ResearchQuestions {
         VALUES (?, ?, ?, ?, ?, ?, 'owner_link', ?, ?)
       `).run(newId(), study.id, version, JSON.stringify(target), externalId, address,
         Number(verified.originalAuthorMatches), this.core.clock.now().toISOString())
+      this.evidence.quarantineGenericThread(study.productId, channelId, externalId)
     })
     if (!verified) throw new ApiError('invalid_state', 'The thread could not be verified. Try again when it is accessible.')
     return this.touched(ref)
