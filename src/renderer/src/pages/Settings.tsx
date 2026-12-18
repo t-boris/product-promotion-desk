@@ -14,6 +14,7 @@ import { engineChoiceVariant, recommendedEngineId, splitEngineDetail } from './e
 import { EngineModelField } from './EngineModelField'
 import { FilePlaceCard } from './FilePlaceCard'
 import { LessonsCard } from './LessonsCard'
+import { LocationCard } from './LocationCard'
 import './settings.css'
 
 export function SettingsPage() {
@@ -215,6 +216,8 @@ A post or a reply you gave a time goes out the same way when its time comes, wit
           </select>
         </Field>
       </Card>
+
+      <LocationCard />
 
       <SpeechCard />
 

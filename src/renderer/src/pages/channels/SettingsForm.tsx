@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { Channel } from '../../../../shared/types'
 import { AiField } from '../../assist/AiField'
 import { useAssistBlock } from '../../assist/useAssistBlock'
-import { call, useAction } from '../../hooks'
+import { call, useAction, useQuery } from '../../hooks'
+import { DEFAULT_POST_LOCATION, MAX_LOCATION_LENGTH, takesLocation } from '../../../../shared/post-location'
 import { Button, Card, ErrorNote, Field, useOpenForm } from '../../ui'
 import { clockTime, isWatchable } from '../feed/watching-line'
 import { CUSTOM_INTERVAL, CUSTOM_INTERVAL_HINT, INTERVAL_HINT, LOOK_BACK_HINT, intervalChoice, intervalChoices, isIntervalPreset, lookBackChoices, lookBackDoneHint, queriesHint } from './check-schedule'
@@ -35,6 +36,11 @@ export function SettingsForm({ channel }: { channel: Channel }) {
   // browser (DEC-034, DEC-042), and which replies may go out by themselves is left out of every channel without a connector; the values stay in the draft, so saving never drops them.
   const reads = channel.reads
   const watched = isWatchable(channel)
+  // The channel's own place of posts, only where the application puts one on a post (DEC-005); empty: the product's, else the one of Settings.
+  const placed = takesLocation(channel.platform)
+  const appLocation = useQuery('app.settings.get', undefined, ['settings'], { skip: !placed }).data?.postLocation ?? DEFAULT_POST_LOCATION
+  const productLocation = useQuery('products.list', undefined, ['products'], { skip: !placed }).data?.find((p) => p.id === channel.productId)?.location ?? null
+  const fallbackLocation = productLocation ? `${productLocation} (the product's)` : `${appLocation} (Settings)`
   /** What is written in the other text fields of the form, so the AI fits the field into the channel's settings. */
   const around = (skip: 'style' | 'topics' | 'queries'): { label: string; text: string }[] =>
     (
@@ -89,6 +95,13 @@ export function SettingsForm({ channel }: { channel: Channel }) {
               ))}
             </select>
           </Field>
+        )}
+        {placed && (
+          <div className="wide">
+            <Field label="Location of posts" hint={`Empty: ${fallbackLocation}. Posts on this channel are published with this place.`}>
+              <input className="input" value={draft.location} maxLength={MAX_LOCATION_LENGTH} placeholder={fallbackLocation} onChange={(e) => set('location', e.target.value)} data-testid="settings-location" />
+            </Field>
+          </div>
         )}
         <div className="wide">
           <AiField label={reads ? 'Style of replies' : 'Style of posts'} hint="How the product should sound here, e.g. warm, short, no hype." field="channel.style" channelId={channel.id} value={draft.style} onChange={(text) => set('style', text)} around={around('style')} blocked={blocked} testId="settings-style-ai">

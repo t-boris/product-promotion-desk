@@ -3,7 +3,8 @@ import type { PassportView, Product } from '../../../../shared/types'
 import { productHref, setupHref } from '../../route'
 import { AiField } from '../../assist/AiField'
 import { useAssistBlock } from '../../assist/useAssistBlock'
-import { call, useAction } from '../../hooks'
+import { call, useAction, useQuery } from '../../hooks'
+import { DEFAULT_POST_LOCATION, MAX_LOCATION_LENGTH } from '../../../../shared/post-location'
 import { Badge, Button, Card, ConfirmAction, ErrorNote, Field, ObjectHeader, Switch, useOpenForm } from '../../ui'
 import { ClampedText } from './ClampedText'
 import { ANALYSIS_LABELS, ANALYSIS_TONES } from './labels'
@@ -14,8 +15,11 @@ function EditDetails({ product, onDone }: { product: Product; onDone: () => void
   const [name, setName] = useState(product.name)
   const [websiteUrl, setWebsiteUrl] = useState(product.websiteUrl ?? '')
   const [description, setDescription] = useState(product.description ?? '')
+  // The product's own place of posts (DEC-005): empty means the one of Settings, which the hint names.
+  const [location, setLocation] = useState(product.location ?? '')
+  const appLocation = useQuery('app.settings.get', undefined, ['settings']).data?.postLocation ?? DEFAULT_POST_LOCATION
   const [save, state] = useAction(() =>
-    call('products.update', { id: product.id, name: name.trim(), websiteUrl: websiteUrl.trim() || null, description: description.trim() || null })
+    call('products.update', { id: product.id, name: name.trim(), websiteUrl: websiteUrl.trim() || null, description: description.trim() || null, location: location.trim() || null })
   )
   const valid = name.trim() !== '' && (websiteUrl.trim() !== '' || description.trim() !== '')
   const { blocked } = useAssistBlock({ productId: product.id })
@@ -33,6 +37,9 @@ function EditDetails({ product, onDone }: { product: Product; onDone: () => void
       </Field>
       <Field label="Website address">
         <input className="input" value={websiteUrl} onChange={(e) => setWebsiteUrl(e.target.value)} data-testid="edit-product-url" />
+      </Field>
+      <Field label="Location of posts" hint={`Empty: ${appLocation} (Settings). Posts on Instagram and Facebook are published with this place; a channel can have its own.`}>
+        <input className="input" value={location} maxLength={MAX_LOCATION_LENGTH} placeholder={appLocation} onChange={(e) => setLocation(e.target.value)} data-testid="edit-product-location" />
       </Field>
       <AiField
         label="Description"
@@ -79,6 +86,7 @@ export function ProductHeader({ view, channels, onDeleted, onOpenAnalysis }: { v
   // The site's address at the end of every new post (DEC-044): one switch that takes effect at once, like the settings switches.
   const [setSiteLink, switching] = useAction((next: boolean) => call('products.update', { id: product.id, addSiteLink: next }))
   const [setTagged, tagging] = useAction((next: boolean) => call('products.update', { id: product.id, tagSiteLink: next }))
+  const appLocation = useQuery('app.settings.get', undefined, ['settings']).data?.postLocation ?? DEFAULT_POST_LOCATION
 
   return (
     <div className="obj">
@@ -159,6 +167,8 @@ export function ProductHeader({ view, channels, onDeleted, onOpenAnalysis }: { v
               <span className="muted">No description yet</span>
             )}
           </dd>
+          <dt>Location of posts</dt>
+          <dd data-testid="product-location">{product.location ?? <span className="muted">{appLocation} (Settings)</span>}</dd>
           <dt>Status</dt>
           <dd className="row">
             <Badge tone={passport.tone}>{passport.label}</Badge>

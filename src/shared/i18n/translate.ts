@@ -6,12 +6,13 @@ import { RU_ACCOUNT_TURNS_PATTERNS } from './ru/account-turns'
 import { RU_AUDIENCE_PATTERNS } from './ru/audience'
 import { RU_STUDIO_PATTERNS } from './ru/studio'
 import { RU_CLOUD_PATTERNS } from './ru/cloud'
+import { RU_LOCATION_PATTERNS } from './ru/location'
 
 /**
  * The rules of the audience readings, of the Studio and of the account check begin (or end) with their own words, so they are tried first. The rules of
  * who goes first on an account come before the account check's: its "Not sent: …" rule would take their line and leave it in English.
  */
-const PATTERNS: readonly PatternRule[] = [...RU_ACCOUNT_TURNS_PATTERNS, ...RU_AUDIENCE_PATTERNS, ...RU_STUDIO_PATTERNS, ...RU_ACCOUNT_CHECK_PATTERNS, ...RU_CLOUD_PATTERNS, ...RU_PATTERNS]
+const PATTERNS: readonly PatternRule[] = [...RU_ACCOUNT_TURNS_PATTERNS, ...RU_AUDIENCE_PATTERNS, ...RU_STUDIO_PATTERNS, ...RU_ACCOUNT_CHECK_PATTERNS, ...RU_CLOUD_PATTERNS, ...RU_LOCATION_PATTERNS, ...RU_PATTERNS]
 
 const MAX_CACHE_SIZE = 4096
 const ruCache = new Map<string, string>()

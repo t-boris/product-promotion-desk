@@ -16,6 +16,8 @@ export interface SettingsDraft {
   digestOn: boolean
   digestTime: string
   notifications: boolean
+  /** The channel's own place of posts; empty: the product's, else the application's (DEC-002). */
+  location: string
 }
 
 const splitList = (text: string): string[] =>
@@ -38,7 +40,8 @@ export function toDraft(settings: ChannelSettings): SettingsDraft {
     faq: settings.autoCategories.includes('faq'),
     digestOn: settings.digestTime !== null,
     digestTime: settings.digestTime ?? '09:00',
-    notifications: settings.notifications
+    notifications: settings.notifications,
+    location: settings.location ?? ''
   }
 }
 
@@ -78,7 +81,8 @@ export function fromDraft(draft: SettingsDraft): ParsedSettings {
       limits: { perHour, perDay },
       autoCategories,
       digestTime: draft.digestOn ? draft.digestTime : null,
-      notifications: draft.notifications
+      notifications: draft.notifications,
+      location: draft.location.trim() || null
     }
   }
 }

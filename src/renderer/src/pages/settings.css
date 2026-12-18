@@ -328,3 +328,28 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+
+/* ───────────── Location of posts: the field grows and its Save sits at its foot; each place in use below a hairline ───────────── */
+
+.card .group-row.location-form {
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: var(--space-3);
+}
+.card .location-form > .field {
+  flex: 1;
+  min-width: 0;
+}
+.place-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.place-row > .group-row {
+  justify-content: flex-start;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}

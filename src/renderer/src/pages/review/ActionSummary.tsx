@@ -4,6 +4,7 @@ import { Badge, formatTime } from '../../ui'
 import { SEND_STATE_LABEL, SEND_STATE_TONE, isHttpUrl } from './labels'
 import { AddressLink } from '../AddressLink'
 import { StandingNote } from './StandingNote'
+import { LocationNote } from './LocationNote'
 
 /**
  * What the owner approved and what happened when it was sent: the exact account and destination the approval
@@ -37,6 +38,14 @@ export function ActionSummary({ card }: { card: OpportunityCard }) {
           </dd>
           <dt>Authorized by</dt>
           <dd>{action.authorizationBasis}</dd>
+          {action.location && (
+            <>
+              <dt>Location</dt>
+              <dd>
+                <LocationNote action={action} />
+              </dd>
+            </>
+          )}
           {action.state === 'confirmed' && (
             <>
               <dt>Published</dt>

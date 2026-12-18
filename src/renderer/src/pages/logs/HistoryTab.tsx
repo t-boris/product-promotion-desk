@@ -1,5 +1,6 @@
 import type { HistoryEntry } from '../../../../shared/types'
 import { useQuery } from '../../hooks'
+import { LocationNote } from '../review/LocationNote'
 import { Badge, Card, EmptyState, ErrorNote, Loading, formatTime } from '../../ui'
 import { SEND_STATE_LABEL, SEND_STATE_TONE } from './labels'
 import { useVersionLabels } from './useVersionLabels'
@@ -56,6 +57,11 @@ function HistoryRow({ entry, versionLabel }: { entry: HistoryEntry; versionLabel
             <AddressLink className="small" url={action.resultUrl} testId={`result-link-${action.id}`}>
               Open published message
             </AddressLink>
+          </div>
+        )}
+        {action.location && (
+          <div className="small">
+            Location: <LocationNote action={action} />
           </div>
         )}
         {action.error && <div className="muted small">{action.error}</div>}
