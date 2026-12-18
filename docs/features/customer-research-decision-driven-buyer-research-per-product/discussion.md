@@ -41,3 +41,7 @@ The HTML preview was updated to match.
 ### Cockpit implementation · 2026-12-18
 
 Run scope for #47, starting with I-1 (REQ-018) in progress. Q-001–005 and DEC-063–066 remain binding. Full v1 still requires the approved Reddit publication, its test post and linked replies. This run covers the read-only path, owner decisions, independently reviewable drafts and version contracts, and monitoring of existing verifiable threads. Conflicting publishing work is deferred, including sending research posts and clarifications and verifying their outcomes. Draft review and read-only monitoring cannot satisfy the outstanding publishing criteria. I-1 only exposes existing linked schedules for standard cancellation.
+
+### Cockpit implementation · 2026-12-18
+
+I-1 completed on the feature branch for #47. The study data and service are in 69e9f35, the Research screen in 9fa84b7, and the Feed cancellation regression test in 786305c. At 786305c, npm run verify passed both type checks, lint, 8,064 tests (21 skipped) and the build. The MarkView tab used the same built renderer and a temporary SQLite database with two products sharing a fake login. It showed saved context after reload, retained earlier wording, marked the summary for review and kept the linked schedule visible during pause until explicit cancellation. No posts went out. These checks used fixtures for replies, summary state and the schedule. REQ-019–023 and full v1 acceptance remain open.
