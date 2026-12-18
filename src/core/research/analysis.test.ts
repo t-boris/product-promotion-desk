@@ -1,0 +1,205 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import Database from 'better-sqlite3'
+import { seedChannel } from '../../connectors/test-helpers'
+import { RedditConnector } from '../../connectors/reddit/connector'
+import type { LabelReviewInput, StudyRef } from '../../shared/research'
+import { makeTestCore, type TestCore } from '../testing/fakes'
+import { MIGRATIONS } from '../db/migrations'
+import { assumptionsFor } from './labels'
+
+const fields = { situation: 'Family party', difficulty: 'Cleanup', action: '', outcome: '', spending: '' }
+
+describe('traceable research analysis (I-6)', () => {
+  let app: TestCore
+  let ref: StudyRef
+  const view = () => app.core.router.call('research.analysis', ref)
+  const recalculate = (version = 1) => app.core.router.call('research.analysis.recalculate', { ...ref, version })
+  const review = (evidenceId: string, input: LabelReviewInput) => app.core.router.call('research.analysis.review', { ...ref, evidenceId, input })
+  const search = async () => {
+    const { plan } = await app.core.router.call('research.search', ref)
+    return app.core.router.call('research.search.run', { ...ref, version: 1, plan })
+  }
+  beforeEach(async () => {
+    app = makeTestCore({ connectors: [new RedditConnector({ pacingMs: 0 })] })
+    const seeded = seedChannel(app)
+    const study = await app.core.router.call('research.create', {
+      productId: seeded.productId, question: 'What did families buy?', geography: 'Miami',
+      hypothesis: 'Parents pay to avoid cleanup\nFamilies need help finding venues'
+    })
+    ref = { productId: study.productId, studyId: study.id }
+  })
+  afterEach(async () => { await app.core.shutdown() })
+
+  const ids = () => assumptionsFor(app.core, ref.studyId, 1).map((a) => a.id)
+  const families = () => {
+    const [cleanup, venue] = ids()
+    return [
+      { ...fields, url: 'https://reddit.com/r/Miami/comments/p1/package/', publishedAt: '2025-10-02', region: 'Miami',
+        summary: 'A family bought a party package for the cleanup.', relevance: 'Described purchase', action: 'Bought package',
+        outcome: 'Cleanup handled', spending: 'Amount not disclosed', payment: 'paid', price: '', scenario: 'purchase', theme: 'Cleanup',
+        stances: [{ assumptionId: cleanup, stance: 'for' }, { assumptionId: venue, stance: 'unclear' }] },
+      { ...fields, url: 'https://reddit.com/r/Miami/comments/p1/package/c2/', region: null,
+        summary: 'A second family simplified the celebration to a park picnic and spent $0.', relevance: 'An alternative', action: 'Simplified event',
+        outcome: 'Handled cleanup themselves', spending: 'Free alternative', payment: 'free', price: '$0', scenario: 'alternative', theme: 'Cleanup',
+        stances: [{ assumptionId: cleanup, stance: 'against' }, { assumptionId: venue, stance: 'unclear' }] },
+      { ...fields, url: 'https://example.test/discussions/venue', region: 'Orlando',
+        summary: 'A third family looked for a venue without booking.', relevance: 'No confirmed purchase', difficulty: 'Venue',
+        action: 'Searched for venues', outcome: 'No booking stated', payment: 'no_data', price: '', scenario: 'search', theme: 'Venue',
+        stances: [{ assumptionId: venue, stance: 'for' }] }
+    ]
+  }
+
+  it('labels at collection, distinguishes the three families without inferred prices, and uses exact membership for counts and themes', async () => {
+    app.engine.on('research.search.web', JSON.stringify({ issue: 'login', finds: families() }))
+    expect((await search()).results).toEqual([{ status: 'partial', issue: 'login', found: 3 }])
+    const first = await view()
+    const { sample, themes, stories } = first.current
+    expect(sample.stories).toMatchObject({ evidenceIds: expect.any(Array), unconfirmed: 3 })
+    expect(sample.stories.evidenceIds).toHaveLength(3)
+    expect(sample.threads).toHaveLength(2) // two distinct stories in one Reddit thread
+    expect(sample.messages).toHaveLength(1) // only the explicitly identified comment
+    expect(sample.payment.paid.evidenceIds).toHaveLength(1)
+    expect(sample.payment.free.evidenceIds).toHaveLength(1)
+    expect(sample.payment.no_data.evidenceIds).toHaveLength(1)
+    expect(sample.payment.willing.evidenceIds).toHaveLength(0)
+    expect(sample.scenarios.purchase.evidenceIds).toHaveLength(1)
+    expect(sample.scenarios.alternative.evidenceIds).toHaveLength(1)
+    expect(sample.scenarios.search.evidenceIds).toHaveLength(1)
+    expect(sample.unknownPrice.evidenceIds).toHaveLength(2)
+    expect(sample.regions.find((r) => r.region === '')?.count.evidenceIds).toHaveLength(1)
+    expect(sample.regions.find((r) => r.region === 'Miami')?.count.evidenceIds).toHaveLength(1)
+    expect(stories.every((s) => s.labelled && Object.values(s.reviews).every((r) => r === 'unconfirmed'))).toBe(true)
+    expect(stories.find((s) => s.payment === 'paid')).toMatchObject({ price: null, stances: expect.arrayContaining([{ id: ids()[0], statement: 'Parents pay to avoid cleanup', questionVersion: 1, stance: 'for', review: 'unconfirmed' }]) })
+    expect(stories.find((s) => s.payment === 'free')?.price).toBe('$0')
+    const cleanup = themes.find((t) => t.title === 'Parents pay to avoid cleanup')!
+    expect(cleanup.support.evidenceIds).toHaveLength(1)
+    expect(cleanup.counter.evidenceIds).toHaveLength(1)
+    expect(first.current.collectionIssues).toEqual([{ questionVersion: 1, source: 'web', status: 'partial: login' }])
+    expect(app.engine.calls.at(-1)?.prompt).toContain('Parents pay to avoid cleanup')
+    expect(app.engine.calls.at(-1)?.prompt).toContain('Never infer a price')
+    const excluded = sample.payment.free.evidenceIds[0]!
+    await app.core.router.call('research.evidence.setIncluded', { ...ref, evidenceId: excluded, included: false })
+    expect((await view()).current.sample.stories.evidenceIds).toHaveLength(2)
+    await app.core.router.call('research.evidence.setIncluded', { ...ref, evidenceId: excluded, included: true })
+    expect((await view()).current.sample.stories.evidenceIds).toHaveLength(3)
+  })
+
+  it('retains owner-confirmed and corrected labels and independent stance links across canonical re-search and recalculation; snapshots and decisions stay intact', async () => {
+    app.engine.on('research.search.web', JSON.stringify({ finds: families() }))
+    await search()
+    const original = (await view()).current.stories.find((s) => s.payment === 'paid')!
+    const id = original.evidence.id
+    await review(id, { label: 'difficulty', expectedValue: 'Cleanup' })
+    await review(id, { label: 'payment', expectedValue: 'paid', value: 'willing' })
+    await review(id, { label: 'stance', assumptionId: ids()[0], questionVersion: 1, expectedValue: 'for', value: 'unclear' })
+    await review(id, { label: 'stance', assumptionId: ids()[1], questionVersion: 1, expectedValue: 'unclear' })
+    await expect(review(id, { label: 'payment', expectedValue: 'paid', value: 'free' })).rejects.toMatchObject({ code: 'invalid_state' })
+    const saved = await recalculate()
+    const snapshot = saved.snapshots[0]!
+    expect(snapshot.result.stories).toHaveLength(3)
+    expect(saved.metrics).toMatchObject({ correctedLabels: 2, labelCorrectionEvents: 2 })
+    expect((await app.core.router.call('research.get', ref)).summaryStale).toBe(false)
+    const decided = await app.core.router.call('research.analysis.decide', { ...ref, input: {
+      expectedDecisionId: null, snapshotId: snapshot.id, status: 'decided', decision: 'Try cleanup add-on', nextTest: 'Interview ten families',
+      conclusionCorrection: 'Payment is still unclear.'
+    } })
+    expect(decided.metrics.correctedConclusions).toBe(1)
+    const decision = decided.decisions[0]
+    const changed = families()
+    Object.assign(changed[0]!, { url: 'https://old.reddit.com/comments/P1/other/?utm_source=share', difficulty: 'Party organization', payment: 'paid',
+      stances: [{ assumptionId: ids()[0], stance: 'against' }, { assumptionId: ids()[1], stance: 'for' }] })
+    app.engine.on('research.search.web', JSON.stringify({ finds: changed }))
+    await search()
+    const again = (await view()).current.stories.find((s) => s.evidence.id === id)!
+    expect(again).toMatchObject({ payment: 'willing', evidence: { difficulty: 'Cleanup' }, reviews: { difficulty: 'confirmed', payment: 'corrected' } })
+    expect(again.stances).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: ids()[0], stance: 'unclear', review: 'corrected' }),
+      expect.objectContaining({ id: ids()[1], stance: 'unclear', review: 'confirmed' })
+    ]))
+    expect((await app.core.router.call('research.get', ref)).summaryStale).toBe(true)
+    app.core.services.researchEvidence!.setSourceState({ ...ref, evidenceId: id }, 'unverifiable')
+    const next = await recalculate()
+    expect(next.snapshots[0]?.result.stories).toHaveLength(2)
+    expect(next.snapshots[1]).toEqual(snapshot)
+    expect(next.decisions[0]).toEqual(decision)
+    app.core.services.research!.repliesAdded(ref, 1)
+    expect((await app.core.router.call('research.get', ref)).summaryStale).toBe(true)
+    expect(() => app.core.db.prepare('UPDATE research_conclusions SET text = ? WHERE id = ?').run('changed', snapshot.id)).toThrow(/never rewritten/)
+    expect(() => app.core.db.prepare('UPDATE research_owner_decisions SET decision = ? WHERE id = ?').run('changed', decision!.id)).toThrow(/never rewritten/)
+    for (const table of ['opportunities', 'drafts', 'approvals', 'send_actions']) {
+      expect(app.core.db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 })
+    }
+    const foreign = seedChannel(app)
+    await expect(app.core.router.call('research.analysis', { ...ref, productId: foreign.productId })).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('keeps earlier assumption contexts, labels manual links from minimized text, and distinguishes pending labels from no data', async () => {
+    const manual = { channelId: null, url: 'https://example.test/venue', summary: 'A family looked for a venue with Zoe. Contact mom@example.com.' }
+    await app.core.router.call('research.replies.attachManualLink', { ...ref, input: manual })
+    const initial = (await view()).current.stories[0]!
+    expect(initial.labelled).toBe(false)
+    expect(initial.price).toBeNull()
+    expect((await view()).current.sample.pendingLabels.evidenceIds).toEqual([initial.evidence.id])
+    app.engine.on('research.analysis.label', (task) => {
+      expect(task.prompt).not.toContain('mom@example.com')
+      return JSON.stringify({ ...fields, action: 'Looked for venue', outcome: 'No booking stated', payment: 'no_data',
+        price: '3055551234', scenario: 'search', theme: 'Venue', names: ['Zoe'], stances: [{ assumptionId: ids()[1], stance: 'for' }] })
+    })
+    const labelled = await recalculate()
+    expect(labelled.current.stories[0]).toMatchObject({ labelled: true, scenario: 'search', price: null })
+    expect(JSON.stringify(labelled)).not.toContain('Zoe')
+    expect(JSON.stringify(app.core.db.prepare('SELECT * FROM research_evidence').all())).not.toContain('Zoe')
+    expect(labelled.current.sample.pendingLabels.evidenceIds).toHaveLength(0)
+    const revised = await app.core.router.call('research.update', { ...ref, version: 1, changes: { hypothesis: 'Families value convenience' } })
+    expect(revised.version).toBe(2)
+    const next = await recalculate(2)
+    expect(next.current.stories[0]?.stances).toEqual(expect.arrayContaining([expect.objectContaining({ questionVersion: 1, statement: 'Families need help finding venues', stance: 'for' })]))
+    const insufficient = await app.core.router.call('research.analysis.decide', { ...ref, input: {
+      expectedDecisionId: null, snapshotId: next.snapshots[0]!.id, status: 'insufficient', decision: '', nextTest: ''
+    } })
+    expect(insufficient.decisions[0]?.status).toBe('insufficient')
+    expect(JSON.stringify(insufficient)).not.toContain('mom@example.com')
+  })
+})
+
+it('upgrades 421 evidence and preserves prior corrections and snapshots, without inventing an old question association', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'research-i6-migration-'))
+  const dbPath = join(dir, 'desk.sqlite')
+  const db = new Database(dbPath)
+  db.pragma('foreign_keys = ON')
+  db.exec('CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+  for (const m of MIGRATIONS.filter((migration) => migration.id < 422)) {
+    db.exec(m.sql)
+    db.prepare("INSERT INTO schema_migrations VALUES (?, ?, 'then')").run(m.id, m.name)
+  }
+  db.exec(`
+    INSERT INTO products (id, name, created_at, updated_at) VALUES ('v', 'VIVAA', 'then', 'then');
+    INSERT INTO research_studies (id, product_id, hypothesis, created_at, updated_at) VALUES ('s', 'v', 'Cleanup matters', 'then', 'then');
+    INSERT INTO research_questions VALUES ('s', 1, 'What did families buy?', 'then');
+    INSERT INTO research_questions VALUES ('s', 2, 'What alternatives did they use?', 'later');
+    INSERT INTO research_evidence (id, study_id, address, url, origin, summary, difficulty, first_seen_at, last_seen_at, updated_at)
+      VALUES ('e', 's', 'https://example.test/story', 'https://example.test/story', 'web_search', 'Family experience.', 'Setup', 'then', 'then', 'then');
+    INSERT INTO research_corrections VALUES ('e', 'difficulty', 'Cleanup', 'then');
+    INSERT INTO research_conclusions VALUES ('prior', 's', 1, 'Earlier conclusion', '[]', 'then');
+  `)
+  db.close()
+  const ref = { productId: 'v', studyId: 's' }
+  let core = makeTestCore({ dbPath, dataDir: dir }).core
+  try {
+    const view = await core.router.call('research.analysis', ref)
+    expect(view.current.stories[0]).toMatchObject({ questionVersion: null, labelled: false, evidence: { difficulty: 'Cleanup' }, reviews: { difficulty: 'corrected' } })
+    expect(view.metrics.correctedLabels).toBe(1)
+    expect((await core.router.call('research.evidence', ref)).conclusions[0]).toMatchObject({ id: 'prior', questionVersion: 1, text: 'Earlier conclusion' })
+    expect(core.db.pragma('foreign_key_check')).toEqual([])
+    await core.shutdown()
+    core = makeTestCore({ dbPath, dataDir: dir }).core
+    expect(await core.router.call('research.analysis', ref)).toEqual(view)
+    expect(core.db.prepare('SELECT count(*) AS n FROM schema_migrations WHERE id = 422').get()).toEqual({ n: 1 })
+  } finally {
+    await core.shutdown()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -98,6 +98,11 @@ export class ResearchStudies {
     this.core.db.prepare('INSERT INTO research_questions (study_id, version, question, created_at) VALUES (?, ?, ?, ?)').run(id, version, question, now)
   }
 
+  private saveQuestionContext(id: Id, version: number, hypothesis: string): void {
+    this.core.db.prepare(`INSERT INTO research_question_context (study_id, question_version, hypothesis) VALUES (?, ?, ?)
+      ON CONFLICT (study_id, question_version) DO UPDATE SET hypothesis = excluded.hypothesis`).run(id, version, hypothesis)
+  }
+
   create(input: NewStudy): StudyDetail {
     const productId = this.product(input.productId)
     const question = questionText(input.question)
@@ -110,6 +115,7 @@ export class ResearchStudies {
         VALUES (@id, @productId, @audience, @geography, @language, @period, @hypothesis, @pendingDecision, @now, @now)
       `).run({ id, productId, ...fields, now })
       this.appendQuestion(id, 1, question, now)
+      this.saveQuestionContext(id, 1, fields.hypothesis)
     })
     return this.changed({ productId, studyId: id })
   }
@@ -124,14 +130,22 @@ export class ResearchStudies {
       if (!RESEARCH_STAGES.includes(stage)) throw new ApiError('invalid_input', 'Unknown research stage.')
       const fields = context(changes, study)
       const now = this.core.clock.now().toISOString()
-      const edited = question !== study.question
+      // A changed assumption set must not retarget an already collected answer or linked question.
+      const contextUsed = fields.hypothesis !== study.hypothesis && this.core.db.prepare(`
+        SELECT 1 WHERE EXISTS (SELECT 1 FROM research_evidence WHERE study_id = ?)
+          OR EXISTS (SELECT 1 FROM research_linked_threads WHERE study_id = ?)
+          OR EXISTS (SELECT 1 FROM research_searches WHERE study_id = ? AND run_id IS NOT NULL)
+          OR EXISTS (SELECT 1 FROM research_draft_versions WHERE study_id = ?)
+      `).get(study.id, study.id, study.id, study.id)
+      const edited = question !== study.question || Boolean(contextUsed)
       if (edited) this.appendQuestion(study.id, version + 1, question, now)
+      this.saveQuestionContext(study.id, edited ? version + 1 : version, fields.hypothesis)
       this.core.db.prepare(`
         UPDATE research_studies SET audience = @audience, geography = @geography, language = @language, period = @period,
           hypothesis = @hypothesis, pending_decision = @pendingDecision, stage = @stage, updated_at = @now,
           summary_stale = CASE WHEN @edited AND summary_version IS NOT NULL THEN 1 ELSE summary_stale END
         WHERE id = @id AND product_id = @productId
-      `).run({ ...fields, stage, now, edited: Number(edited), id: study.id, productId: study.productId })
+      `).run({ ...fields, stage, now, edited: Number(edited || fields.hypothesis !== study.hypothesis), id: study.id, productId: study.productId })
     })
     return this.changed(ref)
   }

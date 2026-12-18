@@ -624,5 +624,76 @@ BEGIN
     AND clarification_id IN (SELECT id FROM research_clarification_drafts WHERE account_id IN (SELECT id FROM accounts WHERE profile_id = OLD.id));
 END;
 `
+  },
+  {
+    id: 422,
+    name: 'research story labels, assumption context, owner review and immutable analysis decisions',
+    sql: `
+ALTER TABLE research_corrections ADD COLUMN kind TEXT NOT NULL DEFAULT 'corrected' CHECK (kind IN ('confirmed','corrected'));
+CREATE TABLE research_question_context (
+  study_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  hypothesis TEXT NOT NULL,
+  PRIMARY KEY (study_id, question_version),
+  FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
+);
+INSERT INTO research_question_context
+SELECT s.id, MAX(q.version), s.hypothesis FROM research_studies s JOIN research_questions q ON q.study_id = s.id GROUP BY s.id;
+
+CREATE TABLE research_story_analysis (
+  evidence_id TEXT PRIMARY KEY REFERENCES research_evidence(id) ON DELETE CASCADE,
+  question_version INTEGER,
+  labelled INTEGER NOT NULL DEFAULT 0 CHECK (labelled IN (0,1)),
+  payment TEXT NOT NULL DEFAULT 'no_data' CHECK (payment IN ('paid','willing','free','no_data')),
+  price TEXT NOT NULL DEFAULT '' CHECK (length(price) <= 80),
+  scenario TEXT NOT NULL DEFAULT 'other' CHECK (scenario IN ('purchase','alternative','search','other')),
+  theme TEXT NOT NULL DEFAULT '' CHECK (length(theme) <= 120)
+);
+-- For existing replies the verified thread provides their actual question version.
+-- Other pre-existing evidence has no reliable question version, so leave it unknown.
+INSERT INTO research_story_analysis (evidence_id, question_version)
+SELECT e.id, (SELECT l.question_version FROM research_thread_messages m
+  JOIN research_linked_threads l ON l.id = m.linked_thread_id WHERE m.evidence_id = e.id LIMIT 1)
+FROM research_evidence e;
+CREATE TABLE research_story_stances (
+  evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE,
+  assumption_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  statement TEXT NOT NULL CHECK (length(statement) BETWEEN 1 AND 240),
+  ai_stance TEXT NOT NULL DEFAULT 'unclear' CHECK (ai_stance IN ('for','against','unclear')),
+  PRIMARY KEY (evidence_id, assumption_id, question_version)
+);
+CREATE TABLE research_label_reviews (
+  evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  value TEXT NOT NULL CHECK (length(value) <= 240),
+  kind TEXT NOT NULL CHECK (kind IN ('confirmed','corrected')),
+  PRIMARY KEY (evidence_id, label)
+);
+CREATE TABLE research_label_correction_events (
+  id TEXT PRIMARY KEY,
+  evidence_id TEXT NOT NULL REFERENCES research_evidence(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE research_conclusions ADD COLUMN analysis_json TEXT;
+CREATE TABLE research_owner_decisions (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  snapshot_id TEXT REFERENCES research_conclusions(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('decided','insufficient','open')),
+  decision TEXT NOT NULL CHECK (length(decision) <= 2000),
+  next_test TEXT NOT NULL CHECK (length(next_test) <= 2000),
+  conclusion_correction TEXT NOT NULL DEFAULT '' CHECK (length(conclusion_correction) <= 2000),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
+);
+CREATE INDEX research_decisions_by_study ON research_owner_decisions (study_id, created_at);
+CREATE TRIGGER research_decisions_are_final BEFORE UPDATE ON research_owner_decisions
+BEGIN
+  SELECT RAISE(ABORT, 'A recorded decision is never rewritten.');
+END;
+`
   }
 ]

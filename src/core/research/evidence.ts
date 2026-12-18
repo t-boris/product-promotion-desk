@@ -12,15 +12,18 @@
 import { ApiError } from '../../shared/api'
 import {
   CORRECTABLE_FIELDS, EVIDENCE_FIELDS, EVIDENCE_LIMITS,
-  type ConclusionSnapshot, type CorrectableField, type Evidence, type EvidenceCorrections, type EvidenceRef, type EvidenceView, type SourceState, type StudyRef
+  type AnalysisResult, type Assumption, type ConclusionSnapshot, type CorrectableField, type Evidence, type EvidenceCorrections, type EvidenceRef, type EvidenceView, type SourceState, type StudyRef
 } from '../../shared/research'
 import type { Id, IsoTime, LogLevel } from '../../shared/types'
 import { requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId, tx } from '../db/database'
-import { minimize, type MinimalEvidence } from './intake'
+import { canonicalAddress, minimize, type MinimalEvidence } from './intake'
 import { researchExcerpt, scrubDiagnostic, scrubText } from './scrub'
 import type { ResearchStudies } from './studies'
+import { assumptionsFor, type LabelInput } from './labels'
+
+interface IntakeContext { questionVersion: number; assumptions: Assumption[] }
 
 const EXTRACTED = ['channel', 'title', 'region', 'summary', 'relevance', 'quote', ...EVIDENCE_FIELDS] as const
 
@@ -65,18 +68,22 @@ export class ResearchEvidence {
 
   // ───────────── reading ─────────────
 
-  private view(row: Row, corrections: Map<Id, Map<CorrectableField, string>>): Evidence {
-    const own = corrections.get(row.id) ?? new Map<CorrectableField, string>()
+  private view(row: Row, corrections: Map<Id, Map<CorrectableField, { value: string; kind: string }>>, activeLinks: Map<Id, string[]>): Evidence {
+    const own = corrections.get(row.id) ?? new Map<CorrectableField, { value: string; kind: string }>()
     // Scrubbed again on the way out: a record written before a rule was added is still shown by today's rules.
-    const shown = (field: CorrectableField): string => scrubText(own.get(field) ?? row[field], LIMIT[field])
+    const shown = (field: CorrectableField): string => scrubText(own.get(field)?.value ?? row[field], LIMIT[field])
     const included = Boolean(row.included)
+    const links = activeLinks.get(row.id) ?? []
+    // A grouped respondent may lose the first message but still have later verifiable
+    // messages. Preserve the canonical ID and cite an active original in new views.
+    const url = links.some((link) => canonicalAddress(link) === row.address) ? row.url : links[0] ?? row.url
     return {
-      id: row.id, studyId: row.study_id, url: row.url, origin: row.origin,
+      id: row.id, studyId: row.study_id, url, origin: row.origin,
       channel: scrubText(row.channel, EVIDENCE_LIMITS.channel), title: scrubText(row.title, EVIDENCE_LIMITS.title), publishedAt: row.published_at,
       summary: shown('summary'), relevance: shown('relevance'), region: shown('region'), quote: shown('quote'),
       situation: shown('situation'), difficulty: shown('difficulty'), action: shown('action'), outcome: shown('outcome'), spending: shown('spending'),
       included, source: row.source_state, unverifiableAt: row.unverifiable_at, counts: included && row.source_state === 'verifiable',
-      corrected: CORRECTABLE_FIELDS.filter((field) => own.has(field)),
+      corrected: CORRECTABLE_FIELDS.filter((field) => own.get(field)?.kind === 'corrected'),
       firstSeenAt: row.first_seen_at, lastSeenAt: row.last_seen_at, updatedAt: row.updated_at
     }
   }
@@ -85,12 +92,18 @@ export class ResearchEvidence {
     const rows = this.core.db.prepare(
       `SELECT * FROM research_evidence WHERE study_id = ? ${evidenceId ? 'AND id = ?' : ''} ORDER BY first_seen_at DESC, rowid DESC`
     ).all(...(evidenceId ? [studyId, evidenceId] : [studyId])) as Row[]
-    const corrections = new Map<Id, Map<CorrectableField, string>>()
+    const corrections = new Map<Id, Map<CorrectableField, { value: string; kind: string }>>()
     const stored = this.core.db.prepare(
-      'SELECT c.evidence_id AS id, c.field, c.value FROM research_corrections c JOIN research_evidence e ON e.id = c.evidence_id WHERE e.study_id = ?'
-    ).all(studyId) as { id: Id; field: CorrectableField; value: string }[]
-    for (const c of stored) corrections.set(c.id, (corrections.get(c.id) ?? new Map<CorrectableField, string>()).set(c.field, c.value))
-    return rows.map((row) => this.view(row, corrections))
+      'SELECT c.evidence_id AS id, c.field, c.value, c.kind FROM research_corrections c JOIN research_evidence e ON e.id = c.evidence_id WHERE e.study_id = ?'
+    ).all(studyId) as { id: Id; field: CorrectableField; value: string; kind: string }[]
+    for (const c of stored) corrections.set(c.id, (corrections.get(c.id) ?? new Map<CorrectableField, { value: string; kind: string }>()).set(c.field, c))
+    const activeLinks = new Map<Id, string[]>()
+    const messages = this.core.db.prepare(`SELECT evidence_id AS id, m.url FROM research_thread_messages m
+      JOIN research_linked_threads l ON l.id = m.linked_thread_id
+      WHERE m.study_id = ? AND m.is_own = 0 AND m.state = 'active' AND m.evidence_id IS NOT NULL AND l.thread_state = 'verifiable'
+      ORDER BY m.first_seen_at, m.id`).all(studyId) as { id: Id; url: string }[]
+    for (const message of messages) activeLinks.set(message.id, [...(activeLinks.get(message.id) ?? []), message.url])
+    return rows.map((row) => this.view(row, corrections, activeLinks))
   }
 
   /** Every record of the study, newest first: excluded and unverifiable ones stay on the list with their marks. */
@@ -128,12 +141,17 @@ export class ResearchEvidence {
    * Keeps what readers found for a study. Each item is what was extracted from one source (`EvidenceInput`); what is stored is decided by
    * `minimize` alone. Call inside `ResearchStudies.startJob`, so a paused study takes nothing new.
    */
-  intake(ref: StudyRef, items: readonly unknown[]): IntakeResult {
+  intake(ref: StudyRef, items: readonly unknown[], context?: IntakeContext): IntakeResult {
     const result: IntakeResult = { added: [], updated: [], unchanged: [], refused: [] }
     if (!Array.isArray(items)) throw new ApiError('invalid_input', 'The sources are missing.')
     tx(this.core.db, () => {
       const study = this.studies.require(ref)
       const now = this.core.clock.now().toISOString()
+      const version = context?.questionVersion ?? study.version
+      const assumptions = context?.assumptions ?? assumptionsFor(this.core, study.id, version)
+      if (!this.core.db.prepare('SELECT 1 FROM research_questions WHERE study_id = ? AND version = ?').get(study.id, version)) {
+        throw new ApiError('invalid_input', 'Unknown question version.')
+      }
       for (const item of items) {
         const minimal = minimize(item)
         if (!minimal.ok) {
@@ -144,8 +162,11 @@ export class ResearchEvidence {
         // A channel of another product is never linked, even through a login both products share.
         if (record.channelId !== null) this.studies.requireChannel(ref, record.channelId)
         const existing = this.core.db.prepare('SELECT * FROM research_evidence WHERE study_id = ? AND address = ?').get(study.id, record.address) as Row | undefined
-        if (!existing) result.added.push(this.insert(study.id, record, now))
-        else if (this.refresh(existing, record, now)) result.updated.push(existing.id)
+        const id = existing?.id ?? this.insert(study.id, record, now)
+        const refreshed = existing ? this.refresh(existing, record, now) : false
+        const labelled = this.storeLabels(id, record, version, assumptions, refreshed)
+        if (!existing) result.added.push(id)
+        else if (refreshed || labelled) result.updated.push(id)
         else result.unchanged.push(existing.id)
       }
       if (result.added.length || result.updated.length) this.studies.evidenceChanged(ref)
@@ -177,7 +198,11 @@ export class ResearchEvidence {
       channel: sameOrigin ? record.channel || existing.channel : existing.channel || record.channel,
       channelId: sameOrigin ? record.channelId : null
     }
-    for (const field of ['title', 'quote', ...EVIDENCE_FIELDS] as const) next[field] ||= existing[field]
+    next.title ||= existing.title
+    if (record.origin !== 'reply' || !sameOrigin) next.quote ||= existing.quote
+    if (!sameOrigin || (!record.labels && record.origin !== 'reply')) {
+      for (const field of EVIDENCE_FIELDS) next[field] ||= existing[field]
+    }
     const changed = EXTRACTED.some((field) => next[field] !== existing[field]) || next.publishedAt !== existing.published_at
     this.core.db.prepare(`
       UPDATE research_evidence SET url = @url, channel_id = COALESCE(@channelId, channel_id), channel = @channel, title = @title, published_at = @publishedAt,
@@ -186,6 +211,74 @@ export class ResearchEvidence {
       WHERE id = @id
     `).run({ ...next, id: existing.id, now, changed: Number(changed) })
     return changed
+  }
+
+  /** The reader supplies bounded labels and the question context captured at dispatch. */
+  private storeLabels(id: Id, record: MinimalEvidence, version: number | null, assumptions: Assumption[], changed: boolean): boolean {
+    const labels = record.labels
+    const existing = this.core.db.prepare('SELECT * FROM research_story_analysis WHERE evidence_id = ?').get(id) as
+      { labelled: number; payment: string; price: string; scenario: string; theme: string } | undefined
+    const clear = changed && !labels
+    const next = labels ?? { payment: 'no_data', price: '', scenario: 'other', theme: '', stances: [] }
+    const revise = Boolean(labels || clear || !existing)
+    let updated = false
+    if (revise) {
+      const labelled = Number(Boolean(labels))
+      updated = !existing || existing.labelled !== labelled || existing.payment !== next.payment || existing.price !== next.price ||
+        existing.scenario !== next.scenario || existing.theme !== next.theme
+      if (updated) this.core.db.prepare(`
+        INSERT INTO research_story_analysis (evidence_id, question_version, labelled, payment, price, scenario, theme)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(evidence_id) DO UPDATE SET labelled = excluded.labelled, payment = excluded.payment, price = excluded.price,
+          scenario = excluded.scenario, theme = excluded.theme
+      `).run(id, version, labelled, next.payment, next.price, next.scenario, next.theme)
+    }
+    for (const assumption of assumptions) {
+      const stance = next.stances.find((entry) => entry.assumptionId === assumption.id)?.stance ?? 'unclear'
+      const result = this.core.db.prepare(`
+        INSERT INTO research_story_stances (evidence_id, assumption_id, question_version, statement, ai_stance)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(evidence_id, assumption_id, question_version) DO UPDATE SET ai_stance = excluded.ai_stance
+        WHERE ? AND ai_stance <> excluded.ai_stance
+      `).run(id, assumption.id, version, assumption.statement, stance, Number(Boolean(labels || clear)))
+      updated ||= result.changes > 0
+    }
+    return updated
+  }
+
+  /** Upgrade or retry a pending extraction using only the already minimized story. */
+  labelFromSummary(ref: EvidenceRef, fields: Record<(typeof EVIDENCE_FIELDS)[number], string>, labels: LabelInput,
+    names: string[], version: number | null, assumptions: Assumption[]): boolean {
+    const study = this.studies.require(ref)
+    const row = this.core.db.prepare('SELECT * FROM research_evidence WHERE id = ? AND study_id = ?')
+      .get(ref.evidenceId, study.id) as Row | undefined
+    if (!row) return false
+    const minimal = minimize({ ...row, ...fields, url: row.url, origin: row.origin, names, labels, publishedAt: row.published_at })
+    if (!minimal.ok || !minimal.record.labels) return false
+    const record = minimal.record
+    tx(this.core.db, () => {
+      this.core.db.prepare(`UPDATE research_evidence SET situation = @situation, difficulty = @difficulty, action = @action,
+        outcome = @outcome, spending = @spending, title = @title, channel = @channel, region = @region,
+        summary = @summary, relevance = @relevance, quote = @quote, updated_at = @now WHERE id = @id`)
+        .run({ ...record, id: row.id, now: this.core.clock.now().toISOString() })
+      // A name flagged during a later extraction must also disappear from stored owner
+      // label values for this record. Keep the review state and the owner's meaning.
+      if (names.length) {
+        const corrections = this.core.db.prepare('SELECT field, value FROM research_corrections WHERE evidence_id = ?').all(row.id) as
+          { field: CorrectableField; value: string }[]
+        for (const correction of corrections) {
+          const value = scrubText(correction.value, LIMIT[correction.field], { names })
+          this.core.db.prepare('UPDATE research_corrections SET value = ? WHERE evidence_id = ? AND field = ?').run(value, row.id, correction.field)
+        }
+        const theme = this.core.db.prepare("SELECT value FROM research_label_reviews WHERE evidence_id = ? AND label = 'theme'").get(row.id) as { value: string } | undefined
+        if (theme) this.core.db.prepare("UPDATE research_label_reviews SET value = ? WHERE evidence_id = ? AND label = 'theme'")
+          .run(scrubText(theme.value, 120, { names }), row.id)
+      }
+      this.storeLabels(row.id, record, version, assumptions, true)
+      this.studies.evidenceChanged(ref)
+    })
+    this.core.events.changed('research')
+    return true
   }
 
   // ───────────── the owner's curation ─────────────
@@ -227,13 +320,26 @@ export class ResearchEvidence {
         if (text === evidence[known]) continue
         this.core.db.prepare(`
           INSERT INTO research_corrections (evidence_id, field, value, corrected_at) VALUES (?, ?, ?, ?)
-          ON CONFLICT (evidence_id, field) DO UPDATE SET value = excluded.value, corrected_at = excluded.corrected_at
+          ON CONFLICT (evidence_id, field) DO UPDATE SET value = excluded.value, corrected_at = excluded.corrected_at, kind = 'corrected'
         `).run(evidence.id, known, text, now)
+        if (EVIDENCE_FIELDS.some((field) => field === known)) this.recordLabelCorrection(evidence.id, known)
         changed = true
       }
       if (changed) this.core.db.prepare('UPDATE research_evidence SET updated_at = ? WHERE id = ?').run(now, evidence.id)
     })
     return changed ? this.touched(ref) : evidence
+  }
+
+  recordLabelCorrection(evidenceId: Id, label: string): void {
+    this.core.db.prepare('INSERT INTO research_label_correction_events (id, evidence_id, label, created_at) VALUES (?, ?, ?, ?)')
+      .run(newId(), evidenceId, label, this.core.clock.now().toISOString())
+  }
+
+  confirmField(ref: EvidenceRef, field: (typeof EVIDENCE_FIELDS)[number]): void {
+    const evidence = this.one(ref)
+    const result = this.core.db.prepare(`INSERT INTO research_corrections (evidence_id, field, value, corrected_at, kind) VALUES (?, ?, ?, ?, 'confirmed')
+      ON CONFLICT(evidence_id, field) DO NOTHING`).run(evidence.id, field, evidence[field], this.core.clock.now().toISOString())
+    if (result.changes) this.touched(ref)
   }
 
   // ───────────── whether the original can still be read ─────────────
@@ -258,7 +364,7 @@ export class ResearchEvidence {
    * Records a conclusion with a copy of the records it stands on. Every one of them must be able to support a conclusion now: an excluded record
    * or one whose original is gone is refused. What is recorded is never changed afterwards, whatever happens to those records.
    */
-  recordConclusion(ref: StudyRef, input: { questionVersion: number; text: string; evidenceIds: readonly Id[] }): ConclusionSnapshot {
+  recordConclusion(ref: StudyRef, input: { questionVersion: number; text: string; evidenceIds: readonly Id[]; analysis?: AnalysisResult }): ConclusionSnapshot {
     const study = this.studies.require(ref)
     const text = scrubText(input.text, EVIDENCE_LIMITS.conclusion)
     if (text === '') throw new ApiError('invalid_input', 'The conclusion is empty.')
@@ -272,8 +378,8 @@ export class ResearchEvidence {
     const known = this.core.db.prepare('SELECT 1 FROM research_questions WHERE study_id = ? AND version = ?').get(study.id, input.questionVersion)
     if (!known) throw new ApiError('invalid_input', 'The conclusion names a question this study never had.')
     const id = newId()
-    this.core.db.prepare('INSERT INTO research_conclusions (id, study_id, question_version, text, evidence, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, study.id, input.questionVersion, text, JSON.stringify(evidence), this.core.clock.now().toISOString())
+    this.core.db.prepare('INSERT INTO research_conclusions (id, study_id, question_version, text, evidence, created_at, analysis_json) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, study.id, input.questionVersion, text, JSON.stringify(evidence), this.core.clock.now().toISOString(), input.analysis ? JSON.stringify(input.analysis) : null)
     this.core.events.changed('research')
     return this.conclusions(ref).find((snapshot) => snapshot.id === id) as ConclusionSnapshot
   }

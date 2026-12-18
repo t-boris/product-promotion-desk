@@ -1,4 +1,6 @@
 import type { Core } from '../core'
+import { ResearchAnalysis } from './analysis'
+import { canonicalAddress } from './intake'
 import { ResearchEvidence } from './evidence'
 import { ResearchQuestions } from './questions'
 import { ResearchReplies } from './replies'
@@ -11,6 +13,8 @@ export function register(core: Core): void {
   const search = new ResearchSearch(core, studies, evidence)
   const questions = new ResearchQuestions(core, studies, evidence)
   const replies = new ResearchReplies(core, studies, evidence)
+  const analysis = new ResearchAnalysis(core, studies, evidence)
+  core.services.researchAnalysis = analysis
   core.services.researchQuestions = questions
   core.services.researchReplies = replies
   core.services.researchSearch = search
@@ -34,13 +38,22 @@ export function register(core: Core): void {
     'research.questions.link': (ref) => questions.link(ref, ref.questionVersion, ref.channelId, ref.targetKey, ref.url),
     'research.replies': (ref) => replies.view(ref),
     'research.replies.refresh': (ref) => replies.refresh(ref, ref.linkedThreadId),
-    'research.replies.attachManualLink': (ref) => replies.attachManualLink(ref, ref.input),
+    'research.replies.attachManualLink': async (ref) => {
+      replies.attachManualLink(ref, ref.input)
+      const address = canonicalAddress(ref.input.url)
+      await analysis.labelPending(ref, evidence.list(ref).filter((item) => canonicalAddress(item.url) === address).map((item) => item.id))
+      return replies.view(ref)
+    },
     'research.clarifications.save': (ref) => replies.saveClarification(ref, ref.linkedThreadId, ref.targetMessageId, ref.expectedDraftId, ref.text),
     'research.clarifications.review': (ref) => replies.reviewClarification(ref, ref.clarificationId),
     'research.clarifications.reject': (ref) => replies.rejectClarification(ref, ref.clarificationId),
     // Reading and the owner's curation only. Records enter through ResearchEvidence.intake, which no screen can call.
     'research.evidence': (ref) => evidence.overview(ref),
     'research.evidence.setIncluded': (ref) => evidence.setIncluded(ref, ref.included),
-    'research.evidence.correct': (ref) => evidence.correct(ref, ref.changes)
+    'research.evidence.correct': (ref) => evidence.correct(ref, ref.changes),
+    'research.analysis': (ref) => analysis.view(ref),
+    'research.analysis.review': (ref) => analysis.review(ref, ref.input),
+    'research.analysis.recalculate': (ref) => analysis.recalculate(ref, ref.version),
+    'research.analysis.decide': (ref) => analysis.decide(ref, ref.input)
   })
 }

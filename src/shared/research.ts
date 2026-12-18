@@ -321,3 +321,110 @@ export interface ResearchRepliesView {
   manualLinks: Evidence[]
   clarificationSuggestion: string
 }
+
+// Analysis over the canonical evidence records. Each count carries its exact membership.
+export const PAYMENT_STATES = ['paid', 'willing', 'free', 'no_data'] as const
+export type PaymentState = (typeof PAYMENT_STATES)[number]
+export const STORY_SCENARIOS = ['purchase', 'alternative', 'search', 'other'] as const
+export type StoryScenario = (typeof STORY_SCENARIOS)[number]
+export const STANCES = ['for', 'against', 'unclear'] as const
+export type Stance = (typeof STANCES)[number]
+export const STORY_LABELS = [...EVIDENCE_FIELDS, 'payment', 'price', 'scenario', 'theme'] as const
+export type StoryLabel = (typeof STORY_LABELS)[number]
+export type LabelReview = 'unconfirmed' | 'confirmed' | 'corrected'
+
+export interface Assumption {
+  id: Id
+  statement: string
+}
+export interface StoryStance extends Assumption {
+  questionVersion: number
+  stance: Stance
+  review: LabelReview
+}
+export interface AnalysisStory {
+  evidence: Evidence
+  questionVersion: number | null
+  labelled: boolean
+  payment: PaymentState
+  price: string | null
+  scenario: StoryScenario
+  theme: string
+  reviews: Record<StoryLabel, LabelReview>
+  stances: StoryStance[]
+}
+export interface ResearchCount {
+  evidenceIds: Id[]
+  /** Distinct stories with unreviewed labels that feed this count. */
+  unconfirmed: number
+  /** Number of unreviewed labels/stance links that feed this count. */
+  unconfirmedLabels: number
+}
+export interface ResearchUnit {
+  id: string
+  url: string
+  evidenceIds: Id[]
+}
+export interface ResearchSample {
+  stories: ResearchCount
+  threads: ResearchUnit[]
+  messages: ResearchUnit[]
+  found: ResearchCount
+  replies: ResearchCount
+  manual: ResearchCount
+  payment: Record<PaymentState, ResearchCount>
+  scenarios: Record<StoryScenario, ResearchCount>
+  regions: { region: string; count: ResearchCount }[]
+  unknownDate: ResearchCount
+  unknownPrice: ResearchCount
+  unknownMessages: ResearchCount
+  pendingLabels: ResearchCount
+  earliestDate: string | null
+  latestDate: string | null
+}
+export interface ResearchTheme {
+  title: string
+  kind: 'assumption' | 'topic'
+  support: ResearchCount
+  counter: ResearchCount
+  unclear: ResearchCount
+  sample: ResearchSample
+}
+export interface AnalysisResult {
+  questionVersion: number
+  stories: AnalysisStory[]
+  sample: ResearchSample
+  themes: ResearchTheme[]
+  collectionIssues: { questionVersion: number; source: string; status: string }[]
+}
+export interface AnalysisSnapshot {
+  id: Id
+  createdAt: IsoTime
+  result: AnalysisResult
+}
+export type DecisionStatus = 'decided' | 'insufficient' | 'open'
+export interface ResearchDecision {
+  id: Id
+  snapshotId: Id | null
+  questionVersion: number
+  status: DecisionStatus
+  decision: string
+  nextTest: string
+  conclusionCorrection: string
+  createdAt: IsoTime
+}
+export interface AnalysisView {
+  current: AnalysisResult
+  snapshots: AnalysisSnapshot[]
+  decisions: ResearchDecision[]
+  metrics: { correctedLabels: number; labelCorrectionEvents: number; decisionCorrections: number; correctedConclusions: number }
+}
+export interface LabelReviewInput {
+  /** A stance is identified by its assumption ID and question version, not by its displayed text. */
+  label: StoryLabel | 'stance'
+  assumptionId?: Id
+  questionVersion?: number
+  expectedValue: string
+  /** Omitted confirms the displayed value, null reverts to AI, a string corrects it. */
+  value?: string | null
+}

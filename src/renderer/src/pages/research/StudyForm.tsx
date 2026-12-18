@@ -69,8 +69,11 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
           <div className="study-fields">
             {CONTEXT_FIELDS.map(([key, label]) => (
               <Field key={key} label={label}>
-                <input className="input" name={key} value={changes[key] ?? study?.[key] ?? ''} disabled={saving.busy}
-                  onChange={(event) => setChanges({ ...changes, [key]: event.target.value })} />
+                {key === 'hypothesis'
+                  ? <><textarea className="input" name={key} rows={2} value={changes[key] ?? study?.[key] ?? ''} disabled={saving.busy}
+                      onChange={(event) => setChanges({ ...changes, [key]: event.target.value })} /><Hint>One assumption per line.</Hint></>
+                  : <input className="input" name={key} value={changes[key] ?? study?.[key] ?? ''} disabled={saving.busy}
+                      onChange={(event) => setChanges({ ...changes, [key]: event.target.value })} />}
               </Field>
             ))}
           </div>

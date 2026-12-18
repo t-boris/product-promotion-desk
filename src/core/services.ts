@@ -10,6 +10,7 @@ import type { ResearchQuestions } from './research/questions'
 import type { ResearchReplies } from './research/replies'
 import type { ResearchSearch } from './research/search'
 import type { ResearchEvidence } from './research/evidence'
+import type { ResearchAnalysis } from './research/analysis'
 import type { ResearchStudies } from './research/studies'
 import type { MediaService } from './media/service'
 import type { DownloadDeps } from './pipeline/picture-download'
@@ -186,6 +187,7 @@ export interface CoreServices {
   research?: ResearchStudies
   /** The only writer of research records, and what the generic reader asks about a thread (DEC-066). */
   researchEvidence?: ResearchEvidence
+  researchAnalysis?: ResearchAnalysis
   researchSearch?: ResearchSearch
   researchQuestions?: ResearchQuestions
   researchReplies?: ResearchReplies

@@ -96,10 +96,16 @@ export class ResearchSearch {
   }
 
   private remember(study: ResearchStudy, plan: SearchPlan, runId: Id | null, results: SearchResult[]): void {
+    const previous = this.core.db.prepare('SELECT results FROM research_searches WHERE study_id = ? AND question_version = ?')
+      .get(study.id, study.version) as { results: string } | undefined
+    const encoded = JSON.stringify(results)
     this.core.db.prepare(`
       INSERT INTO research_searches (study_id, question_version, plan, run_id, results) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (study_id, question_version) DO UPDATE SET plan = excluded.plan, run_id = excluded.run_id, results = excluded.results
-    `).run(study.id, study.version, JSON.stringify(plan), runId, JSON.stringify(results))
+    `).run(study.id, study.version, JSON.stringify(plan), runId, encoded)
+    if (previous?.results !== encoded && (results.length || previous)) {
+      this.studies.evidenceChanged({ productId: study.productId, studyId: study.id })
+    }
     this.core.events.changed('research')
   }
 

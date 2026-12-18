@@ -3,7 +3,7 @@
 import { authIssueOf } from '../../connectors/errors'
 import { parseSubreddit } from '../../connectors/reddit/target'
 import { ApiError } from '../../shared/api'
-import type { ResearchStudy, SearchPlan, SearchResult, SearchSource, StudyRef } from '../../shared/research'
+import { EVIDENCE_FIELDS, type Assumption, type ResearchStudy, type SearchPlan, type SearchResult, type SearchSource, type StudyRef } from '../../shared/research'
 import type { Channel } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { appLanguageRule, askWithRepair, fence, holdsCredential, isRecord, type Parsed } from '../assist/kit'
@@ -15,6 +15,7 @@ import type { ResearchEvidence } from './evidence'
 import { canonicalAddress, ResearchRead, type EvidenceInput } from './intake'
 import { childNames, scrubText, withoutPersonalData } from './scrub'
 import type { ResearchStudies } from './studies'
+import { assumptionsFor, LABEL_EXAMPLE, LABEL_INSTRUCTIONS, readLabels } from './labels'
 
 /** Never keep tracking, title slugs on Reddit, contact details or secrets carried in a URL. */
 export function publicAddress(value: unknown, names: string[] = []): string | null {
@@ -55,10 +56,10 @@ interface Batch {
   issue?: 'failed' | 'unreachable' | 'login'
 }
 
-function taskFor(study: ResearchStudy, plan: SearchPlan, today: string, source: SearchSource, posts?: Candidate[]): AiTask {
+function taskFor(study: ResearchStudy, plan: SearchPlan, today: string, source: SearchSource, assumptions: Assumption[], posts?: Candidate[]): AiTask {
   const data = {
     question: study.question, audience: study.audience, geography: study.geography, phrases: plan.phrases,
-    language: plan.language, period: plan.period, today,
+    language: plan.language, period: plan.period, today, assumptions,
     url: source.kind === 'link' && !posts ? source.url : undefined,
     posts: posts?.map((post, index) => ({ index, publishedAt: post.postedAt, text: ResearchRead.open(post.text) }))
   }
@@ -71,10 +72,11 @@ function taskFor(study: ResearchStudy, plan: SearchPlan, today: string, source: 
     'One finding per discussion. Give a brief paraphrase and a specific reason it answers the question. No copied text, names, contacts, handles, birth dates or markup.',
     'Give the region only if explicitly stated. Never infer it from the query or community. Use null for unknown region or publication date. Never substitute today.',
     'Return an empty list for no matches. Set issue to null for a complete read, "login" for a login wall, "unreachable" for inaccessible pages or "failed" for other failures. Keep successes on partial failure.',
-    appLanguageRule('summaries and relevance reasons'),
+    LABEL_INSTRUCTIONS,
+    appLanguageRule('summaries, relevance reasons and extracted fields'),
     fence('data', JSON.stringify(data)),
     'Reply with JSON only. Use names only to flag any child names to remove from the output.',
-    `{"issue":null,"finds":[{${posts ? '"index":0' : '"url":"https://…","publishedAt":"YYYY-MM-DD or null"'},"region":null,"summary":"…","relevance":"…","names":[]}]}`
+    `{"issue":null,"finds":[{${posts ? '"index":0' : '"url":"https://…","publishedAt":"YYYY-MM-DD or null"'},"region":null,"summary":"…","relevance":"…","names":[],${LABEL_EXAMPLE}}]}`
   ].join('\n')
   return {
     label: posts ? 'research.search.extract' : 'research.search.web', title: posts ? 'Reading buyer stories' : 'Searching for buyer stories',
@@ -103,11 +105,14 @@ function readBatch(raw: unknown, source: SearchSource, channel?: Channel, posts?
     }
     // For connected sources even the date comes from the reader. The model cannot fill in missing metadata.
     const region = typeof item.region === 'string' && !/^(unknown|not (?:stated|known)|n\/a|неизвестно)$/i.test(item.region.trim()) ? item.region : ''
+    const labels = readLabels(item)
     items.set(canonicalAddress(url)!, {
       url, origin: source.kind === 'link' ? 'owner_link' : post ? 'community' : 'web_search',
       channelId: channel?.id, channel: channel?.target ?? new URL(url).hostname.replace(/^www\./, ''),
       publishedAt: post ? post.postedAt : typeof item.publishedAt === 'string' ? item.publishedAt : null,
-      summary: item.summary, relevance: item.relevance, region, names, source: post?.text
+      summary: item.summary, relevance: item.relevance, region, names, source: post?.text,
+      ...(labels ? Object.fromEntries(EVIDENCE_FIELDS.map((field) => [field, item[field]])) : {}),
+      labels
     })
   }
   if (raw.finds.length > limit) issue ??= 'failed'
@@ -124,6 +129,7 @@ export class SearchReader {
   ) {}
 
   async collect(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, source: SearchSource, dispatch: <T>(work: () => T) => T): Promise<SearchResult> {
+    const assumptions = assumptionsFor(this.core, study.id, study.version)
     let channel: Channel | undefined
     let posts: Candidate[] | undefined
     let readIssue: Batch['issue']
@@ -189,7 +195,7 @@ export class SearchReader {
     let batch: Batch
     try {
       const engine = await readyEngine(this.core)
-      const task = taskFor(study, plan, this.core.clock.now().toISOString().slice(0, 10), source, posts)
+      const task = taskFor(study, plan, this.core.clock.now().toISOString().slice(0, 10), source, assumptions, posts)
       // The format repair is another AI call. The owner may have paused while the first one ran.
       batch = await askWithRepair({
         run: (attempt, options) => dispatch(() => engine.run(attempt, options))
@@ -201,7 +207,7 @@ export class SearchReader {
     // The account or channel may have been removed while the extractor ran.
     let result
     try {
-      result = this.evidence.intake(ref, batch.items)
+      result = this.evidence.intake(ref, batch.items, { questionVersion: study.version, assumptions })
     } catch (error) {
       if (error instanceof ApiError && error.code === 'not_found') return outcome('unreachable')
       throw error

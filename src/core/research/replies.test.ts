@@ -63,6 +63,10 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
           action: s.text.includes('park') ? 'Hosted in a park' : 'Hired help',
           outcome: 'Completed',
           spending: s.text.includes('$250') ? 'Paid $250' : s.text.includes('free') ? 'Free' : '',
+          payment: s.text.includes('$250') ? 'paid' : s.text.includes('free') ? 'free' : 'no_data',
+          price: s.text.includes('$250') ? '$250' : '',
+          scenario: s.text.includes('$250') ? 'purchase' : s.text.includes('park') ? 'alternative' : 'other',
+          theme: 'Party setup', stances: [],
           names: s.text.includes('Toby') ? ['Toby'] : []
         }))
       })
@@ -125,6 +129,16 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     })
     expect((await app.core.router.call('research.get', ref)).newReplies).toBe(3)
     expect(t1.stories.map((s) => s.messages.length).sort()).toEqual([1, 2])
+    const analysis = await app.core.router.call('research.analysis', ref)
+    expect(analysis.current.sample.stories.evidenceIds).toHaveLength(2)
+    expect(analysis.current.sample.replies.evidenceIds).toHaveLength(2)
+    expect(analysis.current.sample.found.evidenceIds).toHaveLength(0)
+    expect(analysis.current.sample.threads).toHaveLength(1)
+    expect(analysis.current.sample.messages).toHaveLength(3)
+    expect(analysis.current.sample.payment.paid.evidenceIds).toHaveLength(1)
+    expect(analysis.current.sample.payment.free.evidenceIds).toHaveLength(1)
+    expect(analysis.current.stories.find((story) => story.payment === 'paid')?.price).toBe('$250')
+    expect(analysis.current.stories.find((story) => story.payment === 'free')?.price).toBeNull()
     const multiStory = t1.stories.find((s) => s.messages.length === 2)!
     // Context includes own follow-up reply in the branch.
     expect(multiStory.context.some((m) => m.isOwn && m.messageExternalId === 't1_c_own1')).toBe(true)

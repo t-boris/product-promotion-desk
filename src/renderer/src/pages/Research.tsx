@@ -5,6 +5,7 @@ import { call, useAction, useQuery } from '../hooks'
 import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, Hint, Loading, ObjectHeader, formatTime } from '../ui'
 import { ProductScreen } from './ProductScreen'
 import { STATE_LABEL, STATE_TONE } from './review/labels'
+import { AnalysisPanel } from './research/AnalysisPanel'
 import { QuestionsPanel } from './research/QuestionsPanel'
 import { RepliesPanel } from './research/RepliesPanel'
 import { SearchPanel } from './research/SearchPanel'
@@ -155,6 +156,7 @@ function StudyCard({ productId, studyId, onBack }: { productId: Id; studyId: Id;
       <RepliesPanel key={`replies:${study.version}`} study={study} />
       <div id="study-evidence" tabIndex={-1} className="stack">
         <Sources productId={productId} studyId={studyId} summary={study.stage === 'summary'} />
+        <AnalysisPanel study={study} />
       </div>
       {study.history.length > 1 && (
         <Disclosure title="Question history" aside={String(study.history.length)} testId="research-history">

@@ -11,6 +11,7 @@ import { EVIDENCE_FIELDS, EVIDENCE_LIMITS, EVIDENCE_ORIGINS, type EvidenceField,
 import type { Id, IsoTime } from '../../shared/types'
 import { holdsCredential, isRecord } from '../assist/kit'
 import { childNames, scrubText } from './scrub'
+import { cleanLabels, readLabels, type LabelInput } from './labels'
 
 const MARK = '[research read]'
 
@@ -114,6 +115,7 @@ export interface EvidenceInput extends Partial<Record<EvidenceField, string>> {
   names?: string[]
   /** The source as it was read, so a summary that copies it can be refused. */
   source?: ResearchRead<string>
+  labels?: LabelInput
 }
 
 export interface MinimalEvidence extends Record<EvidenceField, string> {
@@ -128,6 +130,7 @@ export interface MinimalEvidence extends Record<EvidenceField, string> {
   summary: string
   relevance: string
   quote: string
+  labels?: LabelInput
 }
 
 export type Minimized = { ok: true; record: MinimalEvidence } | { ok: false; reason: string }
@@ -163,7 +166,8 @@ export function minimize(input: unknown): Minimized {
   // A name given away in one field is removed from all of them.
   const given = Array.isArray(input.names) ? input.names.filter((name): name is string => typeof name === 'string') : []
   // Each field is read as a statement of its own: the last word of one and the first word of the next are not "a child and its name".
-  const names = [...new Set([...given, ...Object.values(raw).flatMap(childNames)])]
+  const theme = isRecord(input.labels) ? text(input.labels.theme) : ''
+  const names = [...new Set([...given, ...Object.values(raw).flatMap(childNames), ...childNames(theme)])]
   const clean = (value: string, max: number): string => scrubText(value, max, { names })
   const record: MinimalEvidence = {
     address, url: openLink(String(input.url)), origin,
@@ -191,5 +195,8 @@ export function minimize(input: unknown): Minimized {
     })
     if (copied || (source.length > EVIDENCE_LIMITS.quote && flat(raw.summary) === source)) return { ok: false, reason: 'The summary copies the source text.' }
   }
+  // Labels are parsed from the same extracted fields at this single persistence boundary.
+  const labels = isRecord(input.labels) ? readLabels({ ...input.labels, ...Object.fromEntries(EVIDENCE_FIELDS.map((field) => [field, raw[field]])) }) : undefined
+  if (labels) record.labels = cleanLabels(labels, names, input.source instanceof ResearchRead ? ResearchRead.open(input.source) : undefined)
   return { ok: true, record }
 }

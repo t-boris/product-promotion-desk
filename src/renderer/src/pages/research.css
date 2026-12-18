@@ -201,3 +201,51 @@
   padding-top: var(--space-2);
   border-top: 1px solid var(--line);
 }
+
+.research-analysis-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: var(--space-2);
+}
+.research-analysis-metrics > div {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.research-analysis-metrics strong {
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.research-analysis-metrics small {
+  color: var(--muted);
+}
+.research-analysis-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: var(--space-3);
+}
+.research-theme {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: var(--space-3);
+}
+.research-label {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  border-top: 1px solid var(--line);
+  padding: var(--space-2) 0;
+}
+.research-label-edit {
+  grid-column: 1 / -1;
+}
+.research-label-edit .input {
+  flex: 1;
+}
+@media (max-width: 650px) {
+  .research-label { grid-template-columns: 1fr auto; }
+  .research-label > .row { grid-column: 1 / -1; }
+}
