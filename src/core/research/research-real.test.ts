@@ -1,4 +1,4 @@
-// A non-sensitive fixture and the installed tool-free engine exercise the real research prompt,
+// A non-sensitive fixture and an installed AI engine exercise the real research prompt,
 // parser, persistence and activity boundary without accessing an account or posting.
 // PPD_REAL_RESEARCH=1 npx vitest run src/core/research/research-real.test.ts
 import { describe, expect, it } from 'vitest'
@@ -7,7 +7,7 @@ import { RedditConnector } from '../../connectors/reddit/connector'
 import { commentThing, listing, postThing, seedChannel, threadJson } from '../../connectors/test-helpers'
 import { makeTestCore } from '../testing/fakes'
 
-describe.skipIf(process.env.PPD_REAL_RESEARCH !== '1')('research with an installed tool-free AI engine', () => {
+describe.skipIf(process.env.PPD_REAL_RESEARCH !== '1')('research with an installed AI engine', () => {
   it('reads synthetic buyer stories, labels them, retains citations and exposes safe live activity', { timeout: 420_000 }, async () => {
     const engine = new ClaudeCodeEngine()
     const status = await engine.check()

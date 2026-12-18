@@ -2553,3 +2553,23 @@ Walk through the installed 1.6.0 in a MarkView tab (own data folder, example pro
 - Logs → Action history and the post's result: "Location: Not attached Miami, Florida: the site offered no place named "Miami, Florida"."
 - All of it in Russian too, the place names untranslated.
 - Found and fixed (commit "Lay the place card out like the other Settings cards"): Save beside the field sat lower than it, and the badge stretched across the row in Russian.
+
+# Research: the engine chosen in Settings, and a web search made of steps (1.8.0, 2026-12-18)
+
+The owner's report on the installed 1.7.0: a search for stories started Claude Code although Codex was chosen in Settings, and after a long wait it failed with nothing found. The owner chose both recommended answers: research works with the engine chosen in Settings, and the search is split into steps.
+
+- [x] Reproduce on the owner's own question with the real engines on a scratch database: Claude Code (opus) was stopped at the 6-minute limit of the single call, with nothing kept and no reason shown; Codex was never asked.
+- [x] Research (search, reading, labels, translation, replies) uses `engines.require()`, the engine chosen in Settings; `requireToolFree()` is removed, with its wording and Russian.
+- [x] Web search in steps: one short call returns addresses only; each page is read by its own call, three at a time; a story is kept as soon as its page is read; the step shows "Pages read: N of M".
+- [x] A second search for other sites when most found pages would not open (Reddit refuses Codex's reader); a closed site is not opened again.
+- [x] A failed step says why in the application's words (did not answer in time, unusable answer, no engine chosen); raw engine words are never shown or kept.
+- [x] BUG-070: a web story with a known date before the plan's period is left out; no date stays; the owner's own link is not filtered.
+- [x] Default plan: the question alone as the phrase; the AI writes its own queries in the language of the sources (the glued phrase of BUG-072 is gone; the plan being rebuilt after a question edit is not changed here).
+- [x] Tests: chosen engine and no other; page-by-page progress and keeping; failure reasons; the period; the second round. `npm run verify` green.
+- [x] Live, the owner's question, scratch database: Codex gpt-6.3-astra 12 stories in about 5.5 minutes over two rounds (13 of 32 pages would not open); Claude Code opus 7 stories in about 6 minutes.
+
+## Review
+
+- Not changed: Feed triage and the website reader still refuse an engine that is not tool-free; only research follows the owner's decision of 2026-12-18.
+- Unproven: the Research screen of the installed 1.8.0 on the owner's data (the progress line and the failure reason were checked in render tests and in the stored results, not by eye in the installed window); a connected Reddit community read with Codex.
+- Known limit: the region of a story is recorded only when the page states it, so a search for Miami-Dade mostly returns stories with no region; the place is a preference for the search, not a filter.

@@ -14,7 +14,7 @@ export async function translateEvidence(core: Core, studies: ResearchStudies, ev
   const study = studies.startJob(ref, (current) => current)
   const item = evidence.list(ref).find((source) => source.id === ref.evidenceId)
   if (!item) throw new ApiError('not_found', 'Source not found in this study.')
-  const engine = await core.engines.requireToolFree()
+  const engine = core.engines.require()
   const input = Object.fromEntries(FIELDS.map((field) => [field, item[field]]))
   const language = LANGUAGES[core.settings.app().language].label
   const result = await askWithRepair({ run: (task, options) => studies.startJob(ref, () => engine.run(task, options)) }, {

@@ -25,8 +25,9 @@ it('translates only minimized evidence into the application language without cha
     expect(await core.router.call('research.evidence', ref)).toEqual(before)
     const other = world.addProduct()
     await expect(core.router.call('research.evidence.translate', { ...evidenceRef, productId: other.id })).rejects.toMatchObject({ code: 'not_found' })
-    engine.toolFree = false
-    await expect(core.router.call('research.evidence.translate', evidenceRef)).rejects.toThrow(/tool-free/)
+    // The engine chosen in Settings does the work; with none chosen the translation says so.
+    core.settings.updateApp({ engineId: null })
+    await expect(core.router.call('research.evidence.translate', evidenceRef)).rejects.toThrow(/No AI engine is selected/)
   } finally {
     await closeWorld(world)
   }

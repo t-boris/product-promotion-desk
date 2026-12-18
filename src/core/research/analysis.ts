@@ -294,7 +294,7 @@ export class ResearchAnalysis {
     const issue = this.core.db.prepare('SELECT label_issue AS issue FROM research_studies WHERE id = ?').get(study.id) as { issue: string | null }
     return { current, snapshots, decisions, ...(pending && { labelIssue: current.stories.some((story) => story.evidence.counts && story.awaitingSourceRefresh)
       ? 'Some replies need a complete source refresh before AI labelling.'
-      : issue.issue ?? 'Some stories still need AI labels. Recalculate with an available tool-free AI engine.' }),
+      : issue.issue ?? 'Some stories still need AI labels. Recalculate when the AI engine chosen in Settings is available.' }),
       metrics: { correctedLabels, labelCorrectionEvents, decisionCorrections, correctedConclusions } }
   }
 
@@ -412,7 +412,7 @@ export class ResearchAnalysis {
     if (!pending.length) return
     try {
       const study = this.studies.startJob(ref, (s) => s)
-      const engine = await this.core.engines.requireToolFree()
+      const engine = this.core.engines.require()
       for (const initial of pending) {
         const versions = initial.pendingQuestionVersions?.length ? initial.pendingQuestionVersions : [initial.questionVersion]
         for (const version of versions) {

@@ -496,7 +496,7 @@ describe('the Research actions that start the AI', () => {
   })
 
   it('Calculate conclusion: also the retry of labelling that the screen asks for, with the progress and Stop', async () => {
-    const labelIssue = 'Some stories still need AI labels. Recalculate with an available tool-free AI engine.'
+    const labelIssue = 'Some stories still need AI labels. Recalculate when the AI engine chosen in Settings is available.'
     answer()
     shared.answers['research.analysis'] = { data: analysisOf([story('a', { labelled: false })], { labelIssue }) }
     shared.answers['ai.activity'] = { data: [task('Labelling research story')] }

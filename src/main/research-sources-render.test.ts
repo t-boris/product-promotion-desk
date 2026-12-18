@@ -829,7 +829,7 @@ describe('the sources of a study', () => {
       'This is not evidence of zero demand — only that the active filters match no story in this sample.',
       'Evidence state for {assumption}', 'Account in your hands', 'Last verified',
       'Question version', 'Payment status', 'Scenario', 'Linked stories', 'For', 'Against', 'Unclear',
-      'Choose an available tool-free AI engine in Settings to read research stories.',
+      'Choose an available AI engine in Settings to read research stories.',
       'Disclosure: I am affiliated with', 'Could you share a relevant past experience?'
     ]) expect(russian(text), text).not.toBe(text)
   })

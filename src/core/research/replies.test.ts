@@ -732,7 +732,7 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
   it('keeps no quote of a reply whose extraction failed', async () => {
     // Long enough that its opening is well under the share of a message a chosen excerpt may be.
     const body = `We paid $250 for a setup crew and it was the first party where I could sit down with the other parents. ${'After that we compared three more venues and kept notes on what each one charged for cleaning. '.repeat(5)}`
-    engine.toolFree = false
+    app.core.settings.updateApp({ engineId: null })
     await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body })])
     const view = await app.core.router.call('research.replies.refresh', ref)
     expect(view.threads[0]).toMatchObject({ lastErrorKind: 'failed' })
@@ -762,15 +762,15 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect(app.core.db.prepare('SELECT COUNT(*) AS n FROM research_thread_messages WHERE extraction_pending = 1').get()).toEqual({ n: 2 })
 
     // An extraction that was tried and failed is shown, and stays shown while its stories wait.
-    engine.toolFree = false
+    app.core.settings.updateApp({ engineId: null })
     seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [one, two]))
     const noEngine = await app.core.router.call('research.replies.refresh', ref)
     expect(noEngine.threads[0]).toMatchObject({ lastErrorKind: 'failed' })
-    expect(noEngine.threads[0]!.lastError).toMatch(/tool-free AI engine/)
+    expect(noEngine.threads[0]!.lastError).toMatch(/Choose an available AI engine in Settings/)
     seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [one, moreStub(['_'])]))
     const waiting = await app.core.router.call('research.replies.refresh', ref)
     expect(waiting.threads[0]).toMatchObject({ lastErrorKind: 'failed' })
-    expect(waiting.threads[0]!.lastError).toMatch(/tool-free AI engine/)
+    expect(waiting.threads[0]!.lastError).toMatch(/Choose an available AI engine in Settings/)
   })
 
   it('treats a study paused during a scheduled read as a skip, not as a read error', async () => {
@@ -872,7 +872,7 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
   })
 
   it('acknowledges fresh replies only after a successful calculation and scrubs earlier context copies when labels reveal a name', async () => {
-    engine.toolFree = false
+    app.core.settings.updateApp({ engineId: null })
     await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'Toby enjoyed the celebration.' })])
     await app.core.router.call('research.replies.refresh', ref)
     const evidenceId = (await evidenceView()).items[0]!.id
@@ -884,7 +884,7 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await app.core.router.call('research.get', ref)).newReplies).toBe(1)
     expect((await repliesView()).threads[0]?.newReplies).toBe(1)
     await app.core.router.call('research.setPaused', { ...ref, paused: false })
-    engine.toolFree = true
+    app.core.settings.updateApp({ engineId: engine.id })
     // The initial metadata-only reply requires a fresh read, not speculative
     // labelling during recalculation. The live extraction identifies the name.
     await app.core.router.call('research.replies.refresh', ref)
@@ -963,7 +963,7 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
   it('uses the linked channel language for clarification suggestions and English for stored owner-facing fallback', async () => {
     await app.core.router.call('research.update', { ...ref, version: 1, changes: { language: 'ru' } })
     await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', body: 'We arranged a party.' })])
-    engine.toolFree = false
+    app.core.settings.updateApp({ engineId: null })
     const first = await app.core.router.call('research.replies.refresh', ref)
     expect(first.threads[0]?.clarificationSuggestion).toMatch(/^Thanks for sharing/)
     expect(first.threads[0]?.stories[0]?.evidence.summary).toMatch(/^Buyer reply/)
@@ -983,17 +983,17 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect(before.region).toBe('Miami')
     expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([before.id])
     const script = engine.scripts.get('research.replies.extract')!
-    engine.toolFree = false
+    app.core.settings.updateApp({ engineId: null })
     seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [
       comments[0], commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'Edited follow-up comment.' })
     ]))
     const failed = await app.core.router.call('research.replies.refresh', ref)
-    expect(failed.threads[0]?.lastError).toMatch(/tool-free AI engine/)
+    expect(failed.threads[0]?.lastError).toMatch(/Choose an available AI engine in Settings/)
     expect((await evidenceView()).items[0]).toMatchObject({ id: before.id, summary: before.summary, region: 'Miami' })
     expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([before.id])
     expect(table('research_thread_messages').every((message) => message.extraction_pending === 1)).toBe(true)
     const calls = engine.calls.length
-    engine.toolFree = true
+    app.core.settings.updateApp({ engineId: engine.id })
     engine.scripts.set('research.replies.extract', script)
     await app.core.router.call('research.replies.refresh', ref)
     expect(engine.calls.length).toBeGreaterThan(calls)

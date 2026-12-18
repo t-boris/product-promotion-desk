@@ -77,25 +77,3 @@ describe('EngineRegistry.autoSelect', () => {
     expect(settings.app().engineId).toBe('claude')
   })
 })
-
-describe('EngineRegistry.requireToolFree', () => {
-  it('uses a ready tool-free reader with Codex selected without changing the owner setting', async () => {
-    const codex = new FakeEngine('codex', 'Codex')
-    codex.toolFree = false
-    const claude = new FakeEngine('claude', 'Claude Code')
-    const { registry, settings } = await setup([codex, claude])
-    settings.updateApp({ engineId: 'codex' })
-    expect((await registry.requireToolFree()).id).toBe('claude')
-    expect(settings.app().engineId).toBe('codex')
-  })
-
-  it('fails with an actionable message when only a non-tool-free engine is ready', async () => {
-    const codex = new FakeEngine('codex', 'Codex')
-    codex.toolFree = false
-    const claude = new FakeEngine('claude', 'Claude Code')
-    claude.installed = false
-    const { registry, settings } = await setup([codex, claude])
-    settings.updateApp({ engineId: 'codex' })
-    await expect(registry.requireToolFree()).rejects.toMatchObject({ kind: 'unavailable', message: 'Choose an available tool-free AI engine in Settings to read research stories.' })
-  })
-})

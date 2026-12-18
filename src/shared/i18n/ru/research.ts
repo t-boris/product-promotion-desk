@@ -88,6 +88,7 @@ export const RU_RESEARCH: Record<string, string> = {
   'Choose a failed step from the latest search.': 'Выберите неудавшийся шаг последнего поиска.',
   'Reading buyer stories': 'Читаю истории покупателей',
   'Searching for buyer stories': 'Ищу истории покупателей',
+  'Reading a found page': 'Читаю найденную страницу',
   Sources: 'Источники',
   "Only the summary, these fields, one short quote and the link are stored. Full text, children's names, contacts and exact birth dates are never kept.":
     'Хранятся только пересказ, эти поля, одна короткая цитата и ссылка. Полный текст, имена детей, контакты и точные даты рождения не сохраняются.',
@@ -503,8 +504,11 @@ export const RU_RESEARCH: Record<string, string> = {
   "Could you share a relevant past experience?": "Можете поделиться своим опытом?",
   "Thanks for sharing your experience! Did you end up paying for that solution, or did you go with a free alternative?": "Спасибо за ответ! Подскажите, пожалуйста, пришлось ли в итоге заплатить за это решение или обошлись бесплатным вариантом?",
   "Reply extraction could not finish. Refresh the thread to retry its AI labels.": "Не удалось завершить разбор ответа. Обновите ветку, чтобы повторить разметку ИИ.",
-  "Select or connect a tool-free AI engine, then refresh the thread to retry its AI labels.": "Выберите или подключите ИИ без доступа к инструментам, затем обновите ветку, чтобы повторить разметку.",
-  "Choose an available tool-free AI engine in Settings to read research stories.": "В настройках выберите доступный ИИ без доступа к инструментам для чтения историй.",
+  "Choose an available AI engine in Settings, then refresh the thread to retry its AI labels.": "Выберите в настройках доступный ИИ, затем обновите ветку, чтобы повторить разметку.",
+  "Choose an available AI engine in Settings to read research stories.": "Выберите в настройках доступный ИИ для чтения историй.",
+  "The AI engine did not answer in time. Retry this step.": "ИИ не ответил вовремя. Повторите этот шаг.",
+  "Older than the period of the plan.": "Старше периода, заданного в плане.",
+  "The AI engine answered in a form that could not be used. Retry this step.": "ИИ ответил в виде, который нельзя использовать. Повторите этот шаг.",
   "Research work could not finish. Try again when the source and AI engine are available.": "Работу над исследованием не удалось завершить. Повторите попытку, когда источник и ИИ будут доступны.",
   "Research work was stopped.": "Работа над исследованием остановлена.",
   "The original thread was removed.": "Исходная ветка удалена.",
@@ -513,7 +517,7 @@ export const RU_RESEARCH: Record<string, string> = {
   "The research AI is unavailable. Check the AI engine in Settings.": "ИИ для исследования недоступен. Проверьте его в настройках.",
   "The research AI returned an unreadable answer. Try again.": "ИИ вернул ответ, который не удалось прочитать. Повторите попытку.",
   "The research AI task failed. Try again.": "Задание ИИ для исследования завершилось с ошибкой. Повторите попытку.",
-  "Some stories still need AI labels. Recalculate with an available tool-free AI engine.": "Для некоторых историй ещё нужны метки ИИ. Запустите пересчёт с доступным ИИ без доступа к инструментам.",
+  "Some stories still need AI labels. Recalculate when the AI engine chosen in Settings is available.": "Для некоторых историй ещё нужны метки ИИ. Запустите пересчёт, когда выбранный в настройках ИИ будет доступен.",
   "The web source was not supplied for the paraphrase check.": "Текст веб-источника не предоставлен для проверки пересказа.",
   "This link refers to a message from this product.": "Эта ссылка ведёт на сообщение от этого продукта.",
   'The source holds a password or a key.': 'Источник содержит пароль или ключ.',
@@ -616,6 +620,9 @@ export const RU_RESEARCH: Record<string, string> = {
  * research writes to the log, whose reason is one of the sentences of the dictionary above.
  */
 export const RU_RESEARCH_PATTERNS: readonly PatternRule[] = [
+  [/^Pages read: (\d+) of (\d+)$/, (_, done, all) => `Прочитано страниц: ${done} из ${all}`],
+  [/^Pages that could not be read: (\d+) of (\d+)$/, (_, bad, all) => `Не удалось прочитать страниц: ${bad} из ${all}`],
+  [/^Older than the period, left out: (\d+)$/, (_, count) => `Старше периода, не включено: ${count}`],
   [/^Buyer reply in (.+) \(1 message in thread\)\.$/, (_, community) => `Ответ покупателя в ${community} (одно сообщение в ветке).`],
   [/^Buyer reply in (.+) \((\d+) messages in one story\)\.$/, (_, community, count) => `Ответ покупателя в ${community} (сообщений в истории: ${count}).`],
   [/^Story labelling incomplete: (.+)$/, (_, reason) => `Разметка историй не завершена: ${RU_RESEARCH[reason] ?? reason}`],
