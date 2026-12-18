@@ -9,6 +9,7 @@ import type {
   Membership,
   NormalizedTarget,
   PostForm,
+  PostListOptions,
   PublishedRef,
   PublishOutcome,
   PublishRequest,
@@ -18,13 +19,13 @@ import type {
   SendTicket,
   StandingReading
 } from '../../core/ports'
-import type { Capability, Channel, IsoTime, MetricReading } from '../../shared/types'
+import type { Capability, Channel, MetricReading } from '../../shared/types'
 import { LoginRequiredError } from '../errors'
 import { gateProbeScript, type GateProbe } from '../page-scripts'
 import { ensureRedditOrigin, RedditApi } from './api'
 import { refusalError } from './auth'
 import { assessSubreddit } from './assess'
-import { membershipOf, toDiscussion, REDDIT_ORIGIN, type RedditPost } from './mapping'
+import { membershipOf, toDiscussion, REDDIT_ORIGIN, type MappedComments, type RedditPost } from './mapping'
 import { collectMetrics } from './metrics'
 import { DEFAULT_RUNTIME, findOwnPublication, publishToReddit, type RedditRuntime } from './publish'
 import { OWN_POSTS_READ, standingOfPost } from './standing'
@@ -151,12 +152,10 @@ export class RedditConnector implements Connector {
    * taken as newest first, so one out-of-order post ends the read there and the posts after it are not read), `max` posts collected, no next page,
    * the page ceiling. Removed posts are left out, as `fetchActivity` leaves them out.
    *
-   * All or nothing: a page that cannot be read fails the whole call (through `refusalError`, so a signed-out account or a human check is told
-   * apart), also after earlier pages were read. The result cannot say that it is partial, and the posts a partial list leaves out are the OLDEST of
-   * the window: a caller that took it for the whole window would move its "last look" past them and they would never be judged. This is the same
-   * rule as `fetchActivity` (a partial read is never passed on as a whole one); the cost of a failed read is a repeat of at most 10 cheap requests.
+   * Only callers that explicitly handle a partial read (research) can take the posts from the completed pages on failure.
+   * Triage needs the entire window before advancing its cursor, so the default is still all or nothing.
    */
-  async listPosts(ctx: ConnectorContext, options: { since: IsoTime; max: number; onRemoved?: (externalId: string) => void }): Promise<RemoteDiscussion[]> {
+  async listPosts(ctx: ConnectorContext, options: PostListOptions): Promise<RemoteDiscussion[]> {
     const sub = this.subreddit(ctx)
     if (!(options.max >= 1)) return []
     const sinceMs = Date.parse(options.since)
@@ -168,8 +167,15 @@ export class RedditConnector implements Connector {
       let after: string | null = null
       for (let number = 1; number <= LIST_MAX_PAGES; number += 1) {
         if (number > 1 && this.pacingMs > 0) await this.runtime.sleep(this.pacingMs)
-        const read = await api.listingPage(sub, LIST_PAGE_SIZE, after)
-        if (!read.ok) throw await refusalError(page, api, read, `Could not read page ${number} of the posts of r/${sub}: ${read.reason}`)
+        let read
+        try {
+          read = await api.listingPage(sub, LIST_PAGE_SIZE, after)
+          if (!read.ok) throw await refusalError(page, api, read, `Could not read page ${number} of the posts of r/${sub}: ${read.reason}`)
+        } catch (error) {
+          if (!posts.length || !options.onPartial) throw error
+          options.onPartial(error)
+          return posts
+        }
         for (const post of read.value.posts) {
           if (post.createdAt !== null && Date.parse(post.createdAt) < sinceMs) return posts
           if (post.removed || (options.onRemoved && post.body === '[deleted]')) {
@@ -195,7 +201,10 @@ export class RedditConnector implements Connector {
     if (paced && this.pacingMs > 0) await this.runtime.sleep(this.pacingMs)
     const thread = await api.thread(sub, post.fullname)
     if (!thread.ok) throw await refusalError(page, api, thread, `Could not read comments of ${post.fullname}: ${thread.reason}`)
-    const { mapped } = thread.value
+    return this.expandComments(api, post, thread.value.mapped)
+  }
+
+  private async expandComments(api: RedditApi, post: RedditPost, mapped: MappedComments): Promise<{ comments: RemoteComment[]; incomplete: boolean }> {
     const comments = [...mapped.comments]
     let incomplete = mapped.incomplete
     if (mapped.moreIds.length > 0) {
@@ -222,7 +231,8 @@ export class RedditConnector implements Connector {
         if (post.fullname === discussionExternalId) onRemoved?.(post.fullname)
         return null
       }
-      const read = await this.readComments(page, api, sub, post, false)
+      // Reuse the comments already returned with this post. A second GET could lose a successful read.
+      const read = await this.expandComments(api, post, thread.value.mapped)
       return toDiscussion(post, read.comments, read.incomplete)
     })
   }

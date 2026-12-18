@@ -613,6 +613,14 @@ export interface RemoteComment {
   hidden?: boolean
 }
 
+export interface PostListOptions {
+  since: IsoTime
+  max: number
+  onRemoved?: (externalId: string) => void
+  /** Opt in to receiving posts from completed pages if a later page fails. Other callers require a complete listing. */
+  onPartial?: (error: unknown) => void
+}
+
 export interface RemoteDiscussion {
   externalId: string
   url: string
@@ -871,7 +879,7 @@ export interface Connector {
    * list the AI triage judges by title. Read-only. Absent means the connector cannot list a channel's posts, so no triage is made for it. A post whose
    * `postedAt` is null is never older than `since` as far as the list can tell and is kept.
    */
-  listPosts?(ctx: ConnectorContext, options: { since: IsoTime; max: number; onRemoved?: (externalId: string) => void }): Promise<RemoteDiscussion[]>
+  listPosts?(ctx: ConnectorContext, options: PostListOptions): Promise<RemoteDiscussion[]>
   /**
    * Optional (DEC-039): what is in the account's inbox that belongs to the channel (replies to the account's comments and posts, mentions of it),
    * newest first, at most `limit`. Read-only, through the account's signed-in session; it changes nothing on the platform (nothing is marked as read).

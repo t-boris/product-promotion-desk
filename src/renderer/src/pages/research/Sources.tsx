@@ -78,15 +78,16 @@ export function SourceList({ items, ...actions }: { items: Evidence[] } & Source
   const regions = [...new Set(items.map((item) => item.region))].sort()
   const selected = regions.includes(region) ? region : '*'
   const visible = selected === '*' ? items : items.filter((item) => item.region === selected)
-  const gone = items.filter((item) => item.source === 'unverifiable').length
-  const excluded = items.filter((item) => !item.included).length
-  const counted = items.filter((item) => item.counts).length
+  const gone = visible.filter((item) => item.source === 'unverifiable').length
+  const excluded = visible.filter((item) => !item.included).length
+  const counted = visible.filter((item) => item.counts).length
   return (
     <Card title="Sources">
       {items.length === 0 ? (
         <Hint>No sources yet. They appear here after a search or when replies arrive.</Hint>
       ) : (
         <>
+          {selected !== '*' && <Hint>Counts reflect this region. Filtering does not change which stories support conclusions.</Hint>}
           <div className="row muted small source-counts" data-testid="research-source-counts">
             <span>{counted} <span>used in conclusions</span></span>
             <span>{excluded} <span>excluded by you</span></span>

@@ -56,6 +56,8 @@ export interface IntakeResult {
 }
 
 export class ResearchEvidence {
+  private readonly checking = new Set<{ channelId: Id; externalId: string }>()
+
   constructor(
     private readonly core: Core,
     private readonly studies: ResearchStudies
@@ -294,8 +296,22 @@ export class ResearchEvidence {
     this.core.events.changed('research')
   }
 
+  /** Protect a candidate while access is checked, without claiming an unreadable thread for a study. */
+  async checkThread<T>(ref: StudyRef, input: { channelId: Id; externalId: string; url: string }, read: () => Promise<T | null>): Promise<T | null> {
+    this.studies.requireChannel(ref, input.channelId)
+    this.checking.add(input)
+    try {
+      const verified = await read()
+      if (verified !== null) this.registerThread(ref, input)
+      return verified
+    } finally {
+      this.checking.delete(input)
+    }
+  }
+
   /** Asked by the generic reader for every thread it stores. */
   guardsThread(channelId: Id, externalId: string): boolean {
+    for (const pending of this.checking) if (pending.channelId === channelId && pending.externalId === externalId) return true
     return this.core.db.prepare('SELECT 1 FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channelId, externalId) !== undefined
   }
 

@@ -173,6 +173,43 @@ describe('read-only story collection (I-2)', () => {
     expect(items()).toMatchObject([{ source: 'unverifiable', counts: false }])
   })
 
+  it('keeps completed pages when a later page needs a login, without treating the listing as complete', async () => {
+    const path = '/r/test/new.json?limit=100&raw_json=1'
+    page.route(path, { kind: 'Listing', data: { children: [postThing({ id: 'abc' })], after: 't3_abc' } })
+    page.route(path + '&after=t3_abc', {}, 403).route('/api/me.json', {}, 403)
+    app.engine.on(extract, answer({ index: 0, ...story }))
+    const result = await run({ web: false, channelIds: [channelId] })
+    expect(result.results).toEqual([{ status: 'partial', found: 1, issue: 'login' }])
+    expect(items()).toMatchObject([{ url: 'https://reddit.com/comments/abc' }])
+    page.route(path + '&after=t3_abc', listing([]))
+    expect((await retry(result.runId!, 0)).results).toEqual([{ status: 'found', found: 1 }])
+    expect(items()).toHaveLength(1)
+  })
+
+  it('protects the first read but does not register a missing or mismatched thread', async () => {
+    const path = '/r/test/comments/abc.json'
+    const check = () => app.core.services.researchEvidence!.guardsThread(channelId, 't3_abc')
+    const attached = { web: false, links: [{ url: thread, channelId }] }
+    page.route(path, {}, 404)
+    const pending = run(attached)
+    expect(check()).toBe(true)
+    expect((await pending).results[0].status).toBe('unreachable')
+    expect(check()).toBe(false)
+    page.route(path, threadJson({ id: 'abc', subreddit: 'wrong' }, []))
+    expect((await run(attached)).results[0].status).toBe('unreachable')
+    expect(check()).toBe(false)
+    expect(app.engine.calls).toHaveLength(0)
+  })
+
+  it('does not launch an automatic format repair after the owner pauses', async () => {
+    app.engine.on(web, async () => {
+      await app.core.router.call('research.setPaused', { ...ref, paused: true })
+      return 'unusable'
+    })
+    expect((await run()).results).toEqual([{ status: 'interrupted', found: 0 }])
+    expect(app.engine.calls.map((task) => task.label)).toEqual([web])
+  })
+
   it('gates every source on the live study, prevents overlapping runs and preserves the finished read on pause', async () => {
     let release!: (text: string) => void
     const wait = new Promise<string>((resolve) => { release = resolve })

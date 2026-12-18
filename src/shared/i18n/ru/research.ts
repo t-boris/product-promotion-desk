@@ -79,6 +79,7 @@ export const RU_RESEARCH: Record<string, string> = {
   'Retry this step': 'Повторить этот шаг',
   'Saved stories are still available. Retry a failed step or continue with the evidence you have.': 'Сохранённые истории доступны. Повторите неудавшийся шаг или перейдите к выводам на основе собранного.',
   'Continue to conclusions': 'Перейти к выводам',
+  'Counts reflect this region. Filtering does not change which stories support conclusions.': 'Числа относятся к выбранному региону. Фильтр не меняет набор историй для выводов.',
   'Filter by region': 'Фильтр по региону',
   'All regions': 'Все регионы',
   Conclusions: 'Выводы',

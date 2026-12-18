@@ -98,7 +98,7 @@ export function repairPrompt(original: AiTask, previous: string, problems: strin
  * problem back; after that it fails with AiError('invalid_output'). Every other engine failure (cancelled included)
  * is rethrown untouched.
  */
-export async function askWithRepair<T>(engine: AiEngine, task: AiTask, read: (raw: unknown) => Parsed<T>, options: AiRunOptions): Promise<T> {
+export async function askWithRepair<T>(engine: Pick<AiEngine, 'run'>, task: AiTask, read: (raw: unknown) => Parsed<T>, options: AiRunOptions): Promise<T> {
   let attempt = task
   let problem = ''
   for (let tries = 0; tries < 2; tries++) {

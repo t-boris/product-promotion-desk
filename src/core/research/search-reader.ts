@@ -22,7 +22,7 @@ export function publicAddress(value: unknown, names: string[] = []): string | nu
   if (!address || typeof value !== 'string') return null
   const url = new URL(value)
   if (url.username || url.password || url.port || url.hostname.endsWith('.localhost')) return null
-  if (address.startsWith('https://reddit.com/comments/')) return address
+  if (/^https:\/\/reddit\.com\/comments\/[a-z0-9]+(?:\/_\/[a-z0-9]+)?$/.test(address)) return address
   try {
     const decoded = decodeURIComponent(address.slice(8)).replace(/[+_]/g, ' ')
     if (holdsCredential(decoded) || /[<>@\\]|(?:^|[?&])(?:key|token|auth|signature|session|password)=/i.test(decoded) ||
@@ -30,7 +30,10 @@ export function publicAddress(value: unknown, names: string[] = []): string | nu
   } catch {
     return null
   }
-  return address
+  // Preserve the actual host and path for opening the original. Only identity uses the folded address.
+  url.hash = ''
+  url.search = new URL(address).search
+  return url.toString()
 }
 
 export function redditThread(url: string, target?: string): string | null {
@@ -84,14 +87,15 @@ function readBatch(raw: unknown, source: SearchSource, channel?: Channel, posts?
   const items = new Map<string, EvidenceInput>()
   let issue: Batch['issue'] = raw.issue === 'login' || raw.issue === 'unreachable' ? raw.issue : raw.issue ? 'failed' : undefined
   const limit = posts?.length ?? 12
-  for (const item of raw.finds.slice(0, limit)) {
+  for (const item of raw.finds.slice(0, 50)) {
+    if (items.size >= limit) break
     if (!isRecord(item) || typeof item.summary !== 'string' || typeof item.relevance !== 'string' || !scrubText(item.summary, 500) || !scrubText(item.relevance, 240)) {
       issue ??= 'failed'
       continue
     }
     const post = posts && typeof item.index === 'number' && Number.isInteger(item.index) ? posts[item.index] : undefined
     const names = Array.isArray(item.names) ? item.names.filter((n): n is string => typeof n === 'string' && n.length < 100).slice(0, 30) : []
-    names.push(...post?.names ?? [], ...childNames(item.summary), ...childNames(item.relevance))
+    names.push(...(post?.names ?? []), ...childNames(item.summary), ...childNames(item.relevance))
     const url = posts ? post?.url : publicAddress(item.url, names)
     if (!url || (source.kind === 'link' && canonicalAddress(url) !== canonicalAddress(source.url))) {
       issue ??= 'failed'
@@ -99,9 +103,9 @@ function readBatch(raw: unknown, source: SearchSource, channel?: Channel, posts?
     }
     // For connected sources even the date comes from the reader. The model cannot fill in missing metadata.
     const region = typeof item.region === 'string' && !/^(unknown|not (?:stated|known)|n\/a|неизвестно)$/i.test(item.region.trim()) ? item.region : ''
-    items.set(url, {
+    items.set(canonicalAddress(url)!, {
       url, origin: source.kind === 'link' ? 'owner_link' : post ? 'community' : 'web_search',
-      channelId: channel?.id, channel: channel?.target ?? new URL(url).hostname,
+      channelId: channel?.id, channel: channel?.target ?? new URL(url).hostname.replace(/^www\./, ''),
       publishedAt: post ? post.postedAt : typeof item.publishedAt === 'string' ? item.publishedAt : null,
       summary: item.summary, relevance: item.relevance, region, names, source: post?.text
     })
@@ -122,7 +126,7 @@ export class SearchReader {
   async collect(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, source: SearchSource, dispatch: <T>(work: () => T) => T): Promise<SearchResult> {
     let channel: Channel | undefined
     let posts: Candidate[] | undefined
-    let incomplete = false
+    let readIssue: Batch['issue']
     if (source.kind !== 'web' && source.channelId !== null) {
       try {
         channel = this.studies.requireChannel(ref, source.channelId)
@@ -138,18 +142,22 @@ export class SearchReader {
         if (source.kind === 'link') {
           const externalId = redditThread(source.url, channel.target)
           if (!externalId) return outcome('failed')
-          this.evidence.registerThread(ref, { channelId: channel.id, externalId, url: source.url })
-          const thread = await connector.fetchThread(ctx, externalId, onRemoved)
-          if (thread && thread.externalId !== externalId) return outcome('unreachable')
+          const thread = await this.evidence.checkThread(ref, { channelId: channel.id, externalId, url: source.url }, async () => {
+            const post = await connector.fetchThread(ctx, externalId, onRemoved)
+            return post && post.externalId === externalId && redditThread(post.url, ctx.channel.target) === externalId ? post : null
+          })
           if (!thread && !removed.has(externalId)) return outcome('unreachable')
-          incomplete = !!thread?.incomplete
+          if (thread?.incomplete) readIssue = 'unreachable'
           read = ResearchRead.seal(thread ? [thread] : [])
         } else {
           if (!connector.listPosts) return outcome('unreachable')
           // A bounded sample of the newest posts. Free-form periods are applied by the same extractor as web search.
           const start = /^\d{4}(?:-\d\d-\d\d)?$/.test(plan.period) ? Date.parse(plan.period) : NaN
           const since = new Date(Number.isFinite(start) ? start : 0).toISOString()
-          read = ResearchRead.seal(await connector.listPosts(ctx, { since, max: 25, onRemoved }))
+          read = ResearchRead.seal(await connector.listPosts(ctx, {
+            since, max: 25, onRemoved,
+            onPartial: (error) => { readIssue = authIssueOf(error) === 'login' ? 'login' : 'unreachable' }
+          }))
         }
         if (removed.size) {
           for (const item of this.evidence.list(ref)) {
@@ -163,7 +171,7 @@ export class SearchReader {
         posts = []
         for (const thread of ResearchRead.open(read)) {
           if (redditThread(thread.url, channel.target) !== thread.externalId) {
-            incomplete = true
+            readIssue = 'unreachable'
             continue
           }
           if (own.has(normalizeIdentity(thread.author))) continue
@@ -172,7 +180,7 @@ export class SearchReader {
           const text = parts.map((part) => scrubText(part, 2000, { names })).filter(Boolean).join('\n').slice(0, 5000)
           if (text) posts.push({ url: canonicalAddress(thread.url)!, postedAt: thread.postedAt, text: ResearchRead.seal(text), names })
         }
-        if (!posts.length) return outcome(incomplete ? 'unreachable' : 'empty')
+        if (!posts.length) return outcome(readIssue ?? 'empty')
       } catch (error) {
         return outcome(authIssueOf(error) === 'login' ? 'login' : 'unreachable')
       }
@@ -182,14 +190,25 @@ export class SearchReader {
     try {
       const engine = await readyEngine(this.core)
       const task = taskFor(study, plan, this.core.clock.now().toISOString().slice(0, 10), source, posts)
-      batch = await dispatch(() => askWithRepair(engine, task, (raw) => readBatch(raw, source, channel, posts), {}))
+      // The format repair is another AI call. The owner may have paused while the first one ran.
+      batch = await askWithRepair({
+        run: (attempt, options) => dispatch(() => engine.run(attempt, options))
+      }, task, (raw) => readBatch(raw, source, channel, posts), {})
     } catch (error) {
       if ((error instanceof AiError && error.kind === 'cancelled') || (error instanceof ApiError && error.code === 'invalid_state')) return outcome('interrupted')
       return outcome('failed')
     }
-    const result = this.evidence.intake(ref, batch.items)
+    // The account or channel may have been removed while the extractor ran.
+    let result
+    try {
+      result = this.evidence.intake(ref, batch.items)
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'not_found') return outcome('unreachable')
+      throw error
+    }
     const count = result.added.length + result.updated.length + result.unchanged.length
-    const issue = batch.issue ?? (result.refused.length || incomplete ? 'failed' : null)
-    return outcome(issue ? (count ? 'partial' : issue) : count ? 'found' : 'empty', count)
+    const issue = readIssue ?? batch.issue ?? (result.refused.length ? 'failed' : null)
+    if (issue && count) return { ...outcome('partial', count), ...(issue !== 'failed' ? { issue } : {}) }
+    return outcome(issue ?? (count ? 'found' : 'empty'), count)
   }
 }

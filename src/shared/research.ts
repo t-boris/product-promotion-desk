@@ -119,6 +119,7 @@ export type SearchSource = { kind: 'web' } | { kind: 'community'; channelId: Id 
 export type SearchStatus = 'pending' | 'found' | 'empty' | 'unreachable' | 'login' | 'partial' | 'failed' | 'removed' | 'interrupted'
 export interface SearchResult {
   status: SearchStatus
+  issue?: 'login' | 'unreachable'
   found: number
 }
 

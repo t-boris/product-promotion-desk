@@ -117,7 +117,7 @@ export function SearchResults({ view, disabled, onRetry, onContinue, continueDis
   return (
     <div className="search-results" aria-live="polite" data-testid="research-results">
       <strong>{view.running ? 'Search progress' : partial ? 'Partial results' : 'Last search'}</strong>
-      {view.results.map(({ status, found }, index) => {
+      {view.results.map(({ status, found, issue }, index) => {
         const source = sources[index]
         const channel = source.kind === 'community' ? view.channels.find((item) => item.id === source.channelId) : null
         return (
@@ -125,6 +125,7 @@ export function SearchResults({ view, disabled, onRetry, onContinue, continueDis
             <span className="search-source">{source.kind === 'web' ? 'Web search' : source.kind === 'link'
               ? <span translate="no">{source.url}</span> : channel ? <span translate="no">{channel.target} · {channel.account}</span> : 'Community unavailable'}</span>
             <Badge tone={retryable(status) ? 'warn' : status === 'found' ? 'good' : 'info'}>{STATUS[status]}</Badge>
+            {issue && <span>{STATUS[issue]}</span>}
             {!!found && <span>{found}</span>}
             {retryable(status) && <Button variant="quiet" disabled={disabled} onClick={() => onRetry(index)} data-testid="research-retry">Retry this step</Button>}
           </div>
