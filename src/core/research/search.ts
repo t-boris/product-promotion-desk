@@ -1,0 +1,152 @@
+// REQ-019. A saved plan belongs to one wording of one study. Only the owner can choose the
+// sources. A failure retries the corresponding saved read, never a URL supplied by a result.
+import { ApiError } from '../../shared/api'
+import {
+  retryable, searchSources, type ResearchStudy, type SearchPlan, type SearchResult, type SearchView, type StudyRef
+} from '../../shared/research'
+import type { Channel, Id } from '../../shared/types'
+import { isRecord } from '../assist/kit'
+import type { Core } from '../core'
+import { newId } from '../db/database'
+import type { ResearchEvidence } from './evidence'
+import { canonicalAddress } from './intake'
+import { publicAddress, redditThread, SearchReader } from './search-reader'
+import type { ResearchStudies } from './studies'
+
+function suggested(study: ResearchStudy): SearchPlan {
+  const context = [study.audience, study.geography].filter(Boolean).join(' ')
+  const phrases = [study.question, context && `${context} ${study.question}`].filter(Boolean)
+  return {
+    web: true, phrases: phrases.map((text) => text.replace(/\s+/g, ' ').slice(0, 500)),
+    channelIds: [], language: study.language, period: study.period, links: []
+  }
+}
+
+const reddit = (channel: Channel) => channel.platform === 'reddit' && channel.connectorId === 'reddit' && channel.reads
+
+export class ResearchSearch {
+  private readonly running = new Set<Id>()
+
+  constructor(
+    private readonly core: Core,
+    private readonly studies: ResearchStudies,
+    private readonly evidence: ResearchEvidence
+  ) {}
+
+  view(ref: StudyRef): SearchView {
+    const study = this.studies.require(ref)
+    const channels = this.core.repos.listChannels()
+      .filter((channel) => channel.productId === study.productId && reddit(channel))
+      .map(({ id, target, accountId }) => ({ id, target, account: this.core.repos.account(accountId).label }))
+    const row = this.core.db.prepare('SELECT plan, run_id, results FROM research_searches WHERE study_id = ? AND question_version = ?')
+      .get(study.id, study.version) as { plan: string; run_id: Id | null; results: string } | undefined
+    const running = this.running.has(study.id)
+    const results: SearchResult[] = row ? JSON.parse(row.results) : []
+    // A restart left this step unfinished. Never repeat a read automatically.
+    if (!running) for (const step of results) if (step.status === 'pending') step.status = 'interrupted'
+    return {
+      version: study.version, channels, running, plan: row ? JSON.parse(row.plan) : suggested(study),
+      runId: row?.run_id ?? null, results
+    }
+  }
+
+  private editable(ref: StudyRef, version: number): ResearchStudy {
+    const study = this.studies.require(ref)
+    if (this.running.has(study.id)) throw new ApiError('invalid_state', 'A search is already running.')
+    if (study.version !== version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
+    return study
+  }
+
+  private validate(ref: StudyRef, input: SearchPlan): SearchPlan {
+    const invalid = new ApiError('invalid_input', 'Check the phrases, communities and links in the search plan.')
+    if (!isRecord(input) || typeof input.web !== 'boolean' || typeof input.language !== 'string' || typeof input.period !== 'string' ||
+        !Array.isArray(input.phrases) || !Array.isArray(input.channelIds) || !Array.isArray(input.links) ||
+        input.phrases.length > 12 || input.channelIds.length > 10 || input.links.length > 10 ||
+        input.language.length > 500 || input.period.length > 500) throw invalid
+    const phrases = [...new Set(input.phrases.map((phrase) => {
+      if (typeof phrase !== 'string' || phrase.length > 500) throw invalid
+      return phrase.trim()
+    }).filter(Boolean))]
+    if (input.web && !phrases.length) throw new ApiError('invalid_input', 'Add a phrase or turn off web search.')
+    const requireReddit = (id: Id) => {
+      if (typeof id !== 'string') throw invalid
+      const channel = this.studies.requireChannel(ref, id)
+      if (!reddit(channel)) throw invalid
+      return channel
+    }
+    const channelIds = [...new Set(input.channelIds.map((id) => requireReddit(id).id))]
+    const seen = new Set<string>()
+    const links: SearchPlan['links'] = []
+    for (const link of input.links) {
+      if (!isRecord(link)) throw invalid
+      const url = publicAddress(link.url)
+      if (!url) throw new ApiError('invalid_input', 'Use a public thread link without personal data or credentials.')
+      const channelId = link.channelId
+      if (channelId !== null) {
+        const channel = requireReddit(channelId)
+        if (!redditThread(url) || !redditThread(link.url, channel.target)) {
+          throw new ApiError('invalid_input', 'Use a Reddit thread from the selected community.')
+        }
+      }
+      const address = canonicalAddress(url)!
+      if (!seen.has(address)) links.push({ url, channelId })
+      seen.add(address)
+    }
+    return { web: input.web, phrases, language: input.language.trim(), period: input.period.trim(), channelIds, links }
+  }
+
+  private remember(study: ResearchStudy, plan: SearchPlan, runId: Id | null, results: SearchResult[]): void {
+    this.core.db.prepare(`
+      INSERT INTO research_searches (study_id, question_version, plan, run_id, results) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (study_id, question_version) DO UPDATE SET plan = excluded.plan, run_id = excluded.run_id, results = excluded.results
+    `).run(study.id, study.version, JSON.stringify(plan), runId, JSON.stringify(results))
+    this.core.events.changed('research')
+  }
+
+  save(ref: StudyRef, version: number, input: SearchPlan): SearchView {
+    const study = this.editable(ref, version)
+    const plan = this.validate(ref, input)
+    if (JSON.stringify(this.view(ref).plan) !== JSON.stringify(plan)) this.remember(study, plan, null, [])
+    return this.view(ref)
+  }
+
+  run(ref: StudyRef, version: number, input: SearchPlan): Promise<SearchView> {
+    const study = this.editable(ref, version)
+    const plan = this.validate(ref, input)
+    if (!searchSources(plan).length) throw new ApiError('invalid_input', 'Choose at least one source to search.')
+    return this.execute(ref, study, plan, newId(), [])
+  }
+
+  retry(ref: StudyRef, runId: Id, index: number): Promise<SearchView> {
+    const saved = this.view(ref)
+    const study = this.editable(ref, saved.version)
+    if (!runId || runId !== saved.runId || !Number.isInteger(index) || !saved.results[index] || !retryable(saved.results[index].status)) {
+      throw new ApiError('invalid_state', 'Choose a failed step from the latest search.')
+    }
+    return this.execute(ref, study, saved.plan, runId, saved.results, index)
+  }
+
+  private async execute(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, runId: Id, results: SearchResult[], retryIndex?: number): Promise<SearchView> {
+    const reader = new SearchReader(this.core, this.studies, this.evidence)
+    const sources = searchSources(plan)
+    const indices = retryIndex === undefined ? sources.map((_, i) => i) : [retryIndex]
+    const dispatch = <T>(work: () => T): T => this.studies.startJob(ref, (current) => {
+      if (current.version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
+      return work()
+    })
+    dispatch(() => this.running.add(study.id))
+    try {
+      for (const i of indices) results[i] = { status: 'pending', found: 0 }
+      this.remember(study, plan, runId, results)
+      for (const i of indices) {
+        results[i] = await dispatch(() => reader.collect(ref, study, plan, sources[i], dispatch))
+        this.remember(study, plan, runId, results)
+        if (results[i].status === 'interrupted') break
+      }
+    } finally {
+      this.running.delete(study.id)
+      this.core.events.changed('research')
+    }
+    return this.view(ref)
+  }
+}

@@ -17,6 +17,8 @@ import { FakeEngine, makeTestCore } from '../testing/fakes'
 import type { ResearchEvidence } from './evidence'
 import { ResearchRead } from './intake'
 
+// Random UUIDs can contain e.g. "555". Exclude only those identifiers from the privacy assertions.
+const withoutIds = (text: string) => text.replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/g, '')
 const PII = /Liam|Emma|305|555|jane|@|2019|Ocean Drive/
 
 const story = (over: Record<string, unknown> = {}) => ({
@@ -62,7 +64,7 @@ describe('research evidence (I-3)', () => {
     })
     expect(items.find((item) => item.origin === 'web_search')).toMatchObject({ publishedAt: null, region: '', channel: '' })
     for (const item of items) expect(item.summary.length).toBeLessThanOrEqual(500)
-    expect(everything()).not.toMatch(PII)
+    expect(withoutIds(everything())).not.toMatch(PII)
     expect(everything()).not.toContain('exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did everything ourselves and it was exhausting. We did')
     expect(stored('log_events')).toMatch(/3 source\(s\) were not kept/)
     for (const route of ['research.evidence.intake', 'research.intake', 'research.evidence.setSourceState', 'research.conclusions.record', 'research.threads.register']) expect(world.core.router.has(route)).toBe(false)
@@ -112,7 +114,7 @@ describe('research evidence (I-3)', () => {
     expect(await router.call('research.evidence.setIncluded', { ...one, included: true })).toMatchObject({ included: true, counts: true, spending: 'Paid $200' })
     expect(await router.call('research.evidence.correct', { ...one, changes: { summary: null, spending: null } })).toMatchObject({ summary: 'A third summary.', spending: 'Unknown', region: 'Miami', corrected: ['region'] })
     expect(await router.call('research.evidence.correct', { ...one, changes: { region: '' } })).toMatchObject({ region: '', corrected: ['region'] })
-    expect(everything()).not.toMatch(PII)
+    expect(withoutIds(everything())).not.toMatch(PII)
     await expect(router.call('research.evidence.correct', { ...one, changes: { summary: ' ' } })).rejects.toMatchObject({ code: 'invalid_input' })
     await expect(router.call('research.evidence.correct', { ...one, changes: { url: 'https://evil.test' } as never })).rejects.toMatchObject({ code: 'invalid_input' })
     await expect(router.call('research.evidence.setIncluded', { ...one, included: 'no' as never })).rejects.toMatchObject({ code: 'invalid_input' })
@@ -187,7 +189,7 @@ describe('research evidence (I-3)', () => {
     expect(line!.message).toContain(`Could not read ${source}: "my son [name], call [contact], mail [contact], [address]"`)
     expect(line!.message.length).toBeLessThanOrEqual(400)
     expect(evidence.failure(new Error('The page said: my daughter Emma, born 03/15/2019'))).toBe('The page said: my daughter [name], born [date]')
-    expect(stored('log_events')).not.toMatch(PII)
+    expect(withoutIds(stored('log_events'))).not.toMatch(PII)
   })
 
   describe('a thread that belongs to a study, in the generic reader', () => {
@@ -243,7 +245,7 @@ describe('research evidence (I-3)', () => {
       expect(kept.discussions.map((d) => (d as { external_id: string }).external_id)).toEqual(['rt1', 'rt2', 'rt3', 'rt4'])
       expect(kept.comments.filter((c) => !c.is_own)).toHaveLength(4)
       for (const row of [...kept.discussions.slice(1) as { body: string }[], ...kept.comments.filter((c) => !c.is_own)]) expect(row.body.length).toBeLessThanOrEqual(200)
-      expect(JSON.stringify(kept.comments.filter((c) => !c.is_own)) + JSON.stringify(kept.discussions) + stored('log_events') + stored('opportunities')).not.toMatch(PII)
+      expect(withoutIds(JSON.stringify(kept.comments.filter((c) => !c.is_own)) + JSON.stringify(kept.discussions) + stored('log_events') + stored('opportunities'))).not.toMatch(PII)
       expect(() => evidence.registerThread({ ...ref }, { channelId: channel.id, externalId: '' })).toThrow()
     })
 

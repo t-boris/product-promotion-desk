@@ -3,7 +3,7 @@
 // Electron IPC or over the loopback HTTP server is invisible to it.
 
 import type { PositioningAnswers } from './positioning'
-import type { Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, NewStudy, ResearchStudy, StudyChanges, StudyDetail, StudyRef } from './research'
+import type { Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, NewStudy, ResearchStudy, SearchPlan, SearchView, StudyChanges, StudyDetail, StudyRef } from './research'
 import type { PlaceStatus } from './post-location'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
@@ -968,6 +968,10 @@ export interface ApiMethods {
   'research.update': [StudyRef & { changes: StudyChanges; version: number }, StudyDetail]
   'research.setPaused': [StudyRef & { paused: boolean }, StudyDetail]
   'research.cancelScheduled': [StudyRef & { opportunityId: Id; scheduledAt: IsoTime }, StudyDetail]
+  'research.search': [StudyRef, SearchView]
+  'research.search.save': [StudyRef & { version: number; plan: SearchPlan }, SearchView]
+  'research.search.run': [StudyRef & { version: number; plan: SearchPlan }, SearchView]
+  'research.search.retry': [StudyRef & { runId: Id; index: number }, SearchView]
   'research.evidence': [StudyRef, EvidenceView]
   'research.evidence.setIncluded': [EvidenceRef & { included: boolean }, Evidence]
   'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]

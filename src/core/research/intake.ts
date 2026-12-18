@@ -174,11 +174,16 @@ export function minimize(input: unknown): Minimized {
   if (record.summary === '') return { ok: false, reason: 'The source has no summary.' }
 
   if (input.source instanceof ResearchRead) {
-    const source = flat(String(ResearchRead.open(input.source)))
+    const original = String(ResearchRead.open(input.source))
+    const source = flat(original)
+    // A reader can supply a title, a short post and individual comments on separate lines.
+    const complete = original.split('\n').map(flat).filter(Boolean)
     // One short quote is the only place for the source's own words. A longer run of them anywhere else is the source copied, not summarised.
     const copied = (['summary', 'relevance', ...EVIDENCE_FIELDS] as const).some((field) => {
       const value = flat(raw[field]).replace(/…$/, '')
-      return value.length > EVIDENCE_LIMITS.quote && source.includes(value)
+      const cleaned = flat(record[field])
+      return (value.length > EVIDENCE_LIMITS.quote && source.includes(value)) ||
+        complete.some((part) => part === value || part === cleaned || (part.length >= 32 && cleaned.includes(part)))
     })
     if (copied || (source.length > EVIDENCE_LIMITS.quote && flat(raw.summary) === source)) return { ok: false, reason: 'The summary copies the source text.' }
   }

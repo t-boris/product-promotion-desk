@@ -103,3 +103,42 @@ export interface EvidenceView {
   items: Evidence[]
   conclusions: ConclusionSnapshot[]
 }
+
+// Search is a list of independent reads. The renderer can submit a plan or retry one saved step,
+// never findings, status changes or arbitrary connector instructions.
+export interface SearchPlan {
+  web: boolean
+  phrases: string[]
+  language: string
+  period: string
+  channelIds: Id[]
+  links: { url: string; channelId: Id | null }[]
+}
+
+export type SearchSource = { kind: 'web' } | { kind: 'community'; channelId: Id } | { kind: 'link'; url: string; channelId: Id | null }
+export type SearchStatus = 'pending' | 'found' | 'empty' | 'unreachable' | 'login' | 'partial' | 'failed' | 'removed' | 'interrupted'
+export interface SearchResult {
+  status: SearchStatus
+  found: number
+}
+
+export interface SearchView {
+  version: number
+  plan: SearchPlan
+  channels: { id: Id; target: string; account: string }[]
+  running: boolean
+  runId: Id | null
+  results: SearchResult[]
+}
+
+export function searchSources(plan: SearchPlan): SearchSource[] {
+  return [
+    ...(plan.web ? [{ kind: 'web' as const }] : []),
+    ...plan.channelIds.map((channelId) => ({ kind: 'community' as const, channelId })),
+    ...plan.links.map(({ url, channelId }) => ({ kind: 'link' as const, url, channelId }))
+  ]
+}
+
+export function retryable(status: SearchStatus): boolean {
+  return ['unreachable', 'login', 'partial', 'failed', 'interrupted'].includes(status)
+}

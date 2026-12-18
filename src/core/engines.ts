@@ -44,6 +44,8 @@ class TrackedEngine implements AiEngine {
   async run(task: AiTask, options: AiRunOptions = {}): Promise<string> {
     // What an engine prints while it works on strangers' stories can echo them: for research it is shown, passed on and reported only scrubbed (DEC-066).
     const research = isResearchTask(task.label)
+    // A search engine can echo an entire short post, even on failure. Show only our own status lines.
+    const search = task.label.startsWith('research.search.')
     const say = (text: string): string => (research ? scrubDiagnostic(text) : text)
     const handle = this.activity.start({ title: titleOf(task.label, task.title), engineLabel: this.inner.label, subject: task.subject ?? null }, options.signal)
     const startedAt = Date.now()
@@ -53,6 +55,7 @@ class TrackedEngine implements AiEngine {
         ...options,
         signal: handle.signal,
         onProgress: (message) => {
+          if (search) return
           const shown = say(message)
           handle.line(shown)
           options.onProgress?.(shown)
@@ -62,7 +65,7 @@ class TrackedEngine implements AiEngine {
       handle.finish()
       return answer
     } catch (error) {
-      const message = say(error instanceof Error ? error.message : String(error))
+      const message = search ? 'The story search did not finish.' : say(error instanceof Error ? error.message : String(error))
       if (error instanceof AiError && error.kind === 'cancelled') handle.fail('Stopped', true)
       else handle.fail(message)
       if (!research) throw error

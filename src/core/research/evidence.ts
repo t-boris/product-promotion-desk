@@ -167,7 +167,15 @@ export class ResearchEvidence {
   /** A source found again: what was extracted is brought up to date. Inclusion, corrections and the verifiable mark are not touched. */
   private refresh(existing: Row, record: MinimalEvidence, now: IsoTime): boolean {
     // What a later read does not say is not erased: a date or a region once known stays known.
-    const next = { ...record, publishedAt: record.publishedAt ?? existing.published_at, region: record.region || existing.region, channel: record.channel || existing.channel }
+    // Keep the first origin and its channel together. A web rediscovery must not replace
+    // the connected community with "reddit.com" or clear fields a later labelling pass added.
+    const sameOrigin = record.origin === existing.origin
+    const next = {
+      ...record, publishedAt: record.publishedAt ?? existing.published_at, region: record.region || existing.region,
+      channel: sameOrigin ? record.channel || existing.channel : existing.channel || record.channel,
+      channelId: sameOrigin ? record.channelId : null
+    }
+    for (const field of ['title', 'quote', ...EVIDENCE_FIELDS] as const) next[field] ||= existing[field]
     const changed = EXTRACTED.some((field) => next[field] !== existing[field]) || next.publishedAt !== existing.published_at
     this.core.db.prepare(`
       UPDATE research_evidence SET url = @url, channel_id = COALESCE(@channelId, channel_id), channel = @channel, title = @title, published_at = @publishedAt,

@@ -389,5 +389,20 @@ CREATE TABLE research_threads (
 );
 CREATE INDEX research_threads_by_study ON research_threads(study_id);
 `
+  },
+  {
+    id: 419,
+    name: 'last search plan and per-source outcomes for each study question',
+    sql: `
+CREATE TABLE research_searches (
+  study_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  plan TEXT NOT NULL,
+  run_id TEXT,
+  results TEXT NOT NULL,
+  PRIMARY KEY (study_id, question_version),
+  FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
+);
+`
   }
 ]
