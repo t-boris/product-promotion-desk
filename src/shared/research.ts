@@ -90,7 +90,12 @@ export type EvidenceCorrections = Partial<Record<CorrectableField, string | null
 export type ResearchTranslation = Pick<Evidence, 'summary' | 'relevance' | EvidenceField>
 export type EvidenceRef = StudyRef & { evidenceId: Id }
 
-/** A conclusion as it was made: its text and the records it stood on then. Never rewritten afterwards. */
+/** A frozen conclusion, with an explicit marker if prohibited personal data was subsequently redacted. */
+export interface ResearchPrivacyRedaction {
+  reason: 'privacy'
+  redactedAt: IsoTime
+  fields: string[]
+}
 export interface ConclusionSnapshot {
   id: Id
   studyId: Id
@@ -98,6 +103,7 @@ export interface ConclusionSnapshot {
   text: string
   evidence: { evidenceId: Id; url: string; origin: EvidenceOrigin; channel: string; summary: string; quote: string }[]
   createdAt: IsoTime
+  privacyRedaction?: ResearchPrivacyRedaction
 }
 
 export interface EvidenceView {
@@ -374,6 +380,10 @@ export interface AnalysisStory {
   questionVersion: number | null
   /** Every question version under which this story was collected or linked. */
   questionVersions?: number[]
+  /** Question versions that still require a grounded label extraction. */
+  pendingQuestionVersions?: number[]
+  /** Grounded reply extraction requires another source read, not AI inference from a metadata placeholder. */
+  awaitingSourceRefresh?: boolean
   /** Current linked-reply provenance; evidence.origin remains the original discovery route. */
   effectiveOrigin?: EvidenceOrigin
   labelled: boolean
@@ -433,6 +443,7 @@ export interface AnalysisSnapshot {
   id: Id
   createdAt: IsoTime
   result: AnalysisResult
+  privacyRedaction?: ResearchPrivacyRedaction
 }
 export type DecisionStatus = 'decided' | 'insufficient' | 'open'
 export interface ResearchDecision {

@@ -38,6 +38,7 @@ export interface ResearchDrilldown {
   detail?: string
   detailLiteral?: boolean
   snapshotId?: Id
+  questionVersion?: QuestionVersionFilter
   units?: { kind: 'threads' | 'messages'; records: ResearchUnit[] }
 }
 
@@ -59,11 +60,21 @@ export function storyVersions(story: AnalysisStory): number[] {
   ])].sort((a, b) => a - b)
 }
 
+export function storyLabelsPending(story: AnalysisStory): boolean {
+  return !story.labelled || Boolean(story.pendingQuestionVersions?.length) || Boolean(story.awaitingSourceRefresh)
+}
+
+/** Pending extraction is distinct from a known no-data or other label. An explicit owner review still supplies a value. */
+export function hasClassification(story: AnalysisStory, label: 'payment' | 'scenario'): boolean {
+  return story.labelled || story.reviews[label] !== 'unconfirmed'
+}
+
 export function versionScopedStory(story: AnalysisStory, version: QuestionVersionFilter): AnalysisStory {
   if (version === 'all') return story
   return {
     ...story,
     questionVersions: storyVersions(story),
+    ...(story.pendingQuestionVersions && { pendingQuestionVersions: story.pendingQuestionVersions.filter((v) => v === version) }),
     stances: story.stances.filter((stance) => stance.questionVersion === version)
   }
 }
@@ -160,11 +171,11 @@ export function matchesNonInclusionFilters(story: AnalysisStory, filters: Resear
       return false
     }
   }
-  if (filters.payment !== 'all' && story.payment !== filters.payment) return false
+  if (filters.payment !== 'all' && (!hasClassification(story, 'payment') || story.payment !== filters.payment)) return false
   const scoped = versionScopedStory(story, filters.questionVersion)
   if (filters.labels === 'unconfirmed' && !storyHasUnconfirmed(scoped)) return false
   if (filters.labels === 'confirmed' && storyHasUnconfirmed(scoped)) return false
-  if (filters.labels === 'pending' && story.labelled) return false
+  if (filters.labels === 'pending' && !storyLabelsPending(scoped)) return false
   if (filters.questionVersion !== 'all') {
     const versions = storyVersions(story)
     if (filters.questionVersion === 'unknown') {
@@ -204,7 +215,7 @@ export function filterAnswerStories(
   if (drilldown) {
     const wanted = new Set(drilldown.evidenceIds)
     return stories.filter((story) => wanted.has(story.evidence.id))
-      .map((story) => versionScopedStory(story, filters.questionVersion))
+      .map((story) => versionScopedStory(story, drilldown.questionVersion ?? filters.questionVersion))
   }
   return stories.filter((story) => matchesResearchFilters(story, filters))
     .map((story) => versionScopedStory(story, filters.questionVersion))
@@ -280,7 +291,7 @@ export function computeFilteredSample(
     PAYMENT_STATES.map((value) => [
       value,
       countStories(
-        filteredIncluded.filter((story) => story.payment === value),
+        filteredIncluded.filter((story) => hasClassification(story, 'payment') && story.payment === value),
         'payment'
       )
     ])
@@ -289,7 +300,7 @@ export function computeFilteredSample(
     STORY_SCENARIOS.map((value) => [
       value,
       countStories(
-        filteredIncluded.filter((story) => story.scenario === value),
+        filteredIncluded.filter((story) => hasClassification(story, 'scenario') && story.scenario === value),
         'scenario'
       )
     ])
@@ -313,7 +324,7 @@ export function computeFilteredSample(
       'price'
     ),
     unknownMessages: countStories(filteredIncluded.filter((story) => !knownMessages.has(story.evidence.id))),
-    pendingLabels: countStories(filteredIncluded.filter((story) => !story.labelled)),
+    pendingLabels: countStories(filteredIncluded.filter(storyLabelsPending)),
     earliestDate: dates[0] ?? null,
     latestDate: dates.at(-1) ?? null
   }

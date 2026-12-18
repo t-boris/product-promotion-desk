@@ -63,6 +63,32 @@ describe('Research question preparation (I-4)', () => {
     expect(russian.suggestion?.text).toMatch(/[\u0400-\u04ff]/)
   })
 
+  it('rejects private draft input before saving or reviewing any exact version', async () => {
+    await expect(save({ title: 'My son Liam picked a venue', text: 'Liam was born on May 2, 2019. Contact buyer@example.test.' })).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(table('research_draft_versions')).toEqual([])
+    expect(table('research_draft_reviews')).toEqual([])
+    expect((await view()).drafts).toEqual([])
+    const safe = (await save({ title: 'Kids dance classes', text: 'Which classes did you try?' })).drafts[0]
+    expect(safe.title).toBe('Kids dance classes')
+  })
+
+  it('retires verified own comments at link time before any reply refresh', async () => {
+    const evidence = app.core.services.researchEvidence!
+    const commentUrl = (id: string) => `https://reddit.com/comments/abc/_/${id}`
+    for (const id of ['c1', 'c2']) evidence.intake(ref, [{
+      url: commentUrl(id), origin: 'web_search', summary: 'A family compared venues.',
+      source: ResearchRead.seal('I looked for a place to celebrate.')
+    }])
+    seeded.page.route(path, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [
+      commentThing({ id: 'c1', postId: 'abc', author: 'maria_vivaa', body: 'I compared local options.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'I searched for a venue.' })
+    ]))
+    await link()
+    const items = (await app.core.router.call('research.evidence', ref)).items
+    expect(items.find((item) => item.url === commentUrl('c1'))?.counts).toBe(false)
+    expect(items.find((item) => item.url === commentUrl('c2'))?.counts).toBe(true)
+  })
+
   it('invalidates an old disclosure review through channel-language changes and reversal', async () => {
     const draft = (await save()).drafts[0]
     await review(draft.id)

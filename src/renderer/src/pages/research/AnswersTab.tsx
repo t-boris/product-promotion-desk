@@ -27,8 +27,10 @@ import {
   versionScopedStory,
   emptySetReason,
   hasActiveFilters,
+  hasClassification,
   matchesNonInclusionFilters,
   storyUnconfirmedLabelCount,
+  storyLabelsPending,
   type ResearchDrilldown,
   type ResearchFilters
 } from '../../../../shared/research-filters'
@@ -37,7 +39,6 @@ import { useLanguage, useT } from '../../i18n'
 import { AiProgressPanel } from '../../AiProgress'
 import { call, useAction } from '../../hooks'
 import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Hint, formatTime } from '../../ui'
-import { AddressLink } from '../AddressLink'
 import {
   LABEL_NAMES,
   ORIGIN_LABELS,
@@ -48,6 +49,7 @@ import {
   STANCE_LABELS,
   publicationDate,
   EvidenceSummary,
+  ResearchAddressLink,
   evidenceDisplayText
 } from './labels'
 import { ClarificationEditor, clarificationEditorKey } from './RepliesPanel'
@@ -70,6 +72,7 @@ export function AnswersTab({
   sample,
   filters,
   drilldown,
+  privacyRedacted,
   searchOpen,
   onToggleSearch,
   onClearFilters,
@@ -85,6 +88,7 @@ export function AnswersTab({
   sample: ResearchSample
   filters: ResearchFilters
   drilldown: ResearchDrilldown | null
+  privacyRedacted?: boolean
   searchOpen: boolean
   onToggleSearch: (open: boolean) => void
   onClearFilters: () => void
@@ -93,6 +97,7 @@ export function AnswersTab({
   onReload: () => void
 }) {
   const ref = { productId: study.productId, studyId: study.id }
+  const questionVersion = drilldown?.questionVersion ?? filters.questionVersion
   const [selectedId, setSelectedId] = useState<Id | null>(() => visibleStories[0]?.evidence.id ?? null)
   const [editingMeta, setEditingMeta] = useState(false)
 
@@ -152,7 +157,7 @@ export function AnswersTab({
   const manualGroup = visibleStories.filter((story) => effectiveStoryOrigin(story) === 'owner_link')
   const replyIds = new Set(repliesGroup.map((story) => story.evidence.id))
   const replyMessageCount = sample.messages.filter((unit) => unit.evidenceIds.some((id) => replyIds.has(id))).length
-  const countLabels = (stories: AnalysisStory[]) => countStories(stories.map((story) => versionScopedStory(story, filters.questionVersion))).unconfirmedLabels
+  const countLabels = (stories: AnalysisStory[]) => countStories(stories.map((story) => versionScopedStory(story, questionVersion))).unconfirmedLabels
   const replyLabels = countLabels(repliesGroup)
 
   const emptyReason = emptySetReason(allStories, visibleStories.filter((s) => s.evidence.counts), filters)
@@ -161,7 +166,7 @@ export function AnswersTab({
     const { evidence } = story
     const gone = evidence.source === 'unverifiable'
     const isSelected = selected?.evidence.id === evidence.id
-    const unconfCount = storyUnconfirmedLabelCount(versionScopedStory(story, filters.questionVersion))
+    const unconfCount = storyUnconfirmedLabelCount(versionScopedStory(story, questionVersion))
     const msgCount = sample.messages.filter((unit) => unit.evidenceIds.includes(evidence.id)).length
     const origin = effectiveStoryOrigin(story)
     const versions = storyVersions(story)
@@ -213,7 +218,9 @@ export function AnswersTab({
           </span>
         </div>
         <div className="row muted small research-answer-meta">
-          <Badge tone={PAYMENT_TONE[story.payment]}>{PAYMENT_LABELS[story.payment]}</Badge>
+          {hasClassification(story, 'payment')
+            ? <Badge tone={PAYMENT_TONE[story.payment]}>{PAYMENT_LABELS[story.payment]}</Badge>
+            : <Badge tone="warn">Payment label awaiting extraction</Badge>}
           <span>{evidence.region ? <span translate="no">{evidence.region}</span> : 'Region unknown'}</span>
           <span>·</span>
           <span>{evidence.publishedAt ? publicationDate(evidence.publishedAt) : 'Date unknown'}</span>
@@ -224,8 +231,8 @@ export function AnswersTab({
             </>
           )}
           <Badge tone={unconfCount ? 'warn' : 'neutral'}>{unconfCount} <span>unconfirmed labels</span></Badge>
-          {!story.labelled && <Badge tone="warn">Labels awaiting extraction</Badge>}
-          {gone && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
+          {storyLabelsPending(story) && <Badge tone="warn">{story.awaitingSourceRefresh ? 'Some replies need a complete source refresh before AI labelling.' : 'Labels awaiting extraction'}</Badge>}
+          {gone && <Badge tone="warn">No longer verifiable</Badge>}
           {!evidence.included && <Badge>Excluded by you</Badge>}
           {evidence.corrected.length > 0 && <Badge tone="good">Corrected by you</Badge>}
         </div>
@@ -237,16 +244,19 @@ export function AnswersTab({
     return (
       <Card title="Saved conclusion records">
         <Hint>These records show the evidence and labels as they were when this conclusion was saved.</Hint>
+        {privacyRedacted && <Hint tone="warn">Personal details have been removed from this saved conclusion. Its historical counts and findings are retained.</Hint>}
         <Button variant="quiet" onClick={onClearDrilldown}>Clear selection</Button>
         {visibleStories.map((story) => (
           <div className="stack source-row" key={story.evidence.id} data-testid="research-saved-record">
             <strong><EvidenceSummary text={story.evidence.summary} /></strong>
-            <AddressLink url={story.evidence.url}>Open the original</AddressLink>
+            <ResearchAddressLink url={story.evidence.url} />
             {allStories.find((live) => live.evidence.id === story.evidence.id)?.evidence.source === 'unverifiable' &&
-              <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
+              <Badge tone="warn">No longer verifiable</Badge>}
             <div className="row">
-              <Badge>{SCENARIO_LABELS[story.scenario]}</Badge>
-              <Badge>{PAYMENT_LABELS[story.payment]}</Badge>
+              <Badge>{hasClassification(story, 'scenario') ? SCENARIO_LABELS[story.scenario] : 'Scenario label awaiting extraction'}</Badge>
+              <Badge tone={story.reviews.scenario === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[story.reviews.scenario]}</Badge>
+              <Badge>{hasClassification(story, 'payment') ? PAYMENT_LABELS[story.payment] : 'Payment label awaiting extraction'}</Badge>
+              <Badge tone={story.reviews.payment === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[story.reviews.payment]}</Badge>
             </div>
             <p translate="no">{story.evidence.relevance}</p>
             {story.stances.map((stance) => (
@@ -254,6 +264,7 @@ export function AnswersTab({
                 <span translate="no">{stance.statement}</span>
                 <span>v{stance.questionVersion}</span>
                 <Badge>{STANCE_LABELS[stance.stance]}</Badge>
+                <Badge tone={stance.review === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[stance.review]}</Badge>
               </div>
             ))}
           </div>
@@ -290,7 +301,7 @@ export function AnswersTab({
           <ol className="study-history" data-testid="research-drilldown-units">
             {drilldown.units.records.map((record) => (
               <li key={record.id} data-unit-id={record.id}>
-                <AddressLink url={record.url}>{record.url}</AddressLink>
+                <ResearchAddressLink url={record.url} showAddress />
                 {' · '}{record.evidenceIds.length} <span>linked stories</span>
               </li>
             ))}
@@ -310,7 +321,7 @@ export function AnswersTab({
 
       {visibleStories.length === 0 && hiddenExcluded.length === 0 ? (
         <EmptyState
-          title={hasActiveFilters(filters) || drilldown ? 'No records match these filters' : 'No stories collected yet'}
+          title={emptyReason === 'all_excluded_or_deleted' && !drilldown ? 'No included verifiable stories' : hasActiveFilters(filters) || drilldown ? 'No records match these filters' : 'No stories collected yet'}
           art="list"
           action={
             drilldown ? (
@@ -328,7 +339,9 @@ export function AnswersTab({
               ? 'This is not evidence of zero demand — only that the active filters match no story in the current sample.'
               : emptyReason === 'excluded_only_filter'
                 ? 'There are no excluded or unverifiable stories matching the active filters.'
-                : 'Run a read-only search, link an existing thread, or attach a manual verifiable link to collect buyer stories.'}
+                : emptyReason === 'all_excluded_or_deleted'
+                  ? 'All collected stories are excluded or unavailable. This is not evidence of zero demand.'
+                  : 'Run a read-only search, link an existing thread, or attach a manual verifiable link to collect buyer stories.'}
         </EmptyState>
       ) : (
         <div className="research-answers-split">
@@ -336,8 +349,11 @@ export function AnswersTab({
             {visibleStories.length === 0 && (
               <Card>
                 <Hint tone="warn">
-                  No included stories match the active filters. This is not evidence of zero demand.
+                  {emptyReason === 'all_excluded_or_deleted'
+                    ? 'All collected stories are excluded or unavailable. This is not evidence of zero demand.'
+                    : 'No included stories match the active filters. This is not evidence of zero demand.'}
                 </Hint>
+                <Hint>Inspect the excluded or unverifiable stories below.</Hint>
                 {hasActiveFilters(filters) && (
                   <Button variant="quiet" onClick={onClearFilters}>Clear filters</Button>
                 )}
@@ -409,7 +425,7 @@ export function AnswersTab({
                 study={study}
                 story={selected}
                 assumptions={assumptions}
-                questionVersion={filters.questionVersion}
+                questionVersion={questionVersion}
                 replyEntry={replyLookup.get(selected.evidence.id)}
                 clarificationSuggestion={repliesView?.clarificationSuggestion ?? ''}
                 busy={busy}
@@ -463,11 +479,12 @@ function StoryTranslation({ study, evidence }: { study: StudyDetail; evidence: E
   )
 }
 
-function LabelRow({
+export function LabelRow({
   title,
   value,
   review,
   options,
+  pending = false,
   busy,
   onReview
 }: {
@@ -475,17 +492,19 @@ function LabelRow({
   value: string
   review: LabelReview
   options?: readonly string[]
+  pending?: boolean
   busy: boolean
   onReview: (value?: string | null) => Promise<unknown>
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
+  const unchanged = draft.trim() === value.trim()
   return (
     <div className="research-label">
       <div>
         <span className="muted small">{title}</span>
         <div>
-          {value ? (
+          {pending ? <span className="muted">Labels awaiting extraction</span> : value ? (
             options ? <span>{VALUE_NAMES[value] ?? value}</span> : <span translate="no">{value}</span>
           ) : (
             <span className="muted">Not stated</span>
@@ -498,7 +517,7 @@ function LabelRow({
           className="row research-label-edit"
           onSubmit={async (event) => {
             event.preventDefault()
-            if (await onReview(draft)) setEditing(false)
+            if (!unchanged && !busy && await onReview(draft)) setEditing(false)
           }}
         >
           {options ? (
@@ -510,15 +529,16 @@ function LabelRow({
           ) : (
             <input aria-label={title} className="input" value={draft} onChange={(e) => setDraft(e.target.value)} />
           )}
-          <Button type="submit" disabled={busy}>Save</Button>
+          <Button type="submit" disabled={busy || unchanged} data-testid="research-label-save">Save</Button>
           <Button variant="quiet" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
+          {unchanged && <Hint>No changes to save.</Hint>}
         </form>
       ) : (
         <div className="row">
-          {review === 'unconfirmed' && (
+          {review === 'unconfirmed' && !pending && (
             <Button variant="quiet" disabled={busy} onClick={() => void onReview()}>Confirm</Button>
           )}
-          <Button variant="quiet" disabled={busy} onClick={() => { setDraft(value); setEditing(true) }}>
+          <Button variant="quiet" disabled={busy} onClick={() => { setDraft(value); setEditing(true) }} data-testid="research-label-correct">
             Correct
           </Button>
           {review !== 'unconfirmed' && (
@@ -612,13 +632,11 @@ function StoryDetailPane({
           {evidence.channel && <><span>·</span><span translate="no">{evidence.channel}</span></>}
         </div>
 
-        <div>
-          <AddressLink url={evidence.url} testId="research-source-link">Open the original</AddressLink>
-        </div>
+        <div><ResearchAddressLink url={evidence.url} testId="research-source-link" /></div>
 
         {gone && (
           <Hint tone="warn">
-            Original deleted · no longer verifiable. Not used in new conclusions. Earlier conclusions are unchanged.
+            No longer verifiable. Not used in new conclusions. Earlier conclusions are unchanged.
           </Hint>
         )}
 
@@ -656,13 +674,14 @@ function StoryDetailPane({
         <StoryTranslation key={evidence.updatedAt} study={study} evidence={evidence} />
         <div className="stack" data-testid="research-story-labels">
           <h4>Story labels</h4>
-          {!story.labelled && <Badge tone="warn">Labels awaiting extraction</Badge>}
+          {storyLabelsPending(story) && <Hint tone="warn">{story.awaitingSourceRefresh ? 'Some replies need a complete source refresh before AI labelling.' : 'Labels awaiting extraction'}</Hint>}
           {STORY_LABELS.map((label) => (
             <LabelRow
               key={label}
               title={LABEL_NAMES[label]}
               value={values[label]}
               review={story.reviews[label]}
+              pending={!story.labelled && story.reviews[label] === 'unconfirmed'}
               options={label === 'payment' ? PAYMENT_STATES : label === 'scenario' ? STORY_SCENARIOS : undefined}
               busy={busy}
               onReview={(value) => onReviewLabel({ label, expectedValue: values[label], value })}
@@ -804,7 +823,7 @@ function StoryDetailPane({
                       {msg.state === 'deleted' && <Badge tone="warn">Deleted</Badge>}
                       {msg.state === 'unavailable' && <Badge tone="warn">Unavailable</Badge>}
                       <span className="muted small">{msg.postedAt ? formatTime(msg.postedAt) : formatTime(msg.firstSeenAt)}</span>
-                      <AddressLink url={msg.url}>Open the original</AddressLink>
+                      <ResearchAddressLink url={msg.url} />
                     </div>
                     {msg.excerpt ? (
                       <p translate="no">{msg.excerpt}</p>

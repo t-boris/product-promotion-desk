@@ -80,7 +80,7 @@ export class MonitorFlow implements MonitorService {
     if (account.status !== 'ready') {
       // The account state is already recorded by whoever set it; only the channel is suspended here.
       const detail = account.status === 'captcha' ? `Account "${account.label}" is waiting for a CAPTCHA to be solved` : `Account "${account.label}" is not available (${account.status}); sign in again to resume`
-      this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, account.status === 'login_required' || account.status === 'captcha' ? 'login' : 'unreachable')
+      this.core.services.researchReplies?.noteChannelAccessError(channel.id, account.status === 'captcha' ? 'captcha' : account.status === 'login_required' ? 'login' : 'unreachable')
       return this.suspend(channel, detail)
     }
     if (channel.watchedInBrowser) return this.watched(channel, account, scheduled)
@@ -99,24 +99,33 @@ export class MonitorFlow implements MonitorService {
       const verdict = await this.watch.checkIfDue(connector, ctx, account.id)
       if (verdict === 'takeover') {
         const detail = 'You are controlling the browser; the check resumes when you hand it back'
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, 'takeover')
+        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'takeover')
         return this.suspend(channel, detail)
       }
       if (verdict === 'login') {
         const detail = `Account "${account.label}" is signed out: sign in again to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, 'login')
+        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'login')
         return this.suspend(channel, detail, 'login_required')
       }
       if (verdict === 'captcha') {
         const detail = `The site asks for a CAPTCHA on account "${account.label}": solve it to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, 'login')
+        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'captcha')
         return this.suspend(channel, detail, 'captcha')
       }
     }
 
     let discussions
     try {
-      discussions = (await connector.fetchActivity(ctx, { limit: DISCUSSION_LIMIT })).discussions
+      const batch = await connector.fetchActivity(ctx, { limit: DISCUSSION_LIMIT })
+      discussions = batch.discussions
+      const research = this.core.services.researchEvidence
+      if (channel.platform === 'reddit' && research) {
+        for (const id of batch.removedDiscussionIds ?? []) {
+          if (/^t3_[a-z0-9]+$/i.test(id) && research.guardsThread(channel.id, id)) {
+            research.observeRemovalForProduct(channel.productId, `https://reddit.com/comments/${id.slice(3)}`)
+          }
+        }
+      }
     } catch (error) {
       return this.handleReadError(channel, account, connector, ctx, error)
     }
@@ -268,22 +277,22 @@ export class MonitorFlow implements MonitorService {
     switch (problem) {
       case 'takeover': {
         const detail = 'You are controlling the browser; the check resumes when you hand it back'
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, 'takeover')
+        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'takeover')
         return this.suspend(channel, detail)
       }
       case 'login': {
         const detail = `Account "${account.label}" is signed out: sign in again to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, 'login')
+        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'login')
         return this.suspend(channel, detail, 'login_required')
       }
       case 'captcha': {
         const detail = `The site asks for a CAPTCHA on account "${account.label}": solve it to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, 'login')
+        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'captcha')
         return this.suspend(channel, detail, 'captcha')
       }
       default: {
         const detail = `Reading the channel failed: ${errorMessage(error)}`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, detail, 'unreachable')
+        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'unreachable')
         return this.fail(channel, detail)
       }
     }

@@ -26,9 +26,8 @@ import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
-import { AddressLink } from '../AddressLink'
 import { AnalysisSummary } from './AnalysisPanel'
-import { CollectionIssue, EvidenceSummary, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS } from './labels'
+import { CollectionIssue, EvidenceSummary, ResearchAddressLink, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS } from './labels'
 import { Conclusions } from './Sources'
 
 export function ConclusionsTab({
@@ -126,6 +125,7 @@ export function ConclusionsTab({
             <Hint>Current evidence preview. Calculate to save a conclusion snapshot.</Hint>
           )
         )}
+        {!narrowed && saved?.privacyRedaction && <Hint tone="warn">Personal details have been removed from this saved conclusion. Its historical counts and findings are retained.</Hint>}
 
         {narrowed && reason ? (
           <EmptyState
@@ -152,6 +152,7 @@ export function ConclusionsTab({
             ) : (
               <>
                 <h4>Story outcomes</h4>
+                {activeResult.sample.pendingLabels.evidenceIds.length > 0 && <Hint>Stories with payment or scenario labels awaiting extraction are omitted from the corresponding breakdown until labelled.</Hint>}
                 <div className="stack" data-testid="research-conclusion-outcomes">
                   {STORY_SCENARIOS.map((scenario) => {
                     const count = activeResult.sample.scenarios[scenario]
@@ -212,6 +213,7 @@ export function ConclusionsTab({
           <Disclosure title="Earlier analysis snapshots" aside={String(view.snapshots.length - 1)} testId="research-earlier-snapshots">
             {view.snapshots.slice(1).map((snapshot) => (
               <Disclosure key={snapshot.id} title={`${formatTime(snapshot.createdAt)} · v${snapshot.result.questionVersion}`}>
+                {snapshot.privacyRedaction && <Hint tone="warn">Personal details have been removed from this saved conclusion. Its historical counts and findings are retained.</Hint>}
                 <AnalysisSummary result={snapshot.result} />
               </Disclosure>
             ))}
@@ -257,7 +259,7 @@ function ThemeCard({
           <li key={story.evidence.id}>
             <Badge>{ORIGIN_LABELS[effectiveStoryOrigin(story)]}</Badge>{' '}
             <EvidenceSummary text={story.evidence.summary} />{' '}
-            <AddressLink url={story.evidence.url}>Open the original</AddressLink>
+            <ResearchAddressLink url={story.evidence.url} />
           </li>
         ))}
       </ul>
@@ -366,6 +368,16 @@ function DecisionCard({
   const [correction, setCorrection] = useState(savedCorrection)
   const correctionChanged = correction.trim() !== savedCorrection
 
+  const unchangedFor = (status: DecisionStatus): boolean =>
+    !!latest && latest.status === status && latest.snapshotId === snapshotId &&
+    latest.decision === decision.trim() && latest.nextTest === nextTest.trim() && !correctionChanged
+  const decisionReason = !decision.trim() || !nextTest.trim()
+    ? 'Record both a decision and a next test.'
+    : unchangedFor('decided') ? 'No changes to save.' : null
+  const insufficientReason = unchangedFor('insufficient') ? 'Data is already marked as insufficient.' : null
+  const correctionReason = !correctionChanged ? 'No changes to the conclusion correction.'
+    : latest?.status === 'decided' && (!decision.trim() || !nextTest.trim()) ? 'Record both a decision and a next test.' : null
+
   const [save, saving] = useAction(async (status: DecisionStatus) => {
     await call('research.analysis.decide', {
       productId: study.productId,
@@ -389,7 +401,7 @@ function DecisionCard({
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (!busy && decision.trim() && nextTest.trim()) void save('decided')
+          if (!busy && !decisionReason) void save('decided')
         }}
       >
         {latest && (
@@ -436,7 +448,7 @@ function DecisionCard({
         )}
         <ErrorNote error={saving.error} />
         <div className="row study-form-actions research-draft-actions">
-          <Button variant="quiet" disabled={busy} onClick={() => void save('insufficient')} data-testid="research-mark-insufficient">
+          <Button variant="quiet" disabled={busy || !!insufficientReason} onClick={() => void save('insufficient')} data-testid="research-mark-insufficient">
             Mark data as insufficient
           </Button>
           {latest?.status === 'insufficient' && (
@@ -451,7 +463,7 @@ function DecisionCard({
           )}
           {view.snapshots.length > 0 && (
             <Button
-              disabled={busy || !correctionChanged}
+              disabled={busy || !!correctionReason}
               onClick={() => void save(latest?.status ?? 'open')}
               data-testid="research-save-correction"
             >
@@ -460,12 +472,15 @@ function DecisionCard({
           )}
           <Button
             type="submit"
-            disabled={busy || !decision.trim() || !nextTest.trim()}
+            disabled={busy || !!decisionReason}
             data-testid="research-save-decision"
           >
             Save decision
           </Button>
         </div>
+        {insufficientReason && <Hint>{insufficientReason}</Hint>}
+        {view.snapshots.length > 0 && correctionReason && <Hint>{correctionReason}</Hint>}
+        {decisionReason && <Hint>{decisionReason}</Hint>}
       </form>
     </Card>
   )

@@ -20,6 +20,16 @@ let preserveSelection = false
 let hookNumber = 0
 let selectionSlot: number | undefined
 let savedSelection: ResearchDrilldown | undefined
+let preserveFormState = false
+const formSlots = new Map<number, unknown>()
+const formHandlers = new Map<string, (event: { target: { value: string }; preventDefault: () => void }) => void>()
+
+function captureManualForm(props: Record<string, unknown>) {
+  const id = props['data-testid']
+  if (typeof id !== 'string' || !id.startsWith('research-manual-')) return
+  const handler = props.onChange ?? props.onSubmit
+  if (typeof handler === 'function') formHandlers.set(id, handler as (event: { target: { value: string }; preventDefault: () => void }) => void)
+}
 
 // Server rendering doesn't preserve React state between renders. Retain only the drilldown action's
 // state when rerendering the routed workspace after pressing a count (no replacement tab components).
@@ -29,6 +39,10 @@ vi.mock('react', async (original) => {
     ...real,
     useState: (initial: unknown) => {
       const state = real.useState(initial)
+      if (preserveFormState) {
+        const slot = ++hookNumber
+        return [formSlots.has(slot) ? formSlots.get(slot) : state[0], (next: unknown) => formSlots.set(slot, next)]
+      }
       if (!preserveSelection) return state
       const slot = ++hookNumber
       return [
@@ -48,9 +62,10 @@ vi.mock('react/jsx-runtime', async (original) => {
   const real = await original<typeof JSXRuntime>()
   const wrap = (render: typeof real.jsx) => (type: Parameters<typeof real.jsx>[0], props: Record<string, unknown>, key?: React.Key) => {
     const id = props['data-testid']
-    if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-')) && typeof props.onClick === 'function') {
+    if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-') || id.startsWith('research-version-answers-')) && typeof props.onClick === 'function') {
       presses.set(id, [...(presses.get(id) ?? []), props.onClick as () => void])
     }
+    captureManualForm(props)
     return render(type, props, key)
   }
   return { ...real, jsx: wrap(real.jsx), jsxs: wrap(real.jsxs) }
@@ -63,9 +78,10 @@ vi.mock('react/jsx-dev-runtime', async (original) => {
       const [type, rawProps] = args
       const props = rawProps as Record<string, unknown>
       const id = props['data-testid']
-      if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-')) && typeof props.onClick === 'function') {
+      if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-') || id.startsWith('research-version-answers-')) && typeof props.onClick === 'function') {
         presses.set(id, [...(presses.get(id) ?? []), props.onClick as () => void])
       }
+      captureManualForm(props)
       return real.jsxDEV(...args)
     }
   }
@@ -107,7 +123,7 @@ beforeAll(async () => {
   vi.stubGlobal('window', { ppd: { invoke, onEvent: () => () => {} }, location: { search: '', hash: '' } })
   ;({ Conclusions } = await import('../renderer/src/pages/research/Sources'))
 })
-beforeEach(() => { presses.clear(); invoke.mockClear(); queryAnswers = undefined; preserveSelection = false; selectionSlot = undefined; savedSelection = undefined; hookNumber = 0 })
+beforeEach(() => { presses.clear(); invoke.mockClear(); queryAnswers = undefined; preserveSelection = false; selectionSlot = undefined; savedSelection = undefined; hookNumber = 0; preserveFormState = false; formSlots.clear(); formHandlers.clear() })
 
 const studyFixture: StudyDetail = {
   id: 's', productId: 'p', question: 'What was difficult?', version: 1,
@@ -163,7 +179,8 @@ describe('the sources of a study', () => {
     expect(markup).toContain('Chosen community')
     expect(markup).toContain('2 <span>Unique messages</span>')
     expect(markup).toContain('2 <span>messages in one story</span>')
-    expect(markup).toContain('Original deleted · no longer verifiable')
+    expect(markup).toContain('No longer verifiable')
+    expect(markup).not.toContain('Original deleted · no longer verifiable')
     expect(markup).toContain('Region unknown')
     expect(markup).toContain('Date unknown')
     expect(markup).toContain('Corrected by you')
@@ -195,7 +212,13 @@ describe('the sources of a study', () => {
   it('renders the routed study from answered queries, presses a unit count and opens its exact records', async () => {
     const { ResearchPage } = await import('../renderer/src/pages/Research')
     const { computeFilteredSample } = await import('../shared/research-filters')
-    const a = storyFixture(source('a'), { effectiveOrigin: 'reply' })
+    const a = storyFixture(source('a'), {
+      effectiveOrigin: 'reply', questionVersions: [1, 2],
+      stances: [
+        { id: 'assumption-old', statement: 'Earlier assumption', questionVersion: 1, stance: 'for', review: 'unconfirmed' },
+        { id: 'assumption-new', statement: 'Later assumption', questionVersion: 2, stance: 'against', review: 'confirmed' }
+      ]
+    })
     const b = storyFixture(source('b'))
     const stories = [a, b]
     const sample = computeFilteredSample({
@@ -237,7 +260,9 @@ describe('the sources of a study', () => {
     expect(savedSelection?.evidenceIds).toEqual(['a'])
 
     // A saved count keeps its frozen story even when current owner changes the outcome.
-    queryAnswers['research.analysis'] = { data: { ...view, snapshots: [{ id: 'snap', createdAt: studyFixture.updatedAt, result: view.current }],
+    queryAnswers['research.analysis'] = { data: { ...view, snapshots: [{ id: 'snap', createdAt: studyFixture.updatedAt, result: {
+      ...view.current, stories: [{ ...a, evidence: { ...a.evidence, url: '[link removed for privacy]' } }, b]
+    }, privacyRedaction: { reason: 'privacy', redactedAt: studyFixture.updatedAt, fields: ['summary', 'url'] } }],
       current: { ...view.current, stories: [storyFixture(a.evidence, { scenario: 'search' }), b] } } }
     savedSelection = undefined
     selectionSlot = undefined
@@ -252,6 +277,30 @@ describe('the sources of a study', () => {
     expect(frozen).toContain('Described purchases')
     expect(frozen).not.toContain('Searches without confirmed deal')
     expect(frozen).not.toContain('research-source-exclude')
+    expect(frozen).toContain('Personal details have been removed from this saved conclusion.')
+    expect(frozen).toContain('Source address removed for privacy.')
+    expect(frozen).not.toContain('href="[link removed for privacy]"')
+    expect(frozen).toMatch(/Described purchases.*AI · not confirmed.*Completed payment.*AI · not confirmed/)
+    expect(frozen).toMatch(/Earlier assumption.*For.*AI · not confirmed/)
+    expect(frozen).toMatch(/Later assumption.*Against.*Confirmed by you/)
+
+    // Clicking the v1 row sets an exact version scope independently of the shared filter.
+    queryAnswers['research.get'] = { data: { ...studyFixture, version: 2, history: [
+      ...studyFixture.history, { version: 2, question: 'What changed?', createdAt: studyFixture.updatedAt }
+    ] } }
+    queryAnswers['research.analysis'] = { data: view }
+    queryAnswers['research.questions'] = { data: { questionVersion: 2, targets: [], drafts: [], threads: [], suggestion: { title: '', text: '' } } }
+    savedSelection = undefined
+    selectionSlot = undefined
+    window.location.hash = '#/research/s/questions'
+    presses.clear()
+    expect(screen()).toContain('Question versions and tested assumptions')
+    presses.get('research-version-answers-1')![0]()
+    expect(savedSelection).toMatchObject({ questionVersion: 1, evidenceIds: ['a', 'b'] })
+    const versionAnswers = screen()
+    expect(versionAnswers).toContain('Earlier assumption')
+    expect(versionAnswers).not.toContain('Later assumption')
+    expect(versionAnswers).toContain('10 <span>unconfirmed labels</span>')
     preserveSelection = false
     queryAnswers['research.get'] = { error: 'Study not found in this product.' }
     const unavailable = screen()
@@ -285,6 +334,90 @@ describe('the sources of a study', () => {
     expect(next).toMatch(/data-testid="research-conclusion-correction"><\/textarea>/)
     const earlier = renderToStaticMarkup(createElement(ConclusionsTab, { ...props, view: { ...view, snapshots: view.snapshots.slice(1) } }))
     expect(earlier).toContain('Earlier correction')
+    expect(earlier).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-save-decision"/)
+    expect(earlier).toContain('No changes to save.')
+    expect(earlier).toContain('No changes to the conclusion correction.')
+    const insufficient = renderToStaticMarkup(createElement(ConclusionsTab, { ...props, view: {
+      ...view, snapshots: view.snapshots.slice(1), decisions: [{ ...view.decisions[0]!, status: 'insufficient' }]
+    } }))
+    expect(insufficient).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-mark-insufficient"/)
+    expect(insufficient).toContain('Data is already marked as insufficient.')
+  })
+
+  it('keeps an unchanged label correction disabled and leaves explicit confirmation separate', async () => {
+    const { LabelRow } = await import('../renderer/src/pages/research/AnswersTab')
+    const onReview = vi.fn(async () => true)
+    const props = { title: 'Payment status', value: 'paid', review: 'unconfirmed' as const, options: ['paid', 'free'], busy: false, onReview }
+    preserveFormState = true
+    hookNumber = 0
+    const initial = renderToStaticMarkup(createElement(LabelRow, props))
+    expect(initial).toContain('Confirm')
+    presses.get('research-label-correct')![0]()
+    hookNumber = 0
+    const unchanged = renderToStaticMarkup(createElement(LabelRow, props))
+    expect(unchanged).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-label-save"/)
+    expect(unchanged).toContain('No changes to save.')
+    expect(onReview).not.toHaveBeenCalled()
+  })
+
+  it('explains excluded-only Answers and keeps unavailable source addresses unlinked', async () => {
+    const { AnswersTab } = await import('../renderer/src/pages/research/AnswersTab')
+    const { DEFAULT_RESEARCH_FILTERS } = await import('../shared/research-filters')
+    const retired = storyFixture(source('retired', { source: 'unverifiable', counts: false, url: '[link removed for privacy]' }))
+    const markup = renderToStaticMarkup(createElement(AnswersTab, {
+      study: studyFixture, allStories: [retired], visibleStories: [], assumptions: [], repliesView: undefined,
+      sample: emptySample, filters: DEFAULT_RESEARCH_FILTERS, drilldown: null, searchOpen: false,
+      onToggleSearch: () => {}, onClearFilters: () => {}, onClearDrilldown: () => {},
+      onContinueToConclusions: async () => {}, onReload: () => {}
+    }))
+    expect(markup).toContain('All collected stories are excluded or unavailable.')
+    expect(markup).toContain('Inspect the excluded or unverifiable stories below.')
+    expect(markup).toContain('Source address removed for privacy.')
+    expect(markup).not.toContain('href="[link removed for privacy]"')
+    expect(markup).not.toContain('No included stories match the active filters.')
+    expect(markup).not.toContain('Original deleted')
+  })
+
+  it('displays pending extraction separately from grounded no-data labels', async () => {
+    const { AnswersTab } = await import('../renderer/src/pages/research/AnswersTab')
+    const { DEFAULT_RESEARCH_FILTERS } = await import('../shared/research-filters')
+    const story = storyFixture(source('pending'), { labelled: false, awaitingSourceRefresh: true, payment: 'no_data', scenario: 'other' })
+    const props = {
+      study: studyFixture, allStories: [story], visibleStories: [story], assumptions: [], repliesView: undefined,
+      sample: emptySample, filters: DEFAULT_RESEARCH_FILTERS, searchOpen: false,
+      onToggleSearch: () => {}, onClearFilters: () => {}, onClearDrilldown: () => {},
+      onContinueToConclusions: async () => {}, onReload: () => {}
+    }
+    const current = renderToStaticMarkup(createElement(AnswersTab, { ...props, drilldown: null }))
+    expect(current).toContain('Payment label awaiting extraction')
+    expect(current).toContain('Some replies need a complete source refresh before AI labelling.')
+    const saved = renderToStaticMarkup(createElement(AnswersTab, { ...props, drilldown: { label: 'Saved', evidenceIds: ['pending'], snapshotId: 'snap' } }))
+    expect(saved).toContain('Scenario label awaiting extraction')
+    expect(saved).toContain('Payment label awaiting extraction')
+    expect(saved).not.toContain('No payment data')
+    expect(saved).not.toContain('Other or unknown')
+  })
+
+  it('keeps the manual link form filled after an existing grouped reply is refused', async () => {
+    const { ManualLinkCard } = await import('../renderer/src/pages/research/RepliesPanel')
+    const reload = vi.fn()
+    const props = { study: studyFixture, view: { threads: [], manualLinks: [], manualChannels: [], clarificationSuggestion: '' }, inactive: false, reload }
+    preserveFormState = true
+    const screen = () => { hookNumber = 0; return renderToStaticMarkup(createElement(ManualLinkCard, props)) }
+    screen()
+    const event = (value: string) => ({ target: { value }, preventDefault: () => {} })
+    formHandlers.get('research-manual-url')!(event('https://reddit.com/comments/abc/_/c1'))
+    formHandlers.get('research-manual-summary')!(event('New owner summary'))
+    expect(screen()).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-manual-attach"/)
+    invoke.mockRejectedValueOnce(new Error('This link already belongs to a grouped reply. Correct or restore that story in Answers.'))
+    formHandlers.get('research-manual-form')!(event(''))
+    await vi.waitFor(() => {
+      const markup = screen()
+      expect(markup).toContain('This link already belongs to a grouped reply. Correct or restore that story in Answers.')
+      expect(markup).toContain('https://reddit.com/comments/abc/_/c1')
+      expect(markup).toContain('New owner summary')
+    })
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('makes no-op study and source saves unavailable and shows why', async () => {
@@ -356,7 +489,12 @@ describe('the sources of a study', () => {
       'Own messages excluded', 'Deleted or unavailable', 'Reply context', 'Your message', 'Buyer reply', 'Clarification draft',
       'Clarification sending is disabled. Drafts are reviewed locally from the original author account only; automatic replies are disabled.',
       'Save clarification version', 'Clarification history', 'Manual verifiable links', 'Attach verifiable link',
-      'This channel does not support automated comment reading; attaching links manually keeps them verifiable.'
+      'This channel does not support automated comment reading; attaching links manually keeps them verifiable.',
+      'Labelling research story', 'Sign in to the selected Reddit account to refresh replies.',
+      'Solve the CAPTCHA on the selected account to refresh replies.', 'The selected channel cannot read the thread right now. Accumulated replies are kept.',
+      'This link already belongs to a grouped reply. Correct or restore that story in Answers.',
+      'Enter a verifiable URL.', 'Enter a summary.', 'Save a clarification version before marking it reviewed.',
+      'Personal details have been removed from this saved conclusion. Its historical counts and findings are retained.'
     ]) expect(translateText(text, 'ru'), text).not.toBe(text)
   })
 
@@ -427,8 +565,11 @@ describe('the sources of a study', () => {
     }))
     expect(manualMarkup).toContain('Manual verifiable links')
     expect(manualMarkup).toContain('Manual IG story.')
-    expect(manualMarkup).toContain('Original deleted · no longer verifiable')
+    expect(manualMarkup).toContain('No longer verifiable')
+    expect(manualMarkup).not.toContain('Original deleted')
     expect(manualMarkup).toContain('Attach verifiable link')
+    expect(manualMarkup).toContain('Enter a verifiable URL.')
+    expect(manualMarkup).toMatch(/<button[^>]*disabled=""[^>]*data-testid="research-manual-attach"/)
   })
 
   it('renders Assumptions, Questions, Statistics, Conclusions and SharedFilterBar with qualitative states, exact drill-down, disabled publishing and Russian strings (I-7)', async () => {

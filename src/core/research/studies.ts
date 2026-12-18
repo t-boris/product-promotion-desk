@@ -32,9 +32,13 @@ function context(input: Partial<StudyContext>, previous?: StudyContext): StudyCo
     if (typeof value !== 'string') throw new ApiError('invalid_input', 'Study details must be text.')
     return value.trim()
   }
+  const hypothesis = field('hypothesis')
+  if (hypothesis !== previous?.hypothesis && hypothesis.split(/\r?\n/).some((line) => line.trim().length > 240)) {
+    throw new ApiError('invalid_input', 'Each assumption must be at most 240 characters.')
+  }
   return {
     audience: field('audience'), geography: field('geography'), language: field('language'),
-    period: field('period'), hypothesis: field('hypothesis'), pendingDecision: field('pendingDecision')
+    period: field('period'), hypothesis, pendingDecision: field('pendingDecision')
   }
 }
 
@@ -138,7 +142,8 @@ export class ResearchStudies {
           OR EXISTS (SELECT 1 FROM research_linked_threads WHERE study_id = ?)
           OR EXISTS (SELECT 1 FROM research_searches WHERE study_id = ? AND run_id IS NOT NULL)
           OR EXISTS (SELECT 1 FROM research_draft_versions WHERE study_id = ?)
-      `).get(study.id, study.id, study.id, study.id)
+          OR EXISTS (SELECT 1 FROM research_assumption_states WHERE study_id = ?)
+      `).get(study.id, study.id, study.id, study.id, study.id)
       const edited = question !== study.question || Boolean(contextUsed)
       if (edited) this.appendQuestion(study.id, version + 1, question, now)
       this.saveQuestionContext(study.id, edited ? version + 1 : version, fields.hypothesis)

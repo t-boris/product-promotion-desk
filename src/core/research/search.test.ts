@@ -146,6 +146,41 @@ describe('read-only story collection (I-2)', () => {
     })).rejects.toThrow(/original source was removed/)
   })
 
+  it('clears a withdrawn region on a successful community edit while keeping owner overrides', async () => {
+    page.route('/r/test/new.json', listing([postThing({ id: 'abc', selftext: 'I booked a venue in Miami and hired cleanup help.' })]))
+    app.engine.on(extract, answer({ index: 0, ...story, region: 'Miami', summary: 'A family booked a venue and paid for cleanup.' }))
+    await run({ web: false, channelIds: [channelId] })
+    const id = items()[0]!.id
+    expect(items()[0]?.region).toBe('Miami')
+    page.route('/r/test/new.json', listing([postThing({ id: 'abc', selftext: 'I booked a venue and got volunteers to help.' })]))
+    app.engine.on(extract, answer({ index: 0, ...story, region: null, summary: 'A family used volunteers to clean up after the event.' }))
+    await run({ web: false, channelIds: [channelId] })
+    expect(items()[0]).toMatchObject({ id, region: '', counts: true })
+    await app.core.router.call('research.evidence.correct', { ...ref, evidenceId: id, changes: { region: 'Orlando' } })
+    await run({ web: false, channelIds: [channelId] })
+    expect(items()[0]).toMatchObject({ id, region: 'Orlando', counts: true })
+  })
+
+  it('retires a previously accepted citation when a later read identifies a child name in its address', async () => {
+    const url = 'https://forum.test/t/Toby-party'
+    app.engine.on(web, answer({ ...story, url, summary: 'Toby chose a venue.' }))
+    expect((await run()).results[0]?.status).toBe('found')
+    const id = items()[0]!.id
+    const old = await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
+    expect(old.snapshots[0]?.result.sample.stories.evidenceIds).toEqual([id])
+    app.engine.on(web, answer({ ...story, url, summary: 'A child chose a venue.',
+      sourceText: 'My son Toby wanted a party venue that was easier for his family to reach.', names: ['Toby'] }))
+    expect((await run()).results[0]?.status).toBe('failed')
+    expect(items()[0]).toMatchObject({ id, counts: false, url: '' })
+    const current = await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
+    expect(current.current.sample.stories.evidenceIds).toEqual([])
+    expect(current.snapshots[1]?.privacyRedaction?.fields.length).toBeGreaterThan(0)
+    expect(current.snapshots[1]?.result.sample.stories.evidenceIds).toEqual([id])
+    expect(JSON.stringify(current)).not.toContain('Toby')
+    expect(stored()).not.toContain('Toby')
+    expect(JSON.stringify(app.core.db.prepare('SELECT * FROM research_conclusions').all())).not.toContain('Toby')
+  })
+
   it('treats a malformed listing as a read failure and attempts missing labels in the application language before returning', async () => {
     page.route('/r/test/new.json', { kind: 'Listing', data: { children: null } })
     expect((await run({ web: false, channelIds: [channelId] })).results[0].status).toBe('unreachable')

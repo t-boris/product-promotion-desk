@@ -86,6 +86,18 @@ describe('product research (REQ-018)', () => {
     expect(router.has('research.linkPost')).toBe(false)
   })
 
+  it('rejects overlong assumptions before two distinct choices can collapse into one stance', async () => {
+    const prefix = 'A'.repeat(240)
+    const hypothesis = prefix + ' cleanup\n' + prefix + ' setup'
+    const { router } = world.core
+    await expect(router.call('research.create', { productId: world.product.id, question, hypothesis }))
+      .rejects.toMatchObject({ code: 'invalid_input' })
+    const ref = await create()
+    await expect(router.call('research.update', { ...ref, version: 1, changes: { hypothesis } }))
+      .rejects.toMatchObject({ code: 'invalid_input' })
+    expect((await router.call('research.get', ref)).hypothesis).toBe('')
+  })
+
   it('does not update the time or emit change events for a no-op edit', async () => {
     const ref = await create()
     const before = await world.core.router.call('research.get', ref)

@@ -131,13 +131,15 @@ export class RedditConnector implements Connector {
       if (!listing.ok) throw await refusalError(page, api, listing, `Could not read the r/${sub} listing: ${listing.reason}`)
 
       const discussions: RemoteDiscussion[] = []
+      const removedDiscussionIds = listing.value.filter((post) => post.removed).map((post) => post.fullname)
       for (const post of listing.value.filter((p) => !p.removed).slice(0, options.limit)) {
         // Partial results would make a later cycle look like "new" activity for old comments (REQ-003),
         // so any failure to read a thread fails the whole batch instead of dropping it silently.
         const read = await this.readComments(page, api, sub, post, discussions.length > 0)
-        if (!read.post.removed) discussions.push(toDiscussion(read.post, read.comments, read.incomplete, read.removedIds))
+        if (read.post.removed) removedDiscussionIds.push(read.post.fullname)
+        else discussions.push(toDiscussion(read.post, read.comments, read.incomplete, read.removedIds))
       }
-      return { discussions, fetchedAt: ctx.clock.now().toISOString() }
+      return { discussions, fetchedAt: ctx.clock.now().toISOString(), ...(removedDiscussionIds.length ? { removedDiscussionIds } : {}) }
     })
   }
 
@@ -176,6 +178,11 @@ export class RedditConnector implements Connector {
           options.onPartial(error)
           return posts
         }
+        if (read.value.incomplete && options.onPartial) {
+          const error = new Error('The community listing contains unreadable posts.')
+          if (read.value.posts.length === 0 && posts.length === 0) throw error
+          options.onPartial(error)
+        }
         for (const post of read.value.posts) {
           if (post.createdAt !== null && Date.parse(post.createdAt) < sinceMs) return posts
           if (post.removed) {
@@ -188,7 +195,7 @@ export class RedditConnector implements Connector {
           if (posts.length >= options.max) return posts
         }
         // A page with no post cannot lead anywhere: stop, whatever token it carries.
-        if (read.value.after === null || read.value.posts.length === 0) break
+        if (read.value.after === null || read.value.posts.length === 0 || (read.value.incomplete && options.onPartial)) break
         after = read.value.after
       }
       return posts
@@ -205,7 +212,7 @@ export class RedditConnector implements Connector {
     return { post: thread.value.post, ...await this.expandComments(api, thread.value.post, thread.value.mapped) }
   }
 
-  private async expandComments(api: RedditApi, post: RedditPost, mapped: MappedComments): Promise<{ comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
+  private async expandComments(api: RedditApi, post: RedditPost, mapped: MappedComments, requireCompleteComments = false): Promise<{ comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
     const comments = [...mapped.comments]
     const removedIds = [...mapped.removedIds]
     const removedSet = new Set(removedIds)
@@ -231,11 +238,11 @@ export class RedditConnector implements Connector {
     // exceeding the unique delivered comments and explicit removal markers
     // does not establish that omitted comments have disappeared.
     const delivered = new Set([...comments.map((comment) => comment.externalId), ...removedIds])
-    incomplete ||= post.numComments !== null && post.numComments > delivered.size
+    incomplete ||= requireCompleteComments && post.numComments !== null && post.numComments > delivered.size
     return { comments: comments.filter((comment) => !removedSet.has(comment.externalId)), incomplete, removedIds }
   }
 
-  async fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void): Promise<RemoteDiscussion | null> {
+  async fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: { requireCompleteComments?: boolean }): Promise<RemoteDiscussion | null> {
     const sub = this.subreddit(ctx)
     return ctx.session.withAgentControl(`thread:${ctx.channel.id}`, async (page) => {
       await ensureRedditOrigin(page, ctx.channel.url)
@@ -251,7 +258,7 @@ export class RedditConnector implements Connector {
         return null
       }
       // Reuse the comments already returned with this post. A second GET could lose a successful read.
-      const read = await this.expandComments(api, post, thread.value.mapped)
+      const read = await this.expandComments(api, post, thread.value.mapped, options?.requireCompleteComments)
       for (const id of read.removedIds) onRemoved?.(id)
       return toDiscussion(post, read.comments, read.incomplete, read.removedIds)
     })

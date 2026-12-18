@@ -45,6 +45,7 @@ export function Conclusions({ conclusions }: { conclusions: ConclusionSnapshot[]
       <ol className="study-history">
         {conclusions.map((snapshot) => (
           <li key={snapshot.id}>
+            {snapshot.privacyRedaction && <Hint tone="warn">Personal details have been removed from this saved conclusion. Its historical counts and findings are retained.</Hint>}
             <div translate="no">{snapshot.text}</div>
             <span className="muted small">{formatTime(snapshot.createdAt)} · {snapshot.evidence.length} <span>sources</span></span>
           </li>

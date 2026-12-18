@@ -88,6 +88,21 @@ describe('a verdict is final', () => {
     expect(state(waiting)).toEqual({ stage: 'read', label: 'notice', relation: 'Read' })
   })
 
+  it('skips research findings before the batch cap and actionable total', async () => {
+    world = makeWorld()
+    const store = new FindingStore(world.core)
+    const { id } = await world.core.router.call('research.create', { productId: world.product.id, question: 'What did families buy?' })
+    const ref = { productId: world.product.id, studyId: id }
+    const ordinary = seed({ externalId: 'ordinary', label: null, stage: 'title' })
+    for (let i = 0; i < 30; i++) {
+      const externalId = `protected-${i}`
+      seed({ externalId, label: null, stage: 'title' })
+      world.core.services.researchEvidence!.registerThread(ref, { channelId: world.channel.id, externalId })
+    }
+    expect(store.waiting(world.channel.id, 30).map((finding) => finding.id)).toEqual([ordinary])
+    expect(store.unlabelled(world.channel.id)).toBe(1)
+  })
+
   it('counts an unusable answer once per post, settles a post as a notice at the third, and keeps the count to itself', () => {
     world = makeWorld()
     const store = new FindingStore(world.core)

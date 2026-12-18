@@ -7,6 +7,7 @@ import { seedChannel } from '../../connectors/test-helpers'
 import { RedditConnector } from '../../connectors/reddit/connector'
 import type { LabelReviewInput, StudyRef } from '../../shared/research'
 import { DEFAULT_RESEARCH_FILTERS, versionScopedStory, matchesNonInclusionFilters } from '../../shared/research-filters'
+import { AiError } from '../ports'
 import { makeTestCore, type TestCore } from '../testing/fakes'
 import { MIGRATIONS } from '../db/migrations'
 import { assumptionsFor } from './labels'
@@ -96,6 +97,8 @@ describe('traceable research analysis (I-6)', () => {
     await search()
     const original = (await view()).current.stories.find((s) => s.payment === 'paid')!
     const id = original.evidence.id
+    const unchanged = await review(id, { label: 'payment', expectedValue: 'paid', value: 'paid' })
+    expect(unchanged.current.stories.find((story) => story.evidence.id === id)?.reviews.payment).toBe('unconfirmed')
     await review(id, { label: 'difficulty', expectedValue: 'Cleanup' })
     await review(id, { label: 'payment', expectedValue: 'paid', value: 'willing' })
     await review(id, { label: 'stance', assumptionId: ids()[0], questionVersion: 1, expectedValue: 'for', value: 'unclear' })
@@ -186,7 +189,11 @@ describe('traceable research analysis (I-6)', () => {
     const initial = (await view()).current.stories[0]!
     expect(initial.labelled).toBe(false)
     expect(initial.price).toBeNull()
-    expect((await view()).current.sample.pendingLabels.evidenceIds).toEqual([initial.evidence.id])
+    const pending = (await view()).current.sample
+    expect(pending.pendingLabels.evidenceIds).toEqual([initial.evidence.id])
+    expect(pending.payment.no_data.evidenceIds).toEqual([])
+    expect(pending.scenarios.other.evidenceIds).toEqual([])
+    expect(matchesNonInclusionFilters(initial, { ...DEFAULT_RESEARCH_FILTERS, payment: 'no_data' })).toBe(false)
     app.engine.on('research.analysis.label', (task) => {
       expect(task.prompt).not.toContain('mom@example.com')
       return JSON.stringify({ ...fields, action: 'Looked for venue', outcome: 'No booking stated', payment: 'no_data',
@@ -234,6 +241,66 @@ describe('traceable research analysis (I-6)', () => {
     expect(corrected.current.assumptions.find((s) => s.id === assumption)?.counter.evidenceIds).toEqual([id])
     const reverted = await review(id, { label: 'stance', assumptionId: assumption, questionVersion: 1, expectedValue: 'unclear', value: null })
     expect(versionScopedStory(reverted.current.stories[0]!, 1).stances.find((s) => s.id === assumption)).toMatchObject({ stance: 'for', review: 'unconfirmed' })
+  })
+
+  it('retries the pending question version without overwriting the earlier AI stance', async () => {
+    const first = families()[0]!
+    const [original] = ids()
+    app.engine.on('research.search.web', JSON.stringify({ finds: [first] }))
+    await search()
+    const id = (await view()).current.stories[0]!.evidence.id
+    const { version } = await app.core.router.call('research.update', { ...ref, version: 1,
+      changes: { hypothesis: 'Families want a convenient venue' } })
+    const [newAssumption] = assumptionsFor(app.core, ref.studyId, version)
+    const { plan } = await app.core.router.call('research.search', ref)
+    const missingLabels: Partial<typeof first> = { ...first }
+    delete missingLabels.payment
+    app.engine.on('research.search.web', JSON.stringify({ finds: [missingLabels] }))
+    app.engine.on('research.analysis.label', () => { throw new AiError('unavailable', 'Unavailable') })
+    await app.core.router.call('research.search.run', { ...ref, version, plan })
+    expect((await view()).current.stories[0]?.pendingQuestionVersions).toEqual([version])
+    app.engine.on('research.analysis.label', (task) => {
+      expect(task.prompt).toContain(newAssumption!.id)
+      expect(task.prompt).not.toContain(original!)
+      return JSON.stringify({ ...fields, payment: 'paid', price: '', scenario: 'purchase', theme: 'Cleanup',
+        stances: [{ assumptionId: newAssumption!.id, stance: 'for' }] })
+    })
+    const story = (await recalculate(version)).current.stories.find((item) => item.evidence.id === id)!
+    expect(story.pendingQuestionVersions).toEqual([])
+    expect(story.stances).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: original, questionVersion: 1, stance: 'for' }),
+      expect.objectContaining({ id: newAssumption!.id, questionVersion: version, stance: 'for' })
+    ]))
+  })
+
+  it('does not record or acknowledge a conclusion when the owner stops AI labelling', async () => {
+    await app.core.router.call('research.replies.attachManualLink', { ...ref,
+      input: { channelId: null, url: 'https://example.test/venue', summary: 'A family sought a venue.' } })
+    app.core.services.research!.repliesAdded(ref, 2)
+    app.engine.on('research.analysis.label', () => { throw new AiError('cancelled', 'Stopped') })
+    await expect(recalculate()).rejects.toThrow('The research AI task was stopped.')
+    expect((await view()).snapshots).toEqual([])
+    expect(await app.core.router.call('research.get', ref)).toMatchObject({ newReplies: 2, summaryVersion: null })
+  })
+
+  it('scrubs child names across decision fields and retains ordinary category and price wording', async () => {
+    const result = await app.core.router.call('research.analysis.decide', { ...ref, input: {
+      expectedDecisionId: null, snapshotId: null, status: 'decided', decision: 'My son Toby asked for kids dance classes.',
+      nextTest: 'Offer Toby a package for 1500-2000 and ask if kids enjoy parties.'
+    } })
+    expect(result.decisions[0]?.decision).toBe('My son [name] asked for kids dance classes.')
+    expect(result.decisions[0]?.nextTest).toBe('Offer [name] a package for 1500-2000 and ask if kids enjoy parties.')
+    expect(JSON.stringify(app.core.db.prepare('SELECT * FROM research_owner_decisions').all())).not.toContain('Toby')
+  })
+
+  it('preserves confirmed assumption context when editing before the first evidence read', async () => {
+    const [assumption] = ids()
+    await app.core.router.call('research.analysis.setAssumptionState', { ...ref, assumptionId: assumption!, state: 'supported' })
+    const revised = await app.core.router.call('research.update', { ...ref, version: 1, changes: { hypothesis: 'Families need setup help' } })
+    expect(revised.version).toBe(2)
+    expect((await view()).current.assumptions.find((a) => a.id === assumption)).toMatchObject({
+      inCurrentQuestion: false, state: 'supported', questionVersions: [1]
+    })
   })
 
   it('tracks qualitative assumption states with owner confirmation, creates stances on existing stories, and isolates products (I-7)', async () => {

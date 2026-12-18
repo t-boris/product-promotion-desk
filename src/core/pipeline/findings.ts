@@ -325,10 +325,10 @@ export class FindingStore {
       .prepare(
         `SELECT external_id AS url, title FROM findings
           WHERE channel_id = ? AND label = 'notice' AND about = '' AND read_tries < ${WATCH_READ_TRIES} AND (relation LIKE '${WATCH_REPLY_PREFIX}%' OR starred_at IS NOT NULL OR created_at >= ?)
-          ORDER BY (is_own = 1) DESC, (relation LIKE '${WATCH_REPLY_PREFIX}%' OR starred_at IS NOT NULL) DESC, created_at DESC, rowid DESC LIMIT ?`
+          ORDER BY (is_own = 1) DESC, (relation LIKE '${WATCH_REPLY_PREFIX}%' OR starred_at IS NOT NULL) DESC, created_at DESC, rowid DESC`
       )
-      .all(channelId, since, limit) as { url: string; title: string }[]
-    return rows.filter((row) => !this.core.services.researchEvidence?.guardsThread(channelId, row.url))
+      .all(channelId, since) as { url: string; title: string }[]
+    return rows.filter((row) => !this.core.services.researchEvidence?.guardsThread(channelId, row.url)).slice(0, limit)
   }
 
   /**
@@ -429,9 +429,9 @@ export class FindingStore {
 
   private byStage(channelId: Id, condition: string, limit: number, firstBy = ''): Finding[] {
     const rows = this.db
-      .prepare(`SELECT * FROM findings WHERE channel_id = ? AND ${condition} ORDER BY ${firstBy}COALESCE(posted_at, created_at) DESC, rowid DESC LIMIT ?`)
-      .all(channelId, limit) as Row[]
-    return rows.map(mapFinding).filter((finding) => !this.core.services.researchEvidence?.guardsThread(channelId, finding.externalId))
+      .prepare(`SELECT * FROM findings WHERE channel_id = ? AND ${condition} ORDER BY ${firstBy}COALESCE(posted_at, created_at) DESC, rowid DESC`)
+      .all(channelId) as Row[]
+    return rows.filter((row) => !this.core.services.researchEvidence?.guardsThread(channelId, String(row.external_id))).slice(0, limit).map(mapFinding)
   }
 
   // ───────────── how far the channel was listed ─────────────
@@ -449,7 +449,8 @@ export class FindingStore {
 
   /** How many posts of the channel still have no label (pending, or relevant by title and not yet read). */
   unlabelled(channelId: Id): number {
-    return (this.db.prepare('SELECT COUNT(*) AS c FROM findings WHERE channel_id = ? AND label IS NULL').get(channelId) as { c: number }).c
+    const rows = this.db.prepare('SELECT external_id AS externalId FROM findings WHERE channel_id = ? AND label IS NULL').all(channelId) as { externalId: string }[]
+    return rows.filter((row) => !this.core.services.researchEvidence?.guardsThread(channelId, row.externalId)).length
   }
 
   // ───────────── judging ─────────────

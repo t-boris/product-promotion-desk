@@ -73,7 +73,7 @@ describe('Reddit activity collection', () => {
     page.route('/r/test/comments/gone.json', threadJson({ id: 'gone', selftext: '[deleted]', numComments: 1 }, [
       commentThing({ id: 'c1', postId: 'gone' })
     ]))
-    expect((await connector.fetchActivity(ctx, { limit: 10 })).discussions).toEqual([])
+    expect(await connector.fetchActivity(ctx, { limit: 10 })).toMatchObject({ discussions: [], removedDiscussionIds: ['t3_gone'] })
     const removed: string[] = []
     expect(await connector.fetchThread(ctx, 't3_gone', (id) => { removed.push(id) })).toBeNull()
     expect(removed).toEqual(['t3_gone'])
@@ -84,6 +84,7 @@ describe('Reddit activity collection', () => {
     page.route('/r/test/new.json', listing([postThing({ id: 'p1', numComments: 2 }), postThing({ id: 'gone', removedByCategory: 'moderator' })]))
     const batch = await connector.fetchActivity(ctx, { limit: 10 })
     expect(batch.discussions.map((d) => d.externalId)).toEqual(['t3_p1'])
+    expect(batch.removedDiscussionIds).toEqual(['t3_gone'])
   })
 
   it('expands "load more" stubs and does not duplicate comments', async () => {
@@ -146,10 +147,12 @@ describe('Reddit activity collection', () => {
       expect(batch.discussions[0].comments).toHaveLength(2)
     })
 
-    it('marks a valid but truncated comment listing as incomplete when its count contradicts the delivered IDs', async () => {
+    it('treats a contradictory comment count as partial only for research reads that need complete evidence', async () => {
       const { ctx, page } = setup()
       page.route('/r/test/comments/p1.json', threadJson({ id: 'p1', numComments: 2 }, []))
-      expect(await connector.fetchThread(ctx, 't3_p1')).toMatchObject({ comments: [], incomplete: true })
+      expect(await connector.fetchThread(ctx, 't3_p1', undefined, { requireCompleteComments: true })).toMatchObject({ comments: [], incomplete: true })
+      expect((await connector.fetchThread(ctx, 't3_p1'))?.incomplete).toBeUndefined()
+      expect((await connector.fetchActivity(ctx, { limit: 10 })).discussions[0]?.incomplete).toBeUndefined()
     })
   })
 
@@ -163,6 +166,17 @@ describe('Reddit activity collection', () => {
     const { ctx, page } = setup()
     page.route('/r/test/new.json', {}, 429)
     await expect(connector.fetchActivity(ctx, { limit: 10 })).rejects.toThrow(/rate limited/)
+  })
+
+  it('reports malformed community posts as a failure or a partial research listing with valid posts preserved', async () => {
+    const { ctx, page } = setup()
+    const partial: unknown[] = []
+    const options = { since: new Date(0).toISOString(), max: 10, onPartial: (error: unknown) => partial.push(error) }
+    page.route('/r/test/new.json', listing([{ kind: 't3', data: {} }, null]))
+    await expect(connector.listPosts(ctx, options)).rejects.toThrow('unreadable posts')
+    page.route('/r/test/new.json', listing([postThing({ id: 'live' }), null]))
+    expect((await connector.listPosts(ctx, options)).map((post) => post.externalId)).toEqual(['t3_live'])
+    expect(partial).toHaveLength(1)
   })
 
   it('reads a single thread, returns null for a vanished or removed one', async () => {

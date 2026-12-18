@@ -161,6 +161,7 @@ export function StatisticsTab({
         <span>Counting unit below: story</span> (n = {totalStories} <span>included</span>).{' '}
         <span>Several messages in one thread or links to several assumptions never multiply the story count. No market share is extrapolated.</span>
       </Hint>
+      {sample.pendingLabels.evidenceIds.length > 0 && <Hint>Stories with payment or scenario labels awaiting extraction are omitted from the corresponding breakdown until labelled.</Hint>}
 
       <Card title="Payment status">
         <div className="research-table-wrap" tabIndex={0} role="region" aria-label="Payment status">

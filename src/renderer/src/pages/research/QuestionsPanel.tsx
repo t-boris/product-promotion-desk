@@ -4,7 +4,7 @@ import type {
 } from '../../../../shared/research'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
-import { AddressLink } from '../AddressLink'
+import { ResearchAddressLink } from './labels'
 
 export function QuestionsPanel({ study }: { study: ResearchStudy }) {
   const ref = { productId: study.productId, studyId: study.id }
@@ -164,7 +164,7 @@ export function ThreadLinks({ study, view, reload }: { study: ResearchStudy; vie
             <span>Question version</span> {thread.questionVersion}
             <span className="muted small"><span>Last verified</span> · {formatTime(thread.verifiedAt)}</span>
           </div>
-          <AddressLink url={thread.url}>Open the original</AddressLink>
+          <ResearchAddressLink url={thread.url} />
           <DraftAuthor target={thread.target} />
           <Hint>{thread.originalAuthorMatches ? 'The selected account wrote the original post.' : 'Original author differs or could not be matched to the selected account.'}</Hint>
         </div>

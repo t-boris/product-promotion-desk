@@ -10,6 +10,7 @@ import type { StudyRef } from '../../shared/research'
 import type { Channel } from '../../shared/types'
 import { MIGRATIONS } from '../db/migrations'
 import { EngineRegistry } from '../engines'
+import { FindingStore } from '../pipeline/findings'
 import type { Ingestor } from '../pipeline/ingest'
 import { closeWorld, makeWorld, type World } from '../pipeline/test-fixture'
 import { AiError, type RemoteDiscussion } from '../ports'
@@ -221,6 +222,50 @@ describe('research evidence (I-3)', () => {
     expect(withoutIds(stored('log_events'))).not.toMatch(PII)
   })
 
+  it('masks identified historical child names and preserves the frozen count membership and audit', async () => {
+    const url = 'https://forum.test/venue'
+    const [id] = evidence.intake(ref, [story({ url, summary: 'Toby chose a venue', title: '', quote: '', origin: 'web_search' })]).added
+    const analysis = await world.core.router.call('research.analysis', ref)
+    const prior = evidence.recordConclusion(ref, { questionVersion: 1, text: 'Toby chose venue', evidenceIds: [id!], analysis: analysis.current })
+    // A legacy log line could have been kept before diagnostics began suppression.
+    world.core.db.prepare("INSERT INTO log_events (ts, level, source, message) VALUES ('then','warn','research','Extraction failed: Toby chose venue')").run()
+    // A later reader identifies Toby as a child. Both legacy and structured copies need masking.
+    world.clock.advance(60_000)
+    const newRead = story({ url, summary: 'A child selected a venue.', title: '', quote: '', origin: 'web_search',
+      source: ResearchRead.seal('Our son Toby told us where he wanted the celebration.'), names: ['Toby'] })
+    evidence.intake(ref, [newRead])
+    const historic = evidence.conclusions(ref)[0]!
+    const after = (await world.core.router.call('research.analysis', ref)).snapshots[0]!
+    expect(historic).toMatchObject({ id: prior.id, createdAt: prior.createdAt, text: '[name] chose venue',
+      privacyRedaction: { reason: 'privacy', fields: expect.arrayContaining(['summary', 'text']) } })
+    expect(after.result.sample).toEqual(analysis.current.sample)
+    expect(after.result.stories[0]?.evidence.url).toBe(url)
+    expect(after.result.stories[0]?.stances).toEqual(analysis.current.stories[0]?.stances)
+    expect(JSON.stringify(historic) + JSON.stringify(after) + stored('research_conclusions') + stored('research_evidence') + stored('log_events')).not.toContain('Toby')
+    const audited = stored('research_conclusions')
+    evidence.intake(ref, [newRead])
+    expect(stored('research_conclusions')).toBe(audited)
+    expect(() => world.core.db.prepare("UPDATE research_conclusions SET text = 'rewritten'").run()).toThrow(/never rewritten/)
+  })
+
+  it('retires old aliases once and scrubs each past row without reinstating their curations', () => {
+    const [first, second] = evidence.intake(ref, [
+      story({ url: 'https://reddit.com/comments/abc/_/c1', summary: 'Toby chose a venue', title: '' }),
+      story({ url: 'https://reddit.com/comments/abc/_/c2', summary: 'Toby contacted a planner', title: '' })
+    ]).added as [string, string]
+    evidence.correct({ ...ref, evidenceId: second }, { action: 'Toby retained staff', region: 'Miami' })
+    evidence.setIncluded({ ...ref, evidenceId: second }, false)
+    evidence.mergeReplyAliases(ref, first, [second])
+    expect(evidence.list(ref).find((row) => row.id === first)).toMatchObject({ included: false, action: 'Toby retained staff', region: 'Miami' })
+    evidence.setIncluded({ ...ref, evidenceId: first }, true)
+    evidence.correct({ ...ref, evidenceId: first }, { action: null, region: null })
+    evidence.mergeReplyAliases(ref, first, [second])
+    evidence.scrubRetainedAliases(ref, [first], ['Toby'])
+    expect(evidence.list(ref).find((row) => row.id === first)).toMatchObject({ included: true, action: 'Hired a cleaner', region: '' })
+    expect(stored('research_evidence') + stored('research_corrections') + stored('research_retired_reviews')).not.toContain('Toby')
+    expect(evidence.list(ref).find((row) => row.id === second)).toMatchObject({ counts: false })
+  })
+
   describe('a thread that belongs to a study, in the generic reader', () => {
     const body = `My son Liam turned 5 on 03/15/2019 and we did it all at home. ${'It took the whole weekend to clean up after twenty kids. '.repeat(12)}Call 305-555-1234.`
     const thread = (externalId: string, over: Partial<RemoteDiscussion> = {}): RemoteDiscussion => ({
@@ -275,6 +320,39 @@ describe('research evidence (I-3)', () => {
       for (const row of [...kept.discussions.slice(1) as { body: string }[], ...kept.comments.filter((c) => !c.is_own)]) expect(row.body.length).toBeLessThanOrEqual(200)
       expect(withoutIds(JSON.stringify(kept.comments.filter((c) => !c.is_own)) + JSON.stringify(kept.discussions) + stored('log_events') + stored('opportunities'))).not.toMatch(PII)
       expect(() => evidence.registerThread({ ...ref }, { channelId: channel.id, externalId: '' })).toThrow()
+    })
+
+    it('protects Reddit fullnames and Feed URL forms and scopes own identities to the platform', () => {
+      const account = world.account
+      world.core.db.prepare("UPDATE accounts SET platform = 'reddit' WHERE id = ?").run(account.id)
+      const reddit = world.addChannel({ platform: 'reddit', accountId: account.id })
+      const collision = world.addAccount({ identity: 'visitor' })
+      world.core.db.prepare("UPDATE accounts SET platform = 'instagram' WHERE id = ?").run(collision.id)
+      world.addChannel({ platform: 'instagram', accountId: collision.id })
+      const url = 'https://www.reddit.com/r/test/comments/abc/title/'
+      const remote = thread('t3_abc', { url, author: 'u/visitor', title: 'My son Liam', body })
+      remote.comments[0] = { ...remote.comments[0]!, externalId: 't1_c1', url: 'https://reddit.com/comments/abc/_/c1', author: 'visitor' }
+      evidence.registerThread(ref, { channelId: reddit.id, externalId: 't3_abc', url })
+      expect(evidence.guardsThread(reddit.id, url)).toBe(true)
+      expect(new FindingStore(world.core).addWatched(world.product.id, reddit.id, { url } as never, false)).toBe(false)
+      ingestor().ingest(reddit, world.core.repos.account(account.id), [remote])
+      expect(rows(reddit).discussions).toEqual([expect.objectContaining({ body: '[source text omitted]', title: '[source text omitted]' })])
+      expect(rows(reddit).comments[0]).toMatchObject({ is_own: 0, body: '[source text omitted]' })
+    })
+
+    it('observes own and explicitly deleted sources in a normal monitoring read', () => {
+      world.core.db.prepare("UPDATE accounts SET platform = 'reddit' WHERE id = ?").run(world.account.id)
+      const channel = world.addChannel({ platform: 'reddit', accountId: world.account.id })
+      const url = 'https://reddit.com/comments/abc'
+      const ownCommentUrl = `${url}/_/c1`
+      const removedCommentUrl = `${url}/_/c2`
+      const ids = evidence.intake(ref, [story({ url }), story({ url: ownCommentUrl }), story({ url: removedCommentUrl })]).added
+      const remote = thread('t3_abc', { url, author: world.account.identity!, removedCommentIds: ['t1_c2'] })
+      remote.comments = [{ ...remote.comments[0]!, externalId: 't1_c1', url: ownCommentUrl, author: world.account.identity! }]
+      ingestor().ingest(channel, world.core.repos.account(world.account.id), [remote])
+      expect(evidence.list(ref).filter((e) => ids.includes(e.id)).map((e) => e.counts)).toEqual([false, false, false])
+      expect(evidence.knownOwn(world.product.id, ownCommentUrl)).toBe(true)
+      expect(evidence.knownRemoved(world.product.id, removedCommentUrl)).toBe(true)
     })
 
     it('stores every other thread exactly as it was read, before and after a study names a different one', () => {

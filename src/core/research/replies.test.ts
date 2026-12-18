@@ -363,6 +363,84 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await repliesView()).threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: true })
   })
 
+  it('does not let stale monitoring prefetch retire replies added by a newer manual refresh', async () => {
+    const one = commentThing({ id: 'c1', author: 'buyer_a', body: 'A venue was arranged for the celebration.' })
+    const two = commentThing({ id: 'c2', author: 'buyer_b', body: 'Another celebration took place outdoors.' })
+    await linkThread('maria_vivaa', [one])
+    await app.core.router.call('research.replies.refresh', ref)
+    const { connector, ctx } = app.core.connectorContext(seeded.channel.id)
+    seeded.page.route(listingPath, listing([postThing({ id: 'abc', numComments: 1 })]))
+    const prior = (await connector.fetchActivity(ctx, { limit: 10 })).discussions
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [one, two]))
+    await app.core.router.call('research.replies.refresh', ref)
+    await app.core.services.researchReplies!.monitorChannel(ctx.channel, ctx.account, connector, ctx, prior)
+    const result = await repliesView()
+    expect(result.threads[0]).toMatchObject({ activeMessages: 2, storyCount: 2 })
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(2)
+  })
+
+  it('distinguishes a deleted account from a deleted message, even with a contradictory comment count', async () => {
+    const one = commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body: 'We hired a team in Miami.' })
+    const two = commentThing({ id: 'c2', postId: 'abc', author: 'buyer_b', body: 'We made our own decorations.' })
+    await linkThread('maria_vivaa', [one, two])
+    await app.core.router.call('research.replies.refresh', ref)
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 3 }, [
+      commentThing({ id: 'c1', postId: 'abc', author: '[deleted]', body: 'We hired a team in Miami.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: '[deleted]', body: '[deleted]' })
+    ]))
+    await app.core.router.call('research.replies.refresh', ref)
+    const messages = table('research_thread_messages')
+    expect(messages.find((message) => message.message_external_id === 't1_c1')?.state).toBe('active')
+    expect(messages.find((message) => message.message_external_id === 't1_c2')?.state).toBe('deleted')
+    expect((await repliesView()).threads[0]).toMatchObject({ incompleteLastRead: true, activeMessages: 1, storyCount: 2 })
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(1)
+  })
+
+  it('keeps durable own reply identity after unlinking a shared login and avoids unrelated platform identity collisions', async () => {
+    const other = seedChannel(app, { target: 'r/other', identity: 'visitor' })
+    const channelId = other.channel.id
+    app.core.db.prepare('UPDATE channels SET product_id = ? WHERE id = ?').run(ref.productId, channelId)
+    app.core.db.prepare("UPDATE accounts SET platform = 'instagram' WHERE id = ?").run(other.accountId)
+    app.core.db.prepare("UPDATE channels SET platform = 'instagram' WHERE id = ?").run(channelId)
+    await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', author: 'visitor', body: 'We paid $250 for decorations.' })])
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(1)
+    app.core.db.prepare("UPDATE accounts SET platform = 'reddit' WHERE id = ?").run(other.accountId)
+    app.core.db.prepare("UPDATE channels SET platform = 'reddit' WHERE id = ?").run(channelId)
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(0)
+    app.core.db.prepare('UPDATE channels SET product_id = ? WHERE id = ?').run(other.productId, channelId)
+    await app.core.router.call('research.replies.refresh', ref)
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(0)
+    expect(table('research_thread_messages')[0]?.is_own).toBe(1)
+  })
+
+  it('keeps metadata-only reply extraction pending instead of guessing a purchase during recalculation', async () => {
+    await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'Okay.' })])
+    engine.on('research.replies.extract', JSON.stringify({ stories: [] }))
+    await app.core.router.call('research.replies.refresh', ref)
+    expect(table('research_thread_messages')[0]?.extraction_pending).toBe(1)
+    engine.on('research.analysis.label', JSON.stringify({ payment: 'paid', price: '$200', scenario: 'purchase' }))
+    const view = await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
+    expect(engine.calls.filter((task) => task.label === 'research.analysis.label')).toHaveLength(0)
+    expect(view.current.stories[0]).toMatchObject({ labelled: false, awaitingSourceRefresh: true, price: null })
+    expect(view.current.sample.payment.paid.evidenceIds).toHaveLength(0)
+    expect(view.labelIssue).toBeTruthy()
+  })
+
+  it('rejects a manual attachment of an existing grouped reply and keeps the original story unchanged', async () => {
+    await linkThread('maria_vivaa', [
+      commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 for decorations.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'Everything went well afterward.' })
+    ])
+    await app.core.router.call('research.replies.refresh', ref)
+    const before = (await evidenceView()).items
+    await expect(app.core.router.call('research.replies.attachManualLink', {
+      ...ref, input: { url: 'https://reddit.com/comments/abc/_/c2', summary: 'New summary', channelId: seeded.channel.id }
+    })).rejects.toMatchObject({ code: 'invalid_state' })
+    expect((await evidenceView()).items).toEqual(before)
+  })
+
   it('does not revive invalidated grouped facts until a surviving reply is actually read, then removes an edited-away region', async () => {
     const first = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 in Miami for cleanup and decorations.' })
     const second = commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'We hired a team in Miami to put everything away afterward.' })
@@ -435,6 +513,17 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([])
   })
 
+  it('retains an explicit search-only root deletion reported by standard monitoring', async () => {
+    const evidence = app.core.services.researchEvidence!
+    const id = evidence.intake(ref, [{ url: threadUrl, origin: 'web_search', summary: 'A family chose an outdoor celebration.',
+      source: ResearchRead.seal('We eventually held the party in the park.') }]).added[0]!
+    expect((await evidenceView()).items.find((item) => item.id === id)?.counts).toBe(true)
+    seeded.page.route(listingPath, listing([postThing({ id: 'abc', selftext: '[deleted]', numComments: 0 })]))
+    await app.core.services.monitor!.runChannel(seeded.channel.id, { scheduled: true })
+    expect((await evidenceView()).items.find((item) => item.id === id)?.counts).toBe(false)
+    expect((await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })).current.sample.stories.evidenceIds).toEqual([])
+  })
+
   it('recognizes deleted original threads in scheduled monitoring and retires matching source evidence', async () => {
     const evidence = app.core.services.researchEvidence!
     evidence.intake(ref, [{
@@ -494,8 +583,9 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await repliesView()).threads[0]?.newReplies).toBe(1)
     await app.core.router.call('research.setPaused', { ...ref, paused: false })
     engine.toolFree = true
-    engine.on('research.analysis.label', JSON.stringify({ situation: 'A celebration', difficulty: '', action: '', outcome: 'Enjoyed it', spending: '',
-      payment: 'no_data', price: '', scenario: 'other', theme: 'Celebration', names: ['Toby'], stances: [] }))
+    // The initial metadata-only reply requires a fresh read, not speculative
+    // labelling during recalculation. The live extraction identifies the name.
+    await app.core.router.call('research.replies.refresh', ref)
     const result = await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
     expect(result.current.stories[0]?.labelled).toBe(true)
     expect(JSON.stringify([table('research_thread_messages'), table('research_evidence'), table('research_corrections'), await repliesView()])).not.toContain('Toby')
@@ -683,6 +773,13 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect(linkedThread.canClarify).toBe(true)
     expect(story.clarifyTargetMessageId).toBeTruthy()
 
+    // Private input is rejected before it becomes an immutable reviewable version.
+    await expect(app.core.router.call('research.clarifications.save', {
+      ...ref, linkedThreadId: linkedThread.id, targetMessageId: story.clarifyTargetMessageId!,
+      expectedDraftId: null, text: 'My son Liam was born on May 2, 2019. Contact buyer@example.test.'
+    })).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(table('research_clarification_drafts')).toEqual([])
+
     // Save v1 clarification draft and mark locally reviewed.
     const saved1 = await app.core.router.call('research.clarifications.save', {
       ...ref, linkedThreadId: linkedThread.id, targetMessageId: story.clarifyTargetMessageId!,
@@ -830,10 +927,16 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await repliesView()).threads[0]).toMatchObject({
       lastSuccessAt: afterSecondSuccess,
       lastErrorKind: 'login',
+      lastError: 'Sign in to the selected Reddit account to refresh replies.',
       newReplies: 2,
       uniqueMessages: 2,
       storyCount: 2
     })
+
+    // Older records from before controlled monitoring reasons remain localized and omit raw internal status.
+    app.core.db.prepare('UPDATE research_linked_threads SET last_error = ? WHERE study_id = ?')
+      .run('Account "Old login" is not available (login_required); sign in again to resume', ref.studyId)
+    expect((await repliesView()).threads[0]?.lastError).toBe('Sign in to the selected Reddit account to refresh replies.')
 
     // Paused study is NOT touched by channel access errors.
     await app.core.router.call('research.setPaused', { ...ref, paused: true })

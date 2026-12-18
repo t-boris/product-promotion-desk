@@ -51,7 +51,7 @@ import { normalizeIdentity, sha256 } from '../pipeline/util'
 import { AiError, TakeoverError, type AiTask, type Connector, type ConnectorContext, type RemoteComment, type RemoteDiscussion } from '../ports'
 import type { ResearchEvidence } from './evidence'
 import { canonicalAddress, minimize, ResearchRead, type EvidenceInput } from './intake'
-import { childNames, scrubDiagnostic, scrubText } from './scrub'
+import { childNames, scrubDiagnostic, scrubText, withoutPersonalData } from './scrub'
 import { publicAddress, redditThread } from './search-reader'
 import type { ResearchStudies } from './studies'
 import { assumptionsFor, LABEL_EXAMPLE, LABEL_INSTRUCTIONS, readLabels, type LabelInput } from './labels'
@@ -131,6 +131,26 @@ interface ExtractedReply {
   spending: string
   names: string[]
   labels?: LabelInput
+}
+
+const MONITOR_ACCESS_ERRORS = {
+  login: 'Sign in to the selected Reddit account to refresh replies.',
+  captcha: 'Solve the CAPTCHA on the selected account to refresh replies.',
+  takeover: 'You are controlling the browser; refresh resumes when you hand it back.',
+  unreachable: 'The selected channel cannot read the thread right now. Accumulated replies are kept.'
+} as const
+
+function threadError(row: Pick<LinkedThreadRow, 'lastError' | 'lastErrorKind' | 'url'>): string | null {
+  if (!row.lastError) return null
+  if (row.lastErrorKind === 'takeover') return MONITOR_ACCESS_ERRORS.takeover
+  if (row.lastErrorKind === 'login') {
+    if (/CAPTCHA/i.test(row.lastError)) return MONITOR_ACCESS_ERRORS.captcha
+    if (/^(Account .* (?:is signed out|is not available)|The site asks)/i.test(row.lastError)) return MONITOR_ACCESS_ERRORS.login
+  }
+  if (row.lastErrorKind === 'unreachable' && /^(Account .* is not available|Reading the channel failed)/i.test(row.lastError)) {
+    return MONITOR_ACCESS_ERRORS.unreachable
+  }
+  return scrubDiagnostic(row.lastError, { keepLinks: [row.url] })
 }
 
 const MAX_CLARIFICATION_LENGTH = 10_000
@@ -476,7 +496,7 @@ export class ResearchReplies {
         verifiedAt: row.verifiedAt,
         lastRunAt: row.lastRunAt,
         lastSuccessAt: row.lastSuccessAt,
-        lastError: row.lastError ? scrubDiagnostic(row.lastError, { keepLinks: [row.url] }) : null,
+        lastError: threadError(row),
         lastErrorKind: row.lastErrorKind,
         threadState: row.threadState,
         removedAt: row.removedAt,
@@ -527,7 +547,7 @@ export class ResearchReplies {
     _account: Account,
     connector: Connector,
     ctx: ConnectorContext,
-    prefetched: RemoteDiscussion[] = []
+    _prefetched: RemoteDiscussion[] = []
   ): Promise<string> {
     const rows = this.core.db.prepare(`
       ${LINKED_THREAD_SELECT}
@@ -539,22 +559,16 @@ export class ResearchReplies {
 
     let added = 0
     let errors = 0
-    const byExternal = new Map(prefetched.map((d) => [d.externalId, d]))
     for (const row of rows) {
       const ref: StudyRef = { productId: channel.productId, studyId: row.studyId }
       try {
         const study = this.studies.require(ref)
         // Paused or ended studies stop all new scheduled reply reads without altering stored state.
         if (study.paused || study.stage === 'ended' || !this.core.acceptsNewWork()) continue
-        const candidate = byExternal.get(row.externalId)
-        const target = JSON.parse(row.targetJson) as ResearchDraftTarget
-        const validPrefetch = candidate && candidate.comments.length > 0 &&
-          candidate.externalId === row.externalId &&
-          redditThread(candidate.url, target.target) === row.externalId &&
-          parseSubreddit(candidate.url)?.toLowerCase() === parseSubreddit(target.target)?.toLowerCase()
-          ? candidate
-          : undefined
-        const outcome = await this.syncThread(ref, row, { scheduled: true, connector, ctx, prefetched: validPrefetch })
+        // The ordinary monitoring snapshot may be older than a manual refresh
+        // that finished while monitoring processed inbox/triage. Read within
+        // the same serialization queue as manual refresh; never reuse it.
+        const outcome = await this.syncThread(ref, row, { scheduled: true, connector, ctx })
         added += outcome.added
         if (outcome.failed) errors += 1
       } catch (error) {
@@ -572,7 +586,7 @@ export class ResearchReplies {
    * Called by MonitorFlow when a channel cycle fails or suspends before reading (login expired, CAPTCHA, takeover, network error).
    * Records the access error on linked threads of active (non-paused, non-ended) studies without resetting accumulated replies.
    */
-  noteChannelAccessError(channelId: Id, detail: string, kind: ResearchThreadErrorKind): void {
+  noteChannelAccessError(channelId: Id, reason: 'login' | 'captcha' | 'takeover' | 'unreachable'): void {
     const channel = this.core.db.prepare('SELECT product_id FROM channels WHERE id = ?').get(channelId) as { product_id: Id } | undefined
     if (!channel) return
     const rows = this.core.db.prepare(`
@@ -583,9 +597,11 @@ export class ResearchReplies {
          AND json_extract(l.target_json, '$.channelId') = ?
     `).all(channel.product_id, channelId) as { id: Id; url: string }[]
     if (!rows.length) return
+    const detail = MONITOR_ACCESS_ERRORS[reason]
+    const kind = reason === 'captcha' ? 'login' : reason
     const now = this.core.clock.now().toISOString()
     for (const row of rows) {
-      this.recordError(row.id, now, scrubDiagnostic(detail, { keepLinks: [row.url] }), kind)
+      this.recordError(row.id, now, detail, kind)
     }
     this.core.events.changed('research')
   }
@@ -605,7 +621,7 @@ export class ResearchReplies {
   private async syncThread(
     ref: StudyRef,
     row: LinkedThreadRow,
-    options: { scheduled: boolean; connector?: Connector; ctx?: ConnectorContext; prefetched?: RemoteDiscussion }
+    options: { scheduled: boolean; connector?: Connector; ctx?: ConnectorContext }
   ): Promise<{ added: number; failed: boolean }> {
     const previous = this.inflight.get(row.id) ?? Promise.resolve()
     let outcome = { added: 0, failed: false }
@@ -624,7 +640,7 @@ export class ResearchReplies {
   private async runThreadSync(
     ref: StudyRef,
     row: LinkedThreadRow,
-    options: { scheduled: boolean; connector?: Connector; ctx?: ConnectorContext; prefetched?: RemoteDiscussion }
+    options: { scheduled: boolean; connector?: Connector; ctx?: ConnectorContext }
   ): Promise<{ added: number; failed: boolean }> {
     const study = this.studies.require(ref)
     if (study.paused || study.stage === 'ended' || !this.core.acceptsNewWork()) {
@@ -675,7 +691,7 @@ export class ResearchReplies {
 
     // Own identity check: fail closed if no identity is known so own messages are never counted as buyer evidence.
     const flowStore = new FlowStore(this.core)
-    const ownIdentities = new Set(flowStore.productAccounts(study.productId, channel.accountId).map((a) => normalizeIdentity(a.identity)))
+    const ownIdentities = new Set(flowStore.productAccounts(study.productId, channel.accountId).filter((account) => account.platform === channel.platform).map((a) => normalizeIdentity(a.identity)))
     if (target.identity) ownIdentities.add(normalizeIdentity(target.identity))
     ownIdentities.delete('')
     if (ownIdentities.size === 0) {
@@ -691,26 +707,22 @@ export class ResearchReplies {
     const removedCommentIds = new Set<string>()
     const revision = this.evidence.removalRevision(ref, row.url)
     let sealed: ResearchRead<RemoteDiscussion | null>
-    if (options.prefetched && revision === 0) {
-      sealed = ResearchRead.seal(options.prefetched)
-    } else {
-      try {
-        const onRemoved = (id: string) => {
-          if (id === row.externalId) removedThread = true
-          else if (/^t1_[a-z0-9]{1,12}$/i.test(id)) removedCommentIds.add(id)
-        }
-        const fetched = await connector.fetchThread(ctx, row.externalId, onRemoved)
-        sealed = ResearchRead.seal(fetched)
-      } catch (error) {
-        if (this.evidence.removalRevision(ref, row.url) !== revision) return { added: 0, failed: false }
-        if (error instanceof TakeoverError) {
-          return fail('You are controlling the browser; refresh resumes when you hand it back.', 'takeover')
-        }
-        if (authIssueOf(error) === 'login') {
-          return fail('Sign in to the selected Reddit account to refresh replies.', 'login')
-        }
-        return fail('The thread could not be reached. Accumulated replies are kept.', 'unreachable')
+    try {
+      const onRemoved = (id: string) => {
+        if (id === row.externalId) removedThread = true
+        else if (/^t1_[a-z0-9]{1,12}$/i.test(id)) removedCommentIds.add(id)
       }
+      const fetched = await connector.fetchThread(ctx, row.externalId, onRemoved, { requireCompleteComments: true })
+      sealed = ResearchRead.seal(fetched)
+    } catch (error) {
+      if (this.evidence.removalRevision(ref, row.url) !== revision) return { added: 0, failed: false }
+      if (error instanceof TakeoverError) {
+        return fail('You are controlling the browser; refresh resumes when you hand it back.', 'takeover')
+      }
+      if (authIssueOf(error) === 'login') {
+        return fail('Sign in to the selected Reddit account to refresh replies.', 'login')
+      }
+      return fail('The thread could not be reached. Accumulated replies are kept.', 'unreachable')
     }
 
     // A newer connector read already saw a removal while this read was in flight.
@@ -807,12 +819,17 @@ export class ResearchReplies {
     for (const c of discussion.comments) {
       if (!c.externalId || seenIds.has(c.externalId) || removedCommentIds.has(c.externalId)) continue
       seenIds.add(c.externalId)
-      const isOwn = ownIdentities.has(normalizeIdentity(c.author)) || ownResultIds.has(c.externalId)
-      const hash = commentBodyHash(c.body)
-      const authorKey = isOwn ? 'own' : sha256(`${study.id}:${row.externalId}:${normalizeIdentity(c.author) || c.externalId}`).slice(0, 32)
-      const storyKey = isOwn ? null : authorKey
       const url = commentUrl(row.url, c)
       const existing = existingByExternal.get(c.externalId)
+      const identity = normalizeIdentity(c.author)
+      const unknownAuthor = !identity || /^\[(?:removed|deleted)\]$/i.test(identity)
+      const isOwn = Boolean(existing?.isOwn) || ownIdentities.has(identity) || ownResultIds.has(c.externalId) || this.evidence.knownOwn(study.productId, canonicalAddress(url) ?? url)
+      const hash = commentBodyHash(c.body)
+      const buyerKey = unknownAuthor && existing && !existing.isOwn
+        ? existing.authorKey
+        : sha256(`${study.id}:${row.externalId}:${unknownAuthor ? c.externalId : identity}`).slice(0, 32)
+      const authorKey = isOwn ? 'own' : buyerKey
+      const storyKey = isOwn ? null : authorKey
       if (existing && !existing.isOwn && isOwn) reclassifiedOwn.add(c.externalId)
       incoming.push({
         messageExternalId: c.externalId,
@@ -1014,7 +1031,7 @@ export class ResearchReplies {
       const safe = Boolean(ai?.labels && minimize(baseInput).ok)
       if (!safe && b.allObserved) extractionError ??= 'Reply extraction could not finish. Refresh the thread to retry its AI labels.'
       const input = safe ? baseInput : b.existingEvidenceId && !b.supportRemoved ? null : fallback
-      return { bundle: b, input, pending: !safe }
+      return { bundle: b, input, pending: !safe, names }
     })
 
     // Commit atomically: evidence intake -> thread messages -> story verifiability -> thread status -> study reply count.
@@ -1023,7 +1040,7 @@ export class ResearchReplies {
     tx(this.core.db, () => {
       // Recheck pause/end/ownership at the write boundary after awaited extraction.
       this.studies.startJob(ref, (current) => current)
-      const originalIsOwn = ownIdentities.has(normalizeIdentity(discussion.author)) || ownResultIds.has(discussion.externalId)
+      const originalIsOwn = ownIdentities.has(normalizeIdentity(discussion.author)) || ownResultIds.has(discussion.externalId) || this.evidence.knownOwn(study.productId, canonicalAddress(row.url) ?? row.url)
       this.core.db.prepare('UPDATE research_linked_threads SET original_is_own = ? WHERE id = ?')
         .run(Number(originalIsOwn), row.id)
 
@@ -1041,6 +1058,7 @@ export class ResearchReplies {
           evidenceId = result.added[0] ?? result.updated[0] ?? result.unchanged[0] ?? evidenceId
           if (evidenceId && b.allObserved && !result.refused.length) replacedSupport.add(evidenceId)
         }
+        this.evidence.scrubRetainedAliases(ref, [...new Set([...b.aliasIds, ...(evidenceId ? [evidenceId] : [])])], item.names)
         if (evidenceId) evidenceByStory.set(b.storyKey, evidenceId)
         pendingByStory.set(b.storyKey, item.pending || !evidenceId)
       }
@@ -1201,6 +1219,10 @@ export class ResearchReplies {
     const url = publicAddress(input.url)
     if (!url) throw new ApiError('invalid_input', 'Use a public thread link without personal data or credentials.')
     const summary = requireText(input.summary, 'The summary')
+    const address = canonicalAddress(url)
+    if (address && this.evidence.messageAlias(ref.studyId, address)) {
+      throw new ApiError('invalid_state', 'This link already belongs to a grouped reply. Correct or restore that story in Answers.')
+    }
 
     let channelId: Id | null = null
     let channelLabel: string
@@ -1269,6 +1291,9 @@ export class ResearchReplies {
 
       const text = requireText(rawText, 'The clarification text')
       if (text.length > MAX_CLARIFICATION_LENGTH) throw new ApiError('invalid_input', 'The clarification draft is too long.')
+      if (withoutPersonalData(text) !== text) {
+        throw new ApiError('invalid_input', 'Research drafts must not contain personal data. Remove names, contacts and exact birth dates before saving.')
+      }
 
       const previous = this.core.db.prepare(`
         SELECT id, version, text, rejected_at AS rejectedAt

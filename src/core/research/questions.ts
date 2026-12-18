@@ -18,6 +18,8 @@ import { contentHash } from '../pipeline/hash'
 import { normalizeIdentity, sha256 } from '../pipeline/util'
 import type { ResearchEvidence } from './evidence'
 import { publicAddress, redditThread } from './search-reader'
+import { childNames, withoutPersonalData } from './scrub'
+import { FlowStore } from '../pipeline/store'
 import type { ResearchStudies } from './studies'
 
 type DraftRow = Omit<ResearchDraftVersion, 'target' | 'review' | 'targetCurrent'> & {
@@ -34,7 +36,7 @@ type ThreadRow = Omit<ResearchLinkedThread, 'target' | 'originalAuthorMatches'> 
 function suggestion(study: ResearchStudy, language = 'English'): ResearchQuestionsView['suggestion'] {
   const locale = language === 'Russian' ? 'ru' : 'en'
   const questionMatches = /[\u0400-\u04ff]/i.test(study.question) === (locale === 'ru')
-  const title = questionMatches ? study.question.slice(0, 300) : translateText('Could you share a relevant past experience?', locale)
+  const title = questionMatches ? withoutPersonalData(study.question).slice(0, 300) : translateText('Could you share a relevant past experience?', locale)
   const text = translateText('Thinking back to a time when you faced this question, what happened? What was difficult, what did you try, and how did it turn out? Did you pay for any help? Both good and bad experiences are welcome.', locale)
   return language === 'English' || language === 'Russian' ? { title, text } : { title: '', text: '' }
 }
@@ -135,6 +137,11 @@ export class ResearchQuestions {
       if (title.length > 300 || researchDraftText(text, target.disclosure).length > 40000) {
         throw new ApiError('invalid_input', 'The research question is too long.')
       }
+      const exactText = [title, text, target.disclosure]
+      const names = exactText.flatMap(childNames)
+      if (exactText.some((value) => withoutPersonalData(value, { names }) !== value)) {
+        throw new ApiError('invalid_input', 'Research drafts must not contain personal data. Remove names, contacts and exact birth dates before saving.')
+      }
       if (previous && !previous.rejectedAt && previous.questionVersion === study.version &&
         previous.title === title && previous.text === text && previous.target.key === target.key && previous.target.disclosure === target.disclosure) return
       this.core.db.prepare(`
@@ -208,15 +215,20 @@ export class ResearchQuestions {
           this.studies.startJob(ref, () => undefined)
           if (removedId === externalId) this.evidence.observeRemoval(ref, address)
           else if (/^t1_/.test(removedId)) this.evidence.observeRemoval(ref, address, removedId)
-        })
+        }, { requireCompleteComments: true })
         // The returned permalink must identify the actual community, not merely the supplied post id.
         if (!post || post.externalId !== externalId || !publicAddress(post.url) ||
           redditThread(post.url, target.target) !== externalId ||
           parseSubreddit(post.url)?.toLowerCase() !== parseSubreddit(target.target)?.toLowerCase()) return null
         const author = normalizeIdentity(target.identity)
-        const productAuthors = new Set(this.core.repos.listChannels().filter((c) => c.productId === study.productId && c.platform === 'reddit')
-          .map((c) => normalizeIdentity(this.core.repos.account(c.accountId).identity)).filter(Boolean))
-        return { originalAuthorMatches: !!author && author === normalizeIdentity(post.author), originalIsOwn: productAuthors.has(normalizeIdentity(post.author)) }
+        const flowStore = new FlowStore(this.core)
+        const productAuthors = new Set(flowStore.productAccounts(study.productId, channel.accountId)
+          .filter((account) => account.platform === channel.platform).map((account) => normalizeIdentity(account.identity)).filter(Boolean))
+        const ownIds = new Set([...flowStore.confirmedExternalIds(channel.accountId), ...flowStore.productConfirmedExternalIds(channel)])
+        const originalIsOwn = productAuthors.has(normalizeIdentity(post.author)) || ownIds.has(post.externalId) || this.evidence.knownOwn(study.productId, address)
+        const ownCommentIds = post.comments.filter((comment) =>
+          productAuthors.has(normalizeIdentity(comment.author)) || ownIds.has(comment.externalId)).map((comment) => comment.externalId)
+        return { originalAuthorMatches: !!author && author === normalizeIdentity(post.author), originalIsOwn, ownCommentIds }
       } catch (error) {
         throw new ApiError('invalid_state', authIssueOf(error) === 'login'
           ? 'Sign in to the selected Reddit account before verifying the thread.'
@@ -233,6 +245,9 @@ export class ResearchQuestions {
       `).run(newId(), study.id, version, JSON.stringify(target), externalId, address,
         Number(verified.originalAuthorMatches), this.core.clock.now().toISOString(), Number(verified.originalIsOwn))
       if (verified.originalIsOwn) this.evidence.observeOwn(ref, address)
+      for (const id of verified.ownCommentIds) {
+        if (/^t1_[a-z0-9]+$/i.test(id)) this.evidence.observeOwn(ref, `${address}/_/${id.slice(3)}`)
+      }
       this.evidence.quarantineGenericThread(study.productId, channelId, externalId)
     })
     if (!verified) throw new ApiError('invalid_state', 'The thread could not be verified. Try again when it is accessible.')

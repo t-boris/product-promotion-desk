@@ -12,6 +12,7 @@ import type {
 } from '../../../../shared/research'
 import { getLocaleTag, useT } from '../../i18n'
 import { formatTime, type Tone } from '../../ui'
+import { AddressLink } from '../AddressLink'
 
 export const ASSUMPTION_STATE_LABELS: Record<AssumptionState, string> = {
   no_data: 'No data',
@@ -130,6 +131,12 @@ export function evidenceDisplayText(text: string, t: (value: string) => string):
 export function EvidenceSummary({ text }: { text: string }) {
   const t = useT()
   return <span translate="no">{evidenceDisplayText(text, t)}</span>
+}
+
+export function ResearchAddressLink({ url, showAddress = false, testId }: { url: string; showAddress?: boolean; testId?: string }) {
+  if (url === '[link removed for privacy]') return <span>Source address removed for privacy.</span>
+  if (!/^https?:\/\//i.test(url)) return <span>Source address unavailable.</span>
+  return <AddressLink url={url} testId={testId}>{showAddress ? url : 'Open the original'}</AddressLink>
 }
 
 export function RegionLabel({ region, geography }: { region: string; geography?: string }) {

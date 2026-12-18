@@ -643,6 +643,8 @@ export interface RemoteDiscussion {
 
 export interface ActivityBatch {
   discussions: RemoteDiscussion[]
+  /** Roots explicitly marked removed by the platform; inaccessible or omitted posts are absent. */
+  removedDiscussionIds?: string[]
   fetchedAt: IsoTime
 }
 
@@ -875,7 +877,7 @@ export interface Connector {
   /** Recent discussions with their comments, newest first. */
   fetchActivity(ctx: ConnectorContext, options: { limit: number }): Promise<ActivityBatch>
   // onRemoved (here and on listPosts) reports only explicit removal markers. A missing thread or a 404 alone tells us nothing.
-  fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void): Promise<RemoteDiscussion | null>
+  fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: { requireCompleteComments?: boolean }): Promise<RemoteDiscussion | null>
   /**
    * Optional (DEC-040): the posts of the channel written since `since`, newest first, at most `max`, each WITHOUT its comments (`comments` is empty): a cheap
    * list the AI triage judges by title. Read-only. Absent means the connector cannot list a channel's posts, so no triage is made for it. A post whose

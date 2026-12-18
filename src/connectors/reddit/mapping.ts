@@ -106,6 +106,8 @@ export interface ListingPage {
   posts: RedditPost[]
   /** Fullname to pass as `after` for the next page; null when the listing ends. */
   after: string | null
+  /** The page contained unusable post entries alongside any valid posts. */
+  incomplete?: true
 }
 
 /** What `after` may look like: a fullname. It goes into the next request's address, so nothing else is accepted. */
@@ -118,9 +120,11 @@ const AFTER_TOKEN = /^t[0-9]_[a-z0-9]{1,12}$/i
 export function mapListingPage(json: unknown): ListingPage | null {
   const posts = mapListing(json)
   if (!posts) return null
+  const children = commentChildren(json)!
+  const incomplete = posts.length < children.length ? true as const : undefined
   const after = asRecord(asRecord(json)?.data)?.after
-  if (after === undefined || after === null || after === '') return { posts, after: null }
-  return typeof after === 'string' && AFTER_TOKEN.test(after) ? { posts, after } : null
+  if (after !== undefined && after !== null && after !== '' && (typeof after !== 'string' || !AFTER_TOKEN.test(after))) return null
+  return { posts, after: typeof after === 'string' && after !== '' ? after : null, ...(incomplete ? { incomplete } : {}) }
 }
 
 function mapComment(data: Record<string, unknown>, fallbackBase: string): RemoteComment | { skipped: string } | null {
@@ -128,7 +132,7 @@ function mapComment(data: Record<string, unknown>, fallbackBase: string): Remote
   if (!fullname) return null
   const author = str(data.author)
   const body = str(data.body)
-  if (DELETED_NAMES.has(author) || DELETED_BODIES.has(body.trim()) || data.removal_reason || data.banned_by) return { skipped: fullname }
+  if (DELETED_BODIES.has(body.trim()) || data.removal_reason || data.banned_by) return { skipped: fullname }
   if (typeof data.author !== 'string' || typeof data.body !== 'string') return null
   const permalink = str(data.permalink)
   return {

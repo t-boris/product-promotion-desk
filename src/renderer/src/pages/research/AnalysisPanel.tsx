@@ -1,8 +1,7 @@
 import { PAYMENT_STATES, STORY_SCENARIOS, type AnalysisResult, type AnalysisStory, type ResearchCount } from '../../../../shared/research'
 import { effectiveStoryOrigin, countStories, countUnits } from '../../../../shared/research-filters'
 import { Badge, Disclosure, Hint } from '../../ui'
-import { AddressLink } from '../AddressLink'
-import { ORIGIN_LABELS, PAYMENT_LABELS, SCENARIO_LABELS, CollectionIssue, EvidenceSummary } from './labels'
+import { ORIGIN_LABELS, PAYMENT_LABELS, SCENARIO_LABELS, CollectionIssue, EvidenceSummary, ResearchAddressLink } from './labels'
 
 function References({ ids, stories }: { ids: string[]; stories: AnalysisStory[] }) {
   const wanted = new Set(ids)
@@ -12,7 +11,7 @@ function References({ ids, stories }: { ids: string[]; stories: AnalysisStory[] 
         <li key={story.evidence.id}>
           <Badge>{ORIGIN_LABELS[effectiveStoryOrigin(story)]}</Badge>{' '}
           <EvidenceSummary text={story.evidence.summary} />{' '}
-          <AddressLink url={story.evidence.url}>Open the original</AddressLink>
+          <ResearchAddressLink url={story.evidence.url} />
         </li>
       ))}
     </ul>
@@ -39,6 +38,7 @@ export function AnalysisSummary({ result }: { result: AnalysisResult }) {
         <div><strong>{sample.messages.length}</strong><span>Identified buyer messages</span><small>{messageCounts.unconfirmed} <span>unconfirmed</span> · {messageCounts.unconfirmedLabels} <span>unconfirmed labels</span></small></div>
       </div>
       <Hint>Counts describe the collected sample. A story may contain several messages and test several assumptions.</Hint>
+      {sample.pendingLabels.evidenceIds.length > 0 && <Hint>Stories with payment or scenario labels awaiting extraction are omitted from the corresponding breakdown until labelled.</Hint>}
       {!sample.stories.evidenceIds.length && <Hint tone="warn">No included verifiable stories. There is insufficient evidence to assess demand.</Hint>}
       <div className="research-analysis-columns">
         <div className="stack">

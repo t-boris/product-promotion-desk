@@ -23,7 +23,7 @@ import type { RemoteComment, RemoteDiscussion, RemoteInboxItem } from '../ports'
 import type { Core } from '../core'
 import { oneLine } from '../assist/kit'
 import { newId } from '../db/database'
-import { refuseResearchRead } from '../research/intake'
+import { canonicalAddress, refuseResearchRead } from '../research/intake'
 import { researchExcerpt } from '../research/scrub'
 import { commentBodyHash } from './hash'
 import { postHash } from './reply-target'
@@ -104,7 +104,7 @@ export class Ingestor {
 
   /** Every login of the product writes as the product, and so does every confirmed send of it: what they wrote is our own, whichever login wrote it (DEC-010). */
   private ownMarks(channel: Channel, account: Account): { identities: Set<string>; resultIds: Set<string> } {
-    const identities = new Set(this.store.productAccounts(channel.productId, account.id).map((a) => normalizeIdentity(a.identity)))
+    const identities = new Set(this.store.productAccounts(channel.productId, account.id).filter((a) => a.platform === channel.platform).map((a) => normalizeIdentity(a.identity)))
     identities.delete('')
     return { identities, resultIds: new Set([...this.store.confirmedExternalIds(account.id), ...this.store.productConfirmedExternalIds(channel)]) }
   }
@@ -125,6 +125,25 @@ export class Ingestor {
     return (text, isOwn) => (isOwn ? text : researchExcerpt(text))
   }
 
+  /** Research sees the same trustworthy identity and explicit deletion markers as the generic reader. */
+  private observeResearch(channel: Channel, remote: RemoteDiscussion, ownIdentities: Set<string>, ownResultIds: Set<string>): boolean {
+    const evidence = this.core.services.researchEvidence
+    const guarded = evidence?.guardsThread(channel.id, remote.externalId) || evidence?.guardsThread(channel.id, remote.url)
+    if (!evidence || !guarded) return false
+    const root = canonicalAddress(remote.url)
+    if (!root) return true
+    if (ownIdentities.has(normalizeIdentity(remote.author)) || ownResultIds.has(remote.externalId)) evidence.observeOwnForProduct(channel.productId, root)
+    for (const comment of remote.comments) {
+      if (ownIdentities.has(normalizeIdentity(comment.author)) || ownResultIds.has(comment.externalId)) {
+        const address = channel.platform === 'reddit' && /^t1_[a-z0-9]+$/.test(comment.externalId)
+          ? `${root}/_/${comment.externalId.slice(3)}` : comment.url
+        evidence.observeOwnForProduct(channel.productId, address)
+      }
+    }
+    for (const id of remote.removedCommentIds ?? []) evidence.observeRemovalForProduct(channel.productId, root, id)
+    return true
+  }
+
   private apply(channel: Channel, account: Account, discussions: RemoteDiscussion[], baseline: boolean, newPosts = true): IngestResult {
     const now = this.store.now()
     const identity = normalizeIdentity(account.identity)
@@ -141,8 +160,9 @@ export class Ingestor {
     }
 
     for (const remote of discussions) {
+      const guarded = this.observeResearch(channel, remote, ownIdentities, ownResultIds)
       if (this.isLinkedResearchThread(channel.id, remote.externalId)) continue
-      const keep = this.keeper(channel.id, remote.externalId)
+      const keep = guarded ? (text: string, isOwn: boolean): string => isOwn ? text : researchExcerpt(text) : this.keeper(channel.id, remote.externalId)
       const ownPost = ownIdentities.has(normalizeIdentity(remote.author)) || ownResultIds.has(remote.externalId)
       const seen = this.upsertDiscussion(channel.id, { ...remote, title: keep(remote.title, ownPost), body: keep(remote.body, ownPost) }, now)
       const discussionId = seen.id
@@ -157,7 +177,8 @@ export class Ingestor {
       }
       for (const c of remote.comments) {
         result.comments++
-        const isOwn = ownIdentities.has(normalizeIdentity(c.author)) || ownResultIds.has(c.externalId)
+        const isOwn = ownIdentities.has(normalizeIdentity(c.author)) || ownResultIds.has(c.externalId) ||
+          (guarded && this.core.services.researchEvidence?.knownOwn(channel.productId, canonicalAddress(c.url) ?? '') === true)
         const existing = this.store.commentByExternalId(channel.id, c.externalId)
         if (!existing) {
           const stored = this.insertComment(channel.id, discussionId, c, baseline, isOwn, now, keep)
@@ -168,7 +189,7 @@ export class Ingestor {
           }
           continue
         }
-        if (this.updateExisting(existing, c, isOwn, now, keep)) result.changedComments++
+        if (this.updateExisting(existing, c, isOwn, now, keep, guarded)) result.changedComments++
       }
     }
     return result
@@ -221,13 +242,14 @@ export class Ingestor {
   }
 
   /** Updates a rediscovered comment in place. Returns true when its body changed. */
-  private updateExisting(existing: Comment, c: RemoteComment, isOwn: boolean, now: string, keep: (text: string, isOwn: boolean) => string): boolean {
+  private updateExisting(existing: Comment, c: RemoteComment, isOwn: boolean, now: string, keep: (text: string, isOwn: boolean) => string, guarded = false): boolean {
     const hash = commentBodyHash(c.body)
     const changed = hash !== existing.contentHash || c.url !== existing.url
+    const owned = isOwn || (!guarded && existing.isOwn)
     this.core.db
       // What the platform says of a hidden comment replaces what is kept; a platform that does not say leaves it as it is.
       .prepare('UPDATE comments SET last_seen_at = ?, body = ?, content_hash = ?, url = ?, is_own = ?, hidden = COALESCE(?, hidden) WHERE id = ?')
-      .run(now, keep(c.body, existing.isOwn || isOwn), hash, c.url, existing.isOwn || isOwn ? 1 : 0, c.hidden === undefined ? null : c.hidden ? 1 : 0, existing.id)
+      .run(now, keep(c.body, owned), hash, c.url, owned ? 1 : 0, c.hidden === undefined ? null : c.hidden ? 1 : 0, existing.id)
 
     const opp = this.store.opportunityForComment(existing.id)
     if (!opp) return changed
@@ -290,6 +312,13 @@ export class Ingestor {
     const result: InboxIngestResult = { stored: 0, newOpportunities: 0, relabelled: 0 }
 
     for (const item of items) {
+      const thread = threads.get(item.discussionExternalId)
+      if (thread) this.observeResearch(channel, thread, ownIdentities, ownResultIds)
+      const evidence = this.core.services.researchEvidence
+      if (evidence?.guardsThread(channel.id, item.discussionExternalId) &&
+          (ownIdentities.has(normalizeIdentity(item.comment.author)) || ownResultIds.has(item.comment.externalId))) {
+        evidence.observeOwnForProduct(channel.productId, item.comment.url)
+      }
       if (this.isLinkedResearchThread(channel.id, item.discussionExternalId)) continue
       const c = item.comment
       const existing = this.store.commentByExternalId(channel.id, c.externalId)
@@ -371,9 +400,10 @@ export class Ingestor {
 
   private applyTriagedPost(channel: Channel, account: Account, post: RemoteDiscussion, relation: string): TriagedPostResult {
     const blocked = (reason: string): TriagedPostResult => ({ opportunity: null, opened: false, blocked: reason })
+    const { identities: ownIdentities, resultIds: ownResultIds } = this.ownMarks(channel, account)
+    this.observeResearch(channel, post, ownIdentities, ownResultIds)
     if (this.isLinkedResearchThread(channel.id, post.externalId)) return blocked('This thread belongs to a research study; automatic replies are disabled.')
     if (normalizeIdentity(account.identity) === '') return blocked(IDENTITY_UNKNOWN_REASON)
-    const { identities: ownIdentities, resultIds: ownResultIds } = this.ownMarks(channel, account)
     if (ownIdentities.has(normalizeIdentity(post.author)) || ownResultIds.has(post.externalId)) return blocked(OWN_POST_REASON)
     if (post.locked === true || post.archived === true) return blocked(LOCKED_POST_REASON)
 

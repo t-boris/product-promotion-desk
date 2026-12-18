@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RESEARCH_STAGES, type ResearchStage, type StudyContext, type StudyDetail } from '../../../../shared/research'
+import { EVIDENCE_LIMITS, RESEARCH_STAGES, type ResearchStage, type StudyContext, type StudyDetail } from '../../../../shared/research'
 import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { Button, Card, Disclosure, ErrorNote, Field, Hint, useOpenForm } from '../../ui'
@@ -28,6 +28,9 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
   const [changes, setChanges] = useState<Partial<StudyContext>>({})
   const [touched, setTouched] = useState(false)
   const blank = !question.trim()
+  const hypothesis = changes.hypothesis ?? study?.hypothesis ?? ''
+  const hypothesisChanged = !study || hypothesis.trim() !== study.hypothesis
+  const assumptionTooLong = hypothesisChanged && hypothesis.split(/\r?\n/).some((line) => line.trim().length > EVIDENCE_LIMITS.field)
   const changed = !study || question.trim() !== study.question || stage !== study.stage ||
     CONTEXT_FIELDS.some(([key]) => changes[key] !== undefined && changes[key]?.trim() !== study[key])
   const [save, saving] = useAction(async () => {
@@ -42,7 +45,7 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
 
   return (
     <Card title={study ? 'Edit study' : 'New study'} className="study-form">
-      <form onSubmit={(event) => { event.preventDefault(); if (!blank && changed && !saving.busy) void save() }}>
+      <form onSubmit={(event) => { event.preventDefault(); if (!blank && !assumptionTooLong && changed && !saving.busy) void save() }}>
         <Field label="Your question, in plain words">
           <textarea
             autoFocus className="input" required rows={3} value={question} disabled={saving.busy} data-testid="research-question"
@@ -81,10 +84,11 @@ export function StudyForm({ productId, study, onCancel, onSaved }: StudyFormProp
           </div>
         </Disclosure>
         {!changed && <Hint>No changes to save.</Hint>}
+        {assumptionTooLong && <Hint tone="warn">Each assumption must be at most 240 characters.</Hint>}
         <ErrorNote error={saving.error} />
         <div className="row study-form-actions">
           <Button onClick={onCancel} disabled={saving.busy}>Cancel</Button>
-          <Button type="submit" variant={variant} disabled={blank || !changed || saving.busy} data-testid="research-save">{study ? 'Save changes' : 'Create study'}</Button>
+          <Button type="submit" variant={variant} disabled={blank || assumptionTooLong || !changed || saving.busy} data-testid="research-save">{study ? 'Save changes' : 'Create study'}</Button>
         </div>
       </form>
     </Card>

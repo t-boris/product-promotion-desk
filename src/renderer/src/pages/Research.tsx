@@ -538,6 +538,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
                 sample={analysisView.current.sample}
                 filters={filters}
                 drilldown={drilldown}
+                privacyRedacted={!!selectedSnapshot?.privacyRedaction}
                 searchOpen={searchOpen}
                 onToggleSearch={setSearchOpen}
                 onClearFilters={() => handleFilterChange(DEFAULT_RESEARCH_FILTERS)}

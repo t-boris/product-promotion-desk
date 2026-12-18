@@ -11,8 +11,7 @@ import type { Id } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
-import { AddressLink } from '../AddressLink'
-import { EvidenceSummary } from './labels'
+import { EvidenceSummary, ResearchAddressLink } from './labels'
 import { DraftAuthor } from './QuestionsPanel'
 
 export function RepliesPanel({ study }: { study: ResearchStudy }) {
@@ -114,7 +113,7 @@ export function LinkedThreadCard({
         {thread.ownMessages > 0 && <span><span>Own messages excluded</span> · {thread.ownMessages}</span>}
         {thread.deletedMessages > 0 && <span><span>Deleted or unavailable</span> · {thread.deletedMessages}</span>}
       </div>
-      <AddressLink url={thread.url}>Open the original</AddressLink>
+      <ResearchAddressLink url={thread.url} />
       <DraftAuthor target={thread.target} />
       {thread.lastError && (
         <div data-testid="research-reply-error">
@@ -171,7 +170,7 @@ function ReplyStoryRow({
         <Badge tone="info">Reply to your question</Badge>
         <strong><EvidenceSummary text={story.evidence.summary} /></strong>
         {activeMessages > 1 && <Badge>{activeMessages} <span>messages in one story</span></Badge>}
-        {gone && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
+        {gone && <Badge tone="warn">No longer verifiable</Badge>}
         {!story.evidence.included && <Badge>Excluded by you</Badge>}
       </div>
       {story.evidence.quote && (
@@ -190,7 +189,7 @@ function ReplyStoryRow({
                   {msg.state === 'deleted' && <Badge tone="warn">Deleted</Badge>}
                   {msg.state === 'unavailable' && <Badge tone="warn">Unavailable</Badge>}
                   <span className="muted small">{msg.postedAt ? formatTime(msg.postedAt) : formatTime(msg.firstSeenAt)}</span>
-                  <AddressLink url={msg.url}>Open the original</AddressLink>
+                  <ResearchAddressLink url={msg.url} />
                 </div>
                 {msg.excerpt ? (
                   <p translate="no">{msg.excerpt}</p>
@@ -241,6 +240,10 @@ export function ClarificationEditor({
   const current = latest && !latest.rejectedAt && latest.targetActive ? latest : undefined
   const [text, setText] = useState(current?.text ?? thread.clarificationSuggestion ?? suggestion)
   const unchanged = !!current && current.text === text.trim()
+  const saveReason = !text.trim() ? 'Enter a clarification question.' : unchanged ? 'No changes to save.' : null
+  const reviewReason = !current || !unchanged
+    ? 'Save a clarification version before marking it reviewed.'
+    : current.review && !current.review.invalidatedAt ? 'This version is already reviewed locally.' : null
 
   const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
     if (operation === 'save') {
@@ -278,7 +281,7 @@ export function ClarificationEditor({
           className="stack"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!action.busy && !unchanged && text.trim()) void invoke('save')
+            if (!action.busy && !saveReason) void invoke('save')
           }}
         >
           <div className="muted small">
@@ -313,20 +316,22 @@ export function ClarificationEditor({
             )}
             <Button
               type="submit"
-              disabled={action.busy || unchanged || !text.trim()}
+              disabled={action.busy || !!saveReason}
               data-testid="research-clarification-save"
             >
               Save clarification version
             </Button>
             <Button
               type="button"
-              disabled={action.busy || !unchanged || !current || (!!current.review && !current.review.invalidatedAt)}
+              disabled={action.busy || !!reviewReason}
               onClick={() => void invoke('review')}
               data-testid="research-clarification-review"
             >
               Mark reviewed
             </Button>
           </div>
+          {saveReason && <Hint>{saveReason}</Hint>}
+          {reviewReason && <Hint>{reviewReason}</Hint>}
         </form>
       )}
       {story.clarifications.length > 0 && (
@@ -367,6 +372,9 @@ export function ManualLinkCard({
   const [summary, setSummary] = useState('')
   const [quote, setQuote] = useState('')
   const [region, setRegion] = useState('')
+  const attachReason = inactive
+    ? 'Resume the study before starting new work.'
+    : !url.trim() ? 'Enter a verifiable URL.' : !summary.trim() ? 'Enter a summary.' : null
 
   const [attach, action] = useAction(async () => {
     await call('research.replies.attachManualLink', {
@@ -400,19 +408,20 @@ export function ManualLinkCard({
               <div className="row source-top">
                 <Badge tone="info">Link you added</Badge>
                 <strong><EvidenceSummary text={item.summary} /></strong>
-                {item.source === 'unverifiable' && <Badge tone="warn">Original deleted · no longer verifiable</Badge>}
+                {item.source === 'unverifiable' && <Badge tone="warn">No longer verifiable</Badge>}
                 {item.channel && <span className="muted small" translate="no">{item.channel}</span>}
               </div>
-              <AddressLink url={item.url}>Open the original</AddressLink>
+              <ResearchAddressLink url={item.url} />
             </li>
           ))}
         </ul>
       )}
       <form
         className="stack"
+        data-testid="research-manual-form"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!action.busy && !inactive && url.trim() && summary.trim()) void attach()
+          if (!action.busy && !attachReason) void attach()
         }}
       >
         <fieldset className="search-fields" disabled={action.busy || inactive}>
@@ -504,12 +513,13 @@ export function ManualLinkCard({
         <div className="row study-form-actions">
           <Button
             type="submit"
-            disabled={action.busy || inactive || !url.trim() || !summary.trim()}
+            disabled={action.busy || !!attachReason}
             data-testid="research-manual-attach"
           >
             Attach verifiable link
           </Button>
         </div>
+        {attachReason && <Hint>{attachReason}</Hint>}
       </form>
     </Card>
   )

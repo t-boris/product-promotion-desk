@@ -80,7 +80,7 @@ export function QuestionsTab({
                         <button
                           type="button"
                           className="link-btn"
-                          onClick={() => onDrilldown('Question version', ids, { detail: `v${entry.version}`, detailLiteral: true })}
+                          onClick={() => onDrilldown('Question version', ids, { detail: `v${entry.version}`, detailLiteral: true, questionVersion: entry.version })}
                           data-testid={`research-version-answers-${entry.version}`}
                         >
                           {ids.length}
@@ -103,7 +103,7 @@ export function QuestionsTab({
                     <button
                       type="button"
                       className="link-btn"
-                      onClick={() => onDrilldown('Version unknown', unknownVersionStories.map((s) => s.evidence.id))}
+                      onClick={() => onDrilldown('Version unknown', unknownVersionStories.map((s) => s.evidence.id), { questionVersion: 'unknown' })}
                       data-testid="research-version-answers-unknown"
                     >
                       {unknownVersionStories.length}

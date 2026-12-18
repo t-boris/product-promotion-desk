@@ -108,6 +108,15 @@ describe('Reddit comment tree flattening', () => {
     expect(toDiscussion(sample, result.comments, false, [])).not.toHaveProperty('removedCommentIds')
   })
 
+  it('keeps a readable comment with an unavailable author distinct from a deleted body', () => {
+    const result = flattenComments(listing([
+      commentThing({ id: 'c1', author: '[deleted]', body: 'Still readable.' }),
+      commentThing({ id: 'c2', author: '[deleted]', body: '[deleted]' })
+    ]), permalink)
+    expect(result.comments).toEqual([expect.objectContaining({ externalId: 't1_c1', body: 'Still readable.' })])
+    expect(result.removedIds).toEqual(['t1_c2'])
+  })
+
   it('reports "load more" stubs without failing and ignores the placeholder id of continue-thread stubs', () => {
     const tree = listing([commentThing({ id: 'c1', replies: [moreStub(['x1', 'x2'])] }), moreStub(['_']), moreStub(['x3'])])
     const result = flattenComments(tree, permalink)

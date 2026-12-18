@@ -11,7 +11,7 @@ import { FlowStore } from '../pipeline/store'
 import { normalizeIdentity } from '../pipeline/util'
 import { AiError, type AiTask, type RemoteDiscussion } from '../ports'
 import type { ResearchEvidence } from './evidence'
-import { canonicalAddress, publicAddress, ResearchRead, type EvidenceInput } from './intake'
+import { canonicalAddress, ResearchRead, type EvidenceInput } from './intake'
 import { childNames, scrubText } from './scrub'
 import type { ResearchStudies } from './studies'
 import { assumptionsFor, LABEL_EXAMPLE, LABEL_INSTRUCTIONS, readLabels } from './labels'
@@ -87,15 +87,16 @@ function readBatch(raw: unknown, source: SearchSource, channel?: Channel, posts?
     }
     const names = Array.isArray(item.names) ? item.names.filter((n): n is string => typeof n === 'string' && n.length < 100).slice(0, 30) : []
     names.push(...(post?.names ?? []), ...childNames(item.summary), ...childNames(item.relevance))
-    const url = posts ? post?.url : publicAddress(item.url, names)
-    if (!url || (source.kind === 'link' && canonicalAddress(url) !== canonicalAddress(source.url))) {
+    const url = posts ? post?.url : typeof item.url === 'string' ? item.url : undefined
+    const address = canonicalAddress(url)
+    if (!url || !address || (source.kind === 'link' && address !== canonicalAddress(source.url))) {
       issue ??= 'failed'
       continue
     }
     // For connected sources even the date comes from the reader. The model cannot fill in missing metadata.
     const region = typeof item.region === 'string' && !/^(unknown|not (?:stated|known)|n\/a|неизвестно)$/i.test(item.region.trim()) ? item.region : ''
     const labels = readLabels(item)
-    items.set(canonicalAddress(url)!, {
+    items.set(address, {
       url, origin: source.kind === 'link' ? 'owner_link' : post ? 'community' : 'web_search',
       channelId: channel?.id, channel: channel?.target ?? new URL(url).hostname.replace(/^www\./, ''),
       publishedAt: post ? post.postedAt : typeof item.publishedAt === 'string' ? item.publishedAt : null,
@@ -142,7 +143,7 @@ export class SearchReader {
           const externalId = redditThread(source.url, channel.target)
           if (!externalId) return outcome('failed')
           const thread = await this.evidence.checkThread(ref, { channelId: channel.id, externalId, url: source.url }, async () => {
-            const post = await connector.fetchThread(ctx, externalId, onRemoved)
+            const post = await connector.fetchThread(ctx, externalId, onRemoved, { requireCompleteComments: true })
             dispatch(() => {})
             return post && post.externalId === externalId && redditThread(post.url, ctx.channel.target) === externalId ? post : null
           })
@@ -166,7 +167,7 @@ export class SearchReader {
           if (source.kind === 'link') return outcome('removed')
         }
         const flow = new FlowStore(this.core)
-        const own = new Set(flow.productAccounts(study.productId, channel.accountId).map((a) => normalizeIdentity(a.identity)))
+        const own = new Set(flow.productAccounts(study.productId, channel.accountId).filter((account) => account.platform === channel?.platform).map((a) => normalizeIdentity(a.identity)))
         const ownIds = new Set([...flow.confirmedExternalIds(channel.accountId), ...flow.productConfirmedExternalIds(channel)])
         own.delete('')
         posts = []

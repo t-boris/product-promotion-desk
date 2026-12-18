@@ -8,6 +8,10 @@ const clean = (text: string, names: string[] = []): string => scrubText(text, 50
 
 describe('children\'s names', () => {
   it.each([
+    ['my daughter (Sophia) paid for a package', `my daughter (${NAME}) paid for a package`],
+    ['My son Will turned 5 and Will liked it', `My son ${NAME} turned 5 and ${NAME} liked it`],
+    ['Mi hija Sofía eligió un salón', `Mi hija ${NAME} eligió un salón`],
+    ['mi hijo pequeño se llama Mateo', `mi hijo pequeño se llama ${NAME}`],
     ['My son Liam wanted a bounce house', `My son ${NAME} wanted a bounce house`],
     ['our daughter, Emma-Rose, cried', `our daughter, ${NAME}, cried`],
     ['Our 5yo Mia loved it', `Our 5yo ${NAME} loved it`],
@@ -33,12 +37,17 @@ describe('children\'s names', () => {
     expect(clean('My son Liam is shy. Liam hid, and LIAM cried.')).toBe(`My son ${NAME} is shy. ${NAME} hid, and ${NAME} cried.`)
     expect(clean('Will came late and we will rebook', ['will'])).toBe(`${NAME} came late and we will rebook`)
     expect(childNames('My kid And I went. Mom\'s birthday was fun. the boy was happy')).toEqual([])
+    expect(clean('Offer kids dance classes and kids menu. Ask if kids enjoy parties.')).toBe('Offer kids dance classes and kids menu. Ask if kids enjoy parties.')
     expect(clean('Test a baby shower package with kids activities. Offer child care and baby toys.')).toBe('Test a baby shower package with kids activities. Offer child care and baby toys.')
   })
 })
 
 describe('contacts, addresses and dates', () => {
   it.each([
+    ['DM me on Instagram partyplanner', `${CONTACT}`],
+    ['call 305-555-1212 305-555-1111', `call ${CONTACT} ${CONTACT}`],
+    ['write to maria at gmail dot com or maria arroba gmail punto com', `write to ${CONTACT} or ${CONTACT}`],
+    ['vive en calle Serrano 17, piso 3', `vive en ${PLACE}`],
     ['mail me at Jane.Doe+party@example.co.uk please', `mail me at ${CONTACT} please`],
     ['send to jane (at) gmail.com or party [at] mail [dot] net', `send to ${CONTACT} or ${CONTACT}`],
     ['call 305-555-1234 or (305) 555 1234 or +1 305.555.1234', `call ${CONTACT} or ${CONTACT} or ${CONTACT}`],
@@ -63,7 +72,7 @@ describe('contacts, addresses and dates', () => {
   ])('%s', (text, expected) => expect(clean(text)).toBe(expected))
 
   it('keeps what is not personal: money, counts, spans of years, a month with a year, a community', () => {
-    const kept = 'We paid $1,200 for 25 kids in March 2024, 3 hours each way, between 2019-2024, 5 stars on r/Miami; it cost 1500 and took 2.5 hours'
+    const kept = 'We paid $1,200 for 25 kids in March 2024, 3 hours each way, between 2019-2024, 5 stars on r/Miami; it cost 1500 and took 2.5 hours; Paid 1500-2000'
     expect(clean(kept)).toBe(kept)
   })
 })

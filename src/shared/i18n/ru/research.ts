@@ -559,6 +559,27 @@ export const RU_RESEARCH: Record<string, string> = {
   'Study changes saved.': 'Изменения исследования сохранены.',
   'Retry analysis': 'Повторить загрузку анализа',
   'Saved conclusion records': 'Данные сохранённого вывода',
-  'These records show the evidence and labels as they were when this conclusion was saved.': 'Здесь показаны данные и метки на момент сохранения вывода.'
+  'These records show the evidence and labels as they were when this conclusion was saved.': 'Здесь показаны данные и метки на момент сохранения вывода.',
+  'All collected stories are excluded or unavailable. This is not evidence of zero demand.': 'Все собранные истории исключены или недоступны. Это не означает нулевой спрос.',
+  'Inspect the excluded or unverifiable stories below.': 'Посмотрите исключённые или непроверяемые истории ниже.',
+  'No longer verifiable. Not used in new conclusions. Earlier conclusions are unchanged.': 'Больше нельзя проверить. В новых выводах не учитывается. Прежние выводы не изменились.',
+  'Enter a clarification question.': 'Введите уточняющий вопрос.',
+  'Save a clarification version before marking it reviewed.': 'Сохраните версию уточнения перед отметкой о проверке.',
+  'Enter a verifiable URL.': 'Введите проверяемую ссылку.',
+  'Enter a summary.': 'Введите краткое описание.',
+  'Data is already marked as insufficient.': 'Данные уже отмечены как недостаточные.',
+  'No changes to the conclusion correction.': 'Исправление вывода не изменено.',
+  'Personal details have been removed from this saved conclusion. Its historical counts and findings are retained.': 'Из сохранённого вывода удалены личные данные. Исторические подсчёты и выводы сохранены.',
+  'Source address unavailable.': 'Адрес источника недоступен.',
+  'Source address removed for privacy.': 'Адрес источника удалён для защиты личных данных.',
+  'Research diagnostic removed for privacy.': 'Диагностическая запись исследования удалена для защиты личных данных.',
+  'Payment label awaiting extraction': 'Метка оплаты ожидает извлечения',
+  'Scenario label awaiting extraction': 'Метка сценария ожидает извлечения',
+  'Stories with payment or scenario labels awaiting extraction are omitted from the corresponding breakdown until labelled.': 'Истории, ожидающие извлечения метки оплаты или сценария, не входят в соответствующую разбивку до присвоения меток.',
+  'Labelling research story': 'Присваиваю метки истории покупателя',
+  'Each assumption must be at most 240 characters.': 'Каждое предположение должно содержать не более 240 символов.',
+  'Research drafts must not contain personal data. Remove names, contacts and exact birth dates before saving.': 'Черновики исследования не должны содержать личные данные. Удалите имена, контакты и точные даты рождения перед сохранением.',
+  'This link already belongs to a grouped reply. Correct or restore that story in Answers.': 'Эта ссылка уже входит в группу ответов. Исправьте или восстановите соответствующую историю на вкладке «Ответы».',
+  'Some replies need a complete source refresh before AI labelling.': 'Для некоторых ответов нужно полностью обновить источник перед присвоением меток ИИ.'
 
 }
