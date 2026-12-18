@@ -975,5 +975,26 @@ DROP TABLE research_migration_identities;
 DROP TABLE research_migration_accounts;
 DROP TABLE research_migration_guard;
 `
+  },
+  {
+    id: 428,
+    name: 'research: reduce every generic copy of a guarded thread once',
+    sql: `
+-- Earlier versions reduced discussions, comments, findings and finding_comments of a thread a study guards. What a stranger said is also kept
+-- in people_interactions, finding_images, finding_translations and finding_assists. Which rows belong to a guarded thread is decided by the
+-- application (the same function that guards a thread when it is named for a study), so this only leaves the request: research takes it at
+-- its next start and removes it.
+INSERT INTO settings (key, value) VALUES ('research.minimize_guarded_copies', 'pending')
+ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+`
+  },
+  {
+    id: 429,
+    name: 'research assumption state remembers the stories it was confirmed for',
+    sql: `
+-- The stories counted for and against when the owner confirmed the state. NULL for a state confirmed before this
+-- was recorded: such a card is marked only when the suggested state differs from the confirmed one.
+ALTER TABLE research_assumption_states ADD COLUMN evidence_key TEXT;
+`
   }
 ]

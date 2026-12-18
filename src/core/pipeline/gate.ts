@@ -264,7 +264,9 @@ export class SendGate {
     if (approval.approvedBy === 'auto_rule') {
       // Automatic replies are disabled for research threads (REQ-021).
       const discussion = opp.discussionId ? this.store.discussion(opp.discussionId) : null
-      if (discussion && this.core.services.researchEvidence?.isLinkedThread(channel.id, discussion.externalId)) {
+      // The same holds for a thread a research search keeps as a buyer story: other people's text there is not stored.
+      const research = this.core.services.researchEvidence
+      if (discussion && (research?.isLinkedThread(channel.id, discussion.externalId) || research?.guardsThread(channel.id, discussion.externalId))) {
         return block('review', 'auto_rule_refused', 'Automatic replies are disabled for research threads.')
       }
       // Whatever approved it, a reply to a new post is the owner's to send (DEC-039): an automatic approval of one is never honoured.

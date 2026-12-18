@@ -1,5 +1,6 @@
 import {
   PAYMENT_STATES,
+  STORY_LABELS,
   STORY_SCENARIOS,
   type AnalysisResult,
   type AnalysisStory,
@@ -12,7 +13,8 @@ import {
   type ResearchTheme,
   type ResearchUnit,
   type Stance,
-  type StoryLabel
+  type StoryLabel,
+  type StoryStance
 } from './research'
 import type { Id } from './types'
 
@@ -64,9 +66,23 @@ export function storyLabelsPending(story: AnalysisStory): boolean {
   return !story.labelled || Boolean(story.pendingQuestionVersions?.length) || Boolean(story.awaitingSourceRefresh)
 }
 
+/**
+ * A label the AI has not produced yet: the story still waits for labelling and the owner gave no value of their own.
+ * Its stored value is a placeholder. It is never counted, never offered for confirmation and never an unconfirmed AI label.
+ */
+export function labelAwaitingAi(story: AnalysisStory, label: StoryLabel): boolean {
+  return !story.labelled && story.reviews[label] === 'unconfirmed'
+}
+
+/** The same for a stance link: the story, or this question version of it, still waits for labelling. */
+export function stanceAwaitingAi(story: AnalysisStory, stance: StoryStance): boolean {
+  return stance.review === 'unconfirmed' &&
+    (!story.labelled || Boolean(story.pendingQuestionVersions?.includes(stance.questionVersion)))
+}
+
 /** Pending extraction is distinct from a known no-data or other label. An explicit owner review still supplies a value. */
 export function hasClassification(story: AnalysisStory, label: 'payment' | 'scenario'): boolean {
-  return story.labelled || story.reviews[label] !== 'unconfirmed'
+  return !labelAwaitingAi(story, label)
 }
 
 export function versionScopedStory(story: AnalysisStory, version: QuestionVersionFilter): AnalysisStory {
@@ -109,18 +125,20 @@ export function hasNarrowingFilters(filters: ResearchFilters): boolean {
   )
 }
 
-export function storyHasUnconfirmed(story: AnalysisStory): boolean {
-  return (
-    Object.values(story.reviews).includes('unconfirmed') ||
-    story.stances.some((stance) => stance.review === 'unconfirmed')
-  )
+/** AI labels among `labels` that the owner has not reviewed. A placeholder that waits for the AI is not one of them. */
+function unconfirmedAmong(story: AnalysisStory, labels: readonly StoryLabel[]): number {
+  return labels.filter((label) => story.reviews[label] === 'unconfirmed' && !labelAwaitingAi(story, label)).length
 }
 
 export function storyUnconfirmedLabelCount(story: AnalysisStory): number {
   return (
-    Object.values(story.reviews).filter((review) => review === 'unconfirmed').length +
-    story.stances.filter((stance) => stance.review === 'unconfirmed').length
+    unconfirmedAmong(story, STORY_LABELS) +
+    story.stances.filter((stance) => stance.review === 'unconfirmed' && !stanceAwaitingAi(story, stance)).length
   )
+}
+
+export function storyHasUnconfirmed(story: AnalysisStory): boolean {
+  return storyUnconfirmedLabelCount(story) > 0
 }
 
 /**
@@ -136,30 +154,40 @@ export function suggestAssumptionState(forCount: number, againstCount: number): 
   return 'mixed'
 }
 
+/** One spelling of a region name: composed Unicode form, single inner spaces, no outer ones. */
+function regionName(region: string): string {
+  return region.normalize('NFC').replace(/\s+/gu, ' ').trim()
+}
+
 /**
- * Matches all non-inclusion filters. Stories without a region NEVER match a named region such as Miami.
+ * The one identity of a region for the filter options, the filter itself and every count.
+ * The same name typed in another Unicode form, letter case or spacing is the same region.
+ * Lower-casing is locale-independent, so the key does not depend on the computer's language.
  */
 export function regionKey(region: string): string {
-  return region.trim().toLocaleLowerCase()
+  return regionName(region).toLowerCase()
 }
 
 /** One display spelling for every normalized region, including an explicit unknown key. */
 export function researchRegions(stories: AnalysisStory[]): string[] {
   const names = new Map<string, string>()
   for (const story of stories) {
-    const region = story.evidence.region.trim()
+    const region = regionName(story.evidence.region)
     const key = regionKey(region)
     if (!names.has(key)) names.set(key, region)
   }
   return [...names.values()].sort()
 }
 
+/**
+ * Matches all non-inclusion filters. Stories without a region NEVER match a named region such as Miami.
+ */
 export function matchesNonInclusionFilters(story: AnalysisStory, filters: ResearchFilters): boolean {
   if (filters.region !== '*') {
-    const region = story.evidence.region.trim()
-    if (filters.region === '') {
+    const region = regionKey(story.evidence.region)
+    if (regionKey(filters.region) === '') {
       if (region !== '') return false
-    } else if (regionKey(region) !== regionKey(filters.region)) {
+    } else if (region !== regionKey(filters.region)) {
       return false
     }
   }
@@ -174,7 +202,7 @@ export function matchesNonInclusionFilters(story: AnalysisStory, filters: Resear
   if (filters.payment !== 'all' && (!hasClassification(story, 'payment') || story.payment !== filters.payment)) return false
   const scoped = versionScopedStory(story, filters.questionVersion)
   if (filters.labels === 'unconfirmed' && !storyHasUnconfirmed(scoped)) return false
-  if (filters.labels === 'confirmed' && storyHasUnconfirmed(scoped)) return false
+  if (filters.labels === 'confirmed' && (storyHasUnconfirmed(scoped) || storyLabelsPending(scoped))) return false
   if (filters.labels === 'pending' && !storyLabelsPending(scoped)) return false
   if (filters.questionVersion !== 'all') {
     const versions = storyVersions(story)
@@ -221,18 +249,18 @@ export function filterAnswerStories(
     .map((story) => versionScopedStory(story, filters.questionVersion))
 }
 
-export function countStories(stories: AnalysisStory[], label?: StoryLabel): ResearchCount {
+/**
+ * A count with its exact membership. With `labels`, only those labels feed the count, so reviewing them brings
+ * its unconfirmed numbers to zero; without, every label and stance link of the stories does.
+ */
+export function countStories(stories: AnalysisStory[], labels?: StoryLabel | readonly StoryLabel[]): ResearchCount {
+  const feeding = labels === undefined ? undefined : typeof labels === 'string' ? [labels] : labels
+  const open = (story: AnalysisStory): number =>
+    feeding ? unconfirmedAmong(story, feeding) : storyUnconfirmedLabelCount(story)
   return {
     evidenceIds: stories.map((story) => story.evidence.id),
-    unconfirmed: stories.filter((story) =>
-      label ? story.reviews[label] === 'unconfirmed' : storyHasUnconfirmed(story)
-    ).length,
-    unconfirmedLabels: stories.reduce(
-      (total, story) =>
-        total +
-        (label ? Number(story.reviews[label] === 'unconfirmed') : storyUnconfirmedLabelCount(story)),
-      0
-    )
+    unconfirmed: stories.filter((story) => open(story) > 0).length,
+    unconfirmedLabels: stories.reduce((total, story) => total + open(story), 0)
   }
 }
 
@@ -262,6 +290,46 @@ export function countUnits(units: ResearchUnit[], stories: AnalysisStory[]) {
 }
 
 /**
+ * Every count of a sample except its thread and message units. The core summary and the filtered tabs
+ * both call this, so a number cannot differ between them.
+ */
+export function sampleCounts(
+  stories: AnalysisStory[],
+  replyIds: ReadonlySet<Id>,
+  knownMessages: ReadonlySet<Id>
+): Omit<ResearchSample, 'threads' | 'messages'> {
+  const isReply = (story: AnalysisStory): boolean =>
+    effectiveStoryOrigin(story) === 'reply' || replyIds.has(story.evidence.id)
+  const dates = stories.flatMap((story) => (story.evidence.publishedAt ? [story.evidence.publishedAt] : [])).sort()
+  return {
+    stories: countStories(stories),
+    found: countStories(stories.filter((story) =>
+      !isReply(story) && ['web_search', 'community'].includes(effectiveStoryOrigin(story)))),
+    replies: countStories(stories.filter(isReply)),
+    manual: countStories(stories.filter((story) => !isReply(story) && effectiveStoryOrigin(story) === 'owner_link')),
+    payment: Object.fromEntries(PAYMENT_STATES.map((value) => [
+      value,
+      countStories(stories.filter((story) => hasClassification(story, 'payment') && story.payment === value), 'payment')
+    ])) as ResearchSample['payment'],
+    scenarios: Object.fromEntries(STORY_SCENARIOS.map((value) => [
+      value,
+      countStories(stories.filter((story) => hasClassification(story, 'scenario') && story.scenario === value), 'scenario')
+    ])) as ResearchSample['scenarios'],
+    regions: researchRegions(stories).map((region) => ({
+      region,
+      count: countStories(stories.filter((story) => regionKey(story.evidence.region) === regionKey(region)))
+    })),
+    unknownDate: countStories(stories.filter((story) => !story.evidence.publishedAt)),
+    // A story that waits for labels has no known price yet. It is under pending labels, not here.
+    unknownPrice: countStories(stories.filter((story) => story.price === null && !labelAwaitingAi(story, 'price')), 'price'),
+    unknownMessages: countStories(stories.filter((story) => !knownMessages.has(story.evidence.id))),
+    pendingLabels: countStories(stories.filter(storyLabelsPending)),
+    earliestDate: dates[0] ?? null,
+    latestDate: dates.at(-1) ?? null
+  }
+}
+
+/**
  * Computes sample counts over a filtered subset of included verifiable stories,
  * reusing the exact canonical thread and message unit identities from the server sample.
  */
@@ -272,119 +340,112 @@ export function computeFilteredSample(
   const allowed = new Set(filteredIncluded.map((story) => story.evidence.id))
   const threads = subsetUnits(baseSample.threads, allowed)
   const messages = subsetUnits(baseSample.messages, allowed)
-  const knownMessages = new Set(messages.flatMap((unit) => unit.evidenceIds))
-  const replyIds = new Set(baseSample.replies.evidenceIds)
-  const replies = filteredIncluded.filter(
-    (story) => effectiveStoryOrigin(story) === 'reply' || replyIds.has(story.evidence.id)
-  )
-  const found = filteredIncluded.filter(
-    (story) =>
-      !replyIds.has(story.evidence.id) &&
-      (effectiveStoryOrigin(story) === 'web_search' || effectiveStoryOrigin(story) === 'community')
-  )
-  const manual = filteredIncluded.filter(
-    (story) => !replyIds.has(story.evidence.id) && effectiveStoryOrigin(story) === 'owner_link'
-  )
-  const dates = filteredIncluded.flatMap((story) => (story.evidence.publishedAt ? [story.evidence.publishedAt] : [])).sort()
-  const regions = researchRegions(filteredIncluded)
-  const payment = Object.fromEntries(
-    PAYMENT_STATES.map((value) => [
-      value,
-      countStories(
-        filteredIncluded.filter((story) => hasClassification(story, 'payment') && story.payment === value),
-        'payment'
-      )
-    ])
-  ) as ResearchSample['payment']
-  const scenarios = Object.fromEntries(
-    STORY_SCENARIOS.map((value) => [
-      value,
-      countStories(
-        filteredIncluded.filter((story) => hasClassification(story, 'scenario') && story.scenario === value),
-        'scenario'
-      )
-    ])
-  ) as ResearchSample['scenarios']
   return {
-    stories: countStories(filteredIncluded),
     threads,
     messages,
-    found: countStories(found),
-    replies: countStories(replies),
-    manual: countStories(manual),
-    payment,
-    scenarios,
-    regions: regions.map((region) => ({
-      region,
-      count: countStories(filteredIncluded.filter((story) => regionKey(story.evidence.region) === regionKey(region)))
-    })),
-    unknownDate: countStories(filteredIncluded.filter((story) => !story.evidence.publishedAt)),
-    unknownPrice: countStories(
-      filteredIncluded.filter((story) => story.price === null),
-      'price'
-    ),
-    unknownMessages: countStories(filteredIncluded.filter((story) => !knownMessages.has(story.evidence.id))),
-    pendingLabels: countStories(filteredIncluded.filter(storyLabelsPending)),
-    earliestDate: dates[0] ?? null,
-    latestDate: dates.at(-1) ?? null
-  }
-}
-
-function storyAssumptionStance(story: AnalysisStory, assumptionId: Id): Stance {
-  const values = new Set(
-    story.stances
-      .filter((stance) => stance.id === assumptionId && stance.stance !== 'unclear')
-      .map((stance) => stance.stance)
-  )
-  return values.size === 1 ? [...values][0]! : 'unclear'
-}
-
-function tallyAssumption(
-  group: AnalysisStory[],
-  assumptionId: Id,
-  value?: Stance
-): ResearchCount {
-  const selected = value ? group.filter((story) => storyAssumptionStance(story, assumptionId) === value) : group
-  return {
-    evidenceIds: selected.map((story) => story.evidence.id),
-    unconfirmed: selected.filter((story) =>
-      story.stances.some((stance) => stance.id === assumptionId && stance.review === 'unconfirmed')
-    ).length,
-    unconfirmedLabels: selected.reduce(
-      (total, story) =>
-        total +
-        story.stances.filter((stance) => stance.id === assumptionId && stance.review === 'unconfirmed').length,
-      0
+    ...sampleCounts(
+      filteredIncluded,
+      new Set(baseSample.replies.evidenceIds),
+      new Set(messages.flatMap((unit) => unit.evidenceIds))
     )
   }
 }
 
+/**
+ * What one story says about one assumption, and how many unreviewed AI stance links that rests on.
+ * The owner decides: a stance the owner confirmed or corrected is the story's stance, and of several
+ * the one for the latest question version. An unreviewed AI stance from another search never cancels it.
+ * Without an owner review, the AI stances count when they agree and the story is unclear when they do not.
+ * Null when the story has no stance link for the assumption, or only ones that still wait for the AI.
+ */
+export function storyAssumptionStance(
+  story: AnalysisStory,
+  assumptionId: Id
+): { stance: Stance; unconfirmedLabels: number } | null {
+  const links = story.stances.filter((stance) => stance.id === assumptionId && !stanceAwaitingAi(story, stance))
+  if (!links.length) return null
+  const reviewed = links.filter((stance) => stance.review !== 'unconfirmed')
+  if (reviewed.length) {
+    const latest = reviewed.reduce((a, b) => (b.questionVersion >= a.questionVersion ? b : a))
+    return { stance: latest.stance, unconfirmedLabels: 0 }
+  }
+  const values = new Set(links.filter((stance) => stance.stance !== 'unclear').map((stance) => stance.stance))
+  return { stance: values.size === 1 ? [...values][0]! : 'unclear', unconfirmedLabels: links.length }
+}
+
+/** For, against and unclear are a partition of the linked stories of one assumption. */
+export function assumptionCounts(
+  stories: AnalysisStory[],
+  assumptionId: Id
+): Pick<AssumptionSummary, 'linked' | 'support' | 'counter' | 'unclear' | 'suggestedState'> {
+  const resolved = stories.flatMap((story) => {
+    const own = storyAssumptionStance(story, assumptionId)
+    return own ? [{ id: story.evidence.id, ...own }] : []
+  })
+  const tally = (value?: Stance): ResearchCount => {
+    const selected = value ? resolved.filter((entry) => entry.stance === value) : resolved
+    return {
+      evidenceIds: selected.map((entry) => entry.id),
+      unconfirmed: selected.filter((entry) => entry.unconfirmedLabels > 0).length,
+      unconfirmedLabels: selected.reduce((total, entry) => total + entry.unconfirmedLabels, 0)
+    }
+  }
+  const support = tally('for')
+  const counter = tally('against')
+  return {
+    linked: tally(),
+    support,
+    counter,
+    unclear: tally('unclear'),
+    suggestedState: suggestAssumptionState(support.evidenceIds.length, counter.evidenceIds.length)
+  }
+}
+
+/**
+ * Counts follow the filtered stories. The suggested state and the owner's confirmation belong to the
+ * assumption over the complete study, so a filter never changes what is shown as its state or what Confirm saves.
+ */
 export function computeFilteredAssumptions(
   baseAssumptions: AssumptionSummary[],
   filteredIncluded: AnalysisStory[]
 ): AssumptionSummary[] {
   return baseAssumptions.map((assumption) => {
-    const group = filteredIncluded.filter((story) =>
-      story.stances.some((stance) => stance.id === assumption.id)
-    )
-    const linked = tallyAssumption(group, assumption.id)
-    const support = tallyAssumption(group, assumption.id, 'for')
-    const counter = tallyAssumption(group, assumption.id, 'against')
-    const unclear = tallyAssumption(group, assumption.id, 'unclear')
-    const suggestedState = suggestAssumptionState(
-      support.evidenceIds.length,
-      counter.evidenceIds.length
-    )
-    return {
-      ...assumption,
-      suggestedState,
-      state: assumption.ownerState ?? suggestedState,
-      linked,
-      support,
-      counter,
-      unclear
-    }
+    const { linked, support, counter, unclear } = assumptionCounts(filteredIncluded, assumption.id)
+    return { ...assumption, linked, support, counter, unclear }
   })
+}
+
+/** The labels that decide a story's place in a topic theme. Reviewing them brings the theme's unconfirmed numbers to zero. */
+const TOPIC_THEME_LABELS = ['theme', 'payment', 'scenario'] as const
+
+/** Stories grouped by their theme label, whatever its letter case. */
+export function topicGroups(stories: AnalysisStory[]): AnalysisStory[][] {
+  const topics = new Map<string, AnalysisStory[]>()
+  for (const story of stories) {
+    if (!story.theme) continue
+    const key = story.theme.normalize('NFC').toLowerCase()
+    topics.set(key, [...(topics.get(key) ?? []), story])
+  }
+  return [...topics.values()]
+}
+
+/**
+ * A topic theme's stories, each counted once. A purchase, a payment or a stated willingness to pay comes
+ * first; otherwise an alternative or a search without a deal; every other story is unclear.
+ * A payment or scenario label that still waits for the AI decides nothing.
+ */
+export function topicThemeCounts(group: AnalysisStory[]): Pick<ResearchTheme, 'support' | 'counter' | 'unclear'> {
+  const payment = (story: AnalysisStory): PaymentState | null => (hasClassification(story, 'payment') ? story.payment : null)
+  const scenario = (story: AnalysisStory) => (hasClassification(story, 'scenario') ? story.scenario : null)
+  const supports = (story: AnalysisStory): boolean =>
+    payment(story) === 'paid' || payment(story) === 'willing' || scenario(story) === 'purchase'
+  const counters = (story: AnalysisStory): boolean =>
+    !supports(story) && (scenario(story) === 'alternative' || scenario(story) === 'search')
+  return {
+    support: countStories(group.filter(supports), TOPIC_THEME_LABELS),
+    counter: countStories(group.filter(counters), TOPIC_THEME_LABELS),
+    unclear: countStories(group.filter((story) => !supports(story) && !counters(story)), TOPIC_THEME_LABELS)
+  }
 }
 
 export function computeFilteredThemes(
@@ -392,29 +453,17 @@ export function computeFilteredThemes(
   filteredIncluded: AnalysisStory[]
 ): ResearchTheme[] {
   const themes: ResearchTheme[] = []
-  const topics = new Map<string, AnalysisStory[]>()
-  for (const story of filteredIncluded) {
-    if (!story.theme) continue
-    const key = story.theme.toLocaleLowerCase()
-    topics.set(key, [...(topics.get(key) ?? []), story])
-  }
-  for (const group of topics.values()) {
-    const support = group.filter((story) => story.payment === 'paid' || story.payment === 'willing')
-    const counter = group.filter((story) => story.scenario === 'alternative' || story.scenario === 'search')
-    const unclear = group.filter((story) => !support.includes(story) && !counter.includes(story))
+  for (const group of topicGroups(filteredIncluded)) {
     themes.push({
       title: group[0]!.theme,
       kind: 'topic',
-      support: countStories(support),
-      counter: countStories(counter),
-      unclear: countStories(unclear),
+      ...topicThemeCounts(group),
       sample: computeFilteredSample(baseResult.sample, group)
     })
   }
   for (const assumption of computeFilteredAssumptions(baseResult.assumptions, filteredIncluded)) {
-    const group = filteredIncluded.filter((story) =>
-      story.stances.some((stance) => stance.id === assumption.id)
-    )
+    const linked = new Set(assumption.linked.evidenceIds)
+    const group = filteredIncluded.filter((story) => linked.has(story.evidence.id))
     if (!assumption.inCurrentQuestion && !group.length) continue
     themes.push({
       title: assumption.statement,

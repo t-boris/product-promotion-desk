@@ -621,6 +621,20 @@ export interface PostListOptions {
   onPartial?: (error: unknown) => void
 }
 
+/**
+ * How a thread is read for a caller that must know whether it saw every message (research). Without these the thread is read as the ordinary
+ * pipeline reads it, and nothing below applies.
+ */
+export interface ThreadReadOptions {
+  /** A comment count above the comments delivered, an id the site left out of an answer, or anything else unaccounted for makes the read `incomplete`. */
+  requireCompleteComments?: boolean
+  /**
+   * With `requireCompleteComments`: the comments the caller already knows. One that an incomplete read does not deliver is read directly, so it is
+   * either among the comments or among `removedCommentIds`; it is absent from both only when that direct read told nothing of it.
+   */
+  knownCommentIds?: readonly string[]
+}
+
 export interface RemoteDiscussion {
   externalId: string
   url: string
@@ -877,7 +891,7 @@ export interface Connector {
   /** Recent discussions with their comments, newest first. */
   fetchActivity(ctx: ConnectorContext, options: { limit: number }): Promise<ActivityBatch>
   // onRemoved (here and on listPosts) reports only explicit removal markers. A missing thread or a 404 alone tells us nothing.
-  fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: { requireCompleteComments?: boolean }): Promise<RemoteDiscussion | null>
+  fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: ThreadReadOptions): Promise<RemoteDiscussion | null>
   /**
    * Optional (DEC-040): the posts of the channel written since `since`, newest first, at most `max`, each WITHOUT its comments (`comments` is empty): a cheap
    * list the AI triage judges by title. Read-only. Absent means the connector cannot list a channel's posts, so no triage is made for it. A post whose

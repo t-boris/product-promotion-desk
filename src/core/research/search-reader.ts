@@ -111,6 +111,9 @@ function readBatch(raw: unknown, source: SearchSource, channel?: Channel, posts?
 
 const outcome = (status: SearchResult['status'], found = 0): SearchResult => ({ status, found })
 
+/** Shown on the search step; the same words the reply reader uses. */
+const OWN_IDENTITY_UNKNOWN = 'Account identity is unknown; sign in so your own messages can be excluded from buyer evidence.'
+
 export class SearchReader {
   readonly collected = new Set<string>()
   constructor(
@@ -132,6 +135,12 @@ export class SearchReader {
         const { connector, ctx } = this.core.connectorContext(channel.id)
         if (ctx.account.status === 'login_required') return outcome('login')
         if (ctx.account.status !== 'ready' || connector.readsChannel?.(channel) === false) return outcome('unreachable')
+        // Nothing is read when the product's own messages could not be told from a buyer's: with no known login of the product for this
+        // platform, an own post would be kept as a buyer story. The reply reader and ordinary monitoring fail closed in the same way.
+        const flow = new FlowStore(this.core)
+        const own = new Set(flow.productAccounts(study.productId, channel.accountId).filter((account) => account.platform === channel?.platform).map((a) => normalizeIdentity(a.identity)))
+        own.delete('')
+        if (!own.size) return { ...outcome('login'), detail: OWN_IDENTITY_UNKNOWN }
         const removed = new Set<string>()
         const removedComments = new Set<string>()
         const onRemoved = (id: string) => {
@@ -166,10 +175,7 @@ export class SearchReader {
           for (const id of removed) dispatch(() => this.evidence.observeRemoval(ref, `https://reddit.com/comments/${id.slice(3)}`))
           if (source.kind === 'link') return outcome('removed')
         }
-        const flow = new FlowStore(this.core)
-        const own = new Set(flow.productAccounts(study.productId, channel.accountId).filter((account) => account.platform === channel?.platform).map((a) => normalizeIdentity(a.identity)))
         const ownIds = new Set([...flow.confirmedExternalIds(channel.accountId), ...flow.productConfirmedExternalIds(channel)])
-        own.delete('')
         posts = []
         for (const thread of ResearchRead.open(read)) {
           if (redditThread(thread.url, channel.target) !== thread.externalId) {

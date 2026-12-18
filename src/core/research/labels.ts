@@ -3,7 +3,7 @@ import type { Id } from '../../shared/types'
 import { holdsCredential, isRecord } from '../assist/kit'
 import type { Core } from '../core'
 import { sha256 } from '../pipeline/util'
-import { childNames, scrubText } from './scrub'
+import { childNames, scrubOwnText, scrubText } from './scrub'
 
 export interface LabelInput {
   payment: PaymentState
@@ -21,11 +21,34 @@ export const LABEL_INSTRUCTIONS = [
 ].join('\n')
 export const LABEL_EXAMPLE = '"situation":"","difficulty":"","action":"","outcome":"","spending":"","payment":"no_data","price":"","scenario":"other","theme":"","stances":[{"assumptionId":"…","stance":"unclear"}]'
 
-/** Immutable IDs for identical assumption wording, scoped by study. One assumption per nonblank hypothesis line. */
+/**
+ * What makes two lines the same assumption. Letter case, Unicode form, spacing and closing punctuation do not:
+ * "Parents pay for cleanup" and "parents pay for cleanup." are one assumption. Any other change of wording is
+ * another claim, and collected answers and a confirmed state are never moved to a claim they were not given for.
+ */
+export function assumptionKey(statement: string): string {
+  return statement.normalize('NFC').toLowerCase().replace(/\s+/gu, ' ').replace(/[\s.,;:!?…。]+$/u, '').trim()
+}
+
+/**
+ * One assumption per nonblank hypothesis line, scoped by study. Its ID comes from the first wording the study
+ * ever had for it, so touching up a line keeps the ID and with it the linked answers and the confirmed state;
+ * the statement is the wording of the requested question version.
+ */
 export function assumptionsFor(core: Core, studyId: Id, questionVersion: number): Assumption[] {
-  const row = core.db.prepare('SELECT hypothesis FROM research_question_context WHERE study_id = ? AND question_version = ?').get(studyId, questionVersion) as { hypothesis: string } | undefined
-  const statements = [...new Set((row?.hypothesis ?? '').split(/\r?\n/).map((line) => scrubText(line, 240)).filter(Boolean))]
-  return statements.map((statement) => ({ id: sha256(JSON.stringify([studyId, statement])), statement }))
+  const rows = core.db.prepare('SELECT question_version AS version, hypothesis FROM research_question_context WHERE study_id = ? AND question_version <= ? ORDER BY question_version')
+    .all(studyId, questionVersion) as { version: number; hypothesis: string }[]
+  const first = new Map<string, string>()
+  const current = new Map<string, string>()
+  for (const row of rows) {
+    const statements = row.hypothesis.split(/\r?\n/).map((line) => scrubOwnText(line, 240)).filter(Boolean)
+    for (const statement of statements) {
+      const key = assumptionKey(statement)
+      if (!first.has(key)) first.set(key, statement)
+      if (row.version === questionVersion && !current.has(key)) current.set(key, statement)
+    }
+  }
+  return [...current].map(([key, statement]) => ({ id: sha256(JSON.stringify([studyId, first.get(key)])), statement }))
 }
 
 /** Parse only fixed enums and bounded fields. A malformed or incomplete extraction remains pending. */

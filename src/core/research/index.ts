@@ -21,6 +21,7 @@ export function register(core: Core): void {
   core.services.researchSearch = search
   core.services.research = studies
   core.services.researchEvidence = evidence
+  evidence.minimizeAfterUpgrade()
   core.router.register({
     'research.list': ({ productId }) => studies.list(productId),
     'research.get': (ref) => studies.get(ref),

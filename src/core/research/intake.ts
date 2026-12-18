@@ -10,7 +10,7 @@ import { ApiError } from '../../shared/api'
 import { EVIDENCE_FIELDS, EVIDENCE_LIMITS, EVIDENCE_ORIGINS, type EvidenceField, type EvidenceOrigin } from '../../shared/research'
 import type { Id, IsoTime } from '../../shared/types'
 import { holdsCredential, isRecord } from '../assist/kit'
-import { childNames, scrubText, withoutPersonalData } from './scrub'
+import { childNames, scrubText, unresolvedCue } from './scrub'
 import { cleanLabels, readLabels, type LabelInput } from './labels'
 
 const MARK = '[research read]'
@@ -52,14 +52,29 @@ export function refuseResearchRead(...values: unknown[]): void {
 }
 
 const TRACKING = /^(?:utm_.+|fbclid|gclid|dclid|msclkid|igshid|mc_[ce]id|ref|ref_src|ref_source|share_id|rdt|context|sort|st|sh|si|feature|_hs.+)$/i
-const REDDIT_HOST = /^(?:(?:old|new|np|m|i|amp)\.)?reddit\.com$/
+/** reddit.com and every subdomain of it (old, new, np, sh, a language such as de, amp, ...). */
+const REDDIT_HOST = /^(?:[a-z0-9-]+\.)*reddit\.com$/
+/** A thread, or one comment of it, whatever stands before `comments`: a community, a profile (`/user/<name>`, `/u/<name>`) or nothing. */
+const REDDIT_THREAD = /^\/(?:(?:r|user|u)\/[^/]+\/)?comments\/([a-z0-9]+)(?:\/[^/]*(?:\/([a-z0-9]+))?)?\/?$/i
+/** A cached copy served by an AMP cache names the original page in its path. */
+const AMP_HOST = /^(?:(?:[a-z0-9-]+\.)*google\.[a-z.]{2,6}|(?:[a-z0-9-]+\.)*cdn\.ampproject\.org)$/
+const AMP_PATH = /^\/(?:amp|c|v)\/(?:s\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+\/.*)$/i
+
+/** A site that routes by the fragment (`#/thread/5`, `#!topic/7`) names the publication there: that fragment is part of the address. */
+function routedFragment(url: URL): string {
+  return /^#[/!]./.test(url.hash) ? url.hash.replace(/\/+$/, '') : ''
+}
 
 /**
- * The identity of a source: https, a lower-case host without "www.", no credentials, no fragment, no tracking parameters, the remaining parameters
- * in a fixed order, no trailing slash. A Reddit thread or comment is known by its ids whatever the host, the title in the address or its case.
- * Null for anything that is not a public web page.
+ * The identity of a source: https, a lower-case host without "www.", no credentials, no fragment (except one a site routes by), no tracking
+ * parameters, the remaining parameters in a fixed order, no trailing slash. A Reddit thread or comment is known by its ids whatever the host, the
+ * prefix of the path, the title in the address or its case. Null for anything that is not a public web page.
  */
 export function canonicalAddress(raw: unknown): string | null {
+  return canonical(raw, true)
+}
+
+function canonical(raw: unknown, unwrap: boolean): string | null {
   if (typeof raw !== 'string' || raw.length > 2000) return null
   let url: URL
   try {
@@ -75,47 +90,92 @@ export function canonicalAddress(raw: unknown): string | null {
     return /^[a-z0-9]+$/.test(id) ? `https://reddit.com/comments/${id}` : null
   }
   if (REDDIT_HOST.test(host)) {
-    const thread = /^\/(?:r\/[^/]+\/)?comments\/([a-z0-9]+)(?:\/[^/]*(?:\/([a-z0-9]+))?)?\/?$/i.exec(url.pathname)
+    const thread = REDDIT_THREAD.exec(url.pathname)
     if (thread) return `https://reddit.com/comments/${thread[1]!.toLowerCase()}${thread[2] ? `/_/${thread[2].toLowerCase()}` : ''}`
     const path = url.pathname.replace(/\/+$/, '')
     return path === '' ? null : `https://reddit.com${path.toLowerCase()}`
   }
-  const params = [...url.searchParams.entries()].filter(([key]) => !TRACKING.test(key)).sort(([a, x], [b, y]) => (a === b ? x.localeCompare(y) : a.localeCompare(b)))
-  const query = params.length ? `?${new URLSearchParams(params).toString()}` : ''
+  if (unwrap && AMP_HOST.test(host)) {
+    // Only a Reddit thread is taken out of the cache's address: it is known by its ids, so nothing of the wrapper is needed to open it.
+    const inner = AMP_PATH.exec(url.pathname)
+    const original = inner ? canonical(`https://${inner[1]}`, false) : null
+    if (original && /^https:\/\/reddit\.com\/comments\//.test(original)) return original
+  }
   const path = url.pathname.replace(/\/+$/, '')
-  return `https://${host}${url.port ? `:${url.port}` : ''}${path}${query}`
+  return `https://${host}${url.port ? `:${url.port}` : ''}${path}${keptQuery(url, false)}${routedFragment(url)}`
+}
+
+/**
+ * The parameters of an address without the tracking ones, in a fixed order. `asWritten` keeps a parameter that has no value as it was written
+ * (`showthread.php?1234567-title`), for the link that is opened; the identity writes every parameter the same way.
+ */
+function keptQuery(url: URL, asWritten: boolean): string {
+  const params = [...url.searchParams.entries()].filter(([key]) => !TRACKING.test(key)).sort(([a, x], [b, y]) => (a === b ? x.localeCompare(y) : a.localeCompare(b)))
+  if (!params.length) return ''
+  const valueless = new Set(asWritten ? url.search.slice(1).split('&').filter((part) => part !== '' && !part.includes('=')).map((part) => new URLSearchParams(part).keys().next().value) : [])
+  return `?${params.map(([key, value]) => {
+    const written = new URLSearchParams([[key, value]]).toString()
+    return value === '' && valueless.has(key) ? written.replace(/=$/, '') : written
+  }).join('&')}`
+}
+
+/** Parameters whose value is a credential or a contact, whatever it looks like. */
+const PRIVATE_PARAMETER = /^(?:(?:api|access|auth|id|refresh)?[_-]?(?:key|token)|auth|authorization|signature|session|password|passwd|pwd|secret|phone|telephone|tel|mobile|e-?mail|contact|handle|username)$/i
+/** An e-mail address. A handle of a federated site (`/@name@host.social`) is not one. */
+const ADDRESS_EMAIL = /(?<![@\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u
+/** A telephone number written as one: grouped (305-555-1234) or international (+13055551234). An id of a publication is a plain run of digits. */
+const ADDRESS_PHONE = /(?<![\p{L}\p{N}])(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}(?![\p{L}\p{N}])|(?:^|[/=?&\s])\+\d{8,15}(?!\d)/u
+const SOCIAL_SITE = '(?:instagram\\.com|facebook\\.com|fb\\.com|t\\.me|telegram\\.me|tiktok\\.com|snapchat\\.com|discord\\.gg|discord\\.com|wa\\.me|x\\.com|twitter\\.com|linkedin\\.com|threads\\.net|threads\\.com)'
+const SOCIAL_HOST = new RegExp(`^(?:[a-z0-9-]+\\.)*${SOCIAL_SITE}$`)
+const SOCIAL_INSIDE = new RegExp(`(?<![\\p{L}\\p{N}@.-])${SOCIAL_SITE}/`, 'iu')
+/** On a social site a profile is a way to contact a person; only an address of one publication is a source. */
+const SOCIAL_PUBLICATION: [RegExp, RegExp][] = [
+  [/(?:^|\.)instagram\.com$/, /^\/(?:[^/]+\/)?(?:p|reel|reels|tv)\/[a-z0-9_-]+\/?$/i],
+  [/(?:^|\.)(?:facebook|fb)\.com$/, /\/(?:posts|permalink|videos)\/|^\/(?:permalink\.php|story\.php|watch\/?)$|^\/share\/[pvr]\//i],
+  [/(?:^|\.)(?:t|telegram)\.me$/, /^\/(?:s\/)?[a-z0-9_]+\/\d+\/?$/i],
+  [/(?:^|\.)(?:x|twitter)\.com$/, /^\/(?:[^/]+|i\/web)\/status(?:es)?\/\d+(?:\/.*)?$/i],
+  [/(?:^|\.)tiktok\.com$/, /^\/@[^/]+\/(?:video|photo)\/\d+\/?$/i],
+  [/(?:^|\.)linkedin\.com$/, /^\/(?:posts|pulse)\/[^/]+\/?$|^\/feed\/update\/[^/]+\/?$/i],
+  [/(?:^|\.)threads\.(?:net|com)$/, /^\/(?:@[^/]+\/post|t)\/[a-z0-9_-]+\/?$/i]
+]
+
+function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
+/**
+ * True when an address itself gives away a credential or a way to contact a person. It is judged as an address, by what its parts are: an id of a
+ * publication, a slug or a handle that is part of a publication's address is source metadata, never a telephone number or a contact.
+ */
+function addressIsPrivate(url: URL, names: readonly string[]): boolean {
+  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  if (SOCIAL_HOST.test(host) && !SOCIAL_PUBLICATION.some(([site, publication]) => site.test(host) && publication.test(url.pathname))) return true
+  if (REDDIT_HOST.test(host) && /^\/(?:user|u)\/[^/]+\/?$/i.test(url.pathname)) return true
+  if ([...url.searchParams.keys()].some((key) => PRIVATE_PARAMETER.test(key))) return true
+  const rest = `${decoded(url.pathname)}${url.search ? `?${decoded(url.search.slice(1).replace(/\+/g, ' '))}` : ''}${decoded(routedFragment(url))}`
+  if (/[<>\\]/.test(rest) || holdsCredential(rest.replace(/[+_]/g, ' ')) || ADDRESS_EMAIL.test(rest) || ADDRESS_PHONE.test(rest) || SOCIAL_INSIDE.test(rest)) return true
+  // A name the reader of the source flagged (a child's name) is never kept, also not as a word of the address.
+  return names.some((raw) => {
+    const name = raw.trim()
+    return name.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(rest)
+  })
 }
 
 /** A public citation, without title slugs on Reddit, tracking, contacts or credentials. */
 export function publicAddress(value: unknown, names: readonly string[] = []): string | null {
   const address = canonicalAddress(value)
   if (!address || typeof value !== 'string') return null
-  const url = new URL(value)
+  const url = new URL(value.trim())
   if (url.username || url.password || url.port || url.hostname.endsWith('.localhost')) return null
   if (/^https:\/\/reddit\.com\/comments\/[a-z0-9]+(?:\/_\/[a-z0-9]+)?$/.test(address)) return address
-  try {
-    const host = url.hostname.toLowerCase().replace(/^www\./, '')
-    // A social profile can be a contact. Keep recognized publication addresses, with the same checks on their contents.
-    const publication = (host === 'instagram.com' && /^\/(?:p|reel|tv)\/[a-z0-9_-]+\/?$/i.test(url.pathname)) ||
-      (host === 'facebook.com' && /\/posts\/|\/permalink\.php$|\/watch\/?$/i.test(url.pathname)) ||
-      (host === 't.me' && /^\/[a-z0-9_]+\/\d+\/?$/i.test(url.pathname))
-    const canonical = new URL(address)
-    // A standalone numeric resource ID in a path (or an explicitly named ID parameter) is source metadata.
-    // Leave all other numbers, separated or embedded in slugs, subject to the contact check.
-    const path = decodeURIComponent(canonical.pathname).replace(/(^|\/)\d{7,15}(?=\/|$)/g, '$1')
-    const query = new URLSearchParams(canonical.search)
-    for (const [key, entry] of query) {
-      if (/^(?:id|[pt]|fbid|story_fbid|(?:post|thread|topic|story|message|comment|article|publication|video)(?:[_-]?id)?)$/i.test(key) && /^\d{7,15}$/.test(entry)) query.set(key, '')
-    }
-    const decoded = `${publication ? '' : host}${path}${query.size ? `?${decodeURIComponent(query.toString())}` : ''}`.replace(/[+_]/g, ' ')
-    if (holdsCredential(decoded) || /[<>@\\]|(?:^|[?&])(?:key|token|auth|signature|session|password|phone|telephone|tel|email|contact|handle|username)=/i.test(decoded) ||
-        withoutPersonalData(decoded, { names }) !== decoded) return null
-  } catch {
-    return null
-  }
-  // Keep the original public host and path for opening the citation, but strip tracking and fragments.
-  url.hash = ''
-  url.search = new URL(address).search
+  // Keep the original public host and path for opening the citation, but strip tracking and fragments a site does not route by.
+  url.hash = routedFragment(url)
+  url.search = keptQuery(url, true)
+  if (addressIsPrivate(url, names)) return null
   return url.toString()
 }
 
@@ -206,6 +266,37 @@ function quotesWholeSource(quote: string, source: string): boolean {
   return parts.some((part) => ` ${quoted} `.includes(` ${part} `))
 }
 
+/** The largest part of the message it comes from that a quote may be: a quote is an excerpt, never most of what somebody wrote. */
+export const QUOTE_SHARE = 0.5
+
+/**
+ * True when a quote takes more than `QUOTE_SHARE` of the message it comes from. The messages of the source stand on separate lines; the quote
+ * comes from the one it shares its longest run of words with. A quote that shares no real run with the source is a paraphrase and is not judged.
+ */
+export function quotesTooMuch(quote: string, source: string): boolean {
+  const quoted = words(quote).split(' ').filter(Boolean)
+  const messages = source.split('\n').map((part) => words(part).split(' ').filter(Boolean)).filter((part) => part.length > 0)
+  if (!quoted.length || !messages.length) return false
+  const shared = messages.map((message) => {
+    // The longest run of consecutive words the quote and the message have in common, in characters.
+    let best = 0
+    let previous = new Array<number>(message.length + 1).fill(0)
+    for (const word of quoted) {
+      const current = new Array<number>(message.length + 1).fill(0)
+      for (let index = 1; index <= message.length; index++) {
+        if (message[index - 1] !== word) continue
+        current[index] = previous[index - 1]! + word.length + 1
+        best = Math.max(best, current[index]!)
+      }
+      previous = current
+    }
+    return best
+  })
+  const longest = Math.max(...shared)
+  if (longest < 12) return false
+  return messages.some((message, index) => shared[index] === longest && longest / (message.join(' ').length + 1) > QUOTE_SHARE)
+}
+
 function publishedAt(value: unknown): IsoTime | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return null
   const iso = value.trim()
@@ -258,8 +349,14 @@ export function minimize(input: unknown): Minimized {
       copiesSourceText(raw[field], original) || copiesSourceText(record[field], scrubbed)
     )
     if (copied) return { ok: false, reason: 'The summary copies the source text.' }
-    if (quotesWholeSource(raw.quote, original) || quotesWholeSource(record.quote, scrubbed)) record.quote = ''
+    if (quotesWholeSource(raw.quote, original) || quotesWholeSource(record.quote, scrubbed) ||
+        quotesTooMuch(raw.quote, original) || quotesTooMuch(record.quote, scrubbed)) record.quote = ''
   }
+  // What still announces a contact, a birthday or a child's name from which nothing could be removed is not kept: the rules do not guess.
+  if (unresolvedCue(record.summary, 'field')) return { ok: false, reason: 'The summary still gives personal details that could not be removed.' }
+  for (const field of ['relevance', 'region', ...EVIDENCE_FIELDS] as const) if (unresolvedCue(record[field], 'field')) record[field] = ''
+  if (unresolvedCue(record.title, 'title')) record.title = ''
+  if (unresolvedCue(record.quote, 'quote')) record.quote = ''
   // Labels are parsed from the same extracted fields at this single persistence boundary.
   const labels = isRecord(input.labels) ? readLabels({ ...input.labels, ...Object.fromEntries(EVIDENCE_FIELDS.map((field) => [field, raw[field]])) }) : undefined
   if (labels) {

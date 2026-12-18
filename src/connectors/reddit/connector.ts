@@ -17,7 +17,8 @@ import type {
   RemoteDiscussion,
   RemoteInboxItem,
   SendTicket,
-  StandingReading
+  StandingReading,
+  ThreadReadOptions
 } from '../../core/ports'
 import type { Capability, Channel, MetricReading } from '../../shared/types'
 import { LoginRequiredError } from '../errors'
@@ -212,42 +213,64 @@ export class RedditConnector implements Connector {
     return { post: thread.value.post, ...await this.expandComments(api, thread.value.post, thread.value.mapped) }
   }
 
-  private async expandComments(api: RedditApi, post: RedditPost, mapped: MappedComments, requireCompleteComments = false): Promise<{ comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
+  /**
+   * The comments of a thread read whole: its stubs expanded, and whether anything was left unread.
+   *
+   * Without `research` this is the ordinary read, unchanged: every stub id is asked for once, a comment delivered twice is kept as it came first,
+   * and only what could not be expanded makes the read incomplete. `research` is for the reader that must know whether it saw every message: ids a
+   * successful answer leaves out are asked for again, a comment count above what was delivered makes the read incomplete, and the messages the
+   * caller already knows (`knownCommentIds`) that an incomplete read did not deliver are read directly, so that each of them is either delivered or
+   * named as removed instead of staying unknown for as long as the thread cannot be read whole.
+   */
+  private async expandComments(api: RedditApi, post: RedditPost, mapped: MappedComments, research?: { knownCommentIds?: readonly string[] }): Promise<{ comments: RemoteComment[]; incomplete: boolean; removedIds: string[] }> {
     const comments = [...mapped.comments]
     const removedIds = [...mapped.removedIds]
     const removedSet = new Set(removedIds)
     let incomplete = mapped.incomplete
+    const put = (comment: RemoteComment): void => {
+      const prior = comments.findIndex((item) => item.externalId === comment.externalId)
+      if (prior < 0) comments.push(comment)
+      else if (research) comments[prior] = comment
+    }
+    const remove = (id: string): void => {
+      if (removedSet.has(id)) return
+      removedSet.add(id)
+      removedIds.push(id)
+    }
     const alreadyRead = new Set([...comments.map((comment) => comment.externalId), ...removedIds].map((id) => id.replace(/^t1_/, '')))
-    const pendingIds = mapped.moreIds.filter((id) => !alreadyRead.has(id))
+    const pendingIds = research ? mapped.moreIds.filter((id) => !alreadyRead.has(id)) : mapped.moreIds
     if (pendingIds.length > 0) {
-      const more = await api.expandMore(post.fullname, pendingIds, post.permalink)
-      for (const comment of more.comments) {
-        const prior = comments.findIndex((item) => item.externalId === comment.externalId)
-        if (prior >= 0) comments[prior] = comment
-        else comments.push(comment)
-      }
-      for (const id of more.removedIds) {
-        if (!removedSet.has(id)) {
-          removedSet.add(id)
-          removedIds.push(id)
-        }
-      }
+      const more = await api.expandMore(post.fullname, pendingIds, post.permalink, 3, Boolean(research))
+      more.comments.forEach(put)
+      more.removedIds.forEach(remove)
       incomplete = incomplete || more.incomplete
     }
+    if (!research) return { comments, incomplete, removedIds }
     // A syntactically valid listing can still be truncated. A reported count
     // exceeding the unique delivered comments and explicit removal markers
     // does not establish that omitted comments have disappeared.
     const delivered = new Set([...comments.map((comment) => comment.externalId), ...removedIds])
-    incomplete ||= requireCompleteComments && post.numComments !== null && post.numComments > delivered.size
+    incomplete ||= post.numComments !== null && post.numComments > delivered.size
+    if (incomplete) {
+      // Up to three direct reads of 100 known messages each; a failed one leaves its messages unknown, as before.
+      const unknown = [...new Set(research.knownCommentIds ?? [])].filter((id) => !delivered.has(id)).slice(0, 300)
+      for (let start = 0; start < unknown.length; start += 100) {
+        const direct = await api.commentsById(post.fullname, unknown.slice(start, start + 100), post.permalink)
+        if (!direct.ok) break
+        direct.value.comments.forEach(put)
+        direct.value.removedIds.forEach(remove)
+      }
+    }
     return { comments: comments.filter((comment) => !removedSet.has(comment.externalId)), incomplete, removedIds }
   }
 
-  async fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: { requireCompleteComments?: boolean }): Promise<RemoteDiscussion | null> {
+  async fetchThread(ctx: ConnectorContext, discussionExternalId: string, onRemoved?: (externalId: string) => void, options?: ThreadReadOptions): Promise<RemoteDiscussion | null> {
     const sub = this.subreddit(ctx)
     return ctx.session.withAgentControl(`thread:${ctx.channel.id}`, async (page) => {
       await ensureRedditOrigin(page, ctx.channel.url)
       const api = new RedditApi(page)
-      const thread = await api.thread(sub, discussionExternalId)
+      const research = options?.requireCompleteComments ? { knownCommentIds: options.knownCommentIds } : undefined
+      const thread = await api.thread(sub, discussionExternalId, Boolean(research))
       if (!thread.ok) {
         if (thread.status === 404) return null
         throw await refusalError(page, api, thread, `Could not read the thread ${discussionExternalId}: ${thread.reason}`)
@@ -258,7 +281,7 @@ export class RedditConnector implements Connector {
         return null
       }
       // Reuse the comments already returned with this post. A second GET could lose a successful read.
-      const read = await this.expandComments(api, post, thread.value.mapped, options?.requireCompleteComments)
+      const read = await this.expandComments(api, post, thread.value.mapped, research)
       for (const id of read.removedIds) onRemoved?.(id)
       return toDiscussion(post, read.comments, read.incomplete, read.removedIds)
     })

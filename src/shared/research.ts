@@ -34,6 +34,22 @@ export interface ResearchStudy extends StudyContext {
   updatedAt: IsoTime
 }
 
+/** Bounds of what the owner types into a study. The longest single assumption line is bounded by EVIDENCE_LIMITS.field. */
+export const STUDY_LIMITS = { question: 1000, context: 500, hypothesis: 6000 } as const
+
+const INVISIBLE = String.raw`\p{C}\p{Z}\u115F\u1160\u2800\u3164\uFFA0`
+const INVISIBLE_EDGES = new RegExp(`^[${INVISIBLE}]+|[${INVISIBLE}]+$`, 'gu')
+const INVISIBLE_ANY = new RegExp(`[${INVISIBLE}]`, 'gu')
+
+/**
+ * The text the owner typed without the spaces, control and format characters around it.
+ * A text that shows nothing (only spaces, zero-width or blank filler characters) becomes empty.
+ * Invisible characters inside a visible text stay: joiners are part of some scripts and emoji.
+ */
+export function visibleText(value: string): string {
+  return value.replace(INVISIBLE_ANY, '') === '' ? '' : value.replace(INVISIBLE_EDGES, '')
+}
+
 export interface StudyPost {
   opportunityId: Id
   target: string
@@ -365,6 +381,11 @@ export interface AssumptionSummary extends Assumption {
   ownerConfirmedAt: IsoTime | null
   /** Effective state: ownerState when confirmed, otherwise suggestedState. */
   state: AssumptionState
+  /**
+   * True when the stories counted for or against are no longer the ones the owner saw when confirming the state.
+   * Absent in summaries saved before this was recorded.
+   */
+  evidenceChangedSinceConfirmation?: boolean
   linked: ResearchCount
   support: ResearchCount
   counter: ResearchCount

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AnalysisResult, AnalysisStory, Evidence } from './research'
+import { PAYMENT_STATES, STORY_SCENARIOS, type AnalysisResult, type AnalysisStory, type Evidence, type StoryStance } from './research'
 import {
   DEFAULT_RESEARCH_FILTERS,
   computeFilteredAssumptions,
@@ -9,6 +9,13 @@ import {
   filterAnswerStories,
   filterCountedStories,
   suggestAssumptionState,
+  assumptionCounts,
+  matchesNonInclusionFilters,
+  regionKey,
+  researchRegions,
+  sampleCounts,
+  storyAssumptionStance,
+  topicThemeCounts,
   storyVersions,
   drilldownSize,
   unitDrilldown,
@@ -235,8 +242,15 @@ describe('research shared filters and consistent counts (REQ-023)', () => {
 
     const filtered = filterCountedStories([s1, s2, s3], { ...DEFAULT_RESEARCH_FILTERS, region: 'Miami' })
     const assumptions = computeFilteredAssumptions(baseResult.assumptions, filtered)
-    expect(assumptions[0]).toMatchObject({ id: 'a1', suggestedState: 'supported', ownerState: 'supported', state: 'supported' })
-    expect(assumptions[1]).toMatchObject({ id: 'a2', suggestedState: 'contested', ownerState: null, state: 'contested' })
+    // R62: the counts follow the filter; the suggested state and what Confirm would save stay those of the complete study.
+    expect(assumptions[0]).toMatchObject({ id: 'a1', suggestedState: baseResult.assumptions[0]!.suggestedState, ownerState: 'supported', state: 'supported' })
+    expect(assumptions[0]!.support.evidenceIds).toEqual(['e1'])
+    expect(assumptions[0]!.counter.evidenceIds).toEqual([])
+    expect(assumptions[1]).toMatchObject({ id: 'a2', suggestedState: baseResult.assumptions[1]!.suggestedState, ownerState: null, state: baseResult.assumptions[1]!.state })
+    expect(assumptions[1]!.counter.evidenceIds).toEqual(['e1'])
+    const none = computeFilteredAssumptions(baseResult.assumptions, [])
+    expect(none.map((a) => a.suggestedState)).toEqual(baseResult.assumptions.map((a) => a.suggestedState))
+    expect(none.every((a) => a.linked.evidenceIds.length === 0)).toBe(true)
 
     const themes = computeFilteredThemes(baseResult, filtered)
     expect(themes.find((t) => t.kind === 'topic' && t.title === 'Cleanup')?.sample.stories.evidenceIds).toEqual(['e1'])
@@ -300,5 +314,109 @@ describe('research shared filters and consistent counts (REQ-023)', () => {
     expect(drilldownSize(threads)).toBe(2)
     expect(threads.evidenceIds).toEqual(['e1', 'e2', 'e3'])
     expect(threads.units?.records.map((unit) => unit.id)).toEqual(['t1', 't2'])
+  })
+})
+
+describe('one counting rule for the summary and the filtered tabs (review round 3)', () => {
+  const confirmedAll = Object.fromEntries(Object.keys(mkStory('x').reviews).map((label) => [label, 'confirmed'])) as AnalysisStory['reviews']
+  const link = (over: Partial<StoryStance>): StoryStance => ({ id: 'a1', statement: 'Cleanup matters', questionVersion: 1, stance: 'for', review: 'unconfirmed', ...over })
+  const counts = (stories: AnalysisStory[]) => sampleCounts(stories, new Set(), new Set())
+
+  it('R59: a stance the owner corrected or confirmed decides the count against an unreviewed AI stance of a later search', () => {
+    const corrected = mkStory('e1', { stances: [link({ stance: 'against', review: 'corrected' }), link({ questionVersion: 2, stance: 'for' })] })
+    expect(storyAssumptionStance(corrected, 'a1')).toEqual({ stance: 'against', unconfirmedLabels: 0 })
+    const tally = assumptionCounts([corrected], 'a1')
+    expect(tally).toMatchObject({ suggestedState: 'contested', support: { evidenceIds: [] }, unclear: { evidenceIds: [] },
+      counter: { evidenceIds: ['e1'], unconfirmed: 0, unconfirmedLabels: 0 } })
+    const confirmed = mkStory('e2', { stances: [link({ stance: 'for', review: 'confirmed' }), link({ questionVersion: 2, stance: 'against' })] })
+    expect(assumptionCounts([confirmed], 'a1')).toMatchObject({ suggestedState: 'supported', support: { evidenceIds: ['e2'] } })
+    // The owner said unclear: an AI stance does not turn the story into evidence either way.
+    const unclear = mkStory('e3', { stances: [link({ stance: 'unclear', review: 'corrected' }), link({ questionVersion: 2, stance: 'for' })] })
+    expect(assumptionCounts([unclear], 'a1')).toMatchObject({ suggestedState: 'no_data', unclear: { evidenceIds: ['e3'] } })
+    // Two owner reviews: the one for the latest question version stands, whatever order they are stored in.
+    const twice = mkStory('e4', { stances: [link({ questionVersion: 2, stance: 'for', review: 'corrected' }), link({ stance: 'against', review: 'confirmed' })] })
+    expect(storyAssumptionStance(twice, 'a1')?.stance).toBe('for')
+    // No owner review: the AI stances count when they agree, and every one of them is an unconfirmed label of the count.
+    const disagree = mkStory('e5', { stances: [link({ stance: 'against' }), link({ questionVersion: 2, stance: 'for' })] })
+    expect(assumptionCounts([disagree], 'a1').unclear).toEqual({ evidenceIds: ['e5'], unconfirmed: 1, unconfirmedLabels: 2 })
+    const agree = mkStory('e6', { stances: [link({ stance: 'for' }), link({ questionVersion: 2, stance: 'unclear' })] })
+    expect(assumptionCounts([agree], 'a1').support).toEqual({ evidenceIds: ['e6'], unconfirmed: 1, unconfirmedLabels: 2 })
+    // For, against and unclear always add up to the linked stories.
+    const all = assumptionCounts([corrected, confirmed, unclear, twice, disagree, agree, mkStory('e7')], 'a1')
+    expect([...all.support.evidenceIds, ...all.counter.evidenceIds, ...all.unclear.evidenceIds].sort()).toEqual(all.linked.evidenceIds)
+    expect(all.linked.evidenceIds).toEqual(['e1', 'e2', 'e3', 'e4', 'e5', 'e6'])
+  })
+
+  it('R60: reviewing the labels a theme count is built from brings its unconfirmed numbers to zero', () => {
+    const story = mkStory('e1', { payment: 'willing', scenario: 'search', theme: 'Cleanup', stances: [link({})] })
+    const before = topicThemeCounts([story])
+    expect(before.support).toEqual({ evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 3 })
+    const reviewed = { ...story, reviews: { ...story.reviews, payment: 'confirmed', scenario: 'confirmed', theme: 'corrected' } } as AnalysisStory
+    expect(topicThemeCounts([reviewed]).support).toEqual({ evidenceIds: ['e1'], unconfirmed: 0, unconfirmedLabels: 0 })
+    expect(counts([reviewed]).payment.willing).toEqual({ evidenceIds: ['e1'], unconfirmed: 0, unconfirmedLabels: 0 })
+    // The other labels of the story stay visible on the whole-story count.
+    expect(counts([reviewed]).stories).toEqual({ evidenceIds: ['e1'], unconfirmed: 1, unconfirmedLabels: 7 })
+    for (const part of ['counter', 'unclear'] as const) {
+      const other = mkStory('e2', { payment: 'no_data', scenario: part === 'counter' ? 'alternative' : 'other' })
+      expect(topicThemeCounts([other])[part]).toEqual({ evidenceIds: ['e2'], unconfirmed: 1, unconfirmedLabels: 3 })
+      expect(topicThemeCounts([{ ...other, reviews: confirmedAll }])[part]).toEqual({ evidenceIds: ['e2'], unconfirmed: 0, unconfirmedLabels: 0 })
+    }
+  })
+
+  it('R130: a story that waits for AI labels is in no payment, scenario, price or stance bucket and has no unconfirmed labels', () => {
+    const waiting = mkStory('e1', { labelled: false, payment: 'no_data', price: null, scenario: 'other', theme: '', stances: [link({ stance: 'unclear' })] })
+    const sample = counts([waiting])
+    expect(PAYMENT_STATES.flatMap((state) => sample.payment[state].evidenceIds)).toEqual([])
+    expect(STORY_SCENARIOS.flatMap((scenario) => sample.scenarios[scenario].evidenceIds)).toEqual([])
+    expect(sample.unknownPrice.evidenceIds).toEqual([])
+    expect(sample.pendingLabels).toEqual({ evidenceIds: ['e1'], unconfirmed: 0, unconfirmedLabels: 0 })
+    expect(sample.stories).toEqual({ evidenceIds: ['e1'], unconfirmed: 0, unconfirmedLabels: 0 })
+    expect(assumptionCounts([waiting], 'a1')).toMatchObject({ suggestedState: 'no_data', linked: { evidenceIds: [] }, unclear: { evidenceIds: [] } })
+    const matches = (labels: ResearchFilters['labels']) => matchesNonInclusionFilters(waiting, { ...DEFAULT_RESEARCH_FILTERS, labels })
+    expect([matches('pending'), matches('unconfirmed'), matches('confirmed')]).toEqual([true, false, false])
+    // What the owner sets on such a story is a real value and is counted.
+    const owned = { ...waiting, payment: 'paid', reviews: { ...waiting.reviews, payment: 'corrected' },
+      stances: [link({ stance: 'against', review: 'corrected' })] } as AnalysisStory
+    expect(counts([owned]).payment.paid.evidenceIds).toEqual(['e1'])
+    expect(assumptionCounts([owned], 'a1').counter.evidenceIds).toEqual(['e1'])
+    // A labelled story with one question version still pending: only that version's stance waits.
+    const partly = mkStory('e2', { pendingQuestionVersions: [2], stances: [link({ stance: 'for' }), link({ questionVersion: 2, stance: 'unclear' })] })
+    expect(assumptionCounts([partly], 'a1').support).toEqual({ evidenceIds: ['e2'], unconfirmed: 1, unconfirmedLabels: 1 })
+    expect(counts([partly]).stories.unconfirmedLabels).toBe(10)
+  })
+
+  it('R134: one region, whatever Unicode form, letter case or spacing its name was typed in', () => {
+    const composed = 'S\u00e3o Paulo'
+    const combining = 'Sa\u0303o  paulo '
+    expect(composed).not.toBe(combining.normalize('NFD'))
+    expect(regionKey(combining)).toBe(regionKey(composed))
+    expect(regionKey('Miami\u0301')).toBe(regionKey('MIAM\u00cd'))
+    expect(regionKey('Miami')).not.toBe(regionKey('Miam\u00ed'))
+    const stories = [mkStory('e1', {}, { region: composed }), mkStory('e2', {}, { region: combining }), mkStory('e3', {}, { region: ' ' })]
+    expect(researchRegions(stories)).toEqual(['', composed])
+    expect(counts(stories).regions.map((row) => [row.region, row.count.evidenceIds])).toEqual([['', ['e3']], [composed, ['e1', 'e2']]])
+    for (const typed of [composed, combining, combining.toUpperCase()]) {
+      expect(filterCountedStories(stories, { ...DEFAULT_RESEARCH_FILTERS, region: typed }).map((s) => s.evidence.id)).toEqual(['e1', 'e2'])
+    }
+    expect(filterCountedStories(stories, { ...DEFAULT_RESEARCH_FILTERS, region: '' }).map((s) => s.evidence.id)).toEqual(['e3'])
+  })
+
+  it('R135: the supporting, contradicting and unclear stories of a theme are a partition with purchase and payment first', () => {
+    const both = mkStory('e1', { payment: 'paid', scenario: 'alternative' })
+    const purchase = mkStory('e2', { payment: 'no_data', scenario: 'purchase' })
+    const found = topicThemeCounts([both, purchase])
+    expect([found.support.evidenceIds, found.counter.evidenceIds, found.unclear.evidenceIds]).toEqual([['e1', 'e2'], [], []])
+    const group = PAYMENT_STATES.flatMap((payment) => STORY_SCENARIOS.flatMap((scenario) => [true, false].map((labelled) =>
+      mkStory(`${payment}-${scenario}-${labelled}`, { payment, scenario, labelled }))))
+    const parts = topicThemeCounts(group)
+    const listed = [...parts.support.evidenceIds, ...parts.counter.evidenceIds, ...parts.unclear.evidenceIds]
+    expect(listed).toHaveLength(group.length)
+    expect(new Set(listed)).toEqual(new Set(group.map((story) => story.evidence.id)))
+    expect(parts.counter.evidenceIds).toEqual(['free-alternative-true', 'free-search-true', 'no_data-alternative-true', 'no_data-search-true'])
+    // A placeholder decides nothing: every story that waits for labels is unclear.
+    expect(group.filter((story) => !story.labelled).every((story) => parts.unclear.evidenceIds.includes(story.evidence.id))).toBe(true)
+    const themes = computeFilteredThemes({ questionVersion: 1, stories: group, sample: { ...counts(group), threads: [], messages: [] }, themes: [], assumptions: [], collectionIssues: [] }, group)
+    expect(themes).toHaveLength(1)
+    expect(themes[0]).toMatchObject(parts)
   })
 })

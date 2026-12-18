@@ -1,5 +1,5 @@
 import { ApiError } from '../../shared/api'
-import { RESEARCH_STAGES, type NewStudy, type ResearchStudy, type StudyChanges, type StudyContext, type StudyDetail, type StudyPost, type StudyRef } from '../../shared/research'
+import { RESEARCH_STAGES, STUDY_LIMITS, visibleText, type NewStudy, type ResearchStudy, type StudyChanges, type StudyContext, type StudyDetail, type StudyPost, type StudyRef } from '../../shared/research'
 import type { Channel, Id, IsoTime } from '../../shared/types'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
@@ -19,9 +19,14 @@ function studyRow(row: unknown): ResearchStudy {
   return { ...study, paused: Boolean(study.paused), summaryStale: Boolean(study.summaryStale) }
 }
 
-function questionText(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) throw new ApiError('invalid_input', 'Write a question to start. Everything else can be added later.')
-  return value.trim()
+/** A question must show something: spaces and invisible characters alone are a blank question. Wording kept from before is not re-measured. */
+function questionText(value: unknown, previous?: string): string {
+  const question = typeof value === 'string' ? visibleText(value) : ''
+  if (!question) throw new ApiError('invalid_input', 'Write a question to start. Everything else can be added later.')
+  if (question !== previous && question.length > STUDY_LIMITS.question) {
+    throw new ApiError('invalid_input', `A question must be at most ${STUDY_LIMITS.question} characters.`)
+  }
+  return question
 }
 
 /** Omitted fields survive a patch. Sending an empty string explicitly clears one. */
@@ -30,7 +35,14 @@ function context(input: Partial<StudyContext>, previous?: StudyContext): StudyCo
     const value = input[name]
     if (value === undefined) return previous?.[name] ?? ''
     if (typeof value !== 'string') throw new ApiError('invalid_input', 'Study details must be text.')
-    return value.trim()
+    // A line that shows nothing is an empty line, never an assumption of its own.
+    const text = visibleText(name === 'hypothesis' ? value.split(/\r?\n/).map((line) => visibleText(line) && line).join('\n') : value)
+    if (text !== previous?.[name] && text.length > (name === 'hypothesis' ? STUDY_LIMITS.hypothesis : STUDY_LIMITS.context)) {
+      throw new ApiError('invalid_input', name === 'hypothesis'
+        ? `The assumptions must be at most ${STUDY_LIMITS.hypothesis} characters in total.`
+        : `Each study detail must be at most ${STUDY_LIMITS.context} characters.`)
+    }
+    return text
   }
   const hypothesis = field('hypothesis')
   if (hypothesis !== previous?.hypothesis && hypothesis.split(/\r?\n/).some((line) => line.trim().length > 240)) {
@@ -129,7 +141,7 @@ export class ResearchStudies {
     const changed = tx(this.core.db, () => {
       const study = this.require(ref)
       if (version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
-      const question = changes.question === undefined ? study.question : questionText(changes.question)
+      const question = changes.question === undefined ? study.question : questionText(changes.question, study.question)
       const stage = changes.stage === undefined ? study.stage : changes.stage
       if (!RESEARCH_STAGES.includes(stage)) throw new ApiError('invalid_input', 'Unknown research stage.')
       const fields = context(changes, study)

@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CommentCategory, Opportunity } from '../../shared/types'
 import { AiError } from '../ports'
+import { ResearchRead } from '../research/intake'
 import type { DraftingFlow } from './drafting'
+import { SendGate } from './gate'
+import { contentHash } from './hash'
 import { closeWorld, makeClaim, makeWorld, type World, type WorldOptions } from './test-fixture'
 
 let world: World
@@ -345,6 +348,45 @@ describe('local safety checks on every draft (SRC-001 section 4 step 5)', () => 
 
 describe('restricted automatic replies (REQ-003 criterion 4)', () => {
   const thanks = (extra: Partial<Parameters<typeof reply>[0]> = {}) => reply({ category: 'thanks', reply: 'Glad you like it, enjoy!', rationale: 'A thank-you', usedClaimIds: [], ...extra })
+
+  // R124: what the other person wrote in a research-kept thread is stored as a marker; the AI is not asked to answer a marker.
+  it('writes no AI draft from the omitted-text marker in a research-kept thread, and the owner can still write the reply', async () => {
+    world = makeWorld(AUTO)
+    world.engine.on('draft.reply', thanks())
+    const opp = await discovered('Thanks, this is great!')
+    const address = 'https://forum.test/threads/party-costs'
+    world.core.db.prepare('UPDATE discussions SET external_id = ? WHERE id = ?').run(address, opp.discussionId)
+    const study = await world.core.router.call('research.create', { productId: world.channel.productId, question: 'What did parents pay for?' })
+    world.core.services.researchEvidence!.intake({ productId: study.productId, studyId: study.id }, [
+      { url: address, origin: 'web_search', summary: 'A family hired a cleaner.', relevance: 'A purchase.', source: ResearchRead.seal('We paid somebody to tidy up after the party at home.') }
+    ])
+    // Keeping the thread for research left only a marker of what the other person wrote.
+    expect(world.core.repos.comment(opp.commentId as string).body).toBe('[source text omitted]')
+    const reason = 'The text of this conversation is kept out for research, so the AI wrote no draft. Write the reply yourself.'
+
+    const summary = await world.drafting.processChannel(world.channel.id)
+
+    expect(summary).toEqual({ prepared: 0, autoSent: 0, needsUser: 1 })
+    expect(world.engine.calls.filter((task) => task.label === 'draft.reply')).toEqual([])
+    expect(world.opportunity(opp.id)).toMatchObject({ state: 'needs_user', reason })
+    expect(world.core.repos.latestDraft(opp.id)).toBeFalsy()
+    expect(world.core.db.prepare('SELECT COUNT(*) AS n FROM approvals').get()).toEqual({ n: 0 })
+    expect(publishCalls()).toBe(0)
+    // Asking for a draft by hand gives the same answer, still without the AI.
+    await world.core.router.call('opportunities.prepareDraft', { id: opp.id }).catch(() => undefined)
+    expect(world.engine.calls.filter((task) => task.label === 'draft.reply')).toEqual([])
+    expect(world.opportunity(opp.id)).toMatchObject({ state: 'needs_user', reason })
+    // The owner writes the reply; an automatic approval of it is still refused.
+    await world.core.router.call('opportunities.saveDraft', { id: opp.id, draft: { text: 'Thank you!' } })
+    const draft = world.core.repos.latestDraft(opp.id)!
+    expect(draft.text).toBe('Thank you!')
+    const comment = world.core.repos.comment(opp.commentId as string)
+    world.store.insertApproval({ draftId: draft.id, contentHash: contentHash(draft, world.account, comment.url, 'fake'), accountId: world.account.id, identity: world.account.identity, destination: comment.url, approvedBy: 'auto_rule', ruleId: 'auto:thanks:v1' })
+    world.store.updateOpportunity(opp.id, { state: 'ready' })
+    const decision = await new SendGate(world.core, world.store).authorize({ opportunityId: opp.id, automatic: true })
+    expect(JSON.stringify(decision)).toContain('Automatic replies are disabled for research threads.')
+    expect(publishCalls()).toBe(0)
+  })
 
   it('sends an enabled "thanks" reply through the gate with an automatic approval and the rule as basis', async () => {
     world = makeWorld(AUTO)

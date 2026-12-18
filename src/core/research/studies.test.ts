@@ -86,6 +86,48 @@ describe('product research (REQ-018)', () => {
     expect(router.has('research.linkPost')).toBe(false)
   })
 
+  it('R128: rejects a question that shows nothing, strips invisible edges and bounds what the owner types', async () => {
+    const { router } = world.core
+    const productId = world.product.id
+    const invalid = { code: 'invalid_input' }
+    const blank = ['\u200b\u00a0', '\u200b', '\ufeff\u2060', '\u200e\u200f \u202a', '\u3164', '\u2800 \u115f', '\u0000\u001f', '\u00ad']
+    for (const value of blank) {
+      await expect(router.call('research.create', { productId, question: value }), JSON.stringify(value)).rejects.toMatchObject(invalid)
+    }
+    expect(await router.call('research.list', { productId })).toEqual([])
+    const ref = await create()
+    for (const value of blank) {
+      await expect(router.call('research.update', { ...ref, version: 1, changes: { question: value } }), JSON.stringify(value)).rejects.toMatchObject(invalid)
+    }
+    // Invisible characters around a real question are dropped; a joiner inside a word or an emoji is kept.
+    const joined = 'What do families \u{1F468}\u200d\u{1F469}\u200d\u{1F467} buy?'
+    const made = await router.call('research.create', { productId, question: `\u200b ${joined}\u00a0\u200b`, audience: '\u200b\u00a0', geography: '\u200b Miami ' })
+    expect(made).toMatchObject({ question: joined, audience: '', geography: 'Miami' })
+    // The same question typed again with invisible edges is not a new wording.
+    expect((await router.call('research.update', { productId, studyId: made.id, version: 1, changes: { question: `${joined}\u200b` } })).version).toBe(1)
+    // A hypothesis line that shows nothing is not an assumption.
+    const lined = await router.call('research.update', { productId, studyId: made.id, version: 1, changes: { hypothesis: 'Cleanup matters\n\u200b\u00a0\nVenue is hard' } })
+    expect(lined.hypothesis.split('\n').filter(Boolean)).toEqual(['Cleanup matters', 'Venue is hard'])
+    // Lengths are bounded.
+    await expect(router.call('research.create', { productId, question: 'q'.repeat(2_000_000) })).rejects.toMatchObject(invalid)
+    await expect(router.call('research.create', { productId, question: 'q'.repeat(1001) })).rejects.toMatchObject(invalid)
+    await expect(router.call('research.update', { ...ref, version: 1, changes: { question: 'q'.repeat(1001) } })).rejects.toMatchObject(invalid)
+    for (const key of ['audience', 'geography', 'language', 'period', 'pendingDecision'] as const) {
+      await expect(router.call('research.create', { productId, question, [key]: 'x'.repeat(501) }), key).rejects.toMatchObject(invalid)
+      await expect(router.call('research.update', { ...ref, version: 1, changes: { [key]: 'x'.repeat(501) } }), key).rejects.toMatchObject(invalid)
+    }
+    await expect(router.call('research.update', { ...ref, version: 1, changes: { hypothesis: Array.from({ length: 61 }, (_, n) => `${n} ${'a'.repeat(100)}`).join('\n') } })).rejects.toMatchObject(invalid)
+    const longest = await router.call('research.update', { ...ref, version: 1, changes: { question: 'q'.repeat(1000), audience: 'x'.repeat(500) } })
+    expect([longest.question.length, longest.audience.length]).toEqual([1000, 500])
+    // A study saved before the bounds existed can still be edited: text that did not change is not measured again.
+    world.core.db.prepare("INSERT INTO research_studies (id, product_id, audience, created_at, updated_at) VALUES ('old', ?, ?, 'then', 'then')").run(productId, 'y'.repeat(900))
+    world.core.db.prepare("INSERT INTO research_questions VALUES ('old', 1, ?, 'then')").run('z'.repeat(1500))
+    const old = { productId, studyId: 'old' }
+    const kept = await router.call('research.update', { ...old, version: 1, changes: { question: 'z'.repeat(1500), audience: 'y'.repeat(900), period: '2025' } })
+    await expect(router.call('research.update', { ...old, version: 1, changes: { audience: 'y'.repeat(901) } })).rejects.toMatchObject(invalid)
+    expect(kept).toMatchObject({ period: '2025', version: 1 })
+  })
+
   it('rejects overlong assumptions before two distinct choices can collapse into one stance', async () => {
     const prefix = 'A'.repeat(240)
     const hypothesis = prefix + ' cleanup\n' + prefix + ' setup'

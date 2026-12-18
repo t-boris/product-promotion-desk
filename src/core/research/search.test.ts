@@ -161,6 +161,100 @@ describe('read-only story collection (I-2)', () => {
     expect(items()[0]).toMatchObject({ id, region: 'Orlando', counts: true })
   })
 
+  // R55, R127: ordinary thread links (an id of 7-15 digits, an id joined to a slug, a status id, a handle in the path) are sources, not contacts.
+  // R129: with no known login of the product, an own post could not be told from a buyer's story.
+  it('reads nothing from a connected community while the account identity is unknown, and says why', async () => {
+    app.core.db.prepare("UPDATE accounts SET identity = ''").run()
+    page.route('/r/test/new.json', listing([postThing({ id: 'mine', author: 'natal_bot', selftext: 'We are the makers of this party service, ask us anything.' })]))
+    page.route('/r/test/comments/mine.json', threadJson({ id: 'mine', author: 'natal_bot' }, []))
+    app.engine.on(web, answer())
+    app.engine.on(extract, answer({ ...story, index: 0 }))
+    const result = await run({ channelIds: [channelId], links: [{ url: 'https://www.reddit.com/r/test/comments/mine/our_service/', channelId }] })
+    const detail = 'Account identity is unknown; sign in so your own messages can be excluded from buyer evidence.'
+    expect(result.results.filter((step) => step.status === 'login')).toEqual([{ status: 'login', found: 0, detail }, { status: 'login', found: 0, detail }])
+    expect(result.results.reduce((sum, step) => sum + step.found, 0)).toBe(0)
+    expect(page.fetched).toEqual([])
+    expect(app.engine.calls.filter((call) => call.label === extract)).toEqual([])
+    expect(items()).toEqual([])
+    // Once the login is known, the same step reads and keeps the own post out.
+    app.core.db.prepare("UPDATE accounts SET identity = 'natal_bot'").run()
+    const again = await run({ channelIds: [channelId] })
+    expect(again.results.some((step) => step.status === 'login')).toBe(false)
+    expect(page.fetched).toContain('/r/test/new.json?limit=100&raw_json=1')
+    expect(items()).toEqual([])
+  })
+
+  it('accepts ordinary public thread links in a plan and keeps the stories a web search found at such addresses', async () => {
+    const links = [
+      'https://stackoverflow.com/questions/12345678/how', 'https://news.ycombinator.com/item?id=41234567',
+      'https://www.mumsnet.com/talk/parties/4567890-party-cost', 'https://www.mumsnet.com/talk/parties/4567890-how-much-did-you-pay',
+      'https://forum.test/viewtopic.php?t=1234567', 'https://forum.test/threads/birthday-party-ideas.1234567/',
+      'https://x.com/someuser/status/1789012345678901234', 'https://forum.test/showthread.php?1234567-party-costs',
+      'https://www.facebook.com/groups/123456789012/posts/987654321098/', 'https://medium.com/@some.writer/what-a-party-costs-1a2b3c4d5e6f'
+    ]
+    const saved = await app.core.router.call('research.search.save', { ...ref, version: 1, plan: { ...plan, links: links.map((url) => ({ url, channelId: null })) } })
+    expect(saved.plan.links.map((link) => link.url)).toEqual(links)
+    await app.core.router.call('research.search.save', { ...ref, version: 1, plan })
+    app.engine.on(web, answer(
+      { ...story, url: links[0] }, { ...story, url: links[1] }, { ...story, url: links[3] }, { ...story, url: links[5] }, { ...story, url: links[6] }, { ...story, url: links[7] }
+    ))
+    expect((await run()).results).toEqual([{ status: 'found', found: 6 }])
+    expect(items().map((item) => item.url).sort()).toEqual([links[0], links[1], links[3], links[5], links[6], links[7]].sort())
+    expect(items().every((item) => item.counts)).toBe(true)
+  })
+
+  // R125: one Reddit thread reached under several hosts and path prefixes is one record.
+  it('keeps one record for a Reddit thread found under different hosts and path prefixes', async () => {
+    app.engine.on(web, answer(
+      { ...story, url: 'https://www.reddit.com/r/test/comments/abc/title/' },
+      { ...story, url: 'https://sh.reddit.com/r/test/comments/abc/title/' },
+      { ...story, url: 'https://www.reddit.com/user/bob/comments/abc/title/' },
+      { ...story, url: 'https://de.reddit.com/r/test/comments/abc/title/' },
+      { ...story, url: 'https://www.google.com/amp/s/amp.reddit.com/r/test/comments/abc/title/' }
+    ))
+    expect((await run()).results).toEqual([{ status: 'found', found: 1 }])
+    expect(items()).toMatchObject([{ url: 'https://reddit.com/comments/abc' }])
+    expect((await run()).results).toEqual([{ status: 'found', found: 1 }])
+    expect(items()).toHaveLength(1)
+  })
+
+  // R126: two threads of a forum that routes by the fragment are two records, each with its own link.
+  // R125, records kept before the fix: one thread stored once per form of its link.
+  it('joins the records an earlier version kept for one Reddit thread under different link forms when the thread is found again', async () => {
+    app.engine.on(web, answer({ ...story, url: 'https://forum.test/a' }, { ...story, url: 'https://forum.test/b' }, { ...story, url: 'https://forum.test/c' }))
+    await run({ phrases: ['party'] })
+    const rows = app.core.db.prepare('SELECT id FROM research_evidence ORDER BY first_seen_at, id').all() as { id: string }[]
+    expect(rows).toHaveLength(3)
+    const legacy = ['https://sh.reddit.com/r/test/comments/abc/title', 'https://reddit.com/user/bob/comments/abc/title', 'https://google.com/amp/s/amp.reddit.com/r/test/comments/abc/title']
+    rows.forEach((row, index) => app.core.db.prepare('UPDATE research_evidence SET address = ?, url = ? WHERE id = ?').run(legacy[index], legacy[index], row.id))
+    // The owner had excluded one of the copies: the joined record keeps that choice.
+    app.core.db.prepare('UPDATE research_evidence SET included = 0 WHERE id = ?').run(rows[1]!.id)
+    expect(items().filter((item) => item.source === 'verifiable')).toHaveLength(3)
+
+    app.engine.on(web, answer({ ...story, url: 'https://de.reddit.com/r/test/comments/abc/title/' }))
+    await run({ phrases: ['party'] })
+    const after = items()
+    expect(after).toHaveLength(3)
+    expect(after.filter((item) => item.source === 'verifiable')).toMatchObject([{ id: rows[0]!.id, url: 'https://reddit.com/comments/abc', included: false, counts: false }])
+    expect(after.filter((item) => item.source === 'unverifiable').map((item) => item.counts)).toEqual([false, false])
+    expect(app.core.db.prepare('SELECT COUNT(*) AS n FROM research_evidence_aliases WHERE target_id = ?').get(rows[0]!.id)).toEqual({ n: 2 })
+    // Found once more: nothing is added and nothing changes.
+    await run({ phrases: ['party'] })
+    expect(items()).toHaveLength(3)
+    expect(app.core.db.prepare('SELECT COUNT(*) AS n FROM research_evidence_aliases').get()).toEqual({ n: 2 })
+  })
+
+  it('keeps two threads of a hash-routed forum apart, each with its own link and summary', async () => {
+    app.engine.on(web, answer(
+      { ...story, url: 'https://forum.test/#/thread/5', summary: 'A family hired a cleaner.' },
+      { ...story, url: 'https://forum.test/#/thread/6', summary: 'A family rented a hall.' }
+    ))
+    expect((await run()).results).toEqual([{ status: 'found', found: 2 }])
+    expect(items().map((item) => [item.url, item.summary]).sort()).toEqual([
+      ['https://forum.test/#/thread/5', 'A family hired a cleaner.'], ['https://forum.test/#/thread/6', 'A family rented a hall.']
+    ])
+  })
+
   it('retires a previously accepted citation when a later read identifies a child name in its address', async () => {
     const url = 'https://forum.test/t/Toby-party'
     app.engine.on(web, answer({ ...story, url, summary: 'Toby chose a venue.' }))

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { EVIDENCE_LIMITS } from '../../shared/research'
-import { CONTACT, DATE, LINK, NAME, PLACE, childNames, isResearchTask, researchExcerpt, scrubDiagnostic, scrubText } from './scrub'
+import { CONTACT, DATE, LINK, NAME, PLACE, childNames, isResearchTask, researchExcerpt, scrubDiagnostic, scrubOwnText, scrubText, unresolvedCue } from './scrub'
 
 const clean = (text: string, names: string[] = []): string => scrubText(text, 500, { names })
 
@@ -108,5 +108,113 @@ describe('the form of what is kept', () => {
     expect(line).toBe(`Could not read ${source}: "my son ${NAME}, call ${CONTACT}, see ${LINK}"`)
     expect(scrubDiagnostic(new Error('x'.repeat(900)).message).length).toBeLessThanOrEqual(EVIDENCE_LIMITS.diagnostic)
     expect([isResearchTask('research.extract'), isResearchTask('agent.research')]).toEqual([true, false])
+  })
+})
+
+// The reproductions of the review findings R48-R50 and R110-R112, sentence by sentence.
+describe('a name is removed on positive evidence, in every place a name stands', () => {
+  it.each([
+    ['my 5yo son Liam loved it', `my 5yo son ${NAME} loved it`],
+    ['my 5-year-old daughter Emma cried', `my 5-year-old daughter ${NAME} cried`],
+    ['our newborn son Leo was colicky', `our newborn son ${NAME} was colicky`],
+    ['my daughter Rose and son Will', `my daughter ${NAME} and son ${NAME}`],
+    ['my eldest Sophie', `my eldest ${NAME}`],
+    ['my youngest Emma', `my youngest ${NAME}`],
+    ['my DD Emma', `my DD ${NAME}`],
+    ['our LO Ben', `our LO ${NAME}`],
+    ['Liam (my son)', `${NAME} (my son)`],
+    ['Liam — my son — cried', `${NAME} — my son — cried`],
+    ['my son (Liam)', `my son (${NAME})`],
+    ['Liam is my son', `${NAME} is my son`],
+    ['we named her Emma', `we named her ${NAME}`],
+    ['We named our daughter Lily', `We named our daughter ${NAME}`],
+    ['my daughter Mary Jane', `my daughter ${NAME} ${NAME}`],
+    ['Liam (5) and Noah (3) came too', `${NAME} (5) and ${NAME} (3) came too`],
+    ['Jane (age 6) came', `${NAME} (age 6) came`],
+    ['Emma, 5, loved it', `${NAME}, 5, loved it`],
+    ['A mother says Emma, who is five, enjoyed an inflatable', `A mother says ${NAME}, who is five, enjoyed an inflatable`],
+    ['the boy, Max, cried', `the boy, ${NAME}, cried`],
+    ['kids named Liam and noah', `kids named ${NAME} and ${NAME}`],
+    ['mi hijo Mateo', `mi hijo ${NAME}`],
+    ['mi hija Sofía', `mi hija ${NAME}`],
+    ['Sofía, de 5 años, lloró', `${NAME}, de 5 años, lloró`],
+    ['la fiesta de Mateo fue cara', `la fiesta de ${NAME} fue cara`],
+    ['день рождения Миши', `день рождения ${NAME}`],
+    ['Мише исполнилось 5, Миша рад', `${NAME} исполнилось 5, ${NAME} рад`]
+  ])('%s', (text, expected) => expect(clean(text)).toBe(expected))
+
+  it.each([
+    'kids menu was needed', 'my kids love pizza', "This year's birthday cost more than last year", 'Paid 1500-2000 per party', 'Reddit is full of ads',
+    'all 12 may come', 'сын очень рад', 'kids activities were expensive', 'we planned a baby shower', 'kids love this', 'girls night out',
+    'Kids love magicians; kids activities are the main cost.', 'The kids menu decided it', 'Parents of kids aged 5-10 pay $300',
+    'Honestly, my son hated it', 'Yesterday my son went to a party', 'Pizza, my kids love', "Today is my son's birthday", "Saturday's party was loud",
+    'Kids Birthday Party Ideas In Miami', 'Baby Shower Ideas', 'The kids Christmas party was at home', 'we had 15 guests all the way',
+    '2 houses down the street', '2 visits to the dr', 'a 5 star place', 'a year ago 12 kids came', 'you may first want to ask',
+    'I called 3 venues and paid 1500-2000', 'заплатили 1 500 000 рублей за праздник', 'Paid 1500-2000 3 times', 'Instagram: great for ads',
+    'my Instagram feed is full of ideas', 'the ig post was nice', 'text me at work', 'Reddit 2024 trends', 'Facebook account was hacked',
+    'the venue is 5 years old', 'birthday party on the 2nd floor', '3/4 of the kids came', 'her birthday was the first time we hired help',
+    'birthday party for 12 kids', 'born in 2019', 'The birthday party cost 400', 'They never called me back', 'kids aged 3-5 and 6-8',
+    'my son turned 5 in May', 'He is 5 years old', 'сыну 5 лет, день рождения дома', 'my daughter and I went', 'cost about 1500000'
+  ])('leaves an ordinary sentence as it is: %s', (text) => {
+    expect(clean(text)).toBe(text)
+    expect(unresolvedCue(text, 'field')).toBe(false)
+  })
+
+  it('removes a word from the other fields only when it was a name', () => {
+    expect(childNames('my kids love pizza')).toEqual([])
+    expect(childNames('kids menu was needed')).toEqual([])
+    expect(childNames('My son Will loved it')).toEqual(['Will'])
+    expect(clean('we will come and Will will too', ['Will'])).toBe(`we will come and ${NAME} will too`)
+  })
+})
+
+describe('contacts, addresses and birthdays in the forms the reviews listed', () => {
+  it.each([
+    ['find me on insta: mia_mom22', `find me on ${CONTACT}`],
+    ['my insta is mia_mom22', `my ${CONTACT}`],
+    ['snap me: coolmom', CONTACT],
+    ['tg: anna_k', CONTACT],
+    ['tg: janedoe', CONTACT],
+    ['ig janedoe', CONTACT],
+    ['email john dot doe at gmail dot com', `email ${CONTACT}`],
+    ['contact given as jane at gmail dot com and insta: jane_doe', `contact given as ${CONTACT} and ${CONTACT}`],
+    ['linktr.ee/janedoe', LINK],
+    ['mi número es 5551234', `mi número es ${CONTACT}`],
+    ['PO Box 1234, Miami', `${PLACE}, Miami`],
+    ['our address: 45 Ocean Dr Miami FL 33139', `our address: ${PLACE}`],
+    ['123 Calle Ocho', PLACE],
+    ['улица Ленина 5', PLACE],
+    ['she was born March 2019 on the 3rd', `she was born March 2019 on ${DATE}`],
+    ['his birthday is March third', `his birthday is ${DATE}`],
+    ['his birthday is the 14th', `his birthday is ${DATE}`],
+    ['born March fourteenth 2019', `born ${DATE}`],
+    ['born 3/14', `born ${DATE}`],
+    ['birthday 3/14', `birthday ${DATE}`],
+    ['su cumpleaños es el 14', `su cumpleaños es ${DATE}`],
+    ['родился 14-го', `родился ${DATE}`]
+  ])('%s', (text, expected) => expect(clean(text)).toBe(expected))
+})
+
+describe('what the rules cannot decide is reported, not guessed', () => {
+  it.each([
+    ['my insta is the same as my name', 'field'], ['my number is five five five', 'field'], ['my email is jane at gmail', 'field'],
+    ['my son liam loved it', 'quote'], ['MY SON LIAM LOVED IT', 'quote'], ['My Son Liam Turned Five', 'title'], ['her name is ava', 'quote'], ['liam (5) came too', 'quote']
+  ] as const)('%s', (text, part) => expect(unresolvedCue(clean(text), part)).toBe(true))
+
+  it('leaves a value from which the personal data was removed, and an ordinary lower-case quote', () => {
+    for (const text of ['my insta is mia_mom22', 'find me on Instagram as jane.doe', 'my son Liam loved it', 'born 3/14', 'kids menu was needed', 'my kids love pizza', 'we booked a small venue']) {
+      expect(unresolvedCue(clean(text), 'quote')).toBe(false)
+    }
+  })
+})
+
+describe('the owner\'s own plan', () => {
+  it('is kept as typed, except the name of a child the words themselves identify', () => {
+    const plan = 'Call venue at 305-555-1234 on March 14 and post in r/Miami via u/our_brand'
+    expect(scrubOwnText(plan, 2000)).toBe(plan)
+    for (const line of ['Offer a kids menu package; my kids love pizza so start there', 'Parents of kids aged 5-10 pay $300', 'The kids menu decided it']) expect(scrubOwnText(line, 2000)).toBe(line)
+    expect(scrubOwnText('My son Toby asked for kids dance classes.', 2000)).toBe(`My son ${NAME} asked for kids dance classes.`)
+    expect(scrubOwnText('Ask Toby again on March 14', 2000, { names: ['Toby'] })).toBe(`Ask ${NAME} again on March 14`)
+    expect(scrubOwnText(null, 10)).toBe('')
   })
 })

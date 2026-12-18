@@ -11,6 +11,7 @@ import { contentHash } from '../pipeline/hash'
 import type { Ingestor } from '../pipeline/ingest'
 import { startAutomation } from '../pipeline/lifecycle'
 import { FlowStore } from '../pipeline/store'
+import { sha256 } from '../pipeline/util'
 import { FakeEngine, makeTestCore, type TestCore } from '../testing/fakes'
 import { ResearchRead } from './intake'
 
@@ -463,28 +464,329 @@ describe('Research linked thread reply collection & clarifications (I-5, REQ-021
     expect((await evidenceView()).items[0]).toMatchObject({ id: view.id, region: '', counts: true })
   })
 
-  it('preserves a grouped story on an incomplete edit, records pending extraction, and processes the unchanged edited message on a complete retry', async () => {
+  // R56: the author's edit of a message that WAS read is applied while the thread stays partial.
+  it('applies an edit of a read message while the thread read stays incomplete, carries over what the unread message said, and tries nothing when nothing read changed', async () => {
     const first = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 in Miami for a setup crew.' })
     const second = commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'We were celebrating a birthday and wanted more time together.' })
     await linkThread('maria_vivaa', [first, second])
     await app.core.router.call('research.replies.refresh', ref)
     const original = (await evidenceView()).items[0]!
-    const originalHash = app.core.db.prepare("SELECT content_hash FROM research_thread_messages WHERE message_external_id = 't1_c1'").get()
+    expect(original).toMatchObject({ spending: 'Paid $250', counts: true })
+    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([original.id])
+    const extractions = () => engine.calls.filter((task) => task.label === 'research.replies.extract')
+
+    // The same partial read with nothing changed: no extraction is tried, and no extraction failure is shown.
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [first, moreStub(['_'])]))
+    const calls = extractions().length
+    const unchanged = await app.core.router.call('research.replies.refresh', ref)
+    expect(unchanged.threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: true, lastError: null, lastErrorKind: null })
+    expect(extractions()).toHaveLength(calls)
+
+    // c1 is edited; c2 stays behind a stub that cannot be expanded and cannot be read directly either (no answer for it).
     const edited = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'Actually we held a free park picnic and brought our own supplies.' })
-    const extractionCalls = engine.calls.filter((task) => task.label === 'research.replies.extract').length
-    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [edited]))
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [edited, moreStub(['_'])]))
     const partial = await app.core.router.call('research.replies.refresh', ref)
-    expect(partial.threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: true, lastErrorKind: 'failed' })
-    expect(engine.calls.filter((task) => task.label === 'research.replies.extract')).toHaveLength(extractionCalls)
-    expect((await evidenceView()).items[0]).toMatchObject({ id: original.id, summary: original.summary, region: 'Miami', counts: true })
-    expect(app.core.db.prepare("SELECT content_hash FROM research_thread_messages WHERE message_external_id = 't1_c1'").get()).not.toEqual(originalHash)
-    expect(app.core.db.prepare("SELECT COUNT(*) AS n FROM research_thread_messages WHERE extraction_pending = 1").get()).toEqual({ n: 2 })
-    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [edited, second]))
-    const completed = await app.core.router.call('research.replies.refresh', ref)
-    expect(completed.threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: false, lastError: null })
-    expect((await evidenceView()).items[0]).toMatchObject({ id: original.id, region: '', counts: true })
+    expect(partial.threads[0]).toMatchObject({ activeMessages: 2, storyCount: 1, incompleteLastRead: true, lastError: null, lastErrorKind: null })
+    expect(extractions()).toHaveLength(calls + 1)
+    // The extractor saw the edited message and what the story held before, not the unread message.
+    const data = JSON.parse(/<data>\n([\s\S]*?)\n<\/data>/.exec(extractions().at(-1)!.prompt)![1]!) as { stories: { text: string; known?: Record<string, string> }[] }
+    expect(data.stories).toHaveLength(1)
+    expect(data.stories[0]!.text).toContain('free park picnic')
+    expect(data.stories[0]!.text).not.toMatch(/\$250|celebrating a birthday/)
+    expect(data.stories[0]!.known).toMatchObject({ summary: original.summary, spending: 'Paid $250' })
+    const applied = (await evidenceView()).items[0]!
+    expect(applied).toMatchObject({ id: original.id, spending: 'Free', counts: true })
+    expect(applied.quote).not.toContain('$250')
+    const analysis = (await app.core.router.call('research.analysis', ref)).current
+    expect(analysis.sample.payment.paid.evidenceIds).toEqual([])
+    expect(analysis.sample.payment.free.evidenceIds).toEqual([original.id])
+    expect(app.core.db.prepare('SELECT COUNT(*) AS n FROM research_thread_messages WHERE extraction_pending = 1').get()).toEqual({ n: 0 })
+
+    // A second identical partial read changes nothing and asks the AI nothing.
+    const before = JSON.stringify([table('research_evidence'), table('research_story_analysis')])
+    const again = await app.core.router.call('research.replies.refresh', ref)
+    expect(again.threads[0]).toMatchObject({ activeMessages: 2, incompleteLastRead: true, lastError: null })
+    expect(extractions()).toHaveLength(calls + 1)
+    expect(JSON.stringify([table('research_evidence'), table('research_story_analysis')])).toBe(before)
+  })
+
+  // R56 (the reviewer's probe) and R119: a known reply that a partial read leaves out is read directly.
+  it('reads a known reply behind an unexpanded stub directly, so an edit is applied from the whole story', async () => {
+    const first = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'We paid $250 for a setup crew.' })
+    const second = commentThing({ id: 'c2', postId: 'abc', author: 'buyer', body: 'It was a birthday at home.' })
+    await linkThread('maria_vivaa', [first, second])
+    await app.core.router.call('research.replies.refresh', ref)
+    const original = (await evidenceView()).items[0]!
+    const edited = commentThing({ id: 'c1', postId: 'abc', author: 'buyer', body: 'Actually we paid nothing, it was free.' })
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [edited, moreStub(['c2'])]))
+    seeded.page.route('/api/morechildren.json', {}, 500)
+    seeded.page.route('/api/info.json', listing([second]))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const view = await app.core.router.call('research.replies.refresh', ref)
+      expect(view.threads[0]).toMatchObject({ activeMessages: 2, storyCount: 1, incompleteLastRead: true, lastError: null })
+      expect((await evidenceView()).items[0]).toMatchObject({ id: original.id, spending: 'Free', counts: true })
+      expect((await evidenceView()).items[0]!.quote).not.toContain('$250')
+      expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([])
+    }
+    expect(seeded.page.fetched.filter((path) => path.startsWith('/api/info.json'))).toEqual([
+      '/api/info.json?id=t1_c2&raw_json=1', '/api/info.json?id=t1_c2&raw_json=1'
+    ])
+    // Both messages were read, so the story was extracted whole, once.
+    const calls = engine.calls.filter((task) => task.label === 'research.replies.extract')
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.prompt).toContain('It was a birthday at home.')
+    expect(calls[1]!.prompt).not.toContain('"known":{')
+    expect(seeded.page.writes).toEqual([])
+  })
+
+  // R119: the comment count stays above what is delivered, so every read is partial; a reply that disappears is still found out.
+  it('marks a reply deleted when a thread that is always partial stops delivering it and the direct read says it is gone', async () => {
+    const one = commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body: 'We paid $250 for a setup crew.' })
+    const two = commentThing({ id: 'c2', postId: 'abc', author: 'buyer_b', body: 'We made our own decorations.' })
+    await linkThread('maria_vivaa', [one, two], { numComments: 3 })
+    const first = await app.core.router.call('research.replies.refresh', ref)
+    expect(first.threads[0]).toMatchObject({ incompleteLastRead: true, activeMessages: 2, storyCount: 2 })
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(2)
+
+    // c1 is no longer in the tree and nothing is known of it: it stays (an omission of a partial read is not a deletion).
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 3 }, [two]))
+    const unknown = await app.core.router.call('research.replies.refresh', ref)
+    expect(unknown.threads[0]).toMatchObject({ incompleteLastRead: true, activeMessages: 2, deletedMessages: 0 })
+    // The direct read finds it still there: it stays.
+    seeded.page.route('/api/info.json', listing([one]))
+    expect((await app.core.router.call('research.replies.refresh', ref)).threads[0]).toMatchObject({ activeMessages: 2, deletedMessages: 0 })
+    expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(2)
+
+    // The direct read says it was deleted: it is marked and its story no longer supports a conclusion.
+    seeded.page.route('/api/info.json', listing([commentThing({ id: 'c1', postId: 'abc', author: '[deleted]', body: '[deleted]' })]))
+    const gone = await app.core.router.call('research.replies.refresh', ref)
+    expect(gone.threads[0]).toMatchObject({ incompleteLastRead: true, activeMessages: 1, deletedMessages: 1 })
+    expect(table('research_thread_messages').find((message) => message.message_external_id === 't1_c1')?.state).toBe('deleted')
+    const items = (await evidenceView()).items
+    expect(items.find((item) => item.url.endsWith('/_/c1') || item.source === 'unverifiable')).toMatchObject({ source: 'unverifiable', counts: false })
+    expect(items.filter((item) => item.counts)).toHaveLength(1)
     expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([])
-    expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.free.evidenceIds).toEqual([original.id])
+  })
+
+  // R121: one respondent is one customer in a study, in however many linked threads they answered.
+  describe('one respondent across the linked threads of a study', () => {
+    const defUrl = 'https://www.reddit.com/r/test/comments/def/second/'
+    const defPath = '/r/test/comments/def.json'
+    const inAbc = (author: string, body = 'We paid $250 for a setup crew.') => commentThing({ id: 'c1', postId: 'abc', author, created: 1_760_000_000, body })
+    const inDef = (author: string, body = 'Paid $250 again this year for the same crew.') => commentThing({ id: 'd1', postId: 'def', author, created: 1_760_000_500, body })
+    const messages = () => table('research_thread_messages') as { message_external_id: string; story_key: string; author_key: string; evidence_id: string; state: string }[]
+
+    async function linkBoth(abc: unknown[], def: unknown[]) {
+      await linkThread('maria_vivaa', abc)
+      seeded.page.route(defPath, threadJson({ id: 'def', author: 'maria_vivaa', title: 'One more question about birthdays', numComments: def.length }, def))
+      const q = await questionsView()
+      const target = q.targets[0]!
+      await app.core.router.call('research.questions.link', { ...ref, questionVersion: q.questionVersion, channelId: target.channelId, targetKey: target.key, url: defUrl })
+    }
+
+    it('counts one story for a respondent who answered in two linked threads, with two messages and two threads', async () => {
+      await linkBoth([inAbc('buyer_a')], [inDef('Buyer_A')])
+      const view = await app.core.router.call('research.replies.refresh', ref)
+      expect(view.threads).toHaveLength(2)
+      for (const thread of view.threads) expect(thread).toMatchObject({ uniqueMessages: 1, activeMessages: 1, storyCount: 1, newReplies: 1 })
+      expect(new Set(view.threads.map((thread) => thread.stories[0]!.evidenceId)).size).toBe(1)
+      expect(new Set(messages().map((message) => message.story_key)).size).toBe(1)
+      expect(new Set(messages().map((message) => message.evidence_id)).size).toBe(1)
+      const counted = (await evidenceView()).items.filter((item) => item.counts)
+      expect(counted).toHaveLength(1)
+      const sample = (await app.core.router.call('research.analysis', ref)).current.sample
+      expect(sample.stories.evidenceIds).toEqual([counted[0]!.id])
+      expect(sample.replies.evidenceIds).toEqual([counted[0]!.id])
+      expect(sample.payment.paid.evidenceIds).toEqual([counted[0]!.id])
+      expect(sample.messages).toHaveLength(2)
+      expect(sample.threads).toHaveLength(2)
+      // The second thread's part was added to the story the first thread made: the extractor got what was known of it.
+      const prompts = engine.calls.filter((task) => task.label === 'research.replies.extract').map((task) => task.prompt)
+      expect(prompts).toHaveLength(2)
+      expect(prompts[1]).toContain('"known":{')
+      expect(JSON.stringify([table('research_evidence'), messages()])).not.toMatch(/buyer_a/i)
+
+      // Reading both again changes nothing and asks nothing.
+      await app.core.router.call('research.replies.refresh', ref)
+      expect(engine.calls.filter((task) => task.label === 'research.replies.extract')).toHaveLength(2)
+      expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(1)
+      expect((await app.core.router.call('research.get', ref)).newReplies).toBe(2)
+    })
+
+    it('keeps two respondents apart, and one respondent with two messages in one thread is still one story', async () => {
+      await linkBoth([inAbc('buyer_a'), commentThing({ id: 'c2', postId: 'abc', author: 'buyer_a', created: 1_760_000_100, body: 'It took the crew two hours.' })], [inDef('buyer_b')])
+      const view = await app.core.router.call('research.replies.refresh', ref)
+      expect(view.threads.map((thread) => [thread.externalId, thread.uniqueMessages, thread.storyCount]).sort()).toEqual([['t3_abc', 2, 1], ['t3_def', 1, 1]])
+      const sample = (await app.core.router.call('research.analysis', ref)).current.sample
+      expect(sample.stories.evidenceIds).toHaveLength(2)
+      expect(sample.messages).toHaveLength(3)
+      expect(sample.threads).toHaveLength(2)
+    })
+
+    it('brings rows keyed per thread by an earlier version under one respondent on the next read', async () => {
+      // Two stories as an earlier version kept them: the same person in two threads, each under a key of its thread.
+      await linkBoth([inAbc('buyer_a')], [inDef('someone_else')])
+      await app.core.router.call('research.replies.refresh', ref)
+      expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(2)
+      const legacy = (thread: string) => sha256(`${ref.studyId}:${thread}:buyer_a`).slice(0, 32)
+      for (const [id, thread] of [['t1_c1', 't3_abc'], ['t1_d1', 't3_def']] as const) {
+        app.core.db.prepare('UPDATE research_thread_messages SET author_key = ?, story_key = ? WHERE message_external_id = ?').run(legacy(thread), legacy(thread), id)
+      }
+      seeded.page.route(defPath, threadJson({ id: 'def', author: 'maria_vivaa', numComments: 1 }, [inDef('Buyer_A')]))
+      const before = (await app.core.router.call('research.analysis', ref)).current.sample
+      expect(before.stories.evidenceIds).toHaveLength(2)
+      expect(before.payment.paid.evidenceIds).toHaveLength(2)
+
+      await app.core.router.call('research.replies.refresh', ref)
+      const key = sha256(`${ref.studyId}:buyer_a`).slice(0, 32)
+      expect(messages().map((message) => [message.author_key, message.story_key])).toEqual([[key, key], [key, key]])
+      expect(new Set(messages().map((message) => message.evidence_id)).size).toBe(1)
+      const counted = (await evidenceView()).items.filter((item) => item.counts)
+      expect(counted).toHaveLength(1)
+      expect(counted[0]!.id).toBe(messages()[0]!.evidence_id)
+      const after = (await app.core.router.call('research.analysis', ref)).current.sample
+      expect(after.stories.evidenceIds).toEqual([counted[0]!.id])
+      expect(after.payment.paid.evidenceIds).toEqual([counted[0]!.id])
+      expect(after.messages).toHaveLength(2)
+      expect(after.threads).toHaveLength(2)
+      // The record that was merged away stays on the list, marked, and supports nothing.
+      expect((await evidenceView()).items).toHaveLength(2)
+      // Stable afterwards.
+      const calls = engine.calls.length
+      await app.core.router.call('research.replies.refresh', ref)
+      expect(engine.calls.length).toBe(calls)
+      expect((await evidenceView()).items.filter((item) => item.counts)).toHaveLength(1)
+    })
+
+    it('keeps the story while one of its threads still holds a message of it, and extracts it again from what is left', async () => {
+      // An extractor that, as asked, keeps what was known of the parts it was not given.
+      engine.scripts.set('research.replies.extract', (task) => {
+        const data = JSON.parse(/<data>\n([\s\S]*?)\n<\/data>/.exec(task.prompt)![1]!) as { stories: { index: number; text: string; known?: { spending: string } }[] }
+        return JSON.stringify({ stories: data.stories.map((story) => {
+          const paid = `${story.text} ${story.known?.spending ?? ''}`.includes('$250')
+          const free = !paid && story.text.includes('free')
+          return {
+            index: story.index, summary: 'A family described how the celebration went.', relevance: 'Past experience.', quote: '', region: null, names: [],
+            situation: 'Birthday', difficulty: '', action: '', outcome: '', spending: paid ? 'Paid $250' : free ? 'Free' : '',
+            payment: paid ? 'paid' : free ? 'free' : 'no_data', price: paid ? '$250' : '', scenario: 'other', theme: 'Party', stances: []
+          }
+        }) })
+      })
+      await linkBoth([inAbc('buyer_a', 'We simplified ours to a free park picnic.')], [inDef('buyer_a')])
+      await app.core.router.call('research.replies.refresh', ref)
+      const story = (await evidenceView()).items.find((item) => item.counts)!
+      expect((await app.core.router.call('research.analysis', ref)).current.sample.payment.paid.evidenceIds).toEqual([story.id])
+      // The message that spoke of paying is deleted in its thread.
+      seeded.page.route(defPath, threadJson({ id: 'def', author: 'maria_vivaa', numComments: 1 }, [commentThing({ id: 'd1', postId: 'def', author: '[deleted]', body: '[deleted]' })]))
+      await app.core.router.call('research.replies.refresh', ref)
+      const kept = (await evidenceView()).items.find((item) => item.id === story.id)!
+      expect(kept).toMatchObject({ source: 'verifiable', counts: true, spending: 'Free' })
+      const sample = (await app.core.router.call('research.analysis', ref)).current.sample
+      expect(sample.stories.evidenceIds).toEqual([story.id])
+      expect(sample.payment.paid.evidenceIds).toEqual([])
+      expect(sample.messages).toHaveLength(1)
+      expect(sample.threads).toHaveLength(1)
+      // And when the last message goes, the story supports nothing.
+      seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 1 }, [commentThing({ id: 'c1', postId: 'abc', author: '[deleted]', body: '[deleted]' })]))
+      await app.core.router.call('research.replies.refresh', ref)
+      expect((await evidenceView()).items.find((item) => item.id === story.id)).toMatchObject({ source: 'unverifiable', counts: false })
+    })
+  })
+
+  // R122: a message that turns out to be the product's own is not a new reply.
+  it('takes a message recognised as the product\'s own out of the new-reply numbers of the thread and of the study', async () => {
+    await linkThread('maria_vivaa', [
+      commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body: 'We paid $250 for a setup crew.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'later_login', body: 'Happy to answer questions about our service.' })
+    ])
+    const first = await app.core.router.call('research.replies.refresh', ref)
+    expect(first.threads[0]).toMatchObject({ newReplies: 2, uniqueMessages: 2, ownMessages: 0 })
+    expect((await app.core.router.call('research.get', ref)).newReplies).toBe(2)
+    const other = seedChannel(app, { target: 'r/other', identity: 'later_login' })
+    app.core.db.prepare('UPDATE channels SET product_id = ? WHERE id = ?').run(ref.productId, other.channel.id)
+    const second = await app.core.router.call('research.replies.refresh', ref)
+    expect(second.threads[0]).toMatchObject({ newReplies: 1, uniqueMessages: 1, ownMessages: 1 })
+    expect((await app.core.router.call('research.get', ref)).newReplies).toBe(1)
+    expect((await app.core.router.call('research.list', { productId: ref.productId })).find((study) => study.id === ref.studyId)?.newReplies).toBe(1)
+    // Once, not again on every read; and never below zero.
+    expect((await app.core.router.call('research.replies.refresh', ref)).threads[0]).toMatchObject({ newReplies: 1 })
+    app.core.db.prepare('UPDATE research_linked_threads SET new_replies = 0').run()
+    app.core.db.prepare('UPDATE research_studies SET new_replies = 0').run()
+    app.core.services.researchEvidence!.observeOwn(ref, 'https://reddit.com/comments/abc/_/c1')
+    expect((await repliesView()).threads[0]).toMatchObject({ newReplies: 0, ownMessages: 2 })
+    expect((await app.core.router.call('research.get', ref)).newReplies).toBe(0)
+  })
+
+  it('takes a message that another reader recognised as the product\'s own out of the new-reply numbers', async () => {
+    await linkThread('maria_vivaa', [
+      commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body: 'We paid $250 for a setup crew.' }),
+      commentThing({ id: 'c2', postId: 'abc', author: 'buyer_b', body: 'We made our own decorations.' })
+    ])
+    await app.core.router.call('research.replies.refresh', ref)
+    app.core.services.researchEvidence!.observeOwn(ref, 'https://reddit.com/comments/abc/_/c2')
+    expect((await repliesView()).threads[0]).toMatchObject({ newReplies: 1, uniqueMessages: 1, ownMessages: 1 })
+    expect((await app.core.router.call('research.get', ref)).newReplies).toBe(1)
+  })
+
+  // R114: without an extraction nobody chose an excerpt, so the opening of a raw reply is not kept as one.
+  it('keeps no quote of a reply whose extraction failed', async () => {
+    // Long enough that its opening is well under the share of a message a chosen excerpt may be.
+    const body = `We paid $250 for a setup crew and it was the first party where I could sit down with the other parents. ${'After that we compared three more venues and kept notes on what each one charged for cleaning. '.repeat(5)}`
+    engine.toolFree = false
+    await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body })])
+    const view = await app.core.router.call('research.replies.refresh', ref)
+    expect(view.threads[0]).toMatchObject({ lastErrorKind: 'failed' })
+    const rows = app.core.db.prepare('SELECT quote FROM research_evidence').all() as { quote: string }[]
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every((row) => row.quote === '')).toBe(true)
+    expect(JSON.stringify(app.core.db.prepare('SELECT * FROM research_evidence').all())).not.toContain('sit down with the other parents')
+  })
+
+  // R123: what is shown as the current error is the state of the last read.
+  it('drops an earlier access error after a successful read, and keeps only a real extraction failure', async () => {
+    const one = commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body: 'We paid $250 for a setup crew.' })
+    const two = commentThing({ id: 'c2', postId: 'abc', author: 'buyer_a', body: 'It was a birthday at home.' })
+    await linkThread('maria_vivaa', [one, two])
+    await app.core.router.call('research.replies.refresh', ref)
+    seeded.page.route(threadPath, {}, 500)
+    const failed = await app.core.router.call('research.replies.refresh', ref)
+    expect(failed.threads[0]).toMatchObject({ lastErrorKind: 'unreachable', lastError: 'The thread could not be reached. Accumulated replies are kept.' })
+    const success = failed.threads[0]!.lastSuccessAt
+    // A successful but partial read whose stories wait for an extraction that was not tried now: the old access error is gone.
+    app.core.db.prepare('UPDATE research_thread_messages SET extraction_pending = 1').run()
+    app.clock.advance(60_000)
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [one, moreStub(['_'])]))
+    const partial = await app.core.router.call('research.replies.refresh', ref)
+    expect(partial.threads[0]).toMatchObject({ incompleteLastRead: true, lastError: null, lastErrorKind: null })
+    expect(partial.threads[0]!.lastSuccessAt).not.toBe(success)
+    expect(app.core.db.prepare('SELECT COUNT(*) AS n FROM research_thread_messages WHERE extraction_pending = 1').get()).toEqual({ n: 2 })
+
+    // An extraction that was tried and failed is shown, and stays shown while its stories wait.
+    engine.toolFree = false
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [one, two]))
+    const noEngine = await app.core.router.call('research.replies.refresh', ref)
+    expect(noEngine.threads[0]).toMatchObject({ lastErrorKind: 'failed' })
+    expect(noEngine.threads[0]!.lastError).toMatch(/tool-free AI engine/)
+    seeded.page.route(threadPath, threadJson({ id: 'abc', author: 'maria_vivaa', numComments: 2 }, [one, moreStub(['_'])]))
+    const waiting = await app.core.router.call('research.replies.refresh', ref)
+    expect(waiting.threads[0]).toMatchObject({ lastErrorKind: 'failed' })
+    expect(waiting.threads[0]!.lastError).toMatch(/tool-free AI engine/)
+  })
+
+  it('treats a study paused during a scheduled read as a skip, not as a read error', async () => {
+    await linkThread('maria_vivaa', [commentThing({ id: 'c1', postId: 'abc', author: 'buyer_a', body: 'We paid $250 for a setup crew.' })])
+    seeded.page.route(listingPath, listing([postThing({ id: 'abc', author: 'maria_vivaa', numComments: 1 })]))
+    const script = engine.scripts.get('research.replies.extract')!
+    engine.scripts.set('research.replies.extract', (task) => {
+      // The owner presses Pause while the extraction runs.
+      app.core.db.prepare('UPDATE research_studies SET paused = 1 WHERE id = ?').run(ref.studyId)
+      return typeof script === 'function' ? script(task) : script
+    })
+    const outcome = await app.core.services.monitor!.runChannel(seeded.channel.id, { scheduled: true })
+    expect(outcome.status).toBe('ok')
+    expect(outcome.summary).not.toMatch(/research thread read error/)
+    expect(JSON.stringify(table('log_events'))).not.toMatch(/Research thread refresh failed/)
+    expect((await repliesView()).threads[0]).toMatchObject({ lastError: null, lastErrorKind: null, uniqueMessages: 0 })
   })
 
   it('rejects an older pending extraction after a connected search observes thread removal', async () => {
