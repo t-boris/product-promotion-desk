@@ -163,3 +163,92 @@ Requirements and proposed decisions updated through MarkView. Two malformed dupl
 ### Agent · 2026-12-18
 
 Version bumped from 1.6.0 to 1.7.0 in commit 15a753d (`chore: release 1.7.0`), on the feature branch. Rule applied: DEC-007 and DEC-011 (SemVer in package.json; patch by default, minor for a new capability; the bump in its own release commit). Customer research is a new capability, so the minor number rises. Only the application's own version changed: package.json and the two root entries of package-lock.json; no source or test pins the version. No tag, push, deployment or release was made in this step: the tag v1.7.0 belongs on the merge commit, and CI, build/deploy and the browser check remain for later steps. DEC-067–073 stay proposed; full v1 publishing and clarification sending stay deferred as recorded.
+
+### Agent · 2026-12-18
+
+Review repair resumed at f5a9fe9 following an interrupted attempt with a clean checkout. The latest reviews reproduced privacy, collection, stale-result, filtering and UI issues after the original 47 findings were repaired. Affected acceptance boxes have been reopened pending new evidence; R4, R43 and R45 in the earlier table were partial at f5a9fe9. The supervisor approved narrow in-place minimization of already persisted guarded generic third-party payloads and a one-time upgrade for registered threads, superseding the earlier DEC-067 exception. The supervisor also confirmed that the newer run-level IDs are unavailable and instructed reporting the 41 locally numbered findings by their own numbers and exact title, without guessing R48+ IDs. CUA failed during read-only retrieval and will not be retried.
+
+### Agent · 2026-12-18
+
+Second review repair verification, source 3f0dc2a. Prior R4, R43 and R45 were partial at f5a9fe9; the reproduced remaining cases are now addressed. R4 age/kinship, cross-field and saved-conclusion name cases pass scrub/intake/evidence tests. R43 exact reachable error strings, statuses and application-language prompt/translation checks pass. R45 all three same-specificity gap rules are qualified and chip/control sizes use shared tokens; current source checked, no new viewport measurement. The previous 47 findings were rechecked using their regression tests and full current verify; the latest repairs broaden R7, R13, R16, R29–31, R34, R38, R43–45 in particular. The original review tables remain historical evidence. The next table records each newer local finding independently, using the original title because the newer run IDs were unavailable.
+
+| Finding (review-local number; run ID unavailable) | Current repair verification |
+| --- | --- |
+| 1. Age and kinship phrases still leak children's names into saved conclusions (R4) | Fixed at 3f0dc2a: scrub.test.ts age/newborn/twin/baby phrases; evidence.test.ts persisted conclusions and contextual name removal. |
+| 2. A name flagged on re-search survives in the owner's correction | Fixed at 3f0dc2a: evidence.test.ts re-search same canonical URL with newly flagged name rescrubs retained correction and returned row. |
+| 3. A correction can expose a child name identified in another field | Fixed at 3f0dc2a: evidence.test.ts cross-field correction collects contextual names once and removes from all retained fields. |
+| 4. Web citations keep names identified in the source body | Fixed at 3f0dc2a: intake.test.ts raw-source name in forum URL refused; canonical Reddit open link strips unsafe title slug. |
+| 5. A short post can be copied whole into a longer summary | Fixed at 3f0dc2a: intake.test.ts whole short source line cannot be embedded in summary, even with added surrounding text. |
+| 6. Copied source text bypasses the paraphrase check in the region field | Fixed at 3f0dc2a: intake.test.ts copied region refused; model-derived text checked with source and scrubbed source. |
+| 7. Correcting a reply quote persists two different excerpts at once | Fixed at 3f0dc2a: evidence.test.ts quote replace/clear/re-search and migration 425 remove duplicate base and retired quotes. |
+| 8. Web-discovered Reddit posts can still be stored whole during monitoring | Fixed at 3f0dc2a: search.test.ts web canonical identity protects cross-channel generic copies; migration test verifies old rows and unguarded/own/other product retention. |
+| 9. Feed triage bypasses redaction even for a registered community finding | Fixed at 3f0dc2a: search.test.ts and evidence.test.ts / FindingStore tests: guarded findings refused or minimized; generic rows audited. |
+| 10. Connected search recognizes the product's own post but leaves the web copy counted | Fixed at 3f0dc2a: search.test.ts own connected identity retires earlier web evidence, durable across studies, later copies refused. |
+| 11. Verifying a deleted thread through Questions leaves the original in a new conclusion | Fixed at 3f0dc2a: questions.test.ts explicit link removal callback goes through common observation, direct source is excluded. |
+| 12. A deleted search-only thread can immediately return in another study | Fixed at 3f0dc2a: search.test.ts product-scoped migration 425 source observations refuse previously observed deletion in second study. |
+| 13. A zero-count listing can erase replies without ever reading the thread | Fixed at 3f0dc2a: replies.test.ts monitor re-reads linked thread even if listing count zero; connector tests. |
+| 14. A truncated comment list is treated as a complete thread | Fixed at 3f0dc2a: connector/replies tests contradictory reported count marks incomplete and retains active replies. |
+| 15. An incomplete refresh restores a deleted message’s purchase and location (R13, partial read) | Fixed at 3f0dc2a: replies.test.ts lost support remains excluded through incomplete omission; grounded re-read required to replace old facts. |
+| 16. An older AI response reverses a newer explicit thread deletion | Fixed at 3f0dc2a: replies.test.ts holds extraction pending while removal observed; read revision prevents stale commit. |
+| 17. Malformed community results are presented as an empty search | Fixed at 3f0dc2a: search.test.ts children=null read is unreachable and retryable, not empty; earlier pages retained. |
+| 18. Changing and reverting the disclosure language revives a stale local review | Fixed at 3f0dc2a: questions.test.ts migration 426 invalidates prior review on channel language change/reversal. |
+| 19. A fully re-read edited reply keeps a location it no longer states | Fixed at 3f0dc2a: replies.test.ts authoritative edit clears absent region, owner correction behavior preserved. |
+| 20. Ordinary product terms are erased from the owner's saved decision | Fixed at 3f0dc2a: scrub.test.ts negative cases baby shower/kids activities; analysis.test.ts actual decide route retains wording. |
+
+### Agent · 2026-12-18
+
+Second review repair verification continued.
+
+| Finding (review-local number; run ID unavailable) | Current repair verification |
+| --- | --- |
+| 21. Search marks a story successfully collected without attempting missing labels | Fixed at 3f0dc2a: search.test.ts immediate labelling from minimized data with actual Russian UI prompt; label issue on failure. |
+| 22. Distinct corrected conclusions are undercounted when the correction is the same | Fixed at 3f0dc2a: analysis.test.ts explicit identical correction on two snapshots counts 2; absent correction does not carry forward. |
+| 23. A saved outcome can open an answer with a different outcome | Fixed at 3f0dc2a: routed research-sources-render.test.ts opens saved snapshot's frozen records read-only after live data changes. |
+| 24. The version filter narrows statistics but Answers still offers stances from other versions | Fixed at 3f0dc2a: research-filters.test.ts versionScopedStory and renderer Answer detail display only selected version associations. |
+| 25. One named region has different membership in Filters and Statistics | Fixed at 3f0dc2a: analysis.test.ts and shared filter tests case-normalized region membership, exact two-record group and unknown separately. |
+| 26. Attaching a known deleted source silently discards the manual input | Fixed at 3f0dc2a: search.test.ts removed manual link rejects with reason; RepliesPanel retains form on rejection. |
+| 27. Research failure messages still appear in English in Russian mode (R43) | Fixed at 3f0dc2a: research-sources-render.test.ts exact backend strings localized; fixed controlled thread-refresh error. |
+| 28. Russian-mode research still asks the AI for English summaries and reasons | Fixed at 3f0dc2a: search and analysis prompts use actual UI language, reply extraction likewise; safe research.evidence.translate API/test and Answers Translate. |
+| 29. Non-English, non-Russian drafts force an English affiliation sentence | Fixed at 3f0dc2a: questions.test.ts explicit owner-written custom disclosure for other channel languages and bound text. |
+| 30. Three Research gap rules still depend on bundle order (R45) | Fixed at 3f0dc2a: research.css qualifies .row selectors and uses size/radius/font tokens. |
+| 31. Study tabs do not identify the panel they control | Fixed at 3f0dc2a: routed render test and DOM markup aria-controls/labelledby. |
+| 32. A new answer can replace the default story mid-edit | Fixed at 3f0dc2a: AnswersTab commits initial row ID; keyed detail persists while available. |
+| 33. The study header and active tab both claim the primary action | Fixed at 3f0dc2a: Research header action quiet/secondary, scoped tab/open form emphasis; render tests. |
+| 34. Research buttons change their labels while the same action runs | Fixed at 3f0dc2a: Search, refresh, link and calculate use stable labels and separate busy hints. |
+| 35. Research offers no progress or Stop where AI work starts | Fixed at 3f0dc2a: AiProgressPanel scoped to study.id with safe activity and shared Stop; real Claude engine test observes running/finished scoped task. |
+| 36. Search and local review can be disabled without a nearby reason | Fixed at 3f0dc2a: SearchPanel and QuestionsPanel show blocking prerequisite beside disabled actions. |
+| 37. Unchanged edits can be submitted and silently change the study timestamp | Fixed at 3f0dc2a: StudyForm and corrections disabled when no changes; studies.test.ts no-op timestamp/event, saved feedback. |
+| 38. A stale study link silently returns to the list | Fixed at 3f0dc2a: routed workspace authoritative detail, generic unavailable state with back; product-switch routes reset. |
+| 39. The data-dependent study workspace has no answered-query render test | Fixed at 3f0dc2a: research-sources-render.test.ts answered routed hook fixtures and press exact Statistics count to Answers. |
+| 40. The required real-engine check is missing from research verification | Fixed at 3f0dc2a: PPD_REAL_RESEARCH=1 npx vitest run src/core/research/research-real.test.ts: real Claude Code tool-free; three citations, one purchase/alternative/search, activity running/finished, no connector writes. Log logs/research-real-engine-recheck.log. |
+| 41. Feature records still certify behavior contradicted at this revision | Fixed at 3f0dc2a: MarkView criteria reopened while repairing; DEC-067 consequence revised by supervisor; final current records below and working-tree verification. |
+
+Full npm run verify at 3f0dc2a exit 0, 402 test files and 8,245 tests passed (7 files and 22 tests skipped), lint, both typechecks and production bundles index-BtQ-lkMV.js and index-B4TRB8so.css. Log logs/research-review-round2-verify.log; existing classic theme-boot.js warning. Explicit opt-in installed Claude Code test at 3f0dc2a passed on scripted synthetic Reddit sources, real tool-free extraction, canonical citations, 1 purchase/1 alternative/1 search and scoped running/finished AI activity with zero connector writes (logs/research-real-engine-final.log). An earlier real attempt rejected one copied field, so prompt now specifies paraphrasing every free-text field, no whole-source line or 32-character copied passage. No actual account, external publication or fresh renderer-browser geometry test.
+
+### Agent · 2026-12-18
+
+First newer review summary, mapped by description only. The supervisor confirmed the exact 20 individual findings and their run IDs were unavailable. These are the defects identified in the supplied summary, with concrete checks for the repairs; the descriptions are not a reconstruction of that review's missing IDs or titles.
+
+| Described defect | Current repair verification |
+| --- | --- |
+| Children's names survive age, kinship, newborn, twin and baby phrases | scrub.test.ts and evidence.test.ts cover contextual names across fields and a saved conclusion, including the six reproduced phrasings. |
+| Contact handles survive common social contact phrasing | scrub.test.ts covers direct handle and Instagram/Telegram/IG contact forms, plus earlier contact/date regressions. |
+| Ordinary words become [name] in summaries and conclusions | scrub.test.ts positive/negative cases and analysis.test.ts actual decide preserves baby shower/kids activities. |
+| Web-discovered threads, another channel, Feed findings, and rows read before registration retain third-party text | search.test.ts, evidence.test.ts and migration 425 exercise cross-channel/product guards, Feed refusal, old rows, own data and unguarded rows; no full text retained on guarded writes. |
+| Bounded guarded excerpt slices can still leave private text | guarded generic reader uses one omission marker rather than a partial body; evidence.test.ts checks all generic write routes and original edit hash. |
+| A name persists inside saved conclusion | evidence.test.ts saved new conclusion after extraction/cross-field scrub contains no identified child name; historical snapshots remain immutable. |
+| Incomplete-read edit changes the story from a subset of its messages | replies.test.ts observed edit with omitted active same-respondent reply preserves prior complete facts and pending retry; subsequent complete re-read updates paid/Miami to free/unknown. |
+| Russian text and backend errors still untranslated | exact Russian failure message render test and dictionary coverage, actual UI-language prompts and read-only Translate path. |
+| Reddit morechildren response containing updated/deleted duplicate comment mishandled | connector.test.ts direct expansion: newest duplicate replaces old, explicit deletion wins, no duplicate; bounded partial/unread tests pass. |
+| A thread with numeric publication ID is rejected as personal contact | intake.test.ts canonical numeric path/query identifiers accepted while contact params and name-bearing paths refused. |
+| Stance correction under a version filter | analysis.test.ts version-scoped story correction/revert retains other question version's stance; shared-filter and renderer tests. |
+| Theme unconfirmed count confuses theme labels with underlying labels | renderer regression counts 1 unconfirmed theme label and 19 total unconfirmed labels for same group, shared count membership. |
+| Newly created study returns to list on stale query | Research workspace product-scoped detail is authoritative after creation; list reload independent and stale-link route test. |
+| Confirming an assumption while filtered | AssumptionsTab disables owner confirmation under narrowing conditions with adjacent clear-filters reason; render regression. |
+| Region select option inconsistent or orphaned under filters | normalized regionKey/researchRegions reused in options, filters and core sample; selected option preserved and unknown kept separate. |
+| Analysis query error leaves a permanent loading state | Research workspace error with Retry and routed answered-query render coverage. |
+| Three shared-row CSS gap selectors depend on bundle order | qualified .row.source-counts, .row.research-assumption-counts, .row.research-answer-meta and shared token sizes; source review/lint. |
+| Unused Russian dictionary keys remain | removed orphan keys and full i18n coverage passed. |
+| Non-English/Russian disclosure language is wrong | questions.test.ts explicit owner-supplied disclosure required and reviewed for custom language; 426 language reversal invalidation. |
+
+The 47 known R IDs and 41 locally numbered supplied findings have repair evidence. Complete enumeration and individual verification for the first newer review's 20 entries remains blocked by missing evidence. The supervisor directed a failed missing_evidence result for that gap despite the repaired source and passing verification. No accepted risk or claim of release gate clearance. Rechecking at current revision still requires the actual run-level findings list.
