@@ -432,3 +432,15 @@ Check in a MarkView browser tab (2026-12-18, Cockpit step "Check it in a MarkVie
 - First start: migrations 417 to 429 applied on the owner's data (quick_check ok, 157 sends before and after); a reconcile run finished ok; the main window and an account browser window (reading post numbers) are open.
 - Not verified: the Research screens inside the installed app on the owner's data, and the Keychain prompt for the vault, which only the owner can answer (ad hoc signature, as with every earlier install).
 - Unchanged and still open: BUG-070, BUG-071, BUG-072 (new); DEC-067 to DEC-074 and DEC-076 proposed; acceptance of the feature is the owner's.
+
+### Agent · 2026-12-18
+
+2026-12-18, 1.8.0: the owner's report on the installed 1.7.0 and its repair (DEC-077).
+
+- Report: a search for stories started Claude Code although Codex was chosen in Settings, and after a long wait failed with nothing found.
+- Reproduced on the owner's own question with the real engines on a scratch database: research took a tool-free engine instead of the chosen one; the single web-search call was stopped at its 6-minute limit with Claude Code (opus), nothing was kept and the step gave no reason.
+- The owner chose: research works with the engine chosen in Settings; the search is split into steps.
+- Built (PR #50, merged as 842bc96): the chosen engine for every research AI step; a web search of one short address-finding call and one read per page, three at a time, each story kept at once, "Pages read: N of M" on the step; a second search for other sites when most pages would not open; a failed step names its reason; a web story dated before the plan's period is left out (BUG-070); the default plan has the question alone as its phrase.
+- Checked: `npm run verify` green (8568 tests). Live on the owner's question, scratch database: Codex gpt-6.3-astra 12 stories in about 5.5 minutes over two rounds (13 of 32 pages would not open, Reddit refuses its reader); Claude Code opus 7 stories in about 6 minutes.
+- Released and installed: tag and GitHub release v1.8.0 on 842bc96; /Applications/Product Promotion Desk.app is 1.8.0 (ad hoc signature verifies) and running. No migration in this version.
+- Not verified: the Research screen of the installed 1.8.0 on the owner's data by eye; a connected Reddit community read with Codex. Not changed: Feed triage and the website reader still refuse an engine that is not tool-free; BUG-071 and the rest of BUG-072 (the plan rebuilt after a question edit) stay open.
