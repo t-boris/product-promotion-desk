@@ -61,3 +61,15 @@ I-2 service committed in 17e2c8c. The new English and Russian study card ran aga
 ### Cockpit implementation · 2026-12-18
 
 I-2 completed on the feature branch. Search and recovery are in 06e2d06, 17e2c8c, ed7ce9a, 8f34b0a and 778337a. The date finding is resolved. MarkView displayed Oct 2 and 2 окт. for 2025-10-02, with no fabricated time. The test server recorded zero Reddit page writes and zero send actions. A second-page login failure preserved the first page and an independent retry completed the read. All eight REQ-019 criteria are checked. DEC-069 is proposed. No new login, live search, posting or deployment was needed. Public web citations and free-form periods depend on the selected AI reader. Existing threads read elsewhere before registration are not retroactively changed. Full v1 and subsequent issues remain open.
+
+### Agent · 2026-12-18
+
+I-4 in progress (#47): REQ-020 calls for reading/displaying community rules and eligibility, as does preview/index.html (Questions and blocked Questions). Product Promotion Desk DEC-050 expressly removes rules reading, warnings and heuristic holds. Q-001 ('Весь путь') and accepted DEC-063 keep the full approved-send path and test post in v1. The approved Cockpit scope implements drafts and review binding, plus existing-thread verification; rules/policy and activating Research sends remain deferred. This records a specification conflict; neither accepted decision is changed. The full REQ-020 acceptance and live publishing remain open.
+
+### Agent · 2026-12-18
+
+I-4 first built-renderer check (242129f) found repeated Search plan cards after saving/reviewing a draft. SearchPanel and QuestionsPanel had the same sibling React key; a reload removed the duplicate DOM. Changed the QuestionsPanel key to a distinct version-prefixed key. Verify multiple edits and reviews without duplicate cards on the next build before closing this finding.
+
+### Agent · 2026-12-18
+
+I-4 narrowed implementation completed on b405a1d (local renderer index-BX_PjTls.js). The duplicate Search plan finding from the first browser pass is resolved: after saving three draft versions, three local reviews, rejection, verified link, reload, language change and question edit, there was one Search plan. Browser final fixture showed a personal Founder in r/Miami, a separately selected brand in r/parenting, explicit disclosure, earlier invalidated reviews, rejected latest draft, and existing owner-linked thread retained with question version 1 after editing to version 2. Posts empty, Review posted/replied counts zero; Natal Mystic shared the login but showed no studies. SQLite fixture confirmed 0 opportunities, generic drafts/approvals/send actions and no connector writes. Both type checks, lint, 8,155 tests (21 skipped) and build passed; existing theme-boot.js bundle warning only. REQ-020 criteria 2 and 3 are complete; criteria 1, 4 (actual send approval) and 5 and full publishing acceptance remain open per REQ-020 / DEC-050 conflict, Q-001/DEC-063 and preview. DEC-070 remains proposed. No deployment, version bump or publishing.
