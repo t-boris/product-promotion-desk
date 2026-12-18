@@ -150,7 +150,7 @@ function StudyCard({ productId, studyId, onBack }: { productId: Id; studyId: Id;
         }
         document.getElementById('study-evidence')?.focus()
       }} />
-      <QuestionsPanel key={study.version} study={study} />
+      <QuestionsPanel key={`questions:${study.version}`} study={study} />
       <div id="study-evidence" tabIndex={-1} className="stack">
         <Sources productId={productId} studyId={studyId} summary={study.stage === 'summary'} />
       </div>
