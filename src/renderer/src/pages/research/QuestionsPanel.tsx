@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type {
-  ResearchDraftTarget, ResearchDraftVersion, ResearchQuestionsView, ResearchStudy
+  ExpansionView, ResearchDraftTarget, ResearchDraftVersion, ResearchQuestionsView, ResearchStudy
 } from '../../../../shared/research'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
@@ -9,6 +9,7 @@ import { ResearchAddressLink, studyStoppedReason } from './labels'
 export function QuestionsPanel({ study }: { study: ResearchStudy }) {
   const ref = { productId: study.productId, studyId: study.id }
   const query = useQuery('research.questions', ref, ['research', 'products', 'channels', 'accounts'])
+  const expansion = useQuery('research.expansion', ref, ['research'])
   if (query.error) return <ErrorNote error={query.error} />
   const view = query.data
   if (!view || view.questionVersion !== study.version) return <Loading what="Loading research questions" />
@@ -16,7 +17,7 @@ export function QuestionsPanel({ study }: { study: ResearchStudy }) {
   return (
     <>
       <DraftEditor key={`${study.version}:${latest?.id ?? ''}:${latest?.rejectedAt ?? ''}`}
-        study={study} view={view} reload={query.reload} />
+        study={study} view={view} reload={query.reload} proposals={expansion.data?.proposals ?? []} />
       <ThreadLinks study={study} view={view} reload={query.reload} />
     </>
   )
@@ -58,7 +59,33 @@ function DraftStatus({ draft, version }: { draft: ResearchDraftVersion; version:
   return draft.review ? <Badge tone="good">Reviewed locally</Badge> : <Badge tone="info">Draft</Badge>
 }
 
-function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
+/** The questions Continue research proposed for the gaps only buyers can fill (DEC-079): the owner takes one into the draft, or none. */
+function ProposedQuestions({ proposals, disabled, onUse }: {
+  proposals: ExpansionView['proposals']; disabled: boolean; onUse: (proposal: ExpansionView['proposals'][number]) => void
+}) {
+  if (!proposals.length) return null
+  return (
+    <Disclosure title="Questions proposed by Continue research" aside={String(proposals.length)} defaultOpen testId="research-proposed-questions">
+      <Hint>Each question asks about a gap that public discussions did not fill. Nothing was posted. Use one to fill the draft, then edit it.</Hint>
+      <ul className="study-history">
+        {proposals.map((proposal) => (
+          <li key={proposal.title} className="stack" data-testid="research-proposed-question">
+            <span className="muted small"><span>For the gap</span>: <span translate="no">{proposal.gap}</span></span>
+            <strong translate="no">{proposal.title}</strong>
+            <div className="research-draft-copy" translate="no">{proposal.text}</div>
+            <div className="row">
+              <Button disabled={disabled} onClick={() => onUse(proposal)} data-testid="research-use-proposed-question">Use this question</Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
+  )
+}
+
+function DraftEditor({ study, view, reload, proposals }: {
+  study: ResearchStudy; view: ResearchQuestionsView; reload: () => void; proposals: ExpansionView['proposals']
+}) {
   const ref = { productId: study.productId, studyId: study.id }
   const latest = view.drafts[0]
   const current = latest && !latest.rejectedAt && latest.questionVersion === study.version ? latest : undefined
@@ -100,6 +127,7 @@ function DraftEditor({ study, view, reload }: { study: ResearchStudy; view: Rese
   return (
     <Card title="Research question draft" actions={current && !unchanged ? <Badge tone="warn">Unsaved edits</Badge> : latest && <DraftStatus draft={latest} version={study.version} />}>
       <Hint>Prepare a question about past experience. Local review is available. Research publishing is disabled.</Hint>
+      <ProposedQuestions proposals={proposals} disabled={busy || !view.targets.length} onUse={(proposal) => { setTitle(proposal.title); setText(proposal.text) }} />
       {view.targets.length ? (
         <fieldset className="search-fields" disabled={busy}>
           <TargetSelect targets={view.targets} value={key} onChange={selectTarget} />

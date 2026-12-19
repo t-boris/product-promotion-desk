@@ -490,6 +490,30 @@ describe('read-only story collection (I-2)', () => {
     expect(stored() + JSON.stringify(app.core.aiActivity.list())).not.toContain('RAW ENGINE WORDS')
   })
 
+  it('aims the search at where people of the study\'s place write, and takes the region of a story from its page, a national site or its currency included', async () => {
+    webFinds(app.engine, [{ ...story, url: 'https://www.mumsnet.test/talk/party', region: 'United Kingdom' }])
+    await run({ channelIds: [] })
+    const find = app.engine.calls.find((call) => call.label === web)!
+    // Owner 2026-12-19: a general search returns the biggest national forums, often of another country.
+    expect(find.prompt).toContain('The study names a place, so aim at least half of the searches at where people of that place write')
+    expect(find.prompt).toContain('customer reviews of local businesses')
+    expect(find.prompt).toContain('A national forum of another country tells about another market: add it only after the local places.')
+    const read = app.engine.calls.find((call) => call.label === pageRead)!
+    expect(read.prompt).toContain('by the currency of its amounts or by being a national site of one country')
+    expect(read.prompt).toContain('or where the local business a review is about is, as the page shows it')
+    expect(read.prompt).toContain('Never take it from the query, the study\'s place or the community you were sent to.')
+    expect(read.prompt).not.toContain('Give the region only if explicitly stated')
+    // A story from another country is kept and counted, with its region: the place check then tells it does not fit.
+    expect(items()).toMatchObject([{ url: 'https://www.mumsnet.test/talk/party', region: 'United Kingdom', counts: true }])
+    // A story read under this rule is not asked about again by the reading of the stories.
+    expect(app.core.db.prepare('SELECT region_checked_at AS checked FROM research_evidence').get()).toEqual({ checked: expect.any(String) })
+    // Without a place there is no local search to aim at.
+    await app.core.router.call('research.update', { ...ref, version: 1, changes: { geography: '' } })
+    const version = (await app.core.router.call('research.get', ref)).version
+    await app.core.router.call('research.search.run', { ...ref, version, plan: { ...(await search()).plan, channelIds: [] } })
+    expect(app.engine.calls.filter((call) => call.label === web).at(-1)!.prompt).not.toContain('The study names a place')
+  })
+
   it('searches once more for other sites when most of the found pages could not be opened, and never opens a closed site again', async () => {
     const closed = ['a', 'b', 'c'].map((name) => ({ ...story, url: `https://closed.test/${name}` }))
     const open = { ...story, url: 'https://open.test/thread' }

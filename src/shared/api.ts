@@ -4,7 +4,7 @@
 
 import type { PositioningAnswers } from './positioning'
 import type {
-  AnalysisView, AssumptionState, DecisionStatus, Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, LabelReviewInput, ManualReplyLinkInput, NewStudy,
+  AnalysisView, AssumptionState, ExpansionView, DecisionStatus, Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, LabelReviewInput, ManualReplyLinkInput, NewStudy,
   ResearchDraftInput, ResearchQuestionsView, ResearchRepliesView, ResearchStudy, ResearchTranslation, SearchPlan, SearchView,
   StudyChanges, StudyDetail, StudyRef
 } from './research'
@@ -999,6 +999,9 @@ export interface ApiMethods {
   'research.analysis.confirmStory': [EvidenceRef, AnalysisView]
   'research.analysis.setAssumptionState': [StudyRef & { assumptionId: Id; state: AssumptionState | null }, AnalysisView]
   'research.analysis.recalculate': [StudyRef & { version: number }, AnalysisView]
+  'research.expansion': [StudyRef, ExpansionView]
+  'research.expansion.run': [StudyRef & { version: number; limits: { iterations: number; requests: number } }, ExpansionView]
+  'research.expansion.stop': [StudyRef, ExpansionView]
   'research.analysis.decide': [StudyRef & { input: { expectedDecisionId: Id | null; snapshotId: Id | null; status: DecisionStatus; decision: string; nextTest: string; conclusionCorrection?: string } }, AnalysisView]
 
   /** The first 500 of the product's people, the latest met first. Kept for the screen that still lists them whole; `people.page` is the list. */

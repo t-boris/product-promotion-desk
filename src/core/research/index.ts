@@ -3,6 +3,7 @@ import type { Core } from '../core'
 import { ResearchAnalysis } from './analysis'
 import { canonicalAddress } from './intake'
 import { ResearchEvidence } from './evidence'
+import { ResearchExpansion } from './expansion'
 import { ResearchInsightReader } from './insights'
 import { ResearchQuestions } from './questions'
 import { ResearchReplies } from './replies'
@@ -16,7 +17,14 @@ export function register(core: Core): void {
   const search = new ResearchSearch(core, studies, evidence)
   const questions = new ResearchQuestions(core, studies, evidence)
   const replies = new ResearchReplies(core, studies, evidence)
-  const analysis = new ResearchAnalysis(core, studies, evidence, new ResearchInsightReader(core, studies, evidence))
+  // The reading of the stories is told which gaps the last continued research searched for in vain. The run is made after the reading
+  // and the reading asks only when it reads, by then the run exists.
+  const analysis = new ResearchAnalysis(core, studies, evidence, new ResearchInsightReader(core, studies, evidence, (study) => continuing.done(study)))
+  const continuing: ResearchExpansion = new ResearchExpansion(core, studies, evidence, search, analysis)
+  /** Work that would spend the study's AI requests or change its stories waits while the research is continued (DEC-079). */
+  const notContinuing = (ref: { productId: string; studyId: string }): void => {
+    if (continuing.isRunning(studies.require(ref).id)) throw new ApiError('invalid_state', 'The research is being continued in this study. Wait until it finishes or press Stop.')
+  }
   core.services.researchAnalysis = analysis
   core.services.researchQuestions = questions
   core.services.researchReplies = replies
@@ -32,14 +40,21 @@ export function register(core: Core): void {
     'research.setPaused': (ref) => studies.setPaused(ref, ref.paused),
     'research.delete': (ref) => {
       const study = studies.require(ref)
+      notContinuing(ref)
       if (search.isRunning(study.id)) throw new ApiError('invalid_state', 'A search is running in this study. Wait until it finishes, then delete the study.')
       studies.remove(ref)
     },
     'research.cancelScheduled': (ref) => studies.cancelScheduled(ref, ref.opportunityId, ref.scheduledAt),
     'research.search': (ref) => search.view(ref),
     'research.search.save': (ref) => search.save(ref, ref.version, ref.plan),
-    'research.search.run': (ref) => search.run(ref, ref.version, ref.plan),
-    'research.search.retry': (ref) => search.retry(ref, ref.runId, ref.index),
+    'research.search.run': (ref) => {
+      notContinuing(ref)
+      return search.run(ref, ref.version, ref.plan)
+    },
+    'research.search.retry': (ref) => {
+      notContinuing(ref)
+      return search.retry(ref, ref.runId, ref.index)
+    },
     'research.questions': (ref) => questions.view(ref),
     'research.questions.save': (ref) => questions.save(ref, ref.questionVersion, ref.expectedDraftId, ref.draft),
     'research.questions.review': (ref) => questions.review(ref, ref.draftId),
@@ -65,7 +80,13 @@ export function register(core: Core): void {
     'research.analysis.review': (ref) => analysis.review(ref, ref.input),
     'research.analysis.confirmStory': (ref) => analysis.confirmStory(ref),
     'research.analysis.setAssumptionState': (ref) => analysis.setAssumptionState(ref, ref.assumptionId, ref.state),
-    'research.analysis.recalculate': (ref) => analysis.recalculate(ref, ref.version),
+    'research.analysis.recalculate': (ref) => {
+      notContinuing(ref)
+      return analysis.recalculate(ref, ref.version)
+    },
+    'research.expansion': (ref) => continuing.view(ref),
+    'research.expansion.run': (ref) => continuing.run(ref, ref.version, ref.limits),
+    'research.expansion.stop': (ref) => continuing.stop(ref),
     'research.analysis.decide': (ref) => analysis.decide(ref, ref.input)
   })
 }

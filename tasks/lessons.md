@@ -647,3 +647,13 @@
 - Rule: absence of an action is not a refusal. A label "against" needs the opposite stated in the source; otherwise it is "unclear". Put this in the prompt and beside the count.
 - Rule: a summary of research must interpret (behaviour, contradictions, what to do, what is missing, what nobody asked about), marked as the AI's reading and placed above the counts it rests on.
 - Rule: never design a review step whose work grows with every record times every label. AI output is used as given, the owner corrects what is wrong, and a check is one press per record. Ask of every confirmation: what does it cost at 500 records?
+
+## 2026-12-19: a Miami study held British stories with prices in pounds, and the screen could not tell
+- What happened: while I ran Continue research on a copy of the owner's data, the owner saw "£750" and asked where the dollars were. The search for "what families in Miami-Dade paid" brought two Mumsnet (British) stories; the owner's real study already had 4 of 9 from Mumsnet. The page read was told to give a region "only if explicitly stated", so every story had none and the place check said "Not said" instead of "Does not fit".
+- Rule: a study with a place: in every live run, look at where the found stories come from (site, country, currency), not only at how many were found. A general web search returns the biggest national forums, often of another country; aim searches at where people of the place write (local communities, reviews of local businesses, local news and blogs).
+- Rule: a region that the page makes clear (a national site, a currency, the address of a reviewed local business) is evidence, not a guess. "Only if explicitly stated" hid that a story was from another country. The owner decides whether such stories count (2026-12-19: they count, marked by region).
+- Rule: in a live check, read the records as the owner will (prices, places, wording) before reporting "found N".
+
+## 2026-12-19: a table matched rows by titles the AI rewrote, so its result column always said "Not done yet"
+- What happened: the coverage table matched each gap to what the last run did by the gap's title, and the closing reading rewrote every title. After a run that found stories and proposed three questions, every row said "Not done yet". Only the live run showed it: the tests used fixed titles.
+- Rule: when the screen joins two AI outputs by text, tell the AI what it said before and require the same words for what still stands, and test the join with a reworded answer; keep what was done in sight even when the AI stops naming it.

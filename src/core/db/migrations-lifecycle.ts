@@ -1043,5 +1043,32 @@ CREATE TABLE research_story_fit (
   fit_json TEXT NOT NULL
 );
 `
+  },
+  {
+    id: 431,
+    name: 'research: continued research runs with their limits and what each round did; when the region of a story was worked out',
+    sql: `
+-- One press of "Continue research" (DEC-079): the limits the owner set, the AI requests it made, how it ended, and per round what it did
+-- about each gap (rounds_json). A run still 'running' when the application starts again was cut by the restart.
+CREATE TABLE research_expansions (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  iterations INTEGER NOT NULL CHECK (iterations BETWEEN 1 AND 5),
+  requests INTEGER NOT NULL CHECK (requests BETWEEN 10 AND 500),
+  used INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK (state IN ('running','ended')),
+  outcome TEXT CHECK (outcome IN ('iterations','requests','no_new','nothing_to_search','nothing_missing','stopped','interrupted','failed')),
+  detail TEXT,
+  rounds_json TEXT NOT NULL DEFAULT '[]',
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  FOREIGN KEY (study_id, question_version) REFERENCES research_questions(study_id, version) ON DELETE CASCADE
+);
+CREATE INDEX research_expansions_by_study ON research_expansions(study_id, question_version, started_at);
+-- When the region of a story was worked out from its page (the place it names, the currency of its amounts or a national site). Stories
+-- read before that rule have none: the next reading of the stories works their region out once from what was saved.
+ALTER TABLE research_evidence ADD COLUMN region_checked_at TEXT;
+`
   }
 ]

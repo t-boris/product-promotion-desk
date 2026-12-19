@@ -1,7 +1,7 @@
 import { PAYMENT_STATES, STORY_SCENARIOS, type AnalysisResult, type AnalysisStory, type ResearchCount } from '../../../../shared/research'
 import { effectiveStoryOrigin } from '../../../../shared/research-filters'
 import { Badge, Disclosure, Hint } from '../../ui'
-import { ORIGIN_LABELS, PAYMENT_LABELS, SCENARIO_LABELS, CollectionIssue, EvidenceSummary, ResearchAddressLink } from './labels'
+import { ORIGIN_LABELS, PAYMENT_LABELS, SCENARIO_LABELS, CollectionIssue, EvidenceSummary, ResearchAddressLink, themeForCounts } from './labels'
 
 function References({ ids, stories }: { ids: string[]; stories: AnalysisStory[] }) {
   const wanted = new Set(ids)
@@ -79,7 +79,7 @@ export function AnalysisSummary({ result }: { result: AnalysisResult }) {
           <CountRow title="Found discussions" count={theme.sample.found} stories={stories} />
           <CountRow title="Linked-thread replies" count={theme.sample.replies} stories={stories} />
           {theme.sample.manual.evidenceIds.length > 0 && <CountRow title="Manually added links" count={theme.sample.manual} stories={stories} />}
-          <CountRow title={theme.kind === 'assumption' ? 'Supporting stories' : 'Paid or willing stories'} count={theme.support} stories={stories} />
+          {themeForCounts(theme).map(({ label, count, key }) => <CountRow key={key} title={label} count={count} stories={stories} />)}
           <CountRow title={theme.kind === 'assumption' ? 'Contradicting stories' : 'Alternatives and unconfirmed searches'} count={theme.counter} stories={stories} />
           <CountRow title="Unclear stories" count={theme.unclear} stories={stories} />
           <CountRow title="All theme sources" count={theme.sample.stories} stories={stories} />

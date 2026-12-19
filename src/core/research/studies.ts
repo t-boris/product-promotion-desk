@@ -4,6 +4,7 @@ import type { Channel, Id, IsoTime } from '../../shared/types'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId, tx } from '../db/database'
+import { RequestMeter } from './requests'
 
 const STUDIES = `
   SELECT s.id, s.product_id AS productId, q.question, q.version, s.audience, s.geography,
@@ -55,6 +56,8 @@ function context(input: Partial<StudyContext>, previous?: StudyContext): StudyCo
 }
 
 export class ResearchStudies {
+  private readonly meters = new Map<Id, RequestMeter>()
+
   constructor(private readonly core: Core) {}
 
   private product(id: Id): Id {
@@ -86,6 +89,25 @@ export class ResearchStudies {
     if (study.paused || study.stage === 'ended') throw new ApiError('invalid_state', 'Resume the study before starting new work.')
     if (!this.core.acceptsNewWork()) throw new ApiError('invalid_state', 'This computer cannot start work right now.')
     return work(study)
+  }
+
+  /**
+   * One AI request of the study. Every research service sends its requests through here: it starts only while the study takes new work, and
+   * while a continued research runs in the study it is counted against that run's limit and refused past it (DEC-079).
+   */
+  request<T>(ref: StudyRef, run: () => Promise<T>): Promise<T> {
+    return this.startJob(ref, (study) => {
+      this.meters.get(study.id)?.take()
+      return run()
+    })
+  }
+
+  /** Counts the AI requests of the study from now until `release`: one continued research at a time. */
+  meter(studyId: Id, limit: number): { meter: RequestMeter; release: () => void } {
+    if (this.meters.has(studyId)) throw new ApiError('invalid_state', 'The research is already being continued.')
+    const meter = new RequestMeter(limit)
+    this.meters.set(studyId, meter)
+    return { meter, release: () => { if (this.meters.get(studyId) === meter) this.meters.delete(studyId) } }
   }
 
   get(ref: StudyRef): StudyDetail {

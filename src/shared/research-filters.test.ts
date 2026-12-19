@@ -427,4 +427,23 @@ describe('one counting rule for the summary and the filtered tabs (review round 
     expect(themes).toHaveLength(1)
     expect(themes[0]).toMatchObject(parts)
   })
+
+  it('DEC-079: a purchase or a payment is counted apart from a stated willingness to pay, each story once', () => {
+    const paid = mkStory('paid', { payment: 'paid', scenario: 'alternative' })
+    const bought = mkStory('bought', { payment: 'no_data', scenario: 'purchase' })
+    // A willingness to pay stated in a story that also tells of a purchase is a purchase: the stronger evidence decides.
+    const boughtAndWilling = mkStory('bought-willing', { payment: 'willing', scenario: 'purchase' })
+    const willing = mkStory('willing', { payment: 'willing', scenario: 'search' })
+    const waiting = mkStory('waiting', { labelled: false, payment: 'willing', scenario: 'other' })
+    const found = topicThemeCounts([paid, bought, boughtAndWilling, willing, waiting])
+    expect(found.paid.evidenceIds).toEqual(['paid', 'bought', 'bought-willing'])
+    expect(found.willing.evidenceIds).toEqual(['willing'])
+    // The theme's "for" side is still both together, so nothing that read it changes.
+    expect(found.support.evidenceIds).toEqual(['paid', 'bought', 'bought-willing', 'willing'])
+    expect(found.unclear.evidenceIds).toEqual(['waiting'])
+    const group = PAYMENT_STATES.flatMap((payment) => STORY_SCENARIOS.map((scenario) => mkStory(`${payment}-${scenario}`, { payment, scenario })))
+    const parts = topicThemeCounts(group)
+    expect(parts.paid.evidenceIds.filter((id) => parts.willing.evidenceIds.includes(id))).toEqual([])
+    expect(new Set([...parts.paid.evidenceIds, ...parts.willing.evidenceIds])).toEqual(new Set(parts.support.evidenceIds))
+  })
 })

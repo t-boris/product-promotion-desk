@@ -432,19 +432,22 @@ export function topicGroups(stories: AnalysisStory[]): AnalysisStory[][] {
 }
 
 /**
- * A topic theme's stories, each counted once. A purchase, a payment or a stated willingness to pay comes
- * first; otherwise an alternative or a search without a deal; every other story is unclear.
- * A payment or scenario label that still waits for the AI decides nothing.
+ * A topic theme's stories, each counted once. A purchase or a payment that happened comes first; then a stated willingness to pay
+ * without one (a promise is weaker evidence of demand than a purchase, so the two are counted apart); otherwise an alternative or a
+ * search without a deal; every other story is unclear. A payment or scenario label that still waits for the AI decides nothing.
  */
-export function topicThemeCounts(group: AnalysisStory[]): Pick<ResearchTheme, 'support' | 'counter' | 'unclear'> {
+export function topicThemeCounts(group: AnalysisStory[]): Required<Pick<ResearchTheme, 'support' | 'paid' | 'willing' | 'counter' | 'unclear'>> {
   const payment = (story: AnalysisStory): PaymentState | null => (hasClassification(story, 'payment') ? story.payment : null)
   const scenario = (story: AnalysisStory) => (hasClassification(story, 'scenario') ? story.scenario : null)
-  const supports = (story: AnalysisStory): boolean =>
-    payment(story) === 'paid' || payment(story) === 'willing' || scenario(story) === 'purchase'
+  const paid = (story: AnalysisStory): boolean => payment(story) === 'paid' || scenario(story) === 'purchase'
+  const willing = (story: AnalysisStory): boolean => !paid(story) && payment(story) === 'willing'
+  const supports = (story: AnalysisStory): boolean => paid(story) || willing(story)
   const counters = (story: AnalysisStory): boolean =>
     !supports(story) && (scenario(story) === 'alternative' || scenario(story) === 'search')
   return {
     support: countStories(group.filter(supports), TOPIC_THEME_LABELS),
+    paid: countStories(group.filter(paid), TOPIC_THEME_LABELS),
+    willing: countStories(group.filter(willing), TOPIC_THEME_LABELS),
     counter: countStories(group.filter(counters), TOPIC_THEME_LABELS),
     unclear: countStories(group.filter((story) => !supports(story) && !counters(story)), TOPIC_THEME_LABELS)
   }

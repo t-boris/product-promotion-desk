@@ -13,6 +13,7 @@ import { webFinds } from './testkit'
 const CRITERIA = 'research.analysis.criteria'
 const FIT = 'research.analysis.fit'
 const INSIGHTS = 'research.analysis.insights'
+const REGIONS = 'research.analysis.regions'
 const block = (task: AiTask, tag: string): unknown => JSON.parse(new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`).exec(task.prompt)![1]!)
 
 describe('research quality and insights', () => {
@@ -168,6 +169,31 @@ describe('research quality and insights', () => {
     expect(saved.current.fit).toEqual({ criteria: [], pending: [] })
     expect(saved.current.insights!.summary).toHaveLength(2)
     expect([asked(CRITERIA), asked(FIT), asked(INSIGHTS)].map((calls) => calls.length)).toEqual([0, 0, 1])
+  })
+
+  it('works out once where the stories read before the region rule happened, from their site, address and record, and leaves the owner\'s region alone', async () => {
+    await create({ audience: 'Parents of children aged 5 to 10', geography: 'Miami' })
+    await collect()
+    script()
+    const id = (pattern: RegExp) => (app.core.services.researchEvidence!.list(ref)).find((item) => pattern.test(item.summary))!.id
+    const [picnic, teenager] = [id(/picnic/), id(/teenager/)]
+    // Two stories read under the earlier rule, with no region worked out; the owner wrote the region of one of them.
+    app.core.db.prepare("UPDATE research_evidence SET region = '', region_checked_at = NULL WHERE id IN (?, ?)").run(picnic, teenager)
+    app.core.db.prepare("INSERT INTO research_corrections (evidence_id, field, value, corrected_at) VALUES (?, 'region', 'Orlando', '2026-12-19T00:00:00.000Z')").run(teenager)
+    app.engine.on(REGIONS, (task) => JSON.stringify({ stories: (block(task, 'stories') as { n: number }[]).map(({ n }) => ({ n, region: 'United Kingdom' })) }))
+    const saved = await recalculate()
+    expect(asked(REGIONS)).toHaveLength(1)
+    expect(block(asked(REGIONS)[0]!, 'stories')).toEqual([expect.objectContaining({ n: 1, site: 'example.test', address: 'https://example.test/two', summary: expect.stringMatching(/picnic/) })])
+    expect(asked(REGIONS)[0]!.prompt).toContain('Never use the place of the study and never guess from likelihood.')
+    const region = (evidenceId: string) => saved.current.stories.find((story) => story.evidence.id === evidenceId)!.evidence.region
+    expect(region(picnic)).toBe('United Kingdom')
+    expect(region(teenager)).toBe('Orlando')
+    // The place condition is checked with the region the story now has; a region outside the place does not fit, a wider one does not tell.
+    expect(asked(FIT).at(-1)!.prompt).toContain('a region outside the place of a condition (another city, county, state or country) differs from it; a region wider than that place (only its state or country) does not tell, so it is unknown.')
+    expect((block(asked(FIT).at(-1)!, 'stories') as { region: string }[]).map((story) => story.region)).toContain('United Kingdom')
+    // Once: the next recalculation does not ask again.
+    await recalculate()
+    expect(asked(REGIONS)).toHaveLength(1)
   })
 
   it('marks a story checked in one step, leaves the owner\'s own corrections, and is refused for another product', async () => {

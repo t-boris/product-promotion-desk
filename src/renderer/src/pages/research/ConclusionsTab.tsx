@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { STORY_SCENARIOS } from '../../../../shared/research'
 import type {
   AnalysisResult,
@@ -25,7 +25,8 @@ import { call, useAction } from '../../hooks'
 import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
 import { AnalysisSummary } from './AnalysisPanel'
-import { CollectionIssue, EvidenceSummary, ResearchAddressLink, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS, studyStoppedReason } from './labels'
+import { CollectionIssue, EvidenceSummary, ResearchAddressLink, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS, studyStoppedReason, themeForCounts } from './labels'
+import { CoveragePanel } from './Coverage'
 import { InsightsPanel } from './Insights'
 import { Conclusions } from './Sources'
 
@@ -150,6 +151,8 @@ export function ConclusionsTab({
                 issue={view.insightsIssue}
                 onDrilldown={openResultRecords}
                 onReload={onReload}
+                // The live reading: the run acts on it and its new stories may not be in the saved conclusion yet.
+                coverage={<CoveragePanel study={study} gaps={view.current.insights?.gaps ?? activeResult.insights?.gaps ?? []} onDrilldown={onDrilldown} />}
               />
             )}
             <h4>The counts</h4>
@@ -260,7 +263,8 @@ function ThemeCard({
   onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
 }) {
   const maxPerThread = Math.max(0, ...theme.sample.threads.map((thread) => thread.evidenceIds.length))
-  const supportLabel = theme.kind === 'assumption' ? 'Supporting stories' : 'Paid or willing stories'
+  const forCounts = themeForCounts(theme)
+  const split = theme.kind === 'topic' && forCounts.length > 1
   const counterLabel = theme.kind === 'assumption' ? 'Contradicting stories' : 'Alternatives and unconfirmed searches'
 
   const renderLinks = (count: ResearchCount) => {
@@ -297,15 +301,20 @@ function ThemeCard({
       </div>
 
       <div className="row muted small research-theme-counts">
-        <button
-          type="button"
-          className="link-btn"
-          disabled={!theme.support.evidenceIds.length}
-          onClick={() => onDrilldown(supportLabel, theme.support.evidenceIds, { detail: theme.title, detailLiteral: true })}
-        >
-          <span>{supportLabel}</span>: {theme.support.evidenceIds.length}
-        </button>
-        <span>·</span>
+        {forCounts.map(({ label, count, key }) => (
+          <Fragment key={key}>
+            <button
+              type="button"
+              className="link-btn"
+              disabled={!count.evidenceIds.length}
+              onClick={() => onDrilldown(label, count.evidenceIds, { detail: theme.title, detailLiteral: true })}
+              data-testid={`research-theme-${key}`}
+            >
+              <span>{label}</span>: {count.evidenceIds.length}
+            </button>
+            <span>·</span>
+          </Fragment>
+        ))}
         <button
           type="button"
           className="link-btn"
@@ -326,7 +335,9 @@ function ThemeCard({
       </div>
       {theme.kind === 'topic' && (
         <div className="muted small" data-testid="research-theme-precedence">
-          Each story is counted once: a purchase, a payment or willingness to pay comes first, then an alternative or a search without a deal.
+          {split
+            ? 'Each story is counted once: a purchase or a payment comes first, then a stated willingness to pay, then an alternative or a search without a deal. A purchase is stronger evidence of demand than a willingness to pay.'
+            : 'Each story is counted once: a purchase, a payment or willingness to pay comes first, then an alternative or a search without a deal.'}
         </div>
       )}
 
@@ -349,11 +360,11 @@ function ThemeCard({
         )}
       </div>
 
-      {theme.support.evidenceIds.length > 0 && (
-        <Disclosure title={supportLabel} aside={String(theme.support.evidenceIds.length)}>
-          {renderLinks(theme.support)}
+      {forCounts.filter(({ count }) => count.evidenceIds.length > 0).map(({ label, count, key }) => (
+        <Disclosure key={key} title={label} aside={String(count.evidenceIds.length)}>
+          {renderLinks(count)}
         </Disclosure>
-      )}
+      ))}
       {theme.counter.evidenceIds.length > 0 && (
         <Disclosure title={counterLabel} aside={String(theme.counter.evidenceIds.length)}>
           {renderLinks(theme.counter)}

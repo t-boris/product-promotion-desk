@@ -40,6 +40,25 @@ interface Batch {
 /** The most pages one web search reads, and how many are read at a time. */
 const PAGE_LIMIT = 16
 const PAGES_AT_ONCE = 3
+/** The most addresses of the study named to a search as already known; every known address is still never read again. */
+const KNOWN_NAMED = 150
+
+/** How a web search of a continued research is bounded and kept from repeating what the study has (DEC-079). */
+export interface WebScope {
+  /** The gap the search fills: what is missing, and what the program looks for. */
+  gap: { missing: string; lookFor: string }
+  /** Canonical addresses the study already has: never read again, and named to the search so that it looks for others. */
+  known: ReadonlySet<string>
+  /** Sites that would not open, and addresses tried by earlier steps of the same run: shared by all its steps. */
+  closed: Set<string>
+  tried: Map<string, string>
+  /** The most pages this search reads. */
+  pages: number
+  /** Addresses the search gave that the study already has: counted here, never read. */
+  skipped: number
+  /** Pages of this search that opened and were read, with or without a story: none opened is a failure, some opened is an answer. */
+  opened?: number
+}
 
 /** The start of the plan's period when it is written as a year or a date; null for free words, which only the AI can apply. */
 function periodStart(plan: SearchPlan): number | null {
@@ -51,11 +70,17 @@ function periodStart(plan: SearchPlan): number | null {
  * The first step of a web search: where the stories are. Only addresses come back, so the answer is short and quick; each page is then
  * read by a call of its own (`taskFor`), and what it gives is kept at once.
  */
-function findTask(study: ResearchStudy, plan: SearchPlan, today: string, avoid?: { sites: string[]; tried: string[] }): AiTask {
+/** A region the AI stated; its words for "not known" are no region. */
+export function statedRegion(raw: unknown): string {
+  return typeof raw === 'string' && !/^(unknown|not (?:stated|known)|n\/a|null|неизвестно)$/i.test(raw.trim()) ? raw.trim() : ''
+}
+
+function findTask(study: ResearchStudy, plan: SearchPlan, today: string, avoid?: { sites: string[]; tried: string[] }, scope?: WebScope): AiTask {
   const data = {
     question: study.question, audience: study.audience, geography: study.geography, topics: plan.phrases,
     language: plan.language, period: plan.period, today,
-    ...(avoid ? { unreadableSites: avoid.sites, alreadyTried: avoid.tried } : {})
+    ...(avoid ? { unreadableSites: avoid.sites, alreadyTried: avoid.tried } : {}),
+    ...(scope ? { gap: scope.gap, alreadyKnown: [...scope.known].slice(-KNOWN_NAMED) } : {})
   }
   const prompt = [
     'Use web search to find public discussions where people give first-hand accounts of past experiences relevant to this buyer question.',
@@ -64,8 +89,11 @@ function findTask(study: ResearchStudy, plan: SearchPlan, today: string, avoid?:
     'Run at least six different searches before answering: different wordings, and searches aimed at the places where people write about their own experience (parenting and hobby forums, community boards, question-and-answer sites, local groups, comment threads, personal blogs).',
     'Prefer threads and posts written by the people themselves. Leave out shop, service and contact pages, advertising and articles without personal accounts. A product mention is unnecessary. Include contrary experiences.',
     'The place and the period are preferences at this step, not filters: put discussions from the requested place and period first, and when they are few add relevant discussions from elsewhere or with no visible date. The place and the date of every story are checked when its page is read. Leave out only a discussion you know to be older than the period.',
+    // Where people of the place write (owner 2026-12-19): general searches return the biggest national forums, often of another country.
+    study.geography.trim() ? 'The study names a place, so aim at least half of the searches at where people of that place write: its own communities (city, county and state subreddits and forums, neighbourhood and local parent groups with public pages, local parenting magazines and their comments), customer reviews of local businesses that sell this kind of service (the reviews, not the business\'s own page: they tell what was bought, what it included and what it cost), local news comment threads and local blogs. Write the place, its districts and nearby towns into those queries. A national forum of another country tells about another market: add it only after the local places.' : '',
     'Some sites refuse automated readers, so take the discussions from several different sites: at most four addresses of one site.',
     avoid ? 'The sites in unreadableSites could not be opened by this reader: find discussions on other sites. Do not return an address listed in alreadyTried.' : '',
+    scope ? 'This search fills one gap of the study: look for discussions that tell what gap.missing says is missing, as gap.lookFor describes. The question, audience and topics are the study\'s own. The addresses in alreadyKnown are in the study already: do not return them, find other discussions.' : '',
     `Return up to ${PAGE_LIMIT} distinct addresses of discussions that you saw in the search results, each the exact public address of one discussion. A page that cannot be opened afterwards is simply skipped, so include every promising discussion. Do not copy or summarise their text: every page is read separately afterwards.`,
     'Return an empty list for no matches. Set issue to null for a complete search, "unreachable" when the search itself could not be used, or "failed" for other failures. Keep what was found on partial failure.',
     fence('data', JSON.stringify(data)),
@@ -106,7 +134,9 @@ function taskFor(study: ResearchStudy, plan: SearchPlan, today: string, source: 
       : 'Use web search to read ONLY the supplied public page. Return its exact URL. Report an access failure if you cannot open it. Return an empty list when the page holds no first-hand account relevant to the question.',
     'One finding per discussion. Give a brief third-person paraphrase and a specific reason it answers the question. Summaries and every extracted field must use fresh phrasing. Do not repeat an entire source line, even a short one, or copy a passage of 32 characters or longer. Reword situations, actions and outcomes rather than quoting them. Keep literal place names, prices and fixed enum values when stated. No names, contacts, handles, birth dates or markup in the extracted fields.',
     posts ? '' : 'Return the actual source text you read in sourceText (up to 10000 characters), transiently, so we can check that extracted fields are paraphrases. Do not invent text or return metadata as the source text.',
-    'Give the region only if explicitly stated. Never infer it from the query or community. Use null for unknown region or publication date. Never substitute today.',
+    // Where a story happened, as its page tells it (owner 2026-12-19), so a story from another country is seen as such.
+    'Give the region where the story happened, from the page itself: a place the author names, or where the local business a review is about is, as the page shows it; otherwise the country the page makes clear by the currency of its amounts or by being a national site of one country (for example a British parenting forum). Never take it from the query, the study\'s place or the community you were sent to. Use null when the page does not tell.',
+    'Use null for an unknown publication date. Never substitute today.',
     'Return an empty list for no matches. Set issue to null for a complete read, "login" for a login wall, "unreachable" for inaccessible pages or "failed" for other failures. Keep successes on partial failure.',
     LABEL_INSTRUCTIONS,
     appLanguageRule('summaries, relevance reasons and extracted fields', uiLanguage),
@@ -148,7 +178,7 @@ function readBatch(raw: unknown, source: SearchSource, channel?: Channel, posts?
       continue
     }
     // For connected sources even the date comes from the reader. The model cannot fill in missing metadata.
-    const region = typeof item.region === 'string' && !/^(unknown|not (?:stated|known)|n\/a|неизвестно)$/i.test(item.region.trim()) ? item.region : ''
+    const region = statedRegion(item.region)
     const labels = readLabels(item)
     items.set(address, {
       url, origin: post ? 'community' : found ? 'web_search' : 'owner_link',
@@ -187,21 +217,24 @@ export class SearchReader {
    * One source of the plan. A web search reports how far it is through `progress`, because it is many reads: what a page gave is kept
    * as soon as that page is read, so a later failure loses nothing.
    */
-  collect(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, source: SearchSource, dispatch: Dispatch, progress: Progress = () => {}): Promise<SearchResult> {
-    return source.kind === 'web' ? this.collectWeb(ref, study, plan, dispatch, progress) : this.read(ref, study, plan, source, dispatch, false)
+  collect(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, source: SearchSource, dispatch: Dispatch, progress: Progress = () => {}, scope?: WebScope): Promise<SearchResult> {
+    return source.kind === 'web' ? this.collectWeb(ref, study, plan, dispatch, progress, scope) : this.read(ref, study, plan, source, dispatch, false)
   }
 
   /**
    * A web search: one short call finds the addresses, then every page is read by a call of its own, a few at a time. When most of the
    * pages could not be opened (a site that refuses the engine's reader: Reddit does for some), the search is made once more for other sites.
+   * With a `scope` (a continued research) it fills one gap, never reads an address the study has, shares closed sites and tried addresses
+   * with the other steps of the run and reads at most `scope.pages` pages.
    */
-  private async collectWeb(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, dispatch: Dispatch, progress: Progress): Promise<SearchResult> {
+  private async collectWeb(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, dispatch: Dispatch, progress: Progress, scope?: WebScope): Promise<SearchResult> {
     const interrupted = (error: unknown) => (error instanceof AiError && error.kind === 'cancelled') || (error instanceof ApiError && error.code === 'invalid_state')
     const site = (url: string) => new URL(url).hostname.replace(/^www\./, '')
     const today = this.core.clock.now().toISOString().slice(0, 10)
     const results: SearchResult[] = []
     const tried = new Map<string, string>()
-    const closed = new Set<string>()
+    const closed = scope?.closed ?? new Set<string>()
+    const skipped = new Set<string>()
     let listIssue: Batch['issue']
     let count = 0
     let stopped = false
@@ -211,8 +244,9 @@ export class SearchReader {
       try {
         const engine = this.core.engines.require()
         found = await askWithRepair({
-          run: (attempt, options) => dispatch(() => engine.run(attempt, options))
-        }, findTask(study, plan, today, round ? { sites: [...closed], tried: [...tried.values()] } : undefined), readLinks, {})
+          run: (attempt, options) => dispatch(() => this.studies.request(ref, () => engine.run(attempt, options)))
+        }, findTask(study, plan, today, round || scope?.tried.size || closed.size
+          ? { sites: [...closed], tried: [...(scope?.tried.values() ?? []), ...tried.values()] } : undefined, scope), readLinks, {})
       } catch (error) {
         if (interrupted(error)) return outcome('interrupted', count)
         if (!round) return { ...outcome('failed'), detail: this.evidence.failure(error) }
@@ -221,9 +255,20 @@ export class SearchReader {
         break
       }
       listIssue ??= found.issue
-      const pages = found.links.filter((url) => !tried.has(canonicalAddress(url)!) && !closed.has(site(url)))
+      const pages = found.links.filter((url) => {
+        const address = canonicalAddress(url)!
+        if (scope?.known.has(address)) {
+          skipped.add(address)
+          return false
+        }
+        return !tried.has(address) && !scope?.tried.has(address) && !closed.has(site(url))
+      }).slice(0, scope ? Math.max(0, scope.pages - tried.size) : undefined)
+      if (scope) scope.skipped = skipped.size
       if (!pages.length) break
-      for (const url of pages) tried.set(canonicalAddress(url)!, url)
+      for (const url of pages) {
+        tried.set(canonicalAddress(url)!, url)
+        scope?.tried.set(canonicalAddress(url)!, url)
+      }
       report()
       const queue = pages.slice()
       let unopened = 0
@@ -242,12 +287,13 @@ export class SearchReader {
       }
       await Promise.all(Array.from({ length: Math.min(PAGES_AT_ONCE, pages.length) }, worker))
       // Most pages opened: what was found stands. Otherwise other sites are looked for, once.
-      if (unopened * 2 < pages.length) break
+      if (unopened * 2 < pages.length || (scope && tried.size >= scope.pages)) break
     }
     if (stopped) return outcome('interrupted', count)
     if (!tried.size) return outcome(listIssue ?? 'empty')
     const pages = tried.size
     const troubled = results.filter((result) => retryable(result.status))
+    if (scope) scope.opened = pages - troubled.filter((result) => !result.found).length
     const outside = results.filter((result) => result.detail === OUTSIDE_PERIOD).length
     const issue = troubled.some((result) => result.status === 'login' || result.issue === 'login') ? 'login' as const
       : troubled.some((result) => result.status === 'unreachable' || result.issue === 'unreachable') ? 'unreachable' as const : listIssue
@@ -351,7 +397,7 @@ export class SearchReader {
       const task = taskFor(study, plan, this.core.clock.now().toISOString().slice(0, 10), source, assumptions, this.core.settings.app().language, posts)
       // The format repair is another AI call. The owner may have paused while the first one ran.
       batch = await askWithRepair({
-        run: (attempt, options) => dispatch(() => engine.run(attempt, options))
+        run: (attempt, options) => dispatch(() => this.studies.request(ref, () => engine.run(attempt, options)))
       }, task, (raw) => readBatch(raw, source, channel, posts, found), {})
     } catch (error) {
       if ((error instanceof AiError && error.kind === 'cancelled') || (error instanceof ApiError && error.code === 'invalid_state')) return outcome('interrupted')
