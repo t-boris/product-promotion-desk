@@ -2649,7 +2649,8 @@ repeat automatically up to the limits); spending is limited in AI requests (the 
       before get their region once at the next reading; the search aims at least half its queries at where people of the place write.
 - [x] Live: a copy of the owner's study, small limits, with Codex (done twice) and with Claude Code.
 - [x] Decisions recorded in MarkView (DEC-079, DEC-080), review below, lessons.
-- [ ] Memory, release 1.11.0, install.
+- [x] Memory, release 1.11.0 (PR #53, tag v1.11.0, GitHub release), installed 2026-12-19: migration 431 applied to the owner's data;
+      their 9 stories get their region at the next Recalculate or Continue research.
 
 ## Review (2026-12-19)
 
