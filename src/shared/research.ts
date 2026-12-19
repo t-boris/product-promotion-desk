@@ -359,7 +359,13 @@ export const STORY_SCENARIOS = ['purchase', 'alternative', 'search', 'other'] as
 export type StoryScenario = (typeof STORY_SCENARIOS)[number]
 export const STANCES = ['for', 'against', 'unclear'] as const
 export type Stance = (typeof STANCES)[number]
-export const ASSUMPTION_STATES = ['no_data', 'supported', 'contested', 'mixed'] as const
+/**
+ * What the stories say about an assumption. `insufficient`: some stories take a side, but too few to call it either way: they show that
+ * the behaviour exists, not how common it is.
+ */
+export const ASSUMPTION_STATES = ['no_data', 'insufficient', 'supported', 'contested', 'mixed'] as const
+/** The fewest stories taking a side (for or against) from which a state other than `insufficient` is suggested. */
+export const MIN_DECISIVE_STORIES = 3
 export type AssumptionState = (typeof ASSUMPTION_STATES)[number]
 export const STORY_LABELS = [...EVIDENCE_FIELDS, 'payment', 'price', 'scenario', 'theme'] as const
 export type StoryLabel = (typeof STORY_LABELS)[number]
@@ -452,6 +458,48 @@ export interface ResearchTheme {
   unclear: ResearchCount
   sample: ResearchSample
 }
+// How well the sample fits whom the study is about, and what the AI reads in the stories as a whole.
+export const FIT_VALUES = ['fits', 'differs', 'unknown'] as const
+export type FitValue = (typeof FIT_VALUES)[number]
+/** One condition a single story can be checked against, taken from the audience and place of the study. */
+export interface FitCriterion {
+  id: string
+  title: string
+}
+export interface SampleFit {
+  /** Per condition: the stories that say it holds, that say otherwise, and that do not say. Together they are the checked stories. */
+  criteria: (FitCriterion & Record<FitValue, Id[]>)[]
+  /** Included stories not checked yet. */
+  pending: Id[]
+}
+export interface ResearchObservation {
+  /** A candidate assumption in one sentence. */
+  title: string
+  /** What in the stories suggests it. */
+  text: string
+  evidenceIds: Id[]
+}
+export interface ResearchGap {
+  /** What the stories do not tell. */
+  title: string
+  /** What to ask or look for to learn it. */
+  text: string
+}
+export interface ResearchInsights {
+  createdAt: IsoTime
+  /** Stories given to the AI, and the included stories there were. */
+  storiesRead: number
+  storiesTotal: number
+  /** How buyers behave, in paragraphs. */
+  summary: string[]
+  contradictions: string[]
+  recommendations: string[]
+  observations: ResearchObservation[]
+  gaps: ResearchGap[]
+}
+/** Bounds of what is kept from the AI's reading of a study. */
+export const INSIGHT_LIMITS = { criteria: 5, criterion: 120, paragraphs: 6, paragraph: 1200, items: 6, item: 600, title: 240, stories: 150, fitBatch: 25 } as const
+
 export interface AnalysisResult {
   questionVersion: number
   stories: AnalysisStory[]
@@ -459,6 +507,10 @@ export interface AnalysisResult {
   themes: ResearchTheme[]
   assumptions: AssumptionSummary[]
   collectionIssues: { questionVersion: number; source: string; status: string }[]
+  /** Absent in summaries saved before the sample was checked against the audience. */
+  fit?: SampleFit
+  /** The AI's reading of the stories; null until it was written. Absent in summaries saved before it existed. */
+  insights?: ResearchInsights | null
 }
 export interface AnalysisSnapshot {
   id: Id
@@ -480,6 +532,8 @@ export interface ResearchDecision {
 export interface AnalysisView {
   current: AnalysisResult
   labelIssue?: string
+  /** Why the AI's reading of the stories is missing or older than the stories, in the application's words. */
+  insightsIssue?: string
   snapshots: AnalysisSnapshot[]
   decisions: ResearchDecision[]
   metrics: { correctedLabels: number; labelCorrectionEvents: number; decisionCorrections: number; correctedConclusions: number }

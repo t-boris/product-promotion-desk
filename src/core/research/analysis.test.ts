@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { seedChannel } from '../../connectors/test-helpers'
 import { RedditConnector } from '../../connectors/reddit/connector'
-import type { LabelReviewInput, StudyRef } from '../../shared/research'
+import type { AssumptionState, LabelReviewInput, StudyRef } from '../../shared/research'
 import {
   DEFAULT_RESEARCH_FILTERS, computeFilteredAssumptions, computeFilteredSample, computeFilteredThemes, filterCountedStories,
   versionScopedStory, matchesNonInclusionFilters
@@ -327,17 +327,17 @@ describe('traceable research analysis (I-6)', () => {
     const cleanup = initial.current.assumptions.find((a) => a.id === cleanupId)!
     const venue = initial.current.assumptions.find((a) => a.id === venueId)!
     expect(cleanup).toMatchObject({
-      suggestedState: 'mixed', ownerState: null, state: 'mixed', inCurrentQuestion: true, questionVersions: [1]
+      suggestedState: 'insufficient', ownerState: null, state: 'insufficient', inCurrentQuestion: true, questionVersions: [1]
     })
     expect(cleanup.linked.evidenceIds).toHaveLength(3)
     expect(cleanup.support.evidenceIds).toHaveLength(1)
     expect(cleanup.counter.evidenceIds).toHaveLength(1)
     expect(cleanup.unclear.evidenceIds).toHaveLength(1)
-    expect(venue).toMatchObject({ suggestedState: 'supported', ownerState: null, state: 'supported' })
+    expect(venue).toMatchObject({ suggestedState: 'insufficient', ownerState: null, state: 'insufficient' })
     // Confirm owner state on cleanup -> persists across re-search and recalculation
     const confirmed = await app.core.router.call('research.analysis.setAssumptionState', { ...ref, assumptionId: cleanupId!, state: 'contested' })
     expect(confirmed.current.assumptions.find((a) => a.id === cleanupId)).toMatchObject({
-      suggestedState: 'mixed', ownerState: 'contested', state: 'contested', ownerConfirmedAt: expect.any(String)
+      suggestedState: 'insufficient', ownerState: 'contested', state: 'contested', ownerConfirmedAt: expect.any(String)
     })
     // Add a new assumption in v2 (existing stories have no stance row yet for v2)
     const v2 = await app.core.router.call('research.update', {
@@ -358,7 +358,7 @@ describe('traceable research analysis (I-6)', () => {
       expect.arrayContaining([expect.objectContaining({ id: bookingId, questionVersion: 2, stance: 'for', review: 'corrected' })])
     )
     expect(withStance.current.assumptions.find((a) => a.id === bookingId)).toMatchObject({
-      suggestedState: 'supported', ownerState: null, state: 'supported'
+      suggestedState: 'insufficient', ownerState: null, state: 'insufficient'
     })
     // Also update cleanup stance on thirdId (which was 'unclear' in v1) -> suggested becomes supported while owner-confirmed contested persists!
     const updatedCleanup = await review(thirdId, {
@@ -387,7 +387,7 @@ describe('traceable research analysis (I-6)', () => {
   const manualLink = () => app.core.router.call('research.replies.attachManualLink', { ...ref,
     input: { channelId: null, url: 'https://example.test/venue', summary: 'A family paid a venue for the whole party.' } })
   const study = () => app.core.router.call('research.get', ref)
-  const setState = (assumptionId: string, state: 'no_data' | 'supported' | 'contested' | 'mixed' | null) =>
+  const setState = (assumptionId: string, state: AssumptionState | null) =>
     app.core.router.call('research.analysis.setAssumptionState', { ...ref, assumptionId, state })
   const decide = (input: { expectedDecisionId: string | null; snapshotId: string | null; decision: string; nextTest: string; conclusionCorrection?: string }) =>
     app.core.router.call('research.analysis.decide', { ...ref, input: { status: 'decided', ...input } })
@@ -400,7 +400,7 @@ describe('traceable research analysis (I-6)', () => {
     const id = (await view()).current.stories[0]!.evidence.id
     const corrected = await review(id, { label: 'stance', assumptionId: cleanup, questionVersion: 1, expectedValue: 'for', value: 'against' })
     expect(corrected.current.assumptions.find((a) => a.id === cleanup)).toMatchObject({
-      suggestedState: 'contested', support: { evidenceIds: [] }, counter: { evidenceIds: [id], unconfirmedLabels: 0 } })
+      suggestedState: 'insufficient', support: { evidenceIds: [] }, counter: { evidenceIds: [id], unconfirmedLabels: 0 } })
     await app.core.router.call('research.update', { ...ref, version: 1, changes: { question: 'What did families pay for?' } })
     const { plan } = await app.core.router.call('research.search', ref)
     await app.core.router.call('research.search.run', { ...ref, version: 2, plan })
@@ -411,7 +411,7 @@ describe('traceable research analysis (I-6)', () => {
     ])
     for (const result of [again.current, again.snapshots[0]!.result]) {
       expect(result.assumptions.find((a) => a.id === cleanup)).toMatchObject({
-        suggestedState: 'contested', support: { evidenceIds: [] }, unclear: { evidenceIds: [] }, counter: { evidenceIds: [id], unconfirmed: 0 } })
+        suggestedState: 'insufficient', support: { evidenceIds: [] }, unclear: { evidenceIds: [] }, counter: { evidenceIds: [id], unconfirmed: 0 } })
       expect(result.themes.find((t) => t.kind === 'assumption' && t.title === 'Parents pay to avoid cleanup')).toMatchObject({
         support: { evidenceIds: [] }, counter: { evidenceIds: [id] }, unclear: { evidenceIds: [] } })
     }
@@ -421,7 +421,7 @@ describe('traceable research analysis (I-6)', () => {
     await review(id, { label: 'stance', assumptionId: venue, questionVersion: 2, expectedValue: 'for', value: null })
     const confirmed = await review(id, { label: 'stance', assumptionId: cleanup, questionVersion: 2, expectedValue: 'for' })
     // Both versions are reviewed now: the owner's word on the latest question version stands.
-    expect(confirmed.current.assumptions.find((a) => a.id === cleanup)).toMatchObject({ suggestedState: 'supported', support: { evidenceIds: [id] } })
+    expect(confirmed.current.assumptions.find((a) => a.id === cleanup)).toMatchObject({ suggestedState: 'insufficient', support: { evidenceIds: [id] } })
   })
 
   it('R60 and R135: theme counts reach zero unconfirmed by reviewing their own labels, and are a partition', async () => {
@@ -594,16 +594,16 @@ describe('traceable research analysis (I-6)', () => {
     await search()
     const confirmed = await setState(cleanup!, 'supported')
     const summary = () => view().then((v) => v.current.assumptions.find((a) => a.id === cleanup)!)
-    expect(confirmed.current.assumptions.find((a) => a.id === cleanup)).toMatchObject({ suggestedState: 'supported', ownerState: 'supported', evidenceChangedSinceConfirmation: false })
+    expect(confirmed.current.assumptions.find((a) => a.id === cleanup)).toMatchObject({ suggestedState: 'insufficient', ownerState: 'supported', evidenceChangedSinceConfirmation: false })
     // No summary was calculated, so there is no stale bar: the card itself has to say it.
     expect((await study()).summaryVersion).toBeNull()
     webFinds(app.engine, found)
     await search()
-    expect(await summary()).toMatchObject({ suggestedState: 'mixed', ownerState: 'supported', state: 'supported', evidenceChangedSinceConfirmation: true })
+    expect(await summary()).toMatchObject({ suggestedState: 'insufficient', ownerState: 'supported', state: 'supported', evidenceChangedSinceConfirmation: true })
     // Evidence that keeps the suggestion but is not what the owner confirmed for is marked as well.
     const against = (await view()).current.stories.find((s) => s.payment === 'free')!.evidence.id
     await review(against, { label: 'stance', assumptionId: cleanup, questionVersion: 1, expectedValue: 'against', value: 'for' })
-    expect(await summary()).toMatchObject({ suggestedState: 'supported', ownerState: 'supported', evidenceChangedSinceConfirmation: true })
+    expect(await summary()).toMatchObject({ suggestedState: 'insufficient', ownerState: 'supported', evidenceChangedSinceConfirmation: true })
     const before = (await summary()).ownerConfirmedAt
     app.clock.advance(60_000)
     const again = await setState(cleanup!, 'supported')
@@ -628,7 +628,7 @@ describe('traceable research analysis (I-6)', () => {
       (SELECT count(*) FROM research_label_reviews WHERE evidence_id = ?) AS reviews`).get(booking, id, v2.version, id)
     const clean = rows()
     const linked = await review(id, { label: 'stance', assumptionId: booking, questionVersion: v2.version, expectedValue: '', value: 'for' })
-    expect(linked.current.assumptions.find((a) => a.id === booking)).toMatchObject({ suggestedState: 'supported', linked: { evidenceIds: [id], unconfirmedLabels: 0 } })
+    expect(linked.current.assumptions.find((a) => a.id === booking)).toMatchObject({ suggestedState: 'insufficient', linked: { evidenceIds: [id], unconfirmedLabels: 0 } })
     const changed = await review(id, { label: 'stance', assumptionId: booking, questionVersion: v2.version, expectedValue: 'for', value: 'against' })
     expect(changed.current.stories.find((s) => s.evidence.id === id)!.stances.find((s) => s.id === booking)).toMatchObject({ stance: 'against', review: 'corrected' })
     const reverted = await review(id, { label: 'stance', assumptionId: booking, questionVersion: v2.version, expectedValue: 'against', value: null })

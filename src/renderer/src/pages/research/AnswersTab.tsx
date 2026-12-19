@@ -20,7 +20,6 @@ import {
   type StudyDetail
 } from '../../../../shared/research'
 import {
-  countStories,
   drilldownSize,
   effectiveStoryOrigin,
   storyVersions,
@@ -50,7 +49,7 @@ import {
   ORIGIN_LABELS,
   PAYMENT_LABELS,
   PAYMENT_TONE,
-  REVIEW_LABELS,
+  ReviewBadge,
   SCENARIO_LABELS,
   STANCE_LABELS,
   publicationDate,
@@ -131,7 +130,12 @@ export function AnswersTab({
     return true
   })
 
-  const busy = including.busy || correctingMeta.busy || reviewing.busy
+  const [confirmStory, confirming] = useAction(async (evidenceId: Id) => {
+    await call('research.analysis.confirmStory', { ...ref, evidenceId })
+    onReload()
+  })
+
+  const busy = including.busy || correctingMeta.busy || reviewing.busy || confirming.busy
 
   // Map evidenceId -> reply story + parent linked thread for message counts, context & clarification drafts
   const replyLookup = new Map<Id, { thread: ResearchLinkedThreadStatus; story: ResearchReplyStory }>()
@@ -197,8 +201,6 @@ export function AnswersTab({
 
   const replyIds = new Set(repliesGroup.map((story) => story.evidence.id))
   const replyMessageCount = sample.messages.filter((unit) => unit.evidenceIds.some((id) => replyIds.has(id))).length
-  const countLabels = (stories: AnalysisStory[]) => countStories(stories.map((story) => versionScopedStory(story, questionVersion))).unconfirmedLabels
-  const replyLabels = countLabels(repliesGroup)
 
   const emptyReason = emptySetReason(allStories, visibleStories.filter((s) => s.evidence.counts), filters)
 
@@ -267,7 +269,7 @@ export function AnswersTab({
               <span>{msgCount} <span>messages in one story</span></span>
             </>
           )}
-          <Badge tone={unconfCount ? 'warn' : 'neutral'}>{unconfCount} <span>unconfirmed labels</span></Badge>
+          {story.labelled && unconfCount === 0 && <Badge tone="good">Checked by you</Badge>}
           {storyLabelsPending(story) && <Badge tone="warn">{story.awaitingSourceRefresh ? 'Some replies need a complete source refresh before AI labelling.' : 'Labels awaiting extraction'}</Badge>}
           {gone && <Badge tone="warn">No longer verifiable</Badge>}
           {!evidence.included && <Badge>Excluded by you</Badge>}
@@ -291,9 +293,9 @@ export function AnswersTab({
               <Badge tone="warn">No longer verifiable</Badge>}
             <div className="row">
               <Badge>{hasClassification(story, 'scenario') ? SCENARIO_LABELS[story.scenario] : 'Scenario label awaiting extraction'}</Badge>
-              <Badge tone={story.reviews.scenario === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[story.reviews.scenario]}</Badge>
+              <ReviewBadge review={story.reviews.scenario} />
               <Badge>{hasClassification(story, 'payment') ? PAYMENT_LABELS[story.payment] : 'Payment label awaiting extraction'}</Badge>
-              <Badge tone={story.reviews.payment === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[story.reviews.payment]}</Badge>
+              <ReviewBadge review={story.reviews.payment} />
             </div>
             <p translate="no">{story.evidence.relevance}</p>
             {story.stances.map((stance) => (
@@ -301,7 +303,7 @@ export function AnswersTab({
                 <span translate="no">{stance.statement}</span>
                 <span>v{stance.questionVersion}</span>
                 <Badge>{STANCE_LABELS[stance.stance]}</Badge>
-                <Badge tone={stance.review === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[stance.review]}</Badge>
+                <ReviewBadge review={stance.review} />
               </div>
             ))}
           </div>
@@ -403,7 +405,7 @@ export function AnswersTab({
                 title="Replies to your question"
                 actions={
                   <span className="muted small">
-                    {repliesGroup.length} <span>stories</span> · {replyMessageCount} <span>Unique messages</span> · {replyLabels} <span>unconfirmed labels</span>
+                    {repliesGroup.length} <span>stories</span> · {replyMessageCount} <span>Unique messages</span>
                   </span>
                 }
               >
@@ -425,7 +427,7 @@ export function AnswersTab({
                 title="Found discussions"
                 actions={
                   <span className="muted small">
-                    {foundGroup.filter((s) => s.evidence.counts).length} <span>included</span> · {countLabels(foundGroup.filter((s) => s.evidence.counts))} <span>unconfirmed labels</span>
+                    {foundGroup.filter((s) => s.evidence.counts).length} <span>included</span>
                     {foundGroup.some((s) => !s.evidence.counts) && (
                       <> · {foundGroup.filter((s) => !s.evidence.counts).length} <span>excluded or unverifiable</span></>
                     )}
@@ -442,7 +444,7 @@ export function AnswersTab({
             {manualGroup.length > 0 && (
               <Card
                 title="Manually added links"
-                actions={<span className="muted small">{manualGroup.length} <span>stories</span> · {countLabels(manualGroup)} <span>unconfirmed labels</span></span>}
+                actions={<span className="muted small">{manualGroup.length} <span>stories</span></span>}
               >
                 <div className="stack">
                   {pagedManual.visible.map(renderRow)}
@@ -480,6 +482,7 @@ export function AnswersTab({
                 onInclude={(included) => void setIncluded(selected.evidence, included)}
                 onCorrectMeta={async (changes) => (await correctMeta(selected.evidence, changes)) === true}
                 onReviewLabel={(input) => reviewLabel(selected.evidence.id, input)}
+                onConfirmStory={() => void confirmStory(selected.evidence.id)}
                 onReload={onReload}
               />
             ) : (
@@ -558,7 +561,7 @@ export function LabelRow({
         </div>
       </div>
       {/* A placeholder is not an AI label: there is nothing to confirm until the AI has labelled the story. */}
-      {!pending && <Badge tone={review === 'unconfirmed' ? 'warn' : 'good'}>{REVIEW_LABELS[review]}</Badge>}
+      {!pending && <ReviewBadge review={review} />}
       {editing ? (
         <form
           className="row research-label-edit"
@@ -582,9 +585,6 @@ export function LabelRow({
         </form>
       ) : (
         <div className="row">
-          {review === 'unconfirmed' && !pending && (
-            <Button variant="quiet" disabled={busy} onClick={() => void onReview()}>Confirm</Button>
-          )}
           <Button variant="quiet" disabled={busy} onClick={() => { setDraft(value); setEditing(true) }} data-testid="research-label-correct">
             Correct
           </Button>
@@ -608,6 +608,7 @@ function StoryDetailPane({
   onInclude,
   onCorrectMeta,
   onReviewLabel,
+  onConfirmStory,
   onReload
 }: {
   study: StudyDetail
@@ -621,6 +622,8 @@ function StoryDetailPane({
   /** Resolves true when the correction was saved, so the form closes only then. */
   onCorrectMeta: (changes: EvidenceCorrections) => Promise<boolean>
   onReviewLabel: (input: LabelReviewInput) => Promise<unknown>
+  /** The owner looked at the story and found its labels right: all of them are confirmed in one step. */
+  onConfirmStory: () => void
   onReload: () => void
 }) {
   const t = useT()
@@ -723,6 +726,12 @@ function StoryDetailPane({
         <div className="stack" data-testid="research-story-labels">
           <h4>Story labels</h4>
           {storyLabelsPending(story) && <Hint tone="warn">{story.awaitingSourceRefresh ? 'Some replies need a complete source refresh before AI labelling.' : 'Labels awaiting extraction'}</Hint>}
+          {storyUnconfirmedLabelCount(story) > 0 ? (
+            <div className="row">
+              <span className="muted small">The AI's labels are used as they are. Correct what is wrong; nothing has to be confirmed.</span>
+              <Button variant="quiet" disabled={busy} onClick={onConfirmStory} data-testid="research-story-confirm">All labels are right</Button>
+            </div>
+          ) : story.labelled && <div><Badge tone="good">Checked by you</Badge></div>}
           {STORY_LABELS.map((label) => (
             <LabelRow
               key={label}
@@ -752,9 +761,7 @@ function StoryDetailPane({
                   <div className="research-stance-head">
                     <span translate="no">{stance.statement}</span>
                     <span className="muted small">v{stance.questionVersion}</span>
-                    <Badge tone={stance.review === 'unconfirmed' ? 'warn' : 'good'}>
-                      {waiting ? 'Labels awaiting extraction' : REVIEW_LABELS[stance.review]}
-                    </Badge>
+                    {waiting ? <Badge tone="warn">Labels awaiting extraction</Badge> : <ReviewBadge review={stance.review} />}
                   </div>
                   <div className="row research-stance-controls">
                     <div className="segmented" role="group" aria-label={stance.statement}>
@@ -780,22 +787,6 @@ function StoryDetailPane({
                         </button>
                       ))}
                     </div>
-                    {stance.review === 'unconfirmed' && !waiting && (
-                      <Button
-                        variant="quiet"
-                        disabled={busy}
-                        onClick={() =>
-                          void onReviewLabel({
-                            label: 'stance',
-                            assumptionId: stance.id,
-                            questionVersion: stance.questionVersion,
-                            expectedValue: stance.stance
-                          })
-                        }
-                      >
-                        Confirm
-                      </Button>
-                    )}
                     {stance.review !== 'unconfirmed' && (
                       <Button
                         variant="quiet"

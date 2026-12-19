@@ -138,8 +138,8 @@ export function SharedFilterBar({
             data-testid="research-filter-labels"
           >
             <option value="all">Labels: all</option>
-            <option value="unconfirmed">Unconfirmed labels</option>
-            <option value="confirmed">All labels confirmed</option>
+            <option value="unconfirmed">Not checked by you</option>
+            <option value="confirmed">Checked by you</option>
             <option value="pending">Labels awaiting extraction</option>
           </select>
         </label>

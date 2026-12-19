@@ -42,7 +42,7 @@ const PRIVATE_LINK = '[link removed for privacy]'
 /** Written by migration 428, taken by `minimizeAfterUpgrade`. */
 export const MINIMIZE_REQUEST = 'research.minimize_guarded_copies'
 const privateCitation = (address: string): string => `private:${createHash('sha256').update(address).digest('hex')}`
-const HISTORY_TEXT = new Set(['text', 'title', 'channel', 'region', 'summary', 'relevance', 'quote', 'theme', 'statement', 'source', ...EVIDENCE_FIELDS])
+const HISTORY_TEXT = new Set(['text', 'title', 'channel', 'region', 'summary', 'relevance', 'quote', 'theme', 'statement', 'source', 'contradictions', 'recommendations', ...EVIDENCE_FIELDS])
 
 /** The names of children that the texts of a saved conclusion give away themselves, wherever in it they stand. */
 function historyNames(value: unknown, key = ''): string[] {
@@ -519,6 +519,8 @@ export class ResearchEvidence {
    * stance values, timestamps and all other non-text fields are retained byte-for-byte.
    */
   private redactHistory(studyId: Id, names: readonly string[], sensitiveAddress?: string): void {
+    // What the AI wrote from the texts as they were is not kept: the next recalculation reads the redacted stories again.
+    this.core.db.prepare('UPDATE research_insights SET insights_key = NULL, insights_json = NULL WHERE study_id = ?').run(studyId)
     const rows = this.core.db.prepare(`SELECT id, text, evidence, analysis_json AS analysis, privacy_fields_json AS fields
       FROM research_conclusions WHERE study_id = ?`).all(studyId) as
       { id: Id; text: string; evidence: string; analysis: string | null; fields: string }[]

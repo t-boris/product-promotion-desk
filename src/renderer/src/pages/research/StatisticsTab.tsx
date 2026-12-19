@@ -9,7 +9,6 @@ import {
 import {
   emptySetReason,
   hasActiveFilters,
-  countUnits,
   unitDrilldown,
   type ResearchDrilldownOptions,
   type ResearchFilters
@@ -98,8 +97,6 @@ export function StatisticsTab({
 
   const threadSelection = unitDrilldown('threads', sample.threads)
   const messageSelection = unitDrilldown('messages', sample.messages)
-  const threadUnconf = countUnits(sample.threads, filteredCounted)
-  const messageUnconf = countUnits(sample.messages, filteredCounted)
 
   const sharePct = (count: number): string =>
     totalStories > 0 ? `${Math.round((count / totalStories) * 100)}%` : '0%'
@@ -123,9 +120,6 @@ export function StatisticsTab({
         >
           <strong>{sample.threads.length}</strong>
           <span>Source threads</span>
-          <small>
-            {threadUnconf.unconfirmed} <span>unconfirmed</span> · {threadUnconf.unconfirmedLabels} <span>unconfirmed labels</span>
-          </small>
         </button>
 
         <button
@@ -137,9 +131,6 @@ export function StatisticsTab({
         >
           <strong>{sample.messages.length}</strong>
           <span>Unique messages</span>
-          <small>
-            {messageUnconf.unconfirmed} <span>unconfirmed</span> · {messageUnconf.unconfirmedLabels} <span>unconfirmed labels</span>
-          </small>
         </button>
 
         <button
@@ -151,9 +142,6 @@ export function StatisticsTab({
         >
           <strong>{sample.stories.evidenceIds.length}</strong>
           <span>Selected stories</span>
-          <small>
-            {sample.stories.unconfirmed} <span>stories with unconfirmed labels</span> · {sample.stories.unconfirmedLabels} <span>unconfirmed labels</span>
-          </small>
         </button>
       </div>
 
@@ -170,7 +158,6 @@ export function StatisticsTab({
               <tr>
                 <th>Payment status</th>
                 <th className="study-count">Stories</th>
-                <th className="study-count">Unconfirmed labels</th>
                 <th>Share of sample</th>
               </tr>
             </thead>
@@ -197,7 +184,6 @@ export function StatisticsTab({
                         <span className="muted">0</span>
                       )}
                     </td>
-                    <td className="study-count">{bucket.unconfirmedLabels}</td>
                     <td>
                       <span className="research-share-bar" aria-hidden="true">
                         <span style={{ width: sharePct(count) }} />
@@ -219,7 +205,6 @@ export function StatisticsTab({
               <tr>
                 <th>Scenario</th>
                 <th className="study-count">Stories</th>
-                <th className="study-count">Unconfirmed labels</th>
               </tr>
             </thead>
             <tbody>
@@ -243,7 +228,6 @@ export function StatisticsTab({
                         <span className="muted">0</span>
                       )}
                     </td>
-                    <td className="study-count">{bucket.unconfirmedLabels}</td>
                   </tr>
                 )
               })}
@@ -259,7 +243,6 @@ export function StatisticsTab({
               <tr>
                 <th>Region</th>
                 <th className="study-count">Stories</th>
-                <th className="study-count">Unconfirmed labels</th>
               </tr>
             </thead>
             <tbody>
@@ -289,7 +272,6 @@ export function StatisticsTab({
                         {count.evidenceIds.length}
                       </button>
                     </td>
-                    <td className="study-count">{count.unconfirmedLabels}</td>
                   </tr>
                 )
               })}
@@ -317,7 +299,6 @@ export function StatisticsTab({
               <tr>
                 <th>Unknown or gap</th>
                 <th className="study-count">Stories</th>
-                <th className="study-count">Unconfirmed labels</th>
               </tr>
             </thead>
             <tbody>
@@ -343,7 +324,6 @@ export function StatisticsTab({
                       <span className="muted">0</span>
                     )}
                   </td>
-                  <td className="study-count">{row.count.unconfirmedLabels}</td>
                 </tr>
               ))}
             </tbody>
@@ -378,7 +358,6 @@ export function StatisticsTab({
                 ) : (
                   <span className="muted">0</span>
                 )}
-                <span className="small muted">{row.count.unconfirmedLabels} <span>unconfirmed labels</span></span>
               </div>
             ))}
           </div>

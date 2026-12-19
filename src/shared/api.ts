@@ -995,6 +995,8 @@ export interface ApiMethods {
   'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]
   'research.analysis': [StudyRef, AnalysisView]
   'research.analysis.review': [EvidenceRef & { input: LabelReviewInput }, AnalysisView]
+  /** Confirms every AI label of one story that the owner has not reviewed: the story was looked at and found right. */
+  'research.analysis.confirmStory': [EvidenceRef, AnalysisView]
   'research.analysis.setAssumptionState': [StudyRef & { assumptionId: Id; state: AssumptionState | null }, AnalysisView]
   'research.analysis.recalculate': [StudyRef & { version: number }, AnalysisView]
   'research.analysis.decide': [StudyRef & { input: { expectedDecisionId: Id | null; snapshotId: Id | null; status: DecisionStatus; decision: string; nextTest: string; conclusionCorrection?: string } }, AnalysisView]

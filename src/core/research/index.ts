@@ -3,6 +3,7 @@ import type { Core } from '../core'
 import { ResearchAnalysis } from './analysis'
 import { canonicalAddress } from './intake'
 import { ResearchEvidence } from './evidence'
+import { ResearchInsightReader } from './insights'
 import { ResearchQuestions } from './questions'
 import { ResearchReplies } from './replies'
 import { ResearchSearch } from './search'
@@ -15,7 +16,7 @@ export function register(core: Core): void {
   const search = new ResearchSearch(core, studies, evidence)
   const questions = new ResearchQuestions(core, studies, evidence)
   const replies = new ResearchReplies(core, studies, evidence)
-  const analysis = new ResearchAnalysis(core, studies, evidence)
+  const analysis = new ResearchAnalysis(core, studies, evidence, new ResearchInsightReader(core, studies, evidence))
   core.services.researchAnalysis = analysis
   core.services.researchQuestions = questions
   core.services.researchReplies = replies
@@ -62,6 +63,7 @@ export function register(core: Core): void {
     'research.evidence.correct': (ref) => evidence.correct(ref, ref.changes),
     'research.analysis': (ref) => analysis.view(ref),
     'research.analysis.review': (ref) => analysis.review(ref, ref.input),
+    'research.analysis.confirmStory': (ref) => analysis.confirmStory(ref),
     'research.analysis.setAssumptionState': (ref) => analysis.setAssumptionState(ref, ref.assumptionId, ref.state),
     'research.analysis.recalculate': (ref) => analysis.recalculate(ref, ref.version),
     'research.analysis.decide': (ref) => analysis.decide(ref, ref.input)

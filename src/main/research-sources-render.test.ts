@@ -6,7 +6,7 @@ import type * as JSXRuntime from 'react/jsx-runtime'
 import type * as JSXDevRuntime from 'react/jsx-dev-runtime'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AnalysisStory, StoryStance, AssumptionSummary, Evidence, ResearchClarificationDraft, ResearchDraftTarget, ResearchLinkedThreadStatus, ResearchReplyStory, ResearchSample, StudyDetail } from '../shared/research'
+import type { AnalysisResult, AnalysisStory, AnalysisView, StoryStance, AssumptionSummary, Evidence, ResearchClarificationDraft, ResearchDraftTarget, ResearchLinkedThreadStatus, ResearchReplyStory, ResearchSample, StudyDetail } from '../shared/research'
 import { translateText } from '../shared/i18n'
 import type { Conclusions as ConclusionsComponent } from '../renderer/src/pages/research/Sources'
 import type * as Ui from '../renderer/src/ui'
@@ -66,7 +66,7 @@ vi.mock('react/jsx-runtime', async (original) => {
   const real = await original<typeof JSXRuntime>()
   const wrap = (render: typeof real.jsx) => (type: Parameters<typeof real.jsx>[0], props: Record<string, unknown>, key?: React.Key) => {
     const id = props['data-testid']
-    if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-') || id.startsWith('research-version-answers-')) && typeof props.onClick === 'function') {
+    if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-fit-') || id.startsWith('research-conclusion-outcome-') || id.startsWith('research-version-answers-')) && typeof props.onClick === 'function') {
       presses.set(id, [...(presses.get(id) ?? []), props.onClick as () => void])
     }
     captureManualForm(props)
@@ -82,7 +82,7 @@ vi.mock('react/jsx-dev-runtime', async (original) => {
       const [type, rawProps] = args
       const props = rawProps as Record<string, unknown>
       const id = props['data-testid']
-      if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-conclusion-outcome-') || id.startsWith('research-version-answers-')) && typeof props.onClick === 'function') {
+      if (type === 'button' && typeof id === 'string' && (id.startsWith('research-stat-') || id.startsWith('research-fit-') || id.startsWith('research-conclusion-outcome-') || id.startsWith('research-version-answers-')) && typeof props.onClick === 'function') {
         presses.set(id, [...(presses.get(id) ?? []), props.onClick as () => void])
       }
       captureManualForm(props)
@@ -284,8 +284,10 @@ describe('the sources of a study', () => {
     expect(frozen).toContain('Personal details have been removed from this saved conclusion.')
     expect(frozen).toContain('Source address removed for privacy.')
     expect(frozen).not.toContain('href="[link removed for privacy]"')
-    expect(frozen).toMatch(/Described purchases.*AI · not confirmed.*Completed payment.*AI · not confirmed/)
-    expect(frozen).toMatch(/Earlier assumption.*For.*AI · not confirmed/)
+    // A label the owner has not touched carries no mark: it is used as the AI gave it.
+    expect(frozen).toMatch(/Described purchases.*Completed payment/)
+    expect(frozen).toMatch(/Earlier assumption.*For/)
+    expect(frozen).not.toContain('not confirmed')
     expect(frozen).toMatch(/Later assumption.*Against.*Confirmed by you/)
 
     // Clicking the v1 row sets an exact version scope independently of the shared filter.
@@ -304,7 +306,7 @@ describe('the sources of a study', () => {
     const versionAnswers = screen()
     expect(versionAnswers).toContain('Earlier assumption')
     expect(versionAnswers).not.toContain('Later assumption')
-    expect(versionAnswers).toContain('10 <span>unconfirmed labels</span>')
+    expect(versionAnswers).not.toContain('unconfirmed labels')
     preserveSelection = false
     queryAnswers['research.get'] = { error: 'Study not found in this product.' }
     const unavailable = screen()
@@ -348,14 +350,15 @@ describe('the sources of a study', () => {
     expect(insufficient).toContain('Data is already marked as insufficient.')
   })
 
-  it('keeps an unchanged label correction disabled and leaves explicit confirmation separate', async () => {
+  it('keeps an unchanged label correction disabled and asks for no confirmation of a single label', async () => {
     const { LabelRow } = await import('../renderer/src/pages/research/AnswersTab')
     const onReview = vi.fn(async () => true)
     const props = { title: 'Payment status', value: 'paid', review: 'unconfirmed' as const, options: ['paid', 'free'], busy: false, onReview }
     preserveFormState = true
     hookNumber = 0
     const initial = renderToStaticMarkup(createElement(LabelRow, props))
-    expect(initial).toContain('Confirm')
+    expect(initial).not.toContain('>Confirm<')
+    expect(initial).not.toContain('AI label')
     presses.get('research-label-correct')![0]()
     hookNumber = 0
     const unchanged = renderToStaticMarkup(createElement(LabelRow, props))
@@ -739,7 +742,7 @@ describe('the sources of a study', () => {
     for (const scenario of ['purchase', 'alternative', 'search']) {
       expect(conclusionsHtml).toMatch(new RegExp(`data-testid="research-conclusion-outcome-${scenario}"[^>]*>1</button>`))
     }
-    expect(conclusionsHtml).toContain('unconfirmed labels')
+    expect(conclusionsHtml).not.toContain('unconfirmed labels')
 
     const reviewedStories = stories.map((story, index) => index === 0 ? {
       ...story, reviews: { ...story.reviews, theme: 'confirmed' as const }
@@ -752,8 +755,8 @@ describe('the sources of a study', () => {
       legacyConclusions: [], filteredCounted: reviewedStories, filteredSample: reviewedSample, filteredThemes: reviewedThemes,
       filters: DEFAULT_RESEARCH_FILTERS, onDrilldown: () => {}, onClearFilters: () => {}, onReload: () => {}
     }))
-    expect(themedHtml).toMatch(/1 <span>unconfirmed theme labels<\/span>/)
-    expect(themedHtml).toMatch(/19 <span>unconfirmed labels<\/span>/)
+    expect(themedHtml).not.toContain('unconfirmed labels')
+    expect(themedHtml).not.toContain('unconfirmed theme labels')
 
     for (const text of [
       'Assumptions', 'Questions', 'Answers', 'Statistics', 'Find stories', 'Ask a question',
@@ -865,7 +868,7 @@ describe('what the study tabs show after the third review', () => {
   })
   const russian = (text: string) => translateText(text, 'ru')
 
-  it('R130: the Answers detail offers no Confirm and no "AI · not confirmed" on labels the AI has not produced', async () => {
+  it('R130: the Answers detail asks for no confirmation of single labels and offers one press for a checked story', async () => {
     const { AnswersTab } = await import('../renderer/src/pages/research/AnswersTab')
     const render = (item: AnalysisStory) => renderToStaticMarkup(createElement(AnswersTab, {
       study, allStories: [item], visibleStories: [item], assumptions: [assumption()], repliesView: undefined,
@@ -892,14 +895,16 @@ describe('what the study tabs show after the third review', () => {
     const partly = detail(render(story('p', { pendingQuestionVersions: [2], stances: [link({ stance: 'for' }), link({ questionVersion: 2 })] })))
     expect(partly.match(/data-testid="research-stance-row"/g)).toHaveLength(2)
     const rows = partly.split('data-testid="research-stance-row"').slice(1)
-    expect(rows[0]).toContain('AI · not confirmed')
-    expect(rows[0]).toContain('>Confirm<')
+    expect(rows[0]).not.toContain('not confirmed')
+    expect(rows[0]).not.toContain('>Confirm<')
     expect(rows[1]).toContain('Labels awaiting extraction')
     expect(rows[1]).not.toContain('>Confirm<')
-    // Once the AI has labelled the story, every label can be confirmed.
+    // Once the AI has labelled the story, nothing asks for a confirmation of each label: one press says the story was checked.
     const labelled = detail(render(story('l')))
-    expect(labelled.match(/>Confirm</g)!.length).toBe(10)
-    expect(labelled).toContain('AI · not confirmed')
+    expect(labelled).not.toContain('>Confirm<')
+    expect(labelled).not.toContain('not confirmed')
+    expect(labelled.match(/data-testid="research-story-confirm"/g)).toHaveLength(1)
+    expect(labelled).toContain('All labels are right')
   })
 
   it('R132: the card of a confirmed assumption says when the evidence no longer is what was confirmed', async () => {
@@ -977,7 +982,7 @@ describe('what the study tabs show after the third review', () => {
     expect(sampleOf(forms).regions.map((row) => row.count.evidenceIds)).toEqual([['c', 'd'], ['a', 'b']])
   })
 
-  it('R60 and R135: a theme card lists each story once and its unconfirmed labels reach zero by reviewing theme, payment and scenario', async () => {
+  it('R60 and R135: a theme card lists each story once and carries no count of unconfirmed labels', async () => {
     const { ConclusionsTab } = await import('../renderer/src/pages/research/ConclusionsTab')
     const render = (stories: AnalysisStory[]) => {
       const sample = sampleOf(stories)
@@ -995,11 +1000,106 @@ describe('what the study tabs show after the third review', () => {
       story('two', { payment: 'no_data', scenario: 'purchase', stances: [] })
     ]
     const card = render(stories)
-    expect(card).toMatch(/Paid or willing stories<\/span>: 2 \(6 <span>unconfirmed labels/)
-    expect(card).toMatch(/Alternatives and unconfirmed searches<\/span>: 0 \(0 <span>unconfirmed labels/)
-    expect(card).toMatch(/Unclear stories<\/span>: 0 \(0 <span>unconfirmed labels/)
+    expect(card).toMatch(/Paid or willing stories<\/span>: 2\b/)
+    expect(card).toMatch(/Alternatives and unconfirmed searches<\/span>: 0\b/)
+    expect(card).toMatch(/Unclear stories<\/span>: 0\b/)
+    expect(card).not.toContain('unconfirmed labels')
     expect(card).toContain('data-testid="research-theme-precedence"')
     const reviewed = render(stories.map((item) => ({ ...item, reviews: { ...item.reviews, theme: 'confirmed', payment: 'confirmed', scenario: 'corrected' } }) as AnalysisStory))
-    expect(reviewed).toMatch(/Paid or willing stories<\/span>: 2 \(0 <span>unconfirmed labels/)
+    expect(reviewed).toMatch(/Paid or willing stories<\/span>: 2\b/)
+  })
+
+  it('shows the reading of the stories above the counts, the fit of the sample with its stories, and adds an observation to the assumptions on one press', async () => {
+    const { ConclusionsTab } = await import('../renderer/src/pages/research/ConclusionsTab')
+    const stories = [story('one'), story('two'), story('three')]
+    const sample = sampleOf(stories)
+    const result = { questionVersion: 1, stories, sample, themes: [], assumptions: [assumption()], collectionIssues: [] }
+    const metrics = { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 0, correctedConclusions: 0 }
+    const opened: unknown[][] = []
+    const render = (current: AnalysisResult, over: Partial<AnalysisView> = {}, shown: StudyDetail = { ...study, audience: 'Parents' }) => renderToStaticMarkup(createElement(ConclusionsTab, {
+      study: shown, view: { current, snapshots: [], decisions: [], metrics, ...over }, legacyConclusions: [], filteredCounted: stories, filteredSample: sample, filteredThemes: [],
+      filters: REVIEW_DEFAULT_FILTERS, onDrilldown: (...args: unknown[]) => { opened.push(args) }, onClearFilters: () => {}, onReload: () => {}
+    }))
+    // Nothing written yet: the screen says so and invents no numbers.
+    const waiting = render({ ...result, fit: { criteria: [], pending: [] }, insights: null }, { insightsIssue: 'The stories are not read as a whole yet. Recalculate to get the interpretation, the gaps and new observations.' })
+    expect(waiting).toContain('data-testid="research-insights-issue"')
+    expect(waiting).toContain('The stories are not checked against the audience and the place yet. Recalculate to check them.')
+    expect(waiting).not.toContain('data-testid="research-fit"')
+    expect(waiting).not.toContain('What the stories say')
+    expect(render({ ...result, fit: { criteria: [], pending: [] }, insights: null }, {}, { ...study, geography: '' }))
+      .toContain('Describe the audience and the place in Edit study: each story is then checked against them.')
+
+    presses.clear()
+    const insights = { createdAt: '2026-12-18T12:00:00.000Z', storiesRead: 3, storiesTotal: 3, summary: ['Families pay to save time.', 'Some make the party smaller.'],
+      contradictions: ['One paid, one did not.'], recommendations: ['Ask what was offered.'],
+      observations: [{ title: 'Parents struggle with the programme', text: 'Two stories say so.', evidenceIds: ['one', 'three'] }, { title: 'Cleanup matters.', text: '', evidenceIds: [] }],
+      gaps: [{ title: 'Whether cleanup was offered', text: 'Were you offered cleanup?' }] }
+    const fit = { pending: ['three'], criteria: [{ id: 'c1', title: 'Parent of a child aged 5 to 10', fits: ['one'], differs: [], unknown: ['two'] }] }
+    const full = render({ ...result, fit, insights })
+    expect(full).not.toContain('data-testid="research-insights-issue"')
+    // The reading stands above the counts, and is marked as the AI's.
+    expect(full.indexOf('What the stories say')).toBeLessThan(full.indexOf('The counts'))
+    expect(full.indexOf('data-testid="research-insights"')).toBeLessThan(full.indexOf('data-testid="research-conclusion-outcomes"'))
+    for (const text of ['Families pay to save time.', 'Some make the party smaller.', 'One paid, one did not.', 'Ask what was offered.', 'Whether cleanup was offered', 'Were you offered cleanup?',
+      'Written by the AI from the stories', 'It is a reading of the stories, not a count: the numbers below are the evidence.']) expect(full).toContain(text)
+    // The AI's own words are never run through the dictionary.
+    expect(full).toContain('<p translate="no">Families pay to save time.</p>')
+    // An observation that is already an assumption (whatever its punctuation) is marked, the other can be added.
+    expect(full.match(/data-testid="research-insights-add-assumption"/g)).toHaveLength(1)
+    expect(full).toContain('Added to assumptions')
+    presses.get('research-insights-add-assumption')![0]()
+    await Promise.resolve()
+    expect(invoke.mock.calls).toEqual([['research.update', { productId: 'p', studyId: 's', version: 1, changes: { hypothesis: 'Cleanup matters\nParents struggle with the programme' } }]])
+    // The numbers of the fit are the stories behind them.
+    expect(full).toMatch(/Parent of a child aged 5 to 10<\/td>.*data-testid="research-fit-fits">1<\/button>.*disabled=""[^>]*data-testid="research-fit-differs">0<\/button>.*data-testid="research-fit-unknown">1<\/button>/)
+    presses.get('research-fit-unknown')![0]()
+    expect(opened.at(-1)).toEqual(['Not said', ['two'], { detail: 'Parent of a child aged 5 to 10', detailLiteral: true }])
+    expect(full).toMatch(/Stories not checked yet<\/span>: 1\./)
+    // A conclusion saved before the stories were read shows today's reading beside its own counts.
+    const older = render({ ...result, fit, insights }, { snapshots: [{ id: 'n1', createdAt: '2026-12-17T10:00:00.000Z', result }] })
+    expect(older).toContain('Families pay to save time.')
+    expect(older).toContain('data-testid="research-fit"')
+    // Under a filter the reading of the whole sample is not shown as if it were about the filtered stories.
+    const narrowed = renderToStaticMarkup(createElement(ConclusionsTab, {
+      study, view: { current: { ...result, fit, insights }, snapshots: [], decisions: [], metrics }, legacyConclusions: [], filteredCounted: stories.slice(0, 1), filteredSample: sampleOf(stories.slice(0, 1)),
+      filteredThemes: [], filters: { ...REVIEW_DEFAULT_FILTERS, region: 'Miami' }, onDrilldown: () => {}, onClearFilters: () => {}, onReload: () => {}
+    }))
+    expect(narrowed).not.toContain('Families pay to save time.')
+    expect(narrowed).toContain('The reading of the stories and the fit of the sample are written for all included stories. Clear the filters to see them.')
+    for (const text of ['What the stories say', 'Contradictions', 'What to do', 'New observations', 'What is missing', 'To find out', 'How well the stories fit the study', 'Condition', 'Fits',
+      'Does not fit', 'Not said', 'Add to assumptions', 'Added to assumptions', 'Stories behind the observation', 'The counts', 'Stories not checked yet', 'Written by the AI from the stories',
+      'What the stories show and none of your assumptions covers. Add one to the assumptions to have every story checked against it.',
+      'A story fits a condition only when it says so itself. "Not said" is not a mismatch: the story does not tell.',
+      'The stories or the study changed after this was written. Recalculate to read them again.']) expect(russian(text), text).not.toBe(text)
+  })
+
+  it('says how many stories take a side and never calls one story a supported or contested assumption', async () => {
+    const { AssumptionsTab } = await import('../renderer/src/pages/research/AssumptionsTab')
+    const { assumptionCounts } = await import('../shared/research-filters')
+    const stories = [story('for', { stances: [link({ stance: 'for' })] }), ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => story(id))]
+    const one = assumptionCounts(stories, 'a1')
+    expect(one.suggestedState).toBe('insufficient')
+    const render = (item: AssumptionSummary) => renderToStaticMarkup(createElement(AssumptionsTab, {
+      study, assumptions: [item], filters: REVIEW_DEFAULT_FILTERS, totalIncluded: 9, filteredIncludedCount: 9, onDrilldown: () => {}, onReload: () => {}
+    }))
+    const card = render(assumption({ ...one, state: one.suggestedState }))
+    expect(card).toContain('Not enough data')
+    expect(card).not.toMatch(/<span class="badge[^"]*">Supported</)
+    expect(card).toMatch(/Stories that take a side<\/span>: 1 <span>of<\/span> 9\./)
+    expect(card).toContain('One or two stories show that this happens, not how common it is.')
+    expect(card).not.toContain('unconfirmed labels')
+    // One story against is no refutation either, and the card asks to look at it.
+    const against = assumptionCounts([story('no', { stances: [link({ stance: 'against' })] }), ...stories.slice(1)], 'a1')
+    expect(against.suggestedState).toBe('insufficient')
+    expect(render(assumption({ ...against, state: against.suggestedState }))).toContain('Check the stories counted against: doing it oneself is not a refusal to pay.')
+    // Three stories for and none against are enough to suggest a state, and the caution about one or two stories goes.
+    const three = assumptionCounts([...['x', 'y', 'z'].map((id) => story(id, { stances: [link({ stance: 'for' })] })), ...stories.slice(1)], 'a1')
+    expect(three.suggestedState).toBe('supported')
+    expect(render(assumption({ ...three, state: three.suggestedState }))).not.toContain('One or two stories show that this happens')
+    // The owner may confirm the new state as any other.
+    expect(card).toMatch(/<option value="insufficient">Not enough data<\/option>/)
+    for (const text of ['Not enough data', 'Stories that take a side', 'One or two stories show that this happens, not how common it is.',
+      'Check the stories counted against: doing it oneself is not a refusal to pay.', 'Checked by you', 'Not checked by you', 'All labels are right',
+      "The AI's labels are used as they are. Correct what is wrong; nothing has to be confirmed."]) expect(russian(text), text).not.toBe(text)
   })
 })

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   ASSUMPTION_STATES,
+  MIN_DECISIVE_STORIES,
   type AssumptionState,
   type AssumptionSummary,
   type StudyDetail
@@ -91,6 +92,7 @@ export function AssumptionsTab({
             const confirmed = assumption.ownerState !== null
             // The confirmation was given for other evidence than what is counted now, or the evidence now points elsewhere.
             const outdated = confirmed && (assumption.suggestedState !== assumption.ownerState || Boolean(assumption.evidenceChangedSinceConfirmation))
+            const decisive = assumption.support.evidenceIds.length + assumption.counter.evidenceIds.length
             return (
               <Card key={assumption.id}>
                 <div className="research-assumption-row" data-testid="research-assumption-row">
@@ -122,7 +124,6 @@ export function AssumptionsTab({
                           >
                             {count.evidenceIds.length} <span>{label}</span>
                           </button>
-                          <span className="muted small">{count.unconfirmedLabels} <span>unconfirmed labels</span></span>
                         </div>
                       ))}
                     </div>
@@ -175,6 +176,11 @@ export function AssumptionsTab({
                     </select>
                   </div>
                 </div>
+                <p className="muted small research-assumption-foot" data-testid="research-assumption-weight">
+                  <span>Stories that take a side</span>: {decisive} <span>of</span> {assumption.linked.evidenceIds.length}.
+                  {decisive > 0 && decisive < MIN_DECISIVE_STORIES && <> <span>One or two stories show that this happens, not how common it is.</span></>}
+                  {assumption.counter.evidenceIds.length > 0 && <> <span>Check the stories counted against: doing it oneself is not a refusal to pay.</span></>}
+                </p>
                 {outdated && (
                   <Hint tone="warn" data-testid="research-assumption-outdated">
                     <span>{assumption.evidenceChangedSinceConfirmation
@@ -238,7 +244,7 @@ export function AssumptionsTab({
       )}
 
       <Hint>
-        Evidence states: No data, Supported, Contested, Mixed. No numeric confidence score is shown; the owner confirms the final state.
+Evidence states: No data, Not enough data, Supported, Contested, Mixed. A state other than "Not enough data" is suggested only from three stories that take a side. No numeric confidence score is shown; the owner confirms the final state.
       </Hint>
     </div>
   )

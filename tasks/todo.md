@@ -2587,3 +2587,33 @@ The owner: "I cannot delete a study". There was no deletion at all.
 
 - Unproven: the button pressed by eye in the installed window (the owner's press).
 - Not built: deletion from the list of studies without opening the study; deleting several at once.
+
+# Research quality and insights (1.10.0, 2026-12-18)
+
+The owner's review of a nine-story study: a hypothesis was called "supported" on one story and "contested" on one story, with 34 of 36
+story/hypothesis pairs unclear; Conclusions repeat the statistics; 117 labels wait for a manual confirmation.
+
+- [x] Hypothesis state: a new state "Not enough data" while fewer than three stories take a side; one story shows that a behaviour exists,
+      not how common it is. The AI counts a story against only when it says the opposite (doing it oneself is not a refusal to pay).
+- [x] Sample fit: the audience and place of the study become conditions; every story is checked against each (fits, does not fit, not said).
+- [x] New observations: what several stories show and no hypothesis covers, with the stories; one press adds it to the hypotheses.
+- [x] Gaps: what the stories do not tell and what to ask next.
+- [x] Interpretation: paragraphs on how buyers behave, contradictions, recommendations, at the top of Conclusions.
+- [x] Labels: no per-label confirmation duty. AI labels are used as given, the owner corrects what is wrong, one press marks a story checked;
+      the "unconfirmed labels" counters leave the summaries.
+- [x] Tests, Russian wording, `npm run verify`, a live run with the chosen engine on a copy of the owner's study.
+
+## Review
+
+- Built as planned, in one release. A state is suggested from three stories that take a side, and a side leads only with twice the stories
+  of the other; below that the card says "Not enough data" and how many stories take a side.
+- The reading is an addition to the counts: when the AI fails, the counts are saved without it and the reason is shown. Each answer is
+  stored with the input it was given for, so a recalculation asks only for what changed (500 stories: 20 fit calls once, none after).
+- Live, on a copy of the owner's study (9 stories, engine chosen in Settings): 244 s, four conditions from the audience and place
+  (parent 9/0/0, child 5-10 6/0/3, organised the birthday 7/0/2, lives in Miami-Dade 0/0/9), four paragraphs, five contradictions,
+  five recommendations, six new observations with their stories, six gaps with the questions to ask. Both one-story hypotheses show
+  "Not enough data". `integrity_check` ok.
+- A stance "against" given under the earlier rule and not reviewed by the owner waits after the upgrade and is asked for again at the
+  next recalculation (migration 430); until then it is counted on neither side.
+- Not done: the reading is not filtered: under a filter it is hidden. The reading is given at most 150 stories and says how many it read.
+- Unproven: the new blocks by eye in the installed window.

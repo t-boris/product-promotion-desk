@@ -1,5 +1,5 @@
 import { PAYMENT_STATES, STORY_SCENARIOS, type AnalysisResult, type AnalysisStory, type ResearchCount } from '../../../../shared/research'
-import { effectiveStoryOrigin, countStories, countUnits } from '../../../../shared/research-filters'
+import { effectiveStoryOrigin } from '../../../../shared/research-filters'
 import { Badge, Disclosure, Hint } from '../../ui'
 import { ORIGIN_LABELS, PAYMENT_LABELS, SCENARIO_LABELS, CollectionIssue, EvidenceSummary, ResearchAddressLink } from './labels'
 
@@ -20,7 +20,7 @@ function References({ ids, stories }: { ids: string[]; stories: AnalysisStory[] 
 
 function CountRow({ title, count, stories }: { title: string; count: ResearchCount; stories: AnalysisStory[] }) {
   return (
-    <Disclosure title={title} aside={<span>{count.evidenceIds.length} · {count.unconfirmedLabels} <span>unconfirmed labels</span></span>}>
+    <Disclosure title={title} aside={<span>{count.evidenceIds.length}</span>}>
       {count.evidenceIds.length ? <References ids={count.evidenceIds} stories={stories} /> : <Hint>No records in this sample.</Hint>}
     </Disclosure>
   )
@@ -28,14 +28,12 @@ function CountRow({ title, count, stories }: { title: string; count: ResearchCou
 
 export function AnalysisSummary({ result }: { result: AnalysisResult }) {
   const { sample, stories, themes } = result
-  const threadCounts = countUnits(sample.threads, stories)
-  const messageCounts = countUnits(sample.messages, stories)
   return (
     <div className="stack" data-testid="research-analysis-summary">
       <div className="research-analysis-metrics">
-        <div><strong>{sample.stories.evidenceIds.length}</strong><span>Included stories</span><small>{sample.stories.unconfirmed} <span>stories with unconfirmed labels</span> · {sample.stories.unconfirmedLabels} <span>unconfirmed labels</span></small></div>
-        <div><strong>{sample.threads.length}</strong><span>Source threads</span><small>{threadCounts.unconfirmed} <span>unconfirmed</span> · {threadCounts.unconfirmedLabels} <span>unconfirmed labels</span></small></div>
-        <div><strong>{sample.messages.length}</strong><span>Identified buyer messages</span><small>{messageCounts.unconfirmed} <span>unconfirmed</span> · {messageCounts.unconfirmedLabels} <span>unconfirmed labels</span></small></div>
+        <div><strong>{sample.stories.evidenceIds.length}</strong><span>Included stories</span></div>
+        <div><strong>{sample.threads.length}</strong><span>Source threads</span></div>
+        <div><strong>{sample.messages.length}</strong><span>Identified buyer messages</span></div>
       </div>
       <Hint>Counts describe the collected sample. A story may contain several messages and test several assumptions.</Hint>
       {sample.pendingLabels.evidenceIds.length > 0 && <Hint>Stories with payment or scenario labels awaiting extraction are omitted from the corresponding breakdown until labelled.</Hint>}
@@ -76,10 +74,8 @@ export function AnalysisSummary({ result }: { result: AnalysisResult }) {
           <div className="row">
             <strong translate="no">{theme.title}</strong>
             <Badge>{theme.sample.stories.evidenceIds.length} <span>stories</span></Badge>
-            {theme.kind === 'topic' && <Badge>{countStories(stories.filter((story) => theme.sample.stories.evidenceIds.includes(story.evidence.id)), 'theme').unconfirmedLabels} <span>unconfirmed theme labels</span></Badge>}
-            <Badge tone="warn">{theme.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span></Badge>
           </div>
-          <div className="muted small">{theme.sample.threads.length} <span>source threads</span> ({countUnits(theme.sample.threads, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {theme.sample.messages.length} <span>Identified buyer messages</span> ({countUnits(theme.sample.messages, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {Math.max(0, ...theme.sample.threads.map((t) => t.evidenceIds.length))} <span>stories from the same thread at most</span></div>
+          <div className="muted small">{theme.sample.threads.length} <span>source threads</span> · {theme.sample.messages.length} <span>Identified buyer messages</span> · {Math.max(0, ...theme.sample.threads.map((t) => t.evidenceIds.length))} <span>stories from the same thread at most</span></div>
           <CountRow title="Found discussions" count={theme.sample.found} stories={stories} />
           <CountRow title="Linked-thread replies" count={theme.sample.replies} stories={stories} />
           {theme.sample.manual.evidenceIds.length > 0 && <CountRow title="Manually added links" count={theme.sample.manual} stories={stories} />}
