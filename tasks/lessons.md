@@ -657,3 +657,11 @@
 ## 2026-12-19: a table matched rows by titles the AI rewrote, so its result column always said "Not done yet"
 - What happened: the coverage table matched each gap to what the last run did by the gap's title, and the closing reading rewrote every title. After a run that found stories and proposed three questions, every row said "Not done yet". Only the live run showed it: the tests used fixed titles.
 - Rule: when the screen joins two AI outputs by text, tell the AI what it said before and require the same words for what still stands, and test the join with a reworded answer; keep what was done in sight even when the AI stops naming it.
+
+## 2026-12-19: the owner used the feature in the real app while I tested it in a window on the same screen
+- What happened: right after the install the owner pressed Continue research in the real app, then quit both the real app and my test
+  copy (two identical Vivaa windows). I first read the stop of my copy as a crash; the real database showed the owner's own run.
+- Rule: after an install, read the owner's real database (read-only) before testing: the owner may already be using the feature, and
+  that run is the best evidence. Never open a test window on the owner's screen while they work; start the core in Node on a copy
+  instead (a temporary test file that builds `Core` with `createEngines()` and fakes for the browser, secrets and bridge;
+  `npm run rebuild:node` first, `npm run rebuild:electron` and delete the file after).

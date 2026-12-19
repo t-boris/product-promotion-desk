@@ -2669,5 +2669,11 @@ repeat automatically up to the limits); spending is limited in AI requests (the 
   "Великобритания" / "Does not fit"; Claude Code 34 requests in 21 min, 6 new stories (5 Thumbtack reviews of Miami-area businesses),
   no British forum. Questions drafted in English (the communities' language).
 - My own numbers awaiting the owner's word: defaults 2 iterations / 80 requests, 6 pages per gap, reserve 2 + 1 per 25 new stories.
-- Unproven: a run of 2+ iterations to the request limit on real data; the Stop button pressed in the installed window; how often
-  review sites open for Codex's reader.
+- After the install (2026-12-19, 00:31 local) the owner pressed Continue research in the installed app with the defaults: iteration 1
+  found 2 stories and proposed 3 questions, iteration 2 proposed the question of the gap the new reading turned to "ask"; 11 requests.
+  The owner quit the app during the closing reading; the run shows as interrupted with its results kept (proven on a copy).
+- Limit and Stop, proven on copies of the owner's data with Codex and no window (the core started in Node): 3 iterations / 10
+  requests ended "requests" with 8 used, the second search "Not done: the limit was reached"; Stop pressed while three pages were
+  being read ended the run at once ("stopped", 4 requests), no AI task left running, the study usable. The AI's own reading
+  named only questions by then, so two gaps were turned into searches in the copies to exercise the searches.
+- Unproven: how often review sites open for Codex's reader; the Stop button by eye in the installed window.
