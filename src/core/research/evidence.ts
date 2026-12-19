@@ -21,6 +21,7 @@ import { requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId, tx } from '../db/database'
 import { AiError } from '../ports'
+import { RequestLimitReached } from './requests'
 import { canonicalAddress, copiesSourceText, minimize, publicAddress, ResearchRead, sourceNames, type MinimalEvidence } from './intake'
 import { childNames, researchExcerpt, scrubDiagnostic, scrubText, unresolvedCue, withoutChildNames, withoutPersonalData, type KeptPart } from './scrub'
 import { FlowStore } from '../pipeline/store'
@@ -447,9 +448,9 @@ export class ResearchEvidence {
     const id = newId()
     this.core.db.prepare(`
       INSERT INTO research_evidence (id, study_id, address, url, origin, channel_id, channel, title, published_at, region, summary, relevance,
-        situation, difficulty, action, outcome, spending, quote, first_seen_at, last_seen_at, updated_at)
+        situation, difficulty, action, outcome, spending, quote, first_seen_at, last_seen_at, updated_at, region_checked_at)
       VALUES (@id, @studyId, @address, @url, @origin, @channelId, @channel, @title, @publishedAt, @region, @summary, @relevance,
-        @situation, @difficulty, @action, @outcome, @spending, @quote, @now, @now, @now)
+        @situation, @difficulty, @action, @outcome, @spending, @quote, @now, @now, @now, @now)
     `).run({ id, studyId, now, ...record })
     return id
   }
@@ -632,7 +633,8 @@ export class ResearchEvidence {
     this.core.db.prepare(`
       UPDATE research_evidence SET url = @url, channel_id = COALESCE(@channelId, channel_id), channel = @channel, title = @title, published_at = @publishedAt,
         region = @region, summary = @summary, relevance = @relevance, situation = @situation, difficulty = @difficulty, action = @action,
-        outcome = @outcome, spending = @spending, quote = @quote, last_seen_at = @now, updated_at = CASE WHEN @changed THEN @now ELSE updated_at END
+        outcome = @outcome, spending = @spending, quote = @quote, last_seen_at = @now, updated_at = CASE WHEN @changed THEN @now ELSE updated_at END,
+        region_checked_at = @now
       WHERE id = @id
     `).run({ ...next, id: existing.id, now, changed: Number(changed) })
     return changed
@@ -1160,6 +1162,7 @@ export class ResearchEvidence {
 
   /** A failure of research work, in words that are safe to show and to keep. */
   failure(error: unknown, _links: readonly string[] = []): string {
+    if (error instanceof RequestLimitReached) return error.message
     if (error instanceof AiError && error.kind === 'cancelled') return 'Research work was stopped.'
     if (error instanceof AiError && error.kind === 'unavailable') return 'Choose an available AI engine in Settings to read research stories.'
     if (error instanceof AiError && error.kind === 'timeout') return 'The AI engine did not answer in time. Retry this step.'

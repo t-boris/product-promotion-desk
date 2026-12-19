@@ -2617,3 +2617,56 @@ story/hypothesis pairs unclear; Conclusions repeat the statistics; 117 labels wa
   next recalculation (migration 430); until then it is counted on neither side.
 - Not done: the reading is not filtered: under a filter it is hidden. The reading is given at most 150 stories and says how many it read.
 - Unproven: the new blocks by eye in the installed window.
+
+# Research coverage and expansion (1.11.0, 2026-12-18)
+
+The owner: the program already says what a study lacks; it should now fill those gaps itself. After a study, a table "Gap | Next action of
+the program"; a "Continue research" button that makes a new search plan from what is known, skips duplicates and proposes questions to
+publish; limits on iterations and spending. Also: thematic statistics merge a payment that happened with a willingness to pay
+(`research-filters.ts:443`); a purchase is much stronger evidence of demand, show them apart.
+
+Owner's answers (2026-12-18, asked with a layout): the layout as shown (table in "What is missing", limits and the button under it, rounds
+repeat automatically up to the limits); spending is limited in AI requests (the engines report no price; the app counts every request).
+
+- [x] Themes: "Bought or paid" and "Willing to pay" counted apart (paid = payment paid or a purchase; willing = willing, no payment);
+      `support` stays their union; saved conclusions without the split show the old combined line.
+- [x] Gaps carry the next action: search (what to look for) or ask (a question to buyers); the reading is asked again once for the new
+      format; what Continue research already did about each gap is named to the reading (still-standing gaps keep their title, a gap
+      with a proposed question stays a question, a fruitless search is not repeated in the same place).
+- [x] Every AI request of a study goes through one place in ResearchStudies, which counts it against a running continuation's limit
+      and refuses it past the limit (a reserve keeps the closing reading possible).
+- [x] Continue research (core): table `research_expansions` (migration 431); iterations of: refresh the reading when stale, one web
+      search per "search" gap that never reads an address the study has (the list is also given to the search), shares closed sites and
+      tried addresses across steps, reads at most 6 pages per gap; one call drafts the questions of the "ask" gaps; labels and reading
+      refreshed; stops at the iteration or request limit, when a round finds nothing new, or when nothing is left to search; a conclusion
+      saved at the end. Stop button; a run cut by a restart shows as interrupted. Search, recalculation and deletion refuse while it runs.
+- [x] Screen: the coverage table (gap, next action, result of the last run), limits (iterations 1-5, default 2; requests 10-500,
+      default 80), Continue research, Stop, progress line, "What the last run did" per iteration with the new stories to open.
+- [x] Questions tab: questions proposed by the continued research, "Use this question" fills the draft; nothing is posted.
+- [x] Russian for every new text; tests (core, migration, screen); `npm run verify`.
+- [x] Owner 2026-12-19 (saw "£750" from a British story in my live copy): stories from another place are kept and counted, with the
+      region worked out from the page (place named, address of a reviewed local business, currency, national site); stories collected
+      before get their region once at the next reading; the search aims at least half its queries at where people of the place write.
+- [x] Live: a copy of the owner's study, small limits, with Codex (done twice) and with Claude Code.
+- [x] Decisions recorded in MarkView (DEC-079, DEC-080), review below, lessons.
+- [ ] Memory, release 1.11.0, install.
+
+## Review (2026-12-19)
+
+- Built: themes split into "Bought or paid" and "Willing to pay, no payment"; every gap of the reading carries the next action
+  (search or question); "Continue research" with iteration and AI-request limits, Stop, interrupted runs, the table
+  "Gap | Next action of the program | Result so far" in place of "What is missing", proposed questions in the Questions tab;
+  every AI request of a study is counted in one place (`ResearchStudies.request`). Migration 431.
+- Found live and fixed before release: the result column always said "Not done yet" (the closing reading rewrote the gap titles):
+  the reading is now told what was done about each gap and keeps the titles of gaps that still stand; a gap the new reading drops
+  stays in the table with its result; a question proposed by an earlier run is not proposed again. A search step where pages
+  opened without a new story said "Not done": now "Nothing new" with how many pages would not open.
+- Owner's correction 2026-12-19 ("£750, where are the dollars?"): stories from another place are kept and counted with the region
+  the page makes clear; old stories get their region once at the next reading; the search aims at where people of the place
+  write; the place check treats a region outside the place as "Does not fit" (DEC-080).
+- Live on copies of the owner's study (1 iteration, 40 requests): Codex 13 requests in 3 min, 1 new story, 4 Mumsnet stories became
+  "Великобритания" / "Does not fit"; Claude Code 34 requests in 21 min, 6 new stories (5 Thumbtack reviews of Miami-area businesses),
+  no British forum. Questions drafted in English (the communities' language).
+- My own numbers awaiting the owner's word: defaults 2 iterations / 80 requests, 6 pages per gap, reserve 2 + 1 per 25 new stories.
+- Unproven: a run of 2+ iterations to the request limit on real data; the Stop button pressed in the installed window; how often
+  review sites open for Codex's reader.

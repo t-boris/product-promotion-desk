@@ -537,6 +537,23 @@ select.input.research-state-select {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.table.research-coverage td {
+  vertical-align: top;
+}
+.row.research-coverage-actions {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.input.research-coverage-limit {
+  width: 96px;
+}
+.table.research-coverage .research-coverage-result {
+  min-width: 11rem;
+}
+.table.research-coverage .research-coverage-dropped td {
+  color: var(--muted);
+}
 .research-row-unknown td {
   color: var(--muted);
 }

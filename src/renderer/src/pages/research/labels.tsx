@@ -6,6 +6,8 @@ import type {
   LabelReview,
   SearchStatus,
   PaymentState,
+  ResearchCount,
+  ResearchTheme,
   Stance,
   StoryLabel,
   StoryScenario
@@ -124,6 +126,19 @@ const FALLBACK_REPLY = /^Buyer reply in .+ \((?:1 message in thread|\d+ messages
 
 export function evidenceDisplayText(text: string, t: (value: string) => string): string {
   return FALLBACK_TEXT.has(text) || FALLBACK_REPLY.test(text) ? t(text) : text
+}
+
+/**
+ * The counts on the "for" side of a theme, each with its name. A topic shows a purchase or a payment apart from a stated willingness to pay:
+ * a purchase is the stronger evidence of demand. A conclusion saved before the two were counted apart shows its one combined count.
+ */
+export function themeForCounts(theme: ResearchTheme): { label: string; count: ResearchCount; key: string }[] {
+  if (theme.kind === 'assumption') return [{ label: 'Supporting stories', count: theme.support, key: 'support' }]
+  if (!theme.paid || !theme.willing) return [{ label: 'Paid or willing stories', count: theme.support, key: 'support' }]
+  return [
+    { label: 'Bought or paid', count: theme.paid, key: 'paid' },
+    { label: 'Willing to pay, no payment', count: theme.willing, key: 'willing' }
+  ]
 }
 
 /**

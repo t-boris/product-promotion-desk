@@ -1,4 +1,5 @@
-import { FIT_VALUES } from '../../../../shared/research'
+import type { ReactNode } from 'react'
+import { FIT_VALUES, gapKey } from '../../../../shared/research'
 import type { AnalysisResult, FitValue, StudyDetail } from '../../../../shared/research'
 import type { ResearchDrilldownOptions } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
@@ -9,7 +10,7 @@ import { studyStoppedReason } from './labels'
 const FIT_LABELS: Record<FitValue, string> = { fits: 'Fits', differs: 'Does not fit', unknown: 'Not said' }
 
 /** The same line, whatever its letter case, spacing and closing punctuation: it is already among the assumptions. */
-const lineKey = (line: string): string => line.normalize('NFC').toLowerCase().replace(/\s+/gu, ' ').replace(/[\s.,;:!?…。]+$/u, '').trim()
+const lineKey = gapKey
 
 /**
  * What the AI reads in the stories as a whole, above the counts: how buyers behave, what contradicts what, what to do, what no assumption
@@ -21,13 +22,16 @@ export function InsightsPanel({
   result,
   issue,
   onDrilldown,
-  onReload
+  onReload,
+  coverage
 }: {
   study: StudyDetail
   result: Pick<AnalysisResult, 'fit' | 'insights'>
   issue: string | undefined
   onDrilldown: (label: string, evidenceIds: Id[], options?: ResearchDrilldownOptions) => void
   onReload: () => void
+  /** What is missing and what the program does about it (DEC-079), in place of the plain list of gaps. */
+  coverage?: ReactNode
 }) {
   const { fit, insights } = result
   const stopped = studyStoppedReason(study)
@@ -95,7 +99,7 @@ export function InsightsPanel({
               </div>
             </>
           )}
-          {insights.gaps.length > 0 && (
+          {coverage ?? (insights.gaps.length > 0 && (
             <>
               <h4>What is missing</h4>
               <div className="stack" data-testid="research-insights-gaps">
@@ -107,7 +111,7 @@ export function InsightsPanel({
                 ))}
               </div>
             </>
-          )}
+          ))}
         </>
       )}
 

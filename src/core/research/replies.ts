@@ -1058,7 +1058,7 @@ export class ResearchReplies {
         const task = extractionTask({ ...study, question: question.question }, target.target, storiesForAi, assumptions, this.core.settings.app().language)
         const parsed = await askWithRepair(
           {
-            run: (attempt, opts) => this.studies.startJob(ref, () => engine.run(attempt, opts))
+            run: (attempt, opts) => this.studies.request(ref, () => engine.run(attempt, opts))
           },
           task,
           (raw) => parseExtraction(raw, bundles.length),

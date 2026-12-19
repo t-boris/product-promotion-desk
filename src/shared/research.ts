@@ -453,7 +453,14 @@ export interface ResearchSample {
 export interface ResearchTheme {
   title: string
   kind: 'assumption' | 'topic'
+  /** An assumption: the stories for it. A topic: the stories that bought, paid or are willing to pay (`paid` and `willing` together). */
   support: ResearchCount
+  /**
+   * A topic only: the stories where a purchase or a payment happened, and those that only state a willingness to pay. A purchase is the
+   * stronger evidence of demand, so the two are shown apart. Absent in conclusions saved before they were counted apart.
+   */
+  paid?: ResearchCount
+  willing?: ResearchCount
   counter: ResearchCount
   unclear: ResearchCount
   sample: ResearchSample
@@ -479,11 +486,84 @@ export interface ResearchObservation {
   text: string
   evidenceIds: Id[]
 }
+/**
+ * What the program does about a gap when the research is continued (DEC-079): `search` looks for public discussions that tell it, `ask`
+ * prepares a question to buyers, for what people rarely write about unprompted.
+ */
+export const GAP_ACTIONS = ['search', 'ask'] as const
+export type GapAction = (typeof GAP_ACTIONS)[number]
 export interface ResearchGap {
   /** What the stories do not tell. */
   title: string
   /** What to ask or look for to learn it. */
   text: string
+  /** Absent in readings written before the program planned its next actions. */
+  action?: GapAction
+  /** What the program will do, in one short line ("Find local parent communities"). */
+  next?: string
+}
+
+// ───────────── continuing a study (DEC-079) ─────────────
+
+/** The same gap or line, whatever its letter case, spacing and closing punctuation. */
+export function gapKey(title: string): string {
+  return title.normalize('NFC').toLowerCase().replace(/\s+/gu, ' ').replace(/[\s.,;:!?…。]+$/u, '').trim()
+}
+
+/** The limits of one continued research, as the owner sets them beside the button. */
+export const EXPANSION_LIMITS = {
+  iterations: { min: 1, max: 5, default: 2 },
+  requests: { min: 10, max: 500, default: 80 },
+  /** The most pages one gap's search reads. */
+  pages: 6
+} as const
+
+export type ExpansionStepStatus = 'waiting' | 'working' | 'found' | 'nothing_new' | 'failed' | 'skipped' | 'stopped' | 'proposed'
+/** What one round did about one gap. */
+export interface ExpansionStep {
+  gap: string
+  action: GapAction
+  next: string
+  status: ExpansionStepStatus
+  /** The stories the step added to the study: the new ones only. */
+  evidenceIds: Id[]
+  /** Addresses the search gave that the study already had: not read again. */
+  known: number
+  /** In the application's words: why a step failed or was not done, or how far a search is. */
+  detail?: string
+  /** An "ask" step: the question proposed to publish. Nothing is posted. */
+  question?: { title: string; text: string }
+}
+export interface ExpansionRound {
+  iteration: number
+  steps: ExpansionStep[]
+}
+/**
+ * Why a run ended. `iterations`, `requests`: a limit was reached; `no_new`: a round found no new story; `nothing_to_search`: no gap is left
+ * that a search can fill; `nothing_missing`: the reading names no gap; `stopped`: the owner stopped it or paused the study; `interrupted`:
+ * the application closed while it ran; `failed`: see the detail.
+ */
+export type ExpansionOutcome = 'iterations' | 'requests' | 'no_new' | 'nothing_to_search' | 'nothing_missing' | 'stopped' | 'interrupted' | 'failed'
+export interface ExpansionRun {
+  id: Id
+  questionVersion: number
+  limits: { iterations: number; requests: number }
+  /** AI requests made by the run. */
+  used: number
+  running: boolean
+  outcome: ExpansionOutcome | null
+  detail: string | null
+  rounds: ExpansionRound[]
+  startedAt: IsoTime
+  finishedAt: IsoTime | null
+}
+export interface ExpansionView {
+  /** The latest run of the current question version; null before the first. */
+  last: ExpansionRun | null
+  /** The latest step for each gap across the runs of the current question version: what the program last did about it. */
+  latest: ExpansionStep[]
+  /** The questions the runs of the current question version proposed to publish, newest first, each once. Nothing is posted. */
+  proposals: { gap: string; title: string; text: string }[]
 }
 export interface ResearchInsights {
   createdAt: IsoTime
