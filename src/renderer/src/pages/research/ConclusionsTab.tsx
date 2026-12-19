@@ -13,8 +13,6 @@ import type {
   StudyDetail
 } from '../../../../shared/research'
 import {
-  countStories,
-  countUnits,
   effectiveStoryOrigin,
   emptySetReason,
   hasActiveFilters,
@@ -28,6 +26,7 @@ import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
 import { AnalysisSummary } from './AnalysisPanel'
 import { CollectionIssue, EvidenceSummary, ResearchAddressLink, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS, studyStoppedReason } from './labels'
+import { InsightsPanel } from './Insights'
 import { Conclusions } from './Sources'
 
 export function ConclusionsTab({
@@ -141,12 +140,25 @@ export function ConclusionsTab({
           </EmptyState>
         ) : (
           <div className="stack" data-testid="research-conclusions-body">
+            {narrowed ? (
+              <Hint>The reading of the stories and the fit of the sample are written for all included stories. Clear the filters to see them.</Hint>
+            ) : (
+              <InsightsPanel
+                study={study}
+                // A conclusion saved before the stories were read as a whole shows today's reading beside its counts.
+                result={{ fit: activeResult.fit ?? view.current.fit, insights: activeResult.insights ?? view.current.insights }}
+                issue={view.insightsIssue}
+                onDrilldown={openResultRecords}
+                onReload={onReload}
+              />
+            )}
+            <h4>The counts</h4>
             <p className="muted small">
               <span>Based on</span> <strong>{activeResult.sample.stories.evidenceIds.length}</strong> <span>included stories</span> (
-              {activeResult.sample.replies.evidenceIds.length} <span>linked-thread replies</span> ({activeResult.sample.replies.unconfirmedLabels} <span>unconfirmed labels</span>),{' '}
-              {activeResult.sample.found.evidenceIds.length} <span>found discussions</span> ({activeResult.sample.found.unconfirmedLabels} <span>unconfirmed labels</span>),{' '}
-              {activeResult.sample.manual.evidenceIds.length} <span>manually added links</span> ({activeResult.sample.manual.unconfirmedLabels} <span>unconfirmed labels</span>)
-              ). {activeResult.sample.stories.unconfirmed} <span>stories with unconfirmed labels</span> · {activeResult.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span>.
+              {activeResult.sample.replies.evidenceIds.length} <span>linked-thread replies</span>,{' '}
+              {activeResult.sample.found.evidenceIds.length} <span>found discussions</span>,{' '}
+              {activeResult.sample.manual.evidenceIds.length} <span>manually added links</span>
+              ).
             </p>
 
             {activeResult.sample.stories.evidenceIds.length === 0 ? (
@@ -166,7 +178,6 @@ export function ConclusionsTab({
                           data-testid={`research-conclusion-outcome-${scenario}`}>
                           {count.evidenceIds.length}
                         </button>
-                        <span className="muted small">{count.unconfirmedLabels} <span>unconfirmed labels</span></span>
                       </div>
                     )
                   })}
@@ -273,8 +284,6 @@ function ThemeCard({
       <div className="row source-top">
         <strong translate="no">{theme.title}</strong>
         <Badge>{theme.sample.stories.evidenceIds.length} <span>stories</span></Badge>
-        {theme.kind === 'topic' && <Badge>{countStories(stories.filter((story) => theme.sample.stories.evidenceIds.includes(story.evidence.id)), 'theme').unconfirmedLabels} <span>unconfirmed theme labels</span></Badge>}
-        <Badge tone={theme.sample.stories.unconfirmedLabels ? 'warn' : 'neutral'}>{theme.sample.stories.unconfirmedLabels} <span>unconfirmed labels</span></Badge>
         <span className="source-actions">
           <Button
             variant="quiet"
@@ -294,7 +303,7 @@ function ThemeCard({
           disabled={!theme.support.evidenceIds.length}
           onClick={() => onDrilldown(supportLabel, theme.support.evidenceIds, { detail: theme.title, detailLiteral: true })}
         >
-          <span>{supportLabel}</span>: {theme.support.evidenceIds.length} ({theme.support.unconfirmedLabels} <span>unconfirmed labels</span>)
+          <span>{supportLabel}</span>: {theme.support.evidenceIds.length}
         </button>
         <span>·</span>
         <button
@@ -303,7 +312,7 @@ function ThemeCard({
           disabled={!theme.counter.evidenceIds.length}
           onClick={() => onDrilldown(counterLabel, theme.counter.evidenceIds, { detail: theme.title, detailLiteral: true })}
         >
-          <span>{counterLabel}</span>: {theme.counter.evidenceIds.length} ({theme.counter.unconfirmedLabels} <span>unconfirmed labels</span>)
+          <span>{counterLabel}</span>: {theme.counter.evidenceIds.length}
         </button>
         <span>·</span>
         <button
@@ -312,7 +321,7 @@ function ThemeCard({
           disabled={!theme.unclear.evidenceIds.length}
           onClick={() => onDrilldown('Unclear stories', theme.unclear.evidenceIds, { detail: theme.title, detailLiteral: true })}
         >
-          <span>Unclear stories</span>: {theme.unclear.evidenceIds.length} ({theme.unclear.unconfirmedLabels} <span>unconfirmed labels</span>)
+          <span>Unclear stories</span>: {theme.unclear.evidenceIds.length}
         </button>
       </div>
       {theme.kind === 'topic' && (
@@ -322,21 +331,21 @@ function ThemeCard({
       )}
 
       <div className="muted small">
-        <span>Sample bounds</span>: {theme.sample.threads.length} <span>source threads</span> ({countUnits(theme.sample.threads, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {theme.sample.messages.length} <span>Unique messages</span> ({countUnits(theme.sample.messages, stories).unconfirmedLabels} <span>unconfirmed labels</span>) · {maxPerThread} <span>stories from the same thread at most</span>
+        <span>Sample bounds</span>: {theme.sample.threads.length} <span>source threads</span> · {theme.sample.messages.length} <span>Unique messages</span> · {maxPerThread} <span>stories from the same thread at most</span>
         {' · '}
-        {theme.sample.found.evidenceIds.length} <span>found discussions</span> ({theme.sample.found.unconfirmedLabels} <span>unconfirmed labels</span>), {theme.sample.replies.evidenceIds.length} <span>linked-thread replies</span> ({theme.sample.replies.unconfirmedLabels} <span>unconfirmed labels</span>), {theme.sample.manual.evidenceIds.length} <span>manually added links</span> ({theme.sample.manual.unconfirmedLabels} <span>unconfirmed labels</span>)
+        {theme.sample.found.evidenceIds.length} <span>found discussions</span>, {theme.sample.replies.evidenceIds.length} <span>linked-thread replies</span>, {theme.sample.manual.evidenceIds.length} <span>manually added links</span>
       </div>
 
       <div className="muted small">
         <span>Regions</span>:{' '}
         {theme.sample.regions.length > 0
-          ? theme.sample.regions.map((r, index) => <span key={r.region}>{index > 0 && ', '}<RegionLabel region={r.region} geography={study.geography} /> ({r.count.evidenceIds.length} · {r.count.unconfirmedLabels} <span>unconfirmed labels</span>)</span>)
+          ? theme.sample.regions.map((r, index) => <span key={r.region}>{index > 0 && ', '}<RegionLabel region={r.region} geography={study.geography} /> ({r.count.evidenceIds.length})</span>)
           : 'None'}
         {theme.sample.unknownPrice.evidenceIds.length > 0 && (
-          <> · <span>Price unknown</span>: {theme.sample.unknownPrice.evidenceIds.length} ({theme.sample.unknownPrice.unconfirmedLabels} <span>unconfirmed labels</span>)</>
+          <> · <span>Price unknown</span>: {theme.sample.unknownPrice.evidenceIds.length}</>
         )}
         {theme.sample.unknownDate.evidenceIds.length > 0 && (
-          <> · <span>Date unknown</span>: {theme.sample.unknownDate.evidenceIds.length} ({theme.sample.unknownDate.unconfirmedLabels} <span>unconfirmed labels</span>)</>
+          <> · <span>Date unknown</span>: {theme.sample.unknownDate.evidenceIds.length}</>
         )}
       </div>
 

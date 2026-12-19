@@ -454,3 +454,12 @@ Check in a MarkView browser tab (2026-12-18, Cockpit step "Check it in a MarkVie
 - Checked: `npm run verify` green (8569 tests). On a copy of the owner's database both studies were deleted: 11 stories with their labels gone, posts, drafts, sends, channels, accounts and products unchanged, `foreign_key_check` empty.
 - Released and installed: tag and GitHub release v1.9.0; /Applications/Product Promotion Desk.app is 1.9.0 and running. No migration.
 - Not verified: the button pressed by eye in the installed window. Not built: deletion from the list of studies, several at once.
+
+### Agent · 2026-12-19
+
+2026-12-18, 1.10.0: research quality and insights, on the owner's review of a nine-story study.
+
+- Built: the state "Not enough data" (no verdict under three stories that take a side), the stricter rule for "against", the fit of the sample against the audience and place, the reading of the stories as a whole (interpretation, contradictions, recommendations, new observations, gaps), and labels without a per-label confirmation (one optional press per story). Migration 430.
+- Checked: `npm run verify` green (8580 tests). Live on a copy of the owner's study with the engine chosen in Settings: 244 s; four conditions (parent 9/0/0, child aged 5 to 10 6/0/3, organised the birthday 7/0/2, lives in Miami-Dade 0/0/9); four paragraphs, five contradictions, five recommendations, six new observations with their stories, six gaps. The reading itself named the owner's two points: the "against" story is no refusal, and no story is confirmed as from Miami-Dade. `integrity_check` ok.
+- The agent's own choices, open to the owner: minimum of three stories, twice the stories for a leading side, at most five conditions, at most 150 stories in the reading.
+- Not built: the reading under a filter (hidden there). Not verified: the new blocks by eye in the installed window.

@@ -640,3 +640,10 @@
 - What happened: hours after 1.7.0 the owner wrote "I cannot delete a study": a first try and a duplicate in the wrong product stayed in the list for good. Research had Pause and End study, and no deletion; the same gap was reported for unsent posts on 2026-11-15.
 - Rule: whatever the owner can create, the owner can delete, from the first release of it: a Delete with a confirmation that says what goes and that nothing on a site is touched. Check it in the requirements review of every new kind of thing.
 - Rule: a deletion is refused only for a reason the screen names (work under way, a post still scheduled), and is proven on a copy of the owner's data: counts of the thing's own tables go to zero, every other table keeps its count, `foreign_key_check` is empty.
+
+## 2026-12-18: a count of one story was called a verdict, and the conclusions repeated the statistics
+- What happened: with nine stories and 34 of 36 story/hypothesis pairs unclear, the screen called a hypothesis "Supported" on one story and "Contested" on one story (a mother who cleaned up herself). Conclusions listed counts with no interpretation, and 117 labels waited for a confirmation each.
+- Rule: a verdict needs a minimum of evidence. Below it the state is "not enough data", and the screen says how many records take a side. One record shows that something exists, never how common it is.
+- Rule: absence of an action is not a refusal. A label "against" needs the opposite stated in the source; otherwise it is "unclear". Put this in the prompt and beside the count.
+- Rule: a summary of research must interpret (behaviour, contradictions, what to do, what is missing, what nobody asked about), marked as the AI's reading and placed above the counts it rests on.
+- Rule: never design a review step whose work grows with every record times every label. AI output is used as given, the owner corrects what is wrong, and a check is one press per record. Ask of every confirmation: what does it cost at 500 records?

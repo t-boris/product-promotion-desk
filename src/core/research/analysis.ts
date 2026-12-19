@@ -16,6 +16,7 @@ import type { Core } from '../core'
 import { newId, tx } from '../db/database'
 import { sha256 } from '../pipeline/util'
 import { maskHistory, redactionMark, type ResearchEvidence } from './evidence'
+import type { ResearchInsightReader } from './insights'
 import { canonicalAddress } from './intake'
 import { assumptionsFor, LABEL_EXAMPLE, LABEL_INSTRUCTIONS, readLabels, statedPrice } from './labels'
 import { childNames, scrubOwnText, scrubText } from './scrub'
@@ -98,7 +99,8 @@ export function researchSample(stories: AnalysisStory[], messages: MessageUnit[]
 export class ResearchAnalysis {
   private readonly running = new Set<Id>()
 
-  constructor(private readonly core: Core, private readonly studies: ResearchStudies, private readonly evidence: ResearchEvidence) {}
+  constructor(private readonly core: Core, private readonly studies: ResearchStudies, private readonly evidence: ResearchEvidence,
+    private readonly insights: ResearchInsightReader) {}
 
   private stories(ref: StudyRef): AnalysisStory[] {
     return this.read(ref).stories
@@ -260,7 +262,8 @@ export class ResearchAnalysis {
       const status = thread.last_error_kind ?? (thread.thread_state === 'removed' ? 'removed' : thread.incomplete_last_read ? 'partial' : !thread.last_success_at ? 'pending' : null)
       if (status) collectionIssues.push({ questionVersion: thread.question_version, source: thread.url, status })
     }
-    return { questionVersion: study.version, stories, sample, themes, assumptions, collectionIssues }
+    return { questionVersion: study.version, stories, sample, themes, assumptions, collectionIssues,
+      fit: this.insights.fit(study, included), insights: this.insights.insights(study.id) }
   }
 
   view(ref: StudyRef): AnalysisView {
@@ -292,7 +295,8 @@ export class ResearchAnalysis {
     }).length
     const pending = current.sample.pendingLabels.evidenceIds.length > 0
     const issue = this.core.db.prepare('SELECT label_issue AS issue FROM research_studies WHERE id = ?').get(study.id) as { issue: string | null }
-    return { current, snapshots, decisions, ...(pending && { labelIssue: current.stories.some((story) => story.evidence.counts && story.awaitingSourceRefresh)
+    const insightsIssue = this.insights.issue(study, current)
+    return { current, snapshots, decisions, ...(insightsIssue && { insightsIssue }), ...(pending && { labelIssue: current.stories.some((story) => story.evidence.counts && story.awaitingSourceRefresh)
       ? 'Some replies need a complete source refresh before AI labelling.'
       : issue.issue ?? 'Some stories still need AI labels. Recalculate when the AI engine chosen in Settings is available.' }),
       metrics: { correctedLabels, labelCorrectionEvents, decisionCorrections, correctedConclusions } }
@@ -384,6 +388,25 @@ export class ResearchAnalysis {
   }
 
   /**
+   * The owner looked at a story and found its labels right: every AI label of it that is not reviewed yet is confirmed in one step.
+   * Labels still waiting for the AI are left alone, as are those the owner already confirmed or corrected.
+   */
+  confirmStory(ref: EvidenceRef): AnalysisView {
+    const story = this.stories(ref).find((s) => s.evidence.id === ref.evidenceId)
+    if (!story) throw new ApiError('not_found', 'Source not found in this study.')
+    for (const label of STORY_LABELS) {
+      if (story.reviews[label] !== 'unconfirmed' || labelAwaitingAi(story, label)) continue
+      const field = EVIDENCE_FIELDS.find((f) => f === label)
+      this.review(ref, { label, expectedValue: field ? story.evidence[field] : label === 'price' ? story.price ?? '' : story[label as Exclude<ExtraLabel, 'price'>] })
+    }
+    for (const stance of story.stances) {
+      if (stance.review !== 'unconfirmed' || stanceAwaitingAi(story, stance)) continue
+      this.review(ref, { label: 'stance', assumptionId: stance.id, questionVersion: stance.questionVersion, expectedValue: stance.stance })
+    }
+    return this.view(ref)
+  }
+
+  /**
    * A confirmation given to a placeholder before the AI labelled the story confirms nothing the AI said.
    * It is dropped when the real label arrives, so the story shows the AI's value and not a confirmed placeholder.
    */
@@ -460,6 +483,8 @@ export class ResearchAnalysis {
     this.running.add(study.id)
     try {
       await this.labelPending(ref)
+      // The reading of the stories is an addition to the counts: when the AI cannot give it, the counts are saved without it.
+      await this.insights.refresh(ref, () => this.calculate(ref))
       tx(this.core.db, () => {
         const current = this.studies.startJob(ref, (s) => s)
         if (current.version !== expectedVersion) throw new ApiError('invalid_state', 'The question changed. Recalculate for the current version.')
@@ -467,7 +492,7 @@ export class ResearchAnalysis {
         // Snapshot only the included, verifiable records; the live list keeps exclusions and deletions.
         result.stories = result.stories.filter((s) => s.evidence.counts)
         this.evidence.recordConclusion(ref, {
-          questionVersion: current.version, text: `${result.sample.stories.evidenceIds.length} included stories; ${result.sample.stories.unconfirmed} with unconfirmed labels.`,
+          questionVersion: current.version, text: `${result.sample.stories.evidenceIds.length} included stories.`,
           evidenceIds: result.sample.stories.evidenceIds, analysis: result
         })
         this.studies.summaryReady(ref, current.version)

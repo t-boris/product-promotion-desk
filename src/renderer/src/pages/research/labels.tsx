@@ -11,11 +11,12 @@ import type {
   StoryScenario
 } from '../../../../shared/research'
 import { getLocaleTag, useT } from '../../i18n'
-import { formatTime, type Tone } from '../../ui'
+import { Badge, formatTime, type Tone } from '../../ui'
 import { AddressLink } from '../AddressLink'
 
 export const ASSUMPTION_STATE_LABELS: Record<AssumptionState, string> = {
   no_data: 'No data',
+  insufficient: 'Not enough data',
   supported: 'Supported',
   contested: 'Contested',
   mixed: 'Mixed'
@@ -23,6 +24,7 @@ export const ASSUMPTION_STATE_LABELS: Record<AssumptionState, string> = {
 
 export const ASSUMPTION_STATE_TONE: Record<AssumptionState, Tone> = {
   no_data: 'neutral',
+  insufficient: 'neutral',
   supported: 'good',
   contested: 'bad',
   mixed: 'warn'
@@ -79,8 +81,13 @@ export const STANCE_LABELS: Record<Stance, string> = {
   unclear: 'Unclear'
 }
 
+/** The owner's own word on a label. An AI label the owner has not touched carries no mark: it is used as given. */
+export function ReviewBadge({ review }: { review: LabelReview }) {
+  return review === 'unconfirmed' ? null : <Badge tone="good">{REVIEW_LABELS[review]}</Badge>
+}
+
 export const REVIEW_LABELS: Record<LabelReview, string> = {
-  unconfirmed: 'AI · not confirmed',
+  unconfirmed: 'AI label',
   confirmed: 'Confirmed by you',
   corrected: 'Corrected by you'
 }

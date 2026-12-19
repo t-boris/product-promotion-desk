@@ -4,6 +4,7 @@ import {
   STORY_SCENARIOS,
   type AnalysisResult,
   type AnalysisStory,
+  MIN_DECISIVE_STORIES,
   type AssumptionState,
   type AssumptionSummary,
   type EvidenceOrigin,
@@ -147,10 +148,11 @@ export function storyHasUnconfirmed(story: AnalysisStory): boolean {
  */
 export function suggestAssumptionState(forCount: number, againstCount: number): AssumptionState {
   if (forCount <= 0 && againstCount <= 0) return 'no_data'
-  if (forCount > 0 && againstCount <= 0) return 'supported'
-  if (againstCount > 0 && forCount <= 0) return 'contested'
-  if (forCount > againstCount) return 'supported'
-  if (againstCount > forCount) return 'contested'
+  // One or two stories show that something happens. They say nothing about how common it is, so they decide nothing.
+  if (forCount + againstCount < MIN_DECISIVE_STORIES) return 'insufficient'
+  // A side leads only when it has at least twice the stories of the other.
+  if (forCount >= againstCount * 2) return 'supported'
+  if (againstCount >= forCount * 2) return 'contested'
   return 'mixed'
 }
 

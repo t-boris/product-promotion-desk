@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { AnalysisStory, AssumptionSummary, StudyDetail } from '../../../../shared/research'
-import { countStories, storyVersions, versionScopedStory, type QuestionVersionFilter, type ResearchDrilldownOptions } from '../../../../shared/research-filters'
+import { storyVersions, versionScopedStory, type QuestionVersionFilter, type ResearchDrilldownOptions } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
 import { Badge, Card, Hint, formatTime } from '../../ui'
 import { QuestionsPanel } from './QuestionsPanel'
@@ -53,7 +53,6 @@ export function QuestionsTab({
                 <th>Question wording</th>
                 <th>Assumptions tested</th>
                 <th className="study-count">Answers linked</th>
-                <th className="study-count">Unconfirmed labels</th>
                 <th>Created</th>
               </tr>
             </thead>
@@ -94,7 +93,6 @@ export function QuestionsTab({
                         <span className="muted">0</span>
                       )}
                     </td>
-                    <td className="study-count">{countStories(versionStories).unconfirmedLabels}</td>
                     <td className="muted small">{formatTime(entry.createdAt)}</td>
                   </tr>
                 )
@@ -114,7 +112,6 @@ export function QuestionsTab({
                       {unknownVersionStories.length}
                     </button>
                   </td>
-                  <td className="study-count">{countStories(unknownVersionStories).unconfirmedLabels}</td>
                   <td className="muted">—</td>
                 </tr>
               )}

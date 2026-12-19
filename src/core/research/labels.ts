@@ -17,7 +17,8 @@ export const LABEL_INSTRUCTIONS = [
   'Extract situation, difficulty, action, outcome and spending as brief paraphrases only when stated; use empty strings for unknowns.',
   'Payment must be paid (completed payment explicitly described), willing (explicit willingness, no completed payment), free (explicitly free solution), or no_data (unknown). Price is the explicitly stated amount with currency or empty string. Never infer a price or convert unknown to zero.',
   'Scenario must be purchase (described completed purchase), alternative (different solution actually used), search (searched without confirmed deal), or other (unclear or other experience).',
-  'Theme is a short neutral topic such as Cleanup or Venue search (no personal data). Use the same topic for similar stories. For every supplied assumption ID give its own stance: for, against, or unclear. Contradictions and uncertainty matter.'
+  'Theme is a short neutral topic such as Cleanup or Venue search (no personal data). Use the same topic for similar stories. For every supplied assumption ID give its own stance: for, against, or unclear.',
+  'A stance is for only when the story itself states what the assumption claims, and against only when the story itself states the opposite: the person was offered or considered it and declined, or says they would not. Doing a thing oneself, or not mentioning it, is unclear: nobody may have offered it. A story about something else is unclear.'
 ].join('\n')
 export const LABEL_EXAMPLE = '"situation":"","difficulty":"","action":"","outcome":"","spending":"","payment":"no_data","price":"","scenario":"other","theme":"","stances":[{"assumptionId":"…","stance":"unclear"}]'
 

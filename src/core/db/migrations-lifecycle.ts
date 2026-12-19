@@ -996,5 +996,52 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 -- was recorded: such a card is marked only when the suggested state differs from the confirmed one.
 ALTER TABLE research_assumption_states ADD COLUMN evidence_key TEXT;
 `
+  },
+  {
+    id: 430,
+    name: 'research: the state "not enough data", the fit of the sample and the reading of the stories',
+    sql: `
+-- An assumption may be confirmed as "insufficient": stories take a side, but too few to call it. The states the owner confirmed stay.
+CREATE TABLE research_assumption_states_next (
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  assumption_id TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('no_data','insufficient','supported','contested','mixed')),
+  confirmed_at TEXT NOT NULL,
+  evidence_key TEXT,
+  PRIMARY KEY (study_id, assumption_id)
+);
+INSERT INTO research_assumption_states_next (study_id, assumption_id, state, confirmed_at, evidence_key)
+  SELECT study_id, assumption_id, state, confirmed_at, evidence_key FROM research_assumption_states;
+DROP TABLE research_assumption_states;
+ALTER TABLE research_assumption_states_next RENAME TO research_assumption_states;
+
+-- What the AI reads in a study as a whole. One row per study, replaced at each recalculation; a saved conclusion keeps its own copy.
+-- criteria_key and insights_key name the input the stored answer was given for, so an unchanged input is not asked about again.
+CREATE TABLE research_insights (
+  study_id TEXT PRIMARY KEY REFERENCES research_studies(id) ON DELETE CASCADE,
+  criteria_key TEXT,
+  criteria_json TEXT NOT NULL DEFAULT '[]',
+  insights_key TEXT,
+  insights_json TEXT,
+  issue TEXT,
+  updated_at TEXT NOT NULL
+);
+
+-- A stance "against" was given under a looser rule until now: doing a thing oneself counted as a refusal to pay for it. Each such stance
+-- the owner has not reviewed is asked for again at the next recalculation; until then it waits and is counted on neither side.
+UPDATE research_evidence_versions SET labels_pending = 1 WHERE EXISTS (
+  SELECT 1 FROM research_story_stances s
+  WHERE s.evidence_id = research_evidence_versions.evidence_id AND s.question_version = research_evidence_versions.question_version
+    AND s.ai_stance = 'against'
+    AND NOT EXISTS (SELECT 1 FROM research_label_reviews r WHERE r.evidence_id = s.evidence_id
+      AND r.label = 'stance:' || s.question_version || ':' || s.assumption_id));
+
+-- How one story answers each condition of the study's audience and place. input_key names the conditions and the story text it was given for.
+CREATE TABLE research_story_fit (
+  evidence_id TEXT PRIMARY KEY REFERENCES research_evidence(id) ON DELETE CASCADE,
+  input_key TEXT NOT NULL,
+  fit_json TEXT NOT NULL
+);
+`
   }
 ]

@@ -234,9 +234,17 @@ describe('research shared filters and consistent counts (REQ-023)', () => {
 
   it('derives qualitative assumption states without numeric scores and preserves owner confirmation across filtering', () => {
     expect(suggestAssumptionState(0, 0)).toBe('no_data')
-    expect(suggestAssumptionState(2, 0)).toBe('supported')
-    expect(suggestAssumptionState(0, 2)).toBe('contested')
+    // One or two stories that take a side show that something happens, not how common it is: they decide nothing.
+    expect(suggestAssumptionState(1, 0)).toBe('insufficient')
+    expect(suggestAssumptionState(0, 1)).toBe('insufficient')
+    expect(suggestAssumptionState(2, 0)).toBe('insufficient')
+    expect(suggestAssumptionState(1, 1)).toBe('insufficient')
+    // From three stories on, a side leads only with at least twice the stories of the other.
+    expect(suggestAssumptionState(3, 0)).toBe('supported')
+    expect(suggestAssumptionState(0, 3)).toBe('contested')
     expect(suggestAssumptionState(2, 2)).toBe('mixed')
+    expect(suggestAssumptionState(3, 2)).toBe('mixed')
+    expect(suggestAssumptionState(4, 2)).toBe('supported')
     expect(suggestAssumptionState(3, 1)).toBe('supported')
     expect(suggestAssumptionState(1, 3)).toBe('contested')
 
@@ -326,10 +334,10 @@ describe('one counting rule for the summary and the filtered tabs (review round 
     const corrected = mkStory('e1', { stances: [link({ stance: 'against', review: 'corrected' }), link({ questionVersion: 2, stance: 'for' })] })
     expect(storyAssumptionStance(corrected, 'a1')).toEqual({ stance: 'against', unconfirmedLabels: 0 })
     const tally = assumptionCounts([corrected], 'a1')
-    expect(tally).toMatchObject({ suggestedState: 'contested', support: { evidenceIds: [] }, unclear: { evidenceIds: [] },
+    expect(tally).toMatchObject({ suggestedState: 'insufficient', support: { evidenceIds: [] }, unclear: { evidenceIds: [] },
       counter: { evidenceIds: ['e1'], unconfirmed: 0, unconfirmedLabels: 0 } })
     const confirmed = mkStory('e2', { stances: [link({ stance: 'for', review: 'confirmed' }), link({ questionVersion: 2, stance: 'against' })] })
-    expect(assumptionCounts([confirmed], 'a1')).toMatchObject({ suggestedState: 'supported', support: { evidenceIds: ['e2'] } })
+    expect(assumptionCounts([confirmed], 'a1')).toMatchObject({ suggestedState: 'insufficient', support: { evidenceIds: ['e2'] } })
     // The owner said unclear: an AI stance does not turn the story into evidence either way.
     const unclear = mkStory('e3', { stances: [link({ stance: 'unclear', review: 'corrected' }), link({ questionVersion: 2, stance: 'for' })] })
     expect(assumptionCounts([unclear], 'a1')).toMatchObject({ suggestedState: 'no_data', unclear: { evidenceIds: ['e3'] } })
