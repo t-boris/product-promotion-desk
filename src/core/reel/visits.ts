@@ -88,7 +88,8 @@ export class ReelVisits {
     const { doc } = this.store.get(id)
     const visit = doc.visit as ReelVisit
     const frames = join(await this.store.ensureFolder(id), 'visit')
-    const before = again ? (visit.recording?.seconds ?? 0) : 0
+    // The time goes on from the recording that is kept; a removed one left nothing to go on from.
+    const before = again && doc.own.recording ? (visit.recording?.seconds ?? 0) : 0
     const set = (change: (visit: ReelVisit, doc: ReelDoc) => void): void => this.store.editIfKept(id, (now) => (now.visit ? change(now.visit, now) : undefined))
     const step = (now: ReelVisit, n: number): VisitStep | undefined => now.steps.find((s) => s.n === n)
     let end: VisitEnd | null = null
@@ -187,7 +188,7 @@ export class ReelVisits {
       if (!now.visit) return this.store.drop(id, file)
       this.store.drop(id, now.own.recording)
       now.own.recording = file
-      now.visit.recording = { seconds: made.seconds, width: made.width, height: made.height, cuts: now.visit.recording?.cuts ?? [], approvedAt: null, removed: false }
+      now.visit.recording = { seconds: made.seconds, width: made.width, height: made.height, cuts: old ? (now.visit.recording?.cuts ?? []) : [], approvedAt: null, removed: false }
       now.visit.recordedSeconds = made.seconds
     })
   }
@@ -341,6 +342,7 @@ export class ReelVisits {
       this.store.drop(id, doc.own.recording)
       doc.own.recording = null
       Object.assign(recording, { removed: true, approvedAt: null })
+      for (const step of doc.visit?.steps ?? []) Object.assign(step, { from: null, to: null })
       this.dropTakes(id, doc, (take) => take.fromRecording)
       this.settled(doc)
     })
