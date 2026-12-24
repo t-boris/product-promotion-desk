@@ -11,6 +11,7 @@ import { newId, parseJson } from '../db/database'
 
 export interface CampaignData extends CampaignBrief {
   research: ResearchBasis | null
+  researchHistory?: ResearchBasis[]
   /** The version of the study the owner chose to stay with, or null. */
   researchKept: string | null
   criterion: Criterion | null
@@ -234,8 +235,9 @@ export class OutreachStore {
     const domain = at.slice(at.lastIndexOf('@') + 1)
     return this.noContact(productId).some((n) => n.address === at || (n.address.startsWith('@') && (domain === n.address.slice(1) || domain.endsWith(`.${n.address.slice(1)}`))))
   }
+  /** The owner's own word stands by itself: correcting a message later does not lift it. */
   addNoContact(productId: Id, address: string, eventId: Id | null): void {
-    this.db.prepare('INSERT OR IGNORE INTO outreach_no_contact (id, product_id, address, event_id, created_at) VALUES (?, ?, ?, ?, ?)').run(newId(), productId, address.trim().toLowerCase(), eventId, this.now())
+    this.db.prepare(`INSERT INTO outreach_no_contact (id, product_id, address, event_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(product_id, address) DO ${eventId === null ? 'UPDATE SET event_id = NULL' : 'NOTHING'}`).run(newId(), productId, address.trim().toLowerCase(), eventId, this.now())
   }
   removeNoContact(productId: Id, where: { id: Id } | { eventId: Id }): void {
     if ('id' in where) this.db.prepare('DELETE FROM outreach_no_contact WHERE product_id = ? AND id = ?').run(productId, where.id)

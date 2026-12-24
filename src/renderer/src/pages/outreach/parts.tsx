@@ -104,11 +104,12 @@ export function Fact({ label, children, own = true }: { label: string; children:
   )
 }
 
-export function Table({ label, head, children, testId }: { label: string; head: string[]; children: ReactNode; testId?: string }) {
+/** A table; `own` says that its head holds the owner's words, not those of the interface. */
+export function Table({ label, head, own, children, testId }: { label: string; head: string[]; own?: boolean; children: ReactNode; testId?: string }) {
   return (
     <div className="outreach-table-wrap" tabIndex={0} role="region" aria-label={label}>
       <table className="table outreach-table" data-testid={testId}>
-        <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+        <thead translate={own ? 'no' : undefined}><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{children}</tbody>
       </table>
     </div>
@@ -124,7 +125,9 @@ export function Note({ tone, children, actions, testId }: { tone?: 'warn' | 'goo
   )
 }
 
-export const gmailLink = (view: CampaignView, gmailId: string | null): string | null => (gmailId && /^\d+$/.test(gmailId) && view.mailbox.connected ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(view.mailbox.connected)}#all/${BigInt(gmailId).toString(16)}` : null)
+/** The message in the web page of Gmail, opened in the account it is in. */
+export const messageLink = (mailbox: string, gmailId: string | null): string | null => (gmailId && /^\d+$/.test(gmailId) && mailbox ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(mailbox)}#all/${BigInt(gmailId).toString(16)}` : null)
+export const gmailLink = (view: CampaignView, gmailId: string | null): string | null => messageLink(view.mailbox.connected, gmailId)
 export function OutLink({ href, children }: { href: string; children: ReactNode }) {
   return <AddressLink url={href}>{children}</AddressLink>
 }

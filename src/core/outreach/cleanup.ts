@@ -4,13 +4,14 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import type { Aggregate, Cleanup, CampaignRef } from '../../shared/outreach'
+import type { Aggregate, Cleanup, CampaignRef, Company, Order, Trial } from '../../shared/outreach'
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
 import { LEFT_BEHIND_FOLDER } from '../cloud/local'
 import { DATABASE_FILE } from '../cloud/restore'
 import { parseJson, type Db } from '../db/database'
 import type { DeskCopies } from '../services'
+import { withoutNames } from './names'
 import { newWatch, type CampaignData } from './store'
 
 const PARTS = ['outreach_records', 'outreach_letters', 'outreach_sends', 'outreach_events', 'outreach_companies'] as const
@@ -28,11 +29,17 @@ export function purge(db: Db, campaigns: { id: Id; aggregate: Aggregate | null }
     for (const { id, aggregate } of known) {
       const row = db.prepare('SELECT data_json AS d FROM outreach_campaigns WHERE id = ?').get(id) as { d: string }
       const { title, question, criterion } = parseJson<CampaignData>(row.d, {} as CampaignData)
+      // The name and the question stay to tell the campaigns apart; a company or a person named in them goes with the rest (DEC-104).
+      const rows = <T>(sql: string): T[] => (db.prepare(sql).all(id) as { d: string }[]).map((r) => parseJson<T>(r.d, {} as T))
+      const companies = rows<Company>('SELECT data_json AS d FROM outreach_companies WHERE campaign_id = ?').map((c) => ({ ...c, name: c.name ?? '', domain: c.domain ?? '', otherDomains: c.otherDomains ?? [], contacts: c.contacts ?? [] }))
+      const clients = [...rows<Trial>("SELECT data_json AS d FROM outreach_records WHERE campaign_id = ? AND kind = 'trial'").map((t) => t.project), ...rows<Order>("SELECT data_json AS d FROM outreach_records WHERE campaign_id = ? AND kind = 'order'").flatMap((o) => [o.payer, o.project])].filter(Boolean)
+      const clean = withoutNames({ companies, people: [], clients })
+      const retrospective = Boolean(criterion) && (criterion!.afterSending || db.prepare('SELECT 1 FROM outreach_sends WHERE campaign_id = ? AND sent_at < ? LIMIT 1').get(id, criterion!.setAt) !== undefined)
       db.prepare('UPDATE outreach_no_contact SET event_id = NULL WHERE event_id IN (SELECT id FROM outreach_events WHERE campaign_id = ?)').run(id)
       for (const table of PARTS) db.prepare(`DELETE FROM ${table} WHERE campaign_id = ?`).run(id)
       const kept: CampaignData = {
-        title, question, criterion: criterion && { ...criterion, weak: '', insufficient: '' }, decision: '', geography: '', researchLanguage: '', letterLanguage: '', companyType: '', buyerRole: '', trigger: '',
-        research: null, researchKept: null, watch: newWatch(), aggregate
+        title: clean(title ?? ''), question: clean(question ?? ''), criterion: criterion && { ...criterion, success: '', weak: '', insufficient: '', afterSending: retrospective }, decision: '', geography: '', researchLanguage: '', letterLanguage: '', companyType: '', buyerRole: '', trigger: '',
+        research: null, researchHistory: [], researchKept: null, watch: newWatch(), aggregate
       }
       db.prepare("UPDATE outreach_campaigns SET state = 'cleaned', data_json = ? WHERE id = ?").run(JSON.stringify(kept), id)
     }

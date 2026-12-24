@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { DraftPlanRow, Letter } from '../../../../shared/outreach'
-import { letterEnd } from '../../../../shared/outreach-letters'
+import { difference, letterEnd } from '../../../../shared/outreach-letters'
 import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { outreachHref } from '../../route'
@@ -16,6 +16,7 @@ export function LettersTab() {
   const { letters, brand, mailbox, sends } = view
   const [chosen, setChosen] = useState<Id | null>(null)
   const [plan, setPlan] = useState<DraftPlanRow[] | null>(null)
+  const [formal, setFormal] = useState<Id[] | null>(null)
   const [ask, asking] = useAction(async () => setPlan(await call('outreach.drafts.plan', { ...campaign, letterIds: letters.map((l) => l.id) })))
   const current = letters.find((l) => l.id === chosen) ?? letters[0]
   const all = letters.map((l) => l.id), last = (l: Letter) => l.versions.at(-1)!
@@ -31,16 +32,18 @@ export function LettersTab() {
       </>
     )
   }
+  const from = mailbox.alias || mailbox.connected
   const wouldSave = plan?.filter((r) => r.action === 'new' || r.action === 'update') ?? []
   return (
     <>
       {!brand.postal && <Note tone="warn" actions={<a className="btn" href={outreachHref(view.campaign.id, 'offer')}>Choose the postal address</a>}>No draft can be written: the postal address is not chosen. It is required in every letter, and the recipients see it.</Note>}
+      {!view.campaign.criterion && sends.length === 0 && !locked && <Note tone="warn" testId="outreach-no-criterion" actions={<a className="btn" href={outreachHref(view.campaign.id, 'offer')}>Set the criterion</a>}>The criterion is not set. Set it before the first letter goes out: afterwards it is a look back, not a test.</Note>}
       <Card
         title="Letters"
         actions={!locked && (
           <>
             {brand.postal && lacking.length > 0 && <Button disabled={busy} onClick={() => void run('outreach.letters.complete', { letterIds: lacking })} data-testid="outreach-complete">Add the address and the wording</Button>}
-            <Button disabled={idle} onClick={() => void run('outreach.letters.rewrite', { letterIds: all, how: 'formal' })} data-testid="outreach-formal">Make all more formal</Button>
+            <Button disabled={idle} onClick={() => setFormal(all)} data-testid="outreach-formal">Make more formal…</Button>
             {ready.length > 0 && <Button variant="primary" disabled={busy} onClick={() => void run('outreach.letters.approve', { letterIds: ready })} data-testid="outreach-approve-all">{`Approve: ${ready.length}`}</Button>}
             <Button variant={ready.length === 0 && mailbox.drafts ? 'primary' : 'ghost'} disabled={idle || asking.busy || !mailbox.drafts} title={mailbox.drafts ? undefined : 'Turn on writing drafts in the mailbox card below'} onClick={() => void ask()} data-testid="outreach-save-drafts">Save drafts to Gmail…</Button>
           </>
@@ -48,8 +51,15 @@ export function LettersTab() {
       >
         {!mailbox.drafts && <Hint>Writing drafts is off. The texts can be prepared here, and answers are still read.</Hint>}
         <ErrorNote error={asking.error} />
+        {formal && (
+          <FormBox testId="outreach-formal-form" saveLabel="Reword the chosen" disabled={idle || formal.length === 0} onCancel={() => setFormal(null)} onSubmit={() => run('outreach.letters.rewrite', { letterIds: formal, how: 'formal' })}>
+            <fieldset className="outreach-checks"><legend>Which letters</legend>{letters.map((l) => <label key={l.id}><input type="checkbox" checked={formal.includes(l.id)} onChange={(e) => setFormal(e.target.checked ? [...formal, l.id] : formal.filter((x) => x !== l.id))} /> <span translate="no">{nameOf(view.companies, l.companyId)}</span></label>)}</fieldset>
+            <Hint>Each letter keeps its own example, conditions and end. A reworded letter needs your approval again.</Hint>
+          </FormBox>
+        )}
         {plan && (
           <div className="stack outreach-plan" data-testid="outreach-draft-plan">
+            <dl className="kv"><dt>Mailbox</dt><dd translate="no">{mailbox.connected}</dd><dt>From</dt><dd translate="no">{from}</dd><dt>New drafts</dt><dd>{plan.filter((r) => r.action === 'new').length}</dd><dt>Replaced drafts</dt><dd>{plan.filter((r) => r.action === 'update').length}</dd><dt>Left out</dt><dd>{plan.filter((r) => r.action === 'skip').length}</dd></dl>
             <Table label="What will happen" head={['Company', 'To', 'What will happen', 'Why']}>
               {plan.map((r) => <tr key={r.letterId}><td translate="no">{r.company}</td><td translate="no">{r.to}</td><td><Badge tone={r.action === 'skip' ? 'warn' : r.action === 'same' ? 'neutral' : 'good'}>{ACTION[r.action]}</Badge></td><td>{r.reason}{r.problems.map((p, i) => <div key={i} className="small">{PROBLEM_LABEL[p.code]}</div>)}</td></tr>)}
             </Table>
@@ -98,7 +108,8 @@ function LetterView({ l }: { l: Letter }) {
   const sent = l.draft?.state === 'sent'
   return (
     <article className="outreach-letter" data-testid="outreach-letter">
-      <dl className="kv"><dt>From</dt><dd translate="no">{view.brand.sender || view.mailbox.alias || view.mailbox.connected || '—'}</dd><dt>To</dt><dd translate="no">{[contact?.name, contact?.email].filter(Boolean).join(' · ')}</dd><dt>Subject</dt><dd translate="no"><strong>{last.subject}</strong></dd></dl>
+      <dl className="kv"><dt>From</dt><dd translate="no">{view.mailbox.alias || view.mailbox.connected || view.brand.sender || '—'}</dd><dt>To</dt><dd translate="no">{[contact?.name, contact?.email].filter(Boolean).join(' · ')}</dd><dt>Subject</dt><dd translate="no"><strong>{last.subject}</strong></dd><dt>Version of the offer</dt><dd>{last.offerVersion ?? <span className="muted">Not known</span>}</dd></dl>
+      {view.mailbox.state === 'connected' && view.brand.sender && view.brand.sender !== (view.mailbox.alias || view.mailbox.connected) && <Note tone="warn"><span>The draft goes out from the connected mailbox, not from the address on the card of the brand:</span> <span translate="no">{view.brand.sender}</span></Note>}
       {l.draft?.state === 'conflict' && (
         <Note tone="warn" actions={<><Button disabled={comparing.busy || idle} onClick={() => void compare()} data-testid="outreach-compare">Compare</Button><Button disabled={idle} onClick={() => void resolve('gmail')}>Keep the text of Gmail</Button><Button disabled={idle || !last.approvedAt} title={last.approvedAt ? undefined : 'Approve this version first'} onClick={() => void resolve('mine')}>Replace with this version</Button></>}>The draft was changed in Gmail, so it is not written over. The other letters are not affected.</Note>
       )}
@@ -122,6 +133,7 @@ function LetterView({ l }: { l: Letter }) {
         <div className="row">
           {!last.approvedAt && <Button variant="secondary" disabled={busy || l.problems.length > 0} onClick={() => void run('outreach.letters.approve', { letterIds: [l.id] })} data-testid="outreach-approve">Approve</Button>}
           <Button disabled={busy} onClick={() => setForm({ subject: last.subject, body: last.body })} data-testid="outreach-letter-open">Edit</Button>
+          <Button disabled={idle} onClick={() => void run('outreach.letters.rewrite', { letterIds: [l.id], how: 'formal' })}>More formal</Button>
           <Button disabled={idle} onClick={() => void run('outreach.letters.rewrite', { letterIds: [l.id], how: 'another' })}>Another wording</Button>
           <ConfirmAction label="Delete" question="Delete this letter here?" confirmLabel="Delete" variant="quiet" disabled={busy} onConfirm={() => run('outreach.letters.remove', { id: l.id })} />
         </div>
@@ -133,9 +145,10 @@ function LetterView({ l }: { l: Letter }) {
               <div className="outreach-grow"><span translate="no">{f.text}</span><div className="muted small" translate="no">{f.source || '—'}</div>
                 {source?.index === index && <FormBox saveLabel="Confirm" disabled={!source.text.trim()} onCancel={() => setSource(null)} onSubmit={() => run('outreach.letters.fact', { id: l.id, index, source: source.text })}><Text label="What confirms it" value={source.text} onChange={(text) => setSource({ index, text })} /></FormBox>}
               </div>
-              {f.confirmed ? <Badge tone="good">Confirmed</Badge> : !locked && source?.index !== index && <Button disabled={busy} onClick={() => setSource({ index, text: f.source })}>Confirm…</Button>}
+              {f.confirmed ? <Badge tone={f.by === 'owner' ? 'good' : 'info'}>{f.by === 'owner' ? 'Confirmed by you' : 'Source is named'}</Badge> : !locked && source?.index !== index && <Button disabled={busy} onClick={() => setSource({ index, text: f.source })}>Confirm…</Button>}
             </li>
           ))}</ul>
+          {l.facts.some((f) => f.confirmed && f.by !== 'owner') && <Hint>"Source is named": the AI named the source, and the numbers were compared with it. Whether it says exactly this is for you to check.</Hint>}
         </Disclosure>
       )}
       <Disclosure title="Grounds, for you only">
@@ -143,9 +156,9 @@ function LetterView({ l }: { l: Letter }) {
         <Hint>This never goes into the letter.</Hint>
       </Disclosure>
       <Disclosure title="Versions" aside={String(l.versions.length)}>
-        <ul className="outreach-lines">{[...l.versions].reverse().map((v) => (
-          <li key={v.n}><div className="outreach-grow"><span>{ORIGIN_LABEL[v.origin]}</span> <span className="muted small">{moment(v.at, zone)}</span><Disclosure title="Show the text"><div className="outreach-body" translate="no">{v.body}</div></Disclosure></div>{!locked && !sent && v.n !== last.n && <Button variant="quiet" disabled={busy} onClick={() => void run('outreach.letters.restore', { id: l.id, version: v.n })}>Bring back</Button>}</li>
-        ))}</ul>
+        <ul className="outreach-lines">{[...l.versions].reverse().map((v) => { const before = l.versions.find((x) => x.n === v.n - 1); return (
+          <li key={v.n}><div className="outreach-grow"><strong>{v.n}</strong> <span>{ORIGIN_LABEL[v.origin]}</span> <span className="muted small">{moment(v.at, zone)}</span> {v.offerVersion !== null && <span className="muted small"><span>Version of the offer</span> {v.offerVersion}</span>}{before && <Disclosure title="What changed"><pre className="outreach-diff" translate="no">{difference(before.body, v.body).map((x, i) => <span key={i} className={x.kind}>{x.kind === 'mine' ? '− ' : x.kind === 'other' ? '+ ' : '  '}{x.text}{'\n'}</span>)}</pre><Hint>Minus: the version before. Plus: this one.</Hint></Disclosure>}<Disclosure title="Show the text"><div className="outreach-body" translate="no">{v.body}</div></Disclosure></div>{!locked && !sent && v.n !== last.n && <Button variant="quiet" disabled={busy} onClick={() => void run('outreach.letters.restore', { id: l.id, version: v.n })}>Bring back</Button>}</li>
+        ) })}</ul>
       </Disclosure>
     </article>
   )

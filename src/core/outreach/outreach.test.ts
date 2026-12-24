@@ -145,7 +145,7 @@ describe('answers', () => {
     expect(v.events.filter((e) => e.kind === 'human').flatMap((e) => e.labels).sort()).toEqual(['example', 'interest'])
     // Our own wording of refusal, quoted in the answer, is not a request to stop.
     expect(v.noContact).toEqual([])
-    expect(v.next).toBe('ask_rule')
+    expect(v.next).toBe('agree_example')
     // Asking for an example is no task, and reading the same mail again adds nothing.
     clock.advance(HOUR)
     const again = await run('outreach.check')
@@ -535,7 +535,7 @@ describe('the result', () => {
     Object.assign(t.core, { mediaTools: { save: async (source: { bytes: Buffer }) => { saved = source.bytes.toString('utf8'); return '/tmp/x.md' } } })
     await importEight()
     await run('outreach.check')
-    await call('outreach.snapshot', { decision: { kind: 'change', grounds: 'Alpha Studio (person@alpha.test, Alpha Person) liked it, see alpha.test', next: 'Ask Bravo Studio', factor: 'the text' } })
+    await call('outreach.snapshot', { decision: { kind: 'change', grounds: 'Alpha Studio (person@alpha.test, Alpha Person) liked it, see alpha.test', next: 'Ask Bravo Studio', factor: 'the text', group: 'Bravo Studio' } })
     expect(await call('outreach.export')).toEqual({ path: '/tmp/x.md' })
     expect(saved).toContain('Sent, confirmed by the mailbox: 8 companies, 8 records')
     expect(saved).toContain('Company 1')

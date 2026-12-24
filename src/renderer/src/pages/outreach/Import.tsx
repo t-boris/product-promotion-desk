@@ -83,7 +83,7 @@ export function ImportLetters() {
                 </td>
                 <td>{r.state !== 'linked' && !r.company && <select className="input" aria-label="Group" value={r.group} onChange={(e) => set(r.key, { group: e.target.value as Row['group'] })}><option value="first">{GROUP_LABEL.first}</option><option value="reserve">{GROUP_LABEL.reserve}</option></select>}</td>
                 <td>{r.state !== 'linked' && <select className="input" aria-label="Version of the offer" value={r.offer} onChange={(e) => set(r.key, { offer: e.target.value })}><option value="">Not known</option>{view.offers.map((o) => <option key={o.id} value={o.version}>{o.version}</option>)}</select>}</td>
-                <td><Badge tone={r.state === 'match' || r.state === 'linked' ? 'good' : r.state === 'new' ? 'info' : 'warn'}>{MATCH[r.state]}</Badge></td>
+                <td><Badge tone={r.state === 'match' || r.state === 'linked' ? 'good' : r.state === 'new' ? 'info' : 'warn'}>{MATCH[r.state]}</Badge>{r.text === 'changed' && <Badge tone="warn">Another text than prepared here</Badge>}{!r.hasMessageId && <Badge tone="warn">No Message-ID</Badge>}{!r.hasThread && <Badge tone="warn">No thread id</Badge>}</td>
               </tr>
             ))}
           </Table>

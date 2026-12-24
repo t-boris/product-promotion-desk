@@ -15,17 +15,40 @@ export interface Records {
   orders: Kept<'order'>[]
   payments: Kept<'payment'>[]
 }
+/** Days as the campaign's calendar names them, both included. */
 export interface Period {
   from?: string
   to?: string
+  timezone?: string
 }
 
 const DAY = 86_400_000
 const unique = (ids: (Id | null)[]): Id[] => [...new Set(ids.filter((id): id is Id => id !== null))]
-const within = (at: string, period: Period): boolean => (!period.from || at >= period.from) && (!period.to || at <= period.to)
+export const dayIn = (at: string, timeZone = 'UTC'): string => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at))
+const within = (at: string, { from, to, timezone }: Period): boolean => {
+  if (!from && !to) return true
+  const day = dayIn(at, timezone)
+  return (!from || day >= from) && (!to || day <= to)
+}
 
 /** A message of a person that is linked to a company. What waits for a check counts for nothing yet (REQ-034). */
 export const humanReplies = (events: MailEvent[]): MailEvent[] => events.filter((e) => e.source === 'mail' && e.link === 'linked' && e.kind === 'human' && e.companyId !== null)
+
+/** The day a task was given and the day its meeting got a date, as the owner wrote them; an older record has only the day it was made. */
+export const taskDay = (t: Kept<'trial'>): string => t.givenAt || t.createdAt
+export const dateDay = (t: Kept<'trial'>): string => t.datedAt || t.createdAt
+
+/**
+ * The tasks companies gave: a trial the company agreed on is one, and so is an event "gave a task". Both about one company may speak of the same
+ * task, so the larger number of the two counts, never their sum.
+ */
+export function tasksOf(records: Pick<Records, 'trials' | 'steps'>): { companyId: Id | null; count: number; days: string[] }[] {
+  const agreed = records.trials.filter((t) => t.confirmed && t.action), events = records.steps.filter((s) => s.kind === 'task')
+  return [...new Set([...agreed, ...events].map((r) => r.companyId))].map((companyId) => {
+    const trials = agreed.filter((t) => t.companyId === companyId), steps = events.filter((s) => s.companyId === companyId)
+    return { companyId, count: Math.max(trials.length, steps.length), days: [...trials.map(taskDay), ...steps.map((s) => s.at)] }
+  })
+}
 
 /** Paid orders in the order they were placed: an order counts once however many payments it got; a trial or a repair of one's own is none. */
 export function paidOrders(records: Pick<Records, 'orders' | 'payments'>): Kept<'order'>[] {
@@ -48,7 +71,7 @@ export function numbersOf(records: Records, nowIso: string, period: Period = {})
   const human = humanReplies(records.events)
   const replied = unique(human.map((e) => e.companyId)).filter((id) => sentTo.includes(id))
   const linked = records.events.filter((e) => e.source === 'mail' && e.link === 'linked')
-  const tasks = records.steps.filter((s) => s.kind === 'task')
+  const tasks = tasksOf(records), taskCount = tasks.reduce((n, t) => n + t.count, 0)
   const shown = records.steps.filter((s) => s.kind === 'shown')
   const orders = paidOrders(records)
   const payers = repeatOrders(records)
@@ -58,7 +81,7 @@ export function numbersOf(records: Records, nowIso: string, period: Period = {})
   const funnel: FunnelRow[] = [
     { stage: 'sent', companies: sentTo, records: sends.length },
     { stage: 'replied', companies: replied, records: human.filter((e) => replied.includes(e.companyId!)).length },
-    { stage: 'task', companies: tasked, records: tasks.length },
+    { stage: 'task', companies: tasked, records: taskCount },
     { stage: 'shown', companies: unique(shown.map((s) => s.companyId)), records: shown.length },
     { stage: 'paid', companies: unique(orders.map((o) => o.companyId)), records: orders.length },
     { stage: 'repeat', companies: unique(again.map((p) => p.first.companyId)), records: again.reduce((n, p) => n + p.again.length, 0) }
@@ -81,7 +104,7 @@ export function numbersOf(records: Records, nowIso: string, period: Period = {})
     delayed: unique(linked.filter((e) => e.kind === 'delayed').map((e) => e.sendId ?? e.companyId)).length,
     // Several reports about one letter are one undelivered letter.
     bounced: unique(linked.filter((e) => e.kind === 'bounced').map((e) => e.sendId ?? e.companyId)).length,
-    tasks: tasks.length, shown: shown.length, orders: orders.length,
+    tasks: taskCount, shown: shown.length, orders: orders.length,
     payments: records.payments.filter((p) => p.kind === 'payment').length,
     funnel, repeat30: { eligible: unique(eligible), repeated: unique(repeated), waiting: unique(waiting) }
   }
@@ -97,15 +120,16 @@ export function criterionOf(criterion: Criterion | null, records: Records, check
   const endsAt = new Date(Date.parse(first) + criterion.windowDays * DAY).toISOString()
   // A day alone ("2027-01-05") is inside the window on its last day.
   const inTime = (at: string): boolean => at !== '' && at >= first.slice(0, 10) && (at.length === 10 ? at <= endsAt.slice(0, 10) : at <= endsAt)
+  const tasked = unique(tasksOf(records).filter((t) => t.days.some(inTime)).map((t) => t.companyId))
   const stepCompanies = (kind: string): Id[] => unique(records.steps.filter((s) => s.kind === kind && inTime(s.at)).map((s) => s.companyId))
   let companies: Id[]
   if (criterion.event === 'reply') companies = unique(humanReplies(records.events).filter((e) => inTime(e.receivedAt)).map((e) => e.companyId))
-  else if (criterion.event === 'task') companies = stepCompanies('task')
+  else if (criterion.event === 'task') companies = tasked
   else if (criterion.event === 'shown') companies = stepCompanies('shown')
   else if (criterion.event === 'task_and_meeting') {
     // The date itself may lie after the window: what counts is that it was given inside it.
-    const dated = new Set(records.trials.filter((t) => t.meetingAt && inTime(t.createdAt)).map((t) => t.companyId))
-    companies = stepCompanies('task').filter((id) => dated.has(id))
+    const dated = new Set(records.trials.filter((t) => t.meetingAt && inTime(dateDay(t))).map((t) => t.companyId))
+    companies = tasked.filter((id) => dated.has(id))
   } else if (criterion.event === 'paid') companies = unique(paidOrders(records).filter((o) => inTime(o.at)).map((o) => o.companyId))
   else companies = unique(repeatOrders(records).filter((p) => p.again.some((o) => inTime(o.at))).map((p) => p.first.companyId))
   const base = { startsAt: first, endsAt, companies }
@@ -124,6 +148,16 @@ export function answerOf(result: CriterionResult, numbers: Numbers, events: Mail
   return interested ? 'interest' : 'early'
 }
 
+/** Companies whose last word was a refusal, in the mail or as the owner wrote it down. */
+export function endedCompanies(records: Pick<Records, 'events' | 'steps'>): Set<Id> {
+  const said = [
+    ...humanReplies(records.events).filter((e) => e.labels.length > 0).map((e) => ({ companyId: e.companyId, at: e.receivedAt, no: e.labels.some((l) => l === 'refusal' || l === 'stop') })),
+    ...records.steps.filter((s) => s.kind !== 'moved' && s.kind !== 'unknown').map((s) => ({ companyId: s.companyId, at: s.at, no: s.kind === 'refused' || s.kind === 'cancelled' }))
+  ].sort((a, b) => a.at.slice(0, 10).localeCompare(b.at.slice(0, 10)))
+  const last = new Map(said.map((s) => [s.companyId, s.no]))
+  return new Set([...last].filter(([id, no]) => no && id !== null).map(([id]) => id!))
+}
+
 /** The one step proposed next for the whole campaign (REQ-035, REQ-037). Local rules only: no model reads mail. */
 export function nextOf(input: { campaign: Campaign; records: Records; letters: Letter[]; mailbox: MailboxView; result: CriterionResult; numbers: Numbers }): NextStep {
   const { campaign, records, letters, mailbox, result, numbers } = input
@@ -134,14 +168,18 @@ export function nextOf(input: { campaign: Campaign; records: Records; letters: L
     if (records.companies.some((c) => c.group === 'first' || c.group === 'reserve')) return 'write'
     return campaign.research || campaign.decision ? 'find_companies' : 'link_sent'
   }
+  // A refusal ends the attempt with that company: nothing more is proposed about it.
+  const ended = endedCompanies(records), open = (r: { companyId: Id | null }): boolean => r.companyId === null || !ended.has(r.companyId)
   // What the owner recorded about a client goes before the mail: a meeting with a date does not wait for a check.
-  if (records.steps.some((s) => s.kind === 'shown')) return 'next_task'
-  if (records.trials.some((t) => t.meetingAt)) return 'confirm_shown'
+  if (records.steps.some((s) => s.kind === 'shown' && open(s))) return 'next_task'
+  if (records.trials.some((t) => t.unclear && open(t))) return 'talk'
+  if (records.trials.some((t) => t.meetingAt && open(t))) return 'confirm_shown'
   if (mailbox.state !== 'connected' || campaign.watch.checkedTo === null) return mailbox.state === 'connected' ? 'check_mail' : 'connect'
   if (campaign.watch.error) return 'check_mail'
-  const human = humanReplies(records.events)
-  if (records.steps.some((s) => s.kind === 'task') || human.some((e) => e.labels.includes('task'))) return 'open_trial'
-  if (human.some((e) => e.labels.some((l) => l === 'example' || l === 'interest' || l === 'question'))) return 'ask_rule'
+  const human = humanReplies(records.events).filter(open)
+  if (tasksOf(records).some(open) || human.some((e) => e.labels.includes('task'))) return 'open_trial'
+  if (human.some((e) => e.labels.includes('example'))) return 'agree_example'
+  if (human.some((e) => e.labels.some((l) => l === 'interest' || l === 'question'))) return 'ask_rule'
   if (result.state === 'insufficient') return 'check_reading'
   if (result.state === 'not_met') return 'decide'
   if (records.events.some((e) => e.link === 'linked' && e.kind === 'bounced')) return 'check_address'
@@ -191,7 +229,7 @@ export function fingerprintOf(records: Records, offers: number, criterion: Crite
   return JSON.stringify([
     records.sends.map((s) => [s.id, s.confirmedBy, s.companyId]),
     records.events.filter((e) => e.source === 'mail').map((e) => [e.id, e.link, e.companyId, e.kind, e.labels]),
-    records.steps.map((s) => [s.id, s.kind, s.at, s.companyId]), records.trials.map((t) => [t.id, t.meetingAt]),
+    records.steps.map((s) => [s.id, s.kind, s.at, s.companyId]), records.trials.map((t) => [t.id, t.meetingAt, t.confirmed, t.givenAt, t.datedAt]),
     records.orders.map((o) => [o.id, o.kind, o.payer, o.at, o.deliveredAt]), records.payments.map((p) => [p.id, p.amount, p.kind]),
     records.companies.length, offers, criterion && [criterion.event, criterion.threshold, criterion.windowDays]
   ].map((part) => JSON.stringify(part)).map((text) => { let h = 0x811c9dc5; for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0; return h.toString(36) }))

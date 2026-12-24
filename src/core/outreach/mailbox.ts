@@ -2,7 +2,7 @@
 // themselves, and looking for answers from the last moment everything was read. The words of a message live in memory while it is read.
 import { ApiError } from '../../shared/api'
 import {
-  HUMAN_LABELS, type CampaignRef, type HumanLabel, type ImportChoice, type ImportSearch, type MailEvent, type MailKind, type MailboxView, type SentCandidate, type Watch
+  HUMAN_LABELS, type CampaignRef, type HumanLabel, type ImportChoice, type ImportSearch, type MailEvent, type MailKind, type MailboxView, type Send, type SentCandidate, type Watch
 } from '../../shared/outreach'
 import { sameLetter } from '../../shared/outreach-letters'
 import { humanReplies, workingDays } from '../../shared/outreach-metrics'
@@ -13,7 +13,7 @@ import { backoffDelayMs } from '../pipeline/scheduler-timing'
 import { outreachMailboxKey } from '../vault'
 import { line, reasonOf, type OutreachBase } from './base'
 import { MailError, type MailArea, type MailItem, type MailLogin, type MailSession } from './mail-port'
-import { domainOf, keyOf, kindOf, labelsOf, matchOf, ownWords, plainDomain, sharedHost } from './reading'
+import { domainOf, keyOf, kindOf, labelsOf, matchOf, ownWords, plainDomain, sharedHost, stopsCompany } from './reading'
 import type { MailboxData } from './store'
 
 /** A check starts this much before the last boundary, so a message that arrived late in the mailbox is not missed. */
@@ -21,9 +21,11 @@ const OVERLAP_MS = 60 * 60_000
 const RETRY_BASE_MS = 5 * 60_000
 const MISSING: Record<MailArea, string> = { sent: 'Sent mail', drafts: 'Drafts', all: 'The archive and read messages', spam: 'Spam' }
 
+interface FoundLetter { item: MailItem; offerVersion: number | null; letterVersion: number | null; text: Send['text'] }
+
 export class OutreachMailbox {
   /** What the last search in the sent mail found, until it is linked: the addresses and ids never leave the core by themselves. */
-  private readonly foundSent = new Map<Id, Map<string, { item: MailItem; offerVersion: number | null; text: 'same' | 'changed' | 'none' }>>()
+  private readonly foundSent = new Map<Id, Map<string, FoundLetter>>()
 
   constructor(private readonly base: OutreachBase) {}
   private get store(): OutreachBase['store'] { return this.base.store }
@@ -57,13 +59,22 @@ export class OutreachMailbox {
       this.wrong(productId, before, expected, seen.account)
       throw new ApiError('wrong_account', `Another mailbox is open: ${seen.account}. Expected ${expected}. No correspondence was read.`)
     }
-    await this.core.secrets.set(outreachMailboxKey(productId), password)
     // Another mailbox than before starts with reading alone: the choice about drafts was made for the other one.
     const same = before.connected === seen.account && before.state !== 'none' && before.state !== 'wrong'
+    if (!same) {
+      // What was read in the other mailbox says nothing about this one: work in it stops, and reading starts again from the first letter.
+      this.stopMail(productId)
+      for (const c of this.store.campaigns(productId)) this.store.setWatch({ productId, campaignId: c.id }, { checkedTo: null, checkedFrom: null, lastSuccessAt: null })
+      this.foundSent.clear()
+    }
+    await this.core.secrets.set(outreachMailboxKey(productId), password)
     this.store.setMailbox(productId, { state: 'connected', expected, connected: seen.account, alias: account === expected ? '' : expected, drafts: same && before.drafts, missing: seen.missing.map((m) => MISSING[m]), error: null, since: this.store.now(), told: null })
     for (const c of this.store.campaigns(productId)) if (c.watch.enabled) this.store.setWatch({ productId, campaignId: c.id }, { error: null, failures: 0, nextAt: this.store.now() })
     this.core.log.info('outreach', 'The working mailbox was connected for reading.')
     this.base.changed()
+  }
+  private stopMail(productId: Id): void {
+    for (const c of this.store.campaigns(productId)) { const kind = this.base.jobs.get(c.id)?.job.kind; if (kind === 'check' || kind === 'drafts') this.base.stop(c.id) }
   }
   private wrong(productId: Id, before: MailboxData, expected: string, connected: string): void {
     // A mailbox that works stays connected: only an attempt was wrong.
@@ -81,7 +92,7 @@ export class OutreachMailbox {
 
   disconnect(rawProduct: Id): void {
     const productId = this.base.product(rawProduct)
-    for (const c of this.store.campaigns(productId)) if (this.base.jobs.get(c.id)?.job.kind === 'check' || this.base.jobs.get(c.id)?.job.kind === 'drafts') this.base.stop(c.id)
+    this.stopMail(productId)
     this.core.secrets.delete(outreachMailboxKey(productId))
     this.store.setMailbox(productId, { state: 'off', drafts: false, error: null, told: null })
     this.core.log.info('outreach', 'The working mailbox was disconnected and its password deleted here. Nothing changed in the mailbox.')
@@ -139,7 +150,7 @@ export class OutreachMailbox {
         .filter((i) => Date.parse(i.at) >= from && Date.parse(i.at) < to + 86_400_000 && own.includes(i.from) && (!words || i.subject.toLowerCase().includes(words)))
       const companies = this.store.companies(ref.campaignId)
       const keys = this.store.sendKeys(ref.campaignId)
-      const found = new Map<string, { item: MailItem; offerVersion: number | null; text: 'same' | 'changed' | 'none' }>()
+      const found = new Map<string, FoundLetter>()
       const candidates = items.map((item): SentCandidate => {
         const people = [...item.to, ...item.cc]
         const address = people[0] ?? ''
@@ -149,9 +160,10 @@ export class OutreachMailbox {
         const versions = letters.filter((l) => l.companyId === company?.id).flatMap((l) => l.versions)
         const same = versions.find((v) => sameLetter(v.body, item.text) && v.subject.trim() === item.subject.trim())
         const key = keyOf(item)
-        found.set(key, { item: { ...item, text: '' }, offerVersion: same?.offerVersion ?? null, text: same ? 'same' : versions.length ? 'changed' : 'none' })
+        const text = same ? 'same' : versions.length ? 'changed' : 'none'
+        found.set(key, { item: { ...item, text: '' }, offerVersion: same?.offerVersion ?? null, letterVersion: same?.n ?? null, text })
         return {
-          key, to: address, toName: item.toNames[0] ?? '', subject: item.subject, sentAt: item.at, hasMessageId: item.messageId !== null, hasThread: item.threadId !== null, companyId: company?.id ?? null, offerVersion: same?.offerVersion ?? null,
+          key, to: address, toName: item.toNames[0] ?? '', subject: item.subject, sentAt: item.at, hasMessageId: item.messageId !== null, hasThread: item.threadId !== null, companyId: company?.id ?? null, offerVersion: same?.offerVersion ?? null, text,
           state: keys.has(key) ? 'linked' : people.length > 1 ? 'several' : byAddress ? 'match' : company ? (company.contacts.length ? 'other_recipient' : 'match') : 'new'
         }
       })
@@ -164,7 +176,7 @@ export class OutreachMailbox {
   linkSent(ref: CampaignRef, choices: ImportChoice[]): { linked: number } {
     this.base.editable(ref)
     const found = this.foundSent.get(ref.campaignId)
-    let linked = 0
+    let linked = 0, earliest: string | null = null
     for (const choice of Array.isArray(choices) ? choices : []) {
       const hit = found?.get(choice.key)
       if (!hit) throw new ApiError('not_found', 'Search the sent mail again: this letter is no longer at hand.')
@@ -175,7 +187,8 @@ export class OutreachMailbox {
       if (companyId) this.store.company(ref.campaignId, companyId)
       else {
         const domain = domainOf(to)
-        const known = this.store.companies(ref.campaignId).find((c) => !sharedHost(domain) && [c.domain, ...c.otherDomains].includes(domain))
+        const cards = this.store.companies(ref.campaignId)
+        const known = cards.find((c) => c.contacts.some((p) => p.email === to)) ?? cards.find((c) => !sharedHost(domain) && [c.domain, ...c.otherDomains].includes(domain))
         companyId = known?.id ?? this.store.saveCompany(ref.campaignId, {
           name: line(choice.companyName) || domain, domain: sharedHost(domain) ? '' : domain, otherDomains: [], segment: '', signal: '', signalUrl: '', feature: '', why: '', unknown: '', risk: '', conditions: '', sources: [],
           group: choice.group === 'reserve' ? 'reserve' : 'first', excludeReason: '', contacts: [], contactId: null, history: [{ at: this.store.now(), what: 'Added from a sent letter', detail: '' }]
@@ -191,12 +204,18 @@ export class OutreachMailbox {
       const offerVersion = hit.offerVersion ?? (choice.offerVersion !== null && offers.includes(choice.offerVersion) ? choice.offerVersion : null)
       const added = this.store.addSend(ref.campaignId, choice.key, {
         companyId, contactId: contact.id, confirmedBy: 'provider', mailbox: this.store.mailbox(ref.productId).connected, from: item.from, to, sentAt: item.at, subject: item.subject, messageId: item.messageId, threadId: item.threadId, gmailId: item.gmailId,
-        offerVersion, text: hit.text, basis: ''
+        offerVersion, text: hit.text, letterVersion: hit.letterVersion, basis: ''
       })
       const { id, createdAt, ...rest } = company
       this.store.saveCompany(ref.campaignId, { ...rest, id, createdAt, contactId: company.contactId ?? contact.id, group: company.group === 'proposed' ? (choice.group === 'reserve' ? 'reserve' : 'first') : company.group })
-      if (added) linked += 1
+      if (added) {
+        linked += 1
+        if (earliest === null || item.at < earliest) earliest = item.at
+      }
     }
+    // Answers to a letter linked now were not looked for yet: what was read completely ends where the letter begins.
+    const { watch } = this.store.campaign(ref)
+    if (earliest !== null && watch.checkedTo !== null && earliest < watch.checkedTo) this.store.setWatch(ref, { checkedTo: earliest, ...(watch.enabled ? { nextAt: this.store.now() } : {}) })
     if (linked > 0) this.core.log.info('outreach', `${linked} sent letter(s) were linked to a campaign.`)
     this.base.changed()
     return { linked }
@@ -281,7 +300,9 @@ export class OutreachMailbox {
       })
       if (job.signal.aborted) throw new MailError('stopped', 'Stopped.')
       // Only now, with every place read to the end, does the boundary move.
-      this.store.setWatch(ref, { checkedTo: started, checkedFrom: known ? watch.checkedFrom : first, lastSuccessAt: started, error: null, failures: 0, nextAt: this.nextAt(ref, startedMs) })
+      // A letter linked while this check ran was not among those it looked for.
+      const late = this.store.sends(ref.campaignId).filter((s) => s.confirmedBy === 'provider' && !sends.some((x) => x.id === s.id)).map((s) => s.sentAt).sort()[0]
+      this.store.setWatch(ref, { checkedTo: late !== undefined && late < started ? late : started, checkedFrom: known ? watch.checkedFrom : first, lastSuccessAt: started, error: null, failures: 0, nextAt: this.nextAt(ref, startedMs) })
       this.core.log.info('outreach', `Answers were checked: ${fresh.length} new message(s).`)
       this.tell(ref)
       this.remind(ref)
@@ -308,13 +329,33 @@ export class OutreachMailbox {
     if (!match) return null
     const { kind, returnAt } = kindOf(item)
     const read = kind === 'human' ? labelsOf(item.text) : { labels: [], rules: [] }
+    const wholeCompany = read.labels.includes('stop') && !sharedHost(domainOf(item.from)) && stopsCompany(item.text)
     const id = this.store.addEvent(ref.campaignId, keyOf(item), {
       source: 'mail', companyId: match.companyId, sendId: match.sendId, link: match.link, basis: match.basis, kind, labels: read.labels, rules: read.rules, confirmedAt: null, from: item.from, subject: line(item.subject), receivedAt: item.at,
-      threadId: item.threadId, gmailId: item.gmailId, returnAt, seenAt: null, corrections: []
+      threadId: item.threadId, gmailId: item.gmailId, returnAt, seenAt: null, wholeCompany, corrections: []
     })
-    // A request to stop blocks the address at once, before the owner has read it; a colleague's own request blocks the colleague's address.
-    if (id && read.labels.includes('stop')) this.store.addNoContact(ref.productId, item.from, id)
+    // A request to stop blocks the address at once, before the owner has read it, or the company when it names the company; a colleague's own
+    // request blocks the colleague's address.
+    if (id && read.labels.includes('stop')) this.ban(ref.productId, { id, from: item.from, wholeCompany })
     return id
+  }
+
+  private ban(productId: Id, event: Pick<MailEvent, 'id' | 'from' | 'wholeCompany'>): void {
+    this.store.addNoContact(productId, event.from, event.id)
+    if (event.wholeCompany && !sharedHost(domainOf(event.from))) this.store.addNoContact(productId, `@${domainOf(event.from)}`, event.id)
+  }
+  /** Takes back what one message asked for. Another message that asked the same, in any campaign of the product, keeps the address blocked. */
+  private unban(productId: Id, eventId: Id): void {
+    const freed = this.store.noContact(productId).filter((n) => n.eventId === eventId).map((n) => n.address)
+    this.store.removeNoContact(productId, { eventId })
+    if (freed.length === 0) return
+    for (const campaign of this.store.campaigns(productId)) {
+      for (const e of this.store.events(campaign.id)) {
+        if (e.id === eventId || e.source !== 'mail' || e.link === 'dismissed' || !e.labels.includes('stop')) continue
+        if (freed.includes(e.from)) this.store.addNoContact(productId, e.from, e.id)
+        if (e.wholeCompany && freed.includes(`@${domainOf(e.from)}`)) this.store.addNoContact(productId, `@${domainOf(e.from)}`, e.id)
+      }
+    }
   }
 
   /** One notification for what is new and matters, without an address, a subject or a word of the message. */
@@ -340,7 +381,7 @@ export class OutreachMailbox {
       const sent = this.store.sends(ref.campaignId).filter((s) => s.companyId === company.id && s.confirmedBy === 'provider')
       const last = sent.at(-1)
       if (!last || this.store.blocked(ref.productId, last.to)) return false
-      if (events.some((e) => e.companyId === company.id && (e.source === 'reminder' || e.link === 'review' || ['human', 'bounced'].includes(e.kind) || (e.returnAt !== null && e.returnAt >= now.slice(0, 10))))) return false
+      if (events.some((e) => e.companyId === company.id && (e.source === 'reminder' || e.link === 'review' || ['human', 'bounced'].includes(e.kind) || this.stillAway(e, now)))) return false
       return workingDays(last.sentAt, now, watch.timezone, watch.daysOff) >= watch.remindDays
     })
     for (const company of silent) {
@@ -350,6 +391,11 @@ export class OutreachMailbox {
     // Eight quiet companies are one notification.
     for (const event of fresh.slice(1)) this.store.told(event.id)
     if (fresh.length) this.tell(ref)
+  }
+
+  /** Away until a day, or, when no day is said, until the owner has looked at the message. */
+  private stillAway(e: MailEvent, now: string): boolean {
+    return e.returnAt !== null ? e.returnAt >= now.slice(0, 10) : e.kind === 'away' && e.seenAt === null && e.confirmedAt === null
   }
 
   /** Called by the scheduler. A sleep or a closed application is made up for by one check from the last boundary. */
@@ -372,32 +418,30 @@ export class OutreachMailbox {
 
   // ───────────────────────────── what the owner says about a message ─────────────────────────────
 
-  private correction(event: MailEvent): MailEvent['corrections'] {
-    return [...event.corrections, { at: this.store.now(), from: JSON.stringify({ link: event.link, companyId: event.companyId, kind: event.kind, labels: event.labels }) }]
+  private correction(event: MailEvent, reason?: string): MailEvent['corrections'] {
+    const why = line(reason, 300)
+    return [...event.corrections, { at: this.store.now(), ...(why ? { reason: why } : {}), from: JSON.stringify({ link: event.link, companyId: event.companyId, kind: event.kind, labels: event.labels }) }]
   }
-  link(ref: CampaignRef, eventId: Id, companyId: Id | null): void {
+  link(ref: CampaignRef, eventId: Id, companyId: Id | null, reason?: string): void {
     this.base.editable(ref)
     const event = this.store.event(ref.campaignId, eventId)
     if (companyId) this.store.company(ref.campaignId, companyId)
-    this.store.setEvent(ref.campaignId, eventId, { companyId, sendId: companyId === event.companyId ? event.sendId : null, link: companyId ? 'linked' : 'dismissed', basis: 'owner', corrections: this.correction(event) })
+    this.store.setEvent(ref.campaignId, eventId, { companyId, sendId: companyId === event.companyId ? event.sendId : null, link: companyId ? 'linked' : 'dismissed', basis: 'owner', corrections: this.correction(event, reason) })
     // A message that belongs to nobody here asked nothing of this product either.
-    if (!companyId) this.store.removeNoContact(ref.productId, { eventId })
-    else if (event.labels.includes('stop')) this.store.addNoContact(ref.productId, event.from, eventId)
+    if (!companyId) this.unban(ref.productId, eventId)
+    else if (event.labels.includes('stop')) this.ban(ref.productId, event)
     this.base.changed()
   }
-  label(ref: CampaignRef, eventId: Id, input: { kind: MailKind; labels: HumanLabel[]; returnAt: string | null; wholeCompany?: boolean }): void {
+  label(ref: CampaignRef, eventId: Id, input: { kind: MailKind; labels: HumanLabel[]; returnAt: string | null; wholeCompany?: boolean; reason?: string }): void {
     this.base.editable(ref)
     const event = this.store.event(ref.campaignId, eventId)
     const labels = input.kind === 'human' ? HUMAN_LABELS.filter((l) => input.labels.includes(l)) : []
     if (input.kind === 'human' && labels.length === 0) throw new ApiError('invalid_input', 'Choose what the message means.')
     const kind = (['human', 'auto', 'away', 'delayed', 'bounced', 'unknown'] as const).find((k) => k === input.kind) ?? event.kind
-    this.store.setEvent(ref.campaignId, eventId, { kind, labels, rules: [], confirmedAt: this.store.now(), returnAt: kind === 'away' && /^\d{4}-\d\d-\d\d$/.test(input.returnAt ?? '') ? input.returnAt : null, seenAt: event.seenAt ?? this.store.now(), corrections: event.confirmedAt || labels.join() !== event.labels.join() || kind !== event.kind ? this.correction(event) : event.corrections })
-    this.store.removeNoContact(ref.productId, { eventId })
-    if (labels.includes('stop') && event.link !== 'dismissed') {
-      this.store.addNoContact(ref.productId, event.from, eventId)
-      const domain = domainOf(event.from)
-      if (input.wholeCompany && !sharedHost(domain)) this.store.addNoContact(ref.productId, `@${domain}`, eventId)
-    }
+    const stops = labels.includes('stop') && event.link !== 'dismissed'
+    this.store.setEvent(ref.campaignId, eventId, { kind, labels, wholeCompany: stops && input.wholeCompany === true, rules: [], confirmedAt: this.store.now(), returnAt: kind === 'away' && /^\d{4}-\d\d-\d\d$/.test(input.returnAt ?? '') ? input.returnAt : null, seenAt: event.seenAt ?? this.store.now(), corrections: event.confirmedAt || labels.join() !== event.labels.join() || kind !== event.kind ? this.correction(event, input.reason) : event.corrections })
+    this.unban(ref.productId, eventId)
+    if (stops) this.ban(ref.productId, { id: eventId, from: event.from, wholeCompany: input.wholeCompany === true })
     this.base.changed()
   }
   seen(ref: CampaignRef, eventId: Id): void {
