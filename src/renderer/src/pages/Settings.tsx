@@ -149,6 +149,7 @@ export function SettingsPage() {
             label="Show macOS notifications for items that need you"
             testId="notifications-switch"
           />
+          <Hint>This includes the results of searches and the new proposals of the assistant. While notifications are off, only the dot on the “Assistant” button tells about something new.</Hint>
         </div>
       </Card>
 

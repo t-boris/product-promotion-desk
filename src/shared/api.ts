@@ -137,7 +137,7 @@ import type {
   OverviewView,
   AssistantModelUse
 } from './types'
-import type { AssistantPlace, AssistantView } from './assistant'
+import type { AssistantPlace, AssistantView, TermState } from './assistant'
 import type { CardSlide, PostType, QuickCard } from './quick-post'
 import type { AccountAccess, InstagramPostForm, InstagramUserTag, VideoAs, VideoCover } from './types'
 import type { QuickAssessArgs, QuickAssessment, QuickCaptionArgs, QuickCaptionResult, QuickPictureArgs, QuickPictureResult, QuickTrendsArgs, QuickTrendsResult } from './quick-ai'
@@ -306,7 +306,7 @@ export interface ApiMethods {
   /** The models the engine offers (the engine's own list, kept until the next re-check). */
   'engines.models': [{ id: EngineId }, EngineModel[]]
   /** The model an engine is asked for: empty for the engine's own default, otherwise one the engine offers. */
-  /** The model of the assistant's conversation or of its background requests; empty means the engine's general model (DEC-004). */
+  /** The model of the assistant's conversation, or of all AI work without a conversation; empty means the engine's general model (DEC-004, DEC-011). */
   'engines.setAssistantModel': [{ id: EngineId; use: AssistantModelUse; model: string }, AppSettings]
   'engines.setModel': [{ id: EngineId; model: string }, AppSettings]
 
@@ -1014,6 +1014,10 @@ export interface ApiMethods {
   'assistant.card.create': [{ productId: Id; cardId: Id; start: boolean }, { studyId: Id }]
   'assistant.memory.save': [{ productId: Id; id: Id; text: string }, AssistantView]
   'assistant.memory.forget': [{ productId: Id; id: Id }, AssistantView]
+  /** The owner corrects what the assistant thinks they know; `null` takes the term off the list. */
+  'assistant.term': [{ productId: Id; key: string; state: TermState | null }, AssistantView]
+  /** Passes over a knowledge check: nothing changes in what the owner knows. */
+  'assistant.skipCheck': [{ productId: Id; messageId: Id }, AssistantView]
   'research.analysis.review': [EvidenceRef & { input: LabelReviewInput }, AnalysisView]
   /** Confirms every AI label of one story that the owner has not reviewed: the story was looked at and found right. */
   'research.analysis.confirmStory': [EvidenceRef, AnalysisView]

@@ -7,9 +7,11 @@ import type { Core } from '../core'
 export interface AppNotification {
   /** Stable key, e.g. the attention item id or "digest:<channel>:<day>". */
   id: string
-  kind: 'attention' | 'digest'
+  kind: 'attention' | 'digest' | 'assistant'
   title: string
   body: string
+  /** The address a press opens; without it the window only comes forward. */
+  hash?: string
 }
 
 export interface NotificationSink {

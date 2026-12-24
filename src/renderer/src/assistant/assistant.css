@@ -109,6 +109,30 @@
   border: 1px solid var(--line);
   background: var(--surface-2);
 }
+.assist-lesson {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-tint);
+}
+.assist-lesson h3 {
+  margin: 0;
+}
+.assist-known p {
+  margin: var(--space-1) 0 0;
+}
+.assist-know-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.assist-know-head .input {
+  width: 160px;
+}
 .assist-judge {
   display: grid;
   gap: var(--space-2);
@@ -135,7 +159,7 @@
   margin-top: var(--space-2);
 }
 .assist-stories a {
-  margin-right: var(--space-2);
+  margin-right: var(--space-1);
   white-space: nowrap;
 }
 .assist-picks {
@@ -191,7 +215,7 @@
 }
 
 /* No room for three columns: the panel lies over the page. */
-@media (max-width: 1240px) {
+@media (max-width: 1300px) {
   .shell.with-assistant {
     grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   }

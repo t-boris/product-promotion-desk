@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { setAssistantOpen } from './assistant/open-state'
 import { productChoice } from './product-context'
 import { PAGE_IDS, resolveRoute, type PageId } from './route'
 
@@ -10,6 +11,7 @@ import { PAGE_IDS, resolveRoute, type PageId } from './route'
 function settle(): string {
   const route = resolveRoute(window.location.hash)
   if (route.productId) productChoice.choose(route.productId)
+  if (route.assistant) setAssistantOpen(true)
   if (route.moved) window.history.replaceState(null, '', route.hash)
   return window.location.hash
 }

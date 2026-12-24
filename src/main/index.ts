@@ -283,7 +283,7 @@ async function start(): Promise<void> {
   for (const line of restore.lines) core.log[line.level]('cloud', line.message)
   // One active computer: the holder looks at the cloud before anything is started (bounded), and automation starts only on the computer that
   // holds the work (or on one not signed in to the cloud copy). A computer that becomes the active one later starts it then.
-  const notifier = createNotificationSink(showWindow)
+  const notifier = createNotificationSink(openWindow)
   const startWork = (): void => {
     if (automation.started() || !core.acceptsNewWork()) return
     startAutomation(core, { notifier }).catch((error: unknown) => {

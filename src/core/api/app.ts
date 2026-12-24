@@ -130,7 +130,7 @@ export function register(core: Core): void {
       const { engine, name } = await offeredModel(core, id, model)
       const models = core.settings.app().assistantModels
       const next = core.settings.updateApp({ assistantModels: { ...models, [id]: { ...models[id], [use]: name } } })
-      core.log.info('engines', `${engine.label}: the assistant's ${use === 'chat' ? 'conversation' : 'background'} model is ${name || 'the general one'}`)
+      core.log.info('engines', `${engine.label}: the model of ${use === 'chat' ? 'the assistant\'s conversation' : 'the background work'} is ${name || 'the general one'}`)
       core.events.changed('settings')
       return next
     },

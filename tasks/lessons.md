@@ -665,3 +665,11 @@
   that run is the best evidence. Never open a test window on the owner's screen while they work; start the core in Node on a copy
   instead (a temporary test file that builds `Core` with `createEngines()` and fakes for the browser, secrets and bridge;
   `npm run rebuild:node` first, `npm run rebuild:electron` and delete the file after).
+
+## 2026-12-24: the specification can change while I build it
+
+- What happened: while I built the marketing assistant the owner accepted three more decisions in MarkView (DEC-011, 012, 013). I first
+  built the teaching from the chat message alone, with rules of my own, and had to rebuild half of it.
+- Rule: before building an addition and again before a release, look at `git status` and `git diff` of the feature's folder, and read
+  every change that is not mine. The accepted decision and the preview win over my reading of a chat message.
+- Rule: a wish like "sometimes" is never left to the model: it then never happens. The program keeps the rhythm, the model the words.

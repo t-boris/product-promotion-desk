@@ -459,6 +459,12 @@ select.input.research-state-select {
   gap: var(--space-3);
   align-items: start;
 }
+/* The title here is the summary of a story, a whole sentence: it wraps instead of pushing the page aside. */
+.research-answers-split .card-head h2 {
+  flex: 1 1 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 960px) {
   .research-answers-split {
     grid-template-columns: minmax(0, 1fr);
@@ -613,4 +619,11 @@ select.input.research-state-select {
   .search-place > .btn {
     justify-self: end;
   }
+}
+
+/* An assumption is a sentence: its badge wraps instead of pushing the page aside. */
+.research-chip-row .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

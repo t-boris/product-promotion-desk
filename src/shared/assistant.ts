@@ -88,6 +88,33 @@ export interface SearchSummary {
   detail: string | null
 }
 
+/** What the owner knows of a term (DEC-013): explained once, remembered at a check or by the owner's word, or due for a full lesson again. */
+export type TermState = 'explained' | 'remembered' | 'repeat'
+
+/** A marketing term in a message: a whole lesson, a short reminder, or, once remembered, its name with the definition behind a press. */
+export interface TaughtTerm {
+  term: string
+  definition: string
+  /** What it is, why it matters and how it applies to this product; empty outside a lesson. */
+  lesson: string
+  remembered: boolean
+}
+
+/** A term the owner has been taught, in any of their products. */
+export interface AssistantTerm {
+  key: string
+  term: string
+  definition: string
+  state: TermState
+  explainedAt: IsoTime
+  /** When a check gave this state; null when a lesson or the owner's own choice did. */
+  checkedAt: IsoTime | null
+  /** The term came up again since its lesson or its last check, so a check may ask for it now. */
+  due: boolean
+}
+/** The words of a text without case and punctuation: how a term is told from another. */
+export const termKey = (text: string): string => text.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
 export interface AssistantMessage {
   id: Id
   role: 'owner' | 'assistant'
@@ -107,6 +134,11 @@ export interface AssistantMessage {
   /** The proposal was put aside with "Not now". */
   setAside: boolean
   summary: SearchSummary | null
+  terms: TaughtTerm[]
+  /** The question of this message is a knowledge check of this term. */
+  check: { term: string; skipped: boolean } | null
+  /** What the owner's answer to a check showed. */
+  checked: { term: string; remembered: boolean } | null
   card: AssistantCard | null
 }
 
@@ -129,6 +161,8 @@ export interface AssistantView {
   proposalError: string | null
   messages: AssistantMessage[]
   memory: AssistantMemory[]
+  /** The same for every product. */
+  terms: AssistantTerm[]
   /** Something new is in the conversation that the owner has not had open. */
   unseen: boolean
 }

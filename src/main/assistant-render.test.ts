@@ -22,16 +22,16 @@ vi.mock('../renderer/src/use-hash', () => ({ useHash: () => window.location.hash
 
 const { AssistantPanel, AssistantToggle } = await import('../renderer/src/assistant/AssistantPanel')
 const { LeadCard } = await import('../renderer/src/assistant/LeadCard')
-const { MemoryList } = await import('../renderer/src/assistant/MemoryList')
+const { KnowledgeList, MemoryList } = await import('../renderer/src/assistant/MemoryList')
 const { EngineModelField } = await import('../renderer/src/pages/EngineModelField')
 
 const product = { id: 'p', name: 'VIVAA', websiteUrl: 'https://vivaa.test', description: 'x' } as Product
 const message = (fields: Partial<AssistantMessage>): AssistantMessage => ({
   id: 'm', role: 'assistant', kind: 'text', body: '', status: 'done', error: null, program: false, forgotten: false, createdAt: '2026-12-24T10:00:00.000Z', question: '', picks: [], where: null,
-  proposal: null, setAside: false, summary: null, card: null, ...fields
+  proposal: null, setAside: false, summary: null, terms: [], check: null, checked: null, card: null, ...fields
 })
 const first = message({ id: 'f', kind: 'first', question: 'Кто?', picks: ['Мамы'], proposal: { step: 'who', title: 'Узнать, кто платит', reason: 'Пока неизвестно.', question: 'Кто?', picks: ['Мамы'], where: 'research' } })
-const view = (fields: Partial<AssistantView> = {}): AssistantView => ({ productId: 'p', proposalState: 'ready', proposal: first, proposalError: null, messages: [first], memory: [], unseen: true, ...fields })
+const view = (fields: Partial<AssistantView> = {}): AssistantView => ({ productId: 'p', proposalState: 'ready', proposal: first, proposalError: null, messages: [first], memory: [], terms: [], unseen: true, ...fields })
 const panel = (value: AssistantView, page: 'overview' | 'research' = 'overview'): string => {
   shared.answers['assistant.view'] = value
   return renderToStaticMarkup(createElement(AssistantPanel, { product, page }))
@@ -58,7 +58,7 @@ describe('the assistant on the screen', () => {
     expect(lead(view())).toMatch(/Узнать, кто платит[\s\S]*Discuss[\s\S]*Not now/)
     expect(lead(view({ proposalState: 'waiting', proposal: null }))).toContain('The assistant prepares the next step…')
     expect(lead(view({ proposalState: 'failed', proposal: null, proposalError: 'Reason' }))).toMatch(/Reason[\s\S]*Retry/)
-    expect(lead(view({ proposalState: 'none', proposal: null }))).toBe('')
+    expect(lead(view({ proposalState: 'none', proposal: null }))).toContain('Suggest the next step')
     const outside = { ...first, proposal: { ...first.proposal!, where: 'setup/positioning' as const } }
     expect(lead(view({ proposal: outside }))).toContain('href="#/setup/positioning"')
     const nowhere = { ...first, proposal: { ...first.proposal!, where: 'none' as const } }
@@ -98,6 +98,30 @@ describe('the assistant on the screen', () => {
     expect(html).toMatch(/Мой вопрос[\s\S]*Forgotten: the AI no longer gets this message\.[\s\S]*Reason[\s\S]*assistant-retry/)
   })
 
+  it('teaches a new term with a whole lesson, reminds of an explained one in a line and only names a remembered one', () => {
+    const term = { term: 'Сегмент', definition: 'Группа похожих покупателей.', lesson: '', remembered: false }
+    const shown = (extra: object): string => panel(view({ messages: [message({ body: 'Вот', terms: [{ ...term, ...extra }] })] }))
+    expect(shown({ lesson: 'У VIVAA это родители.' })).toMatch(/Lesson[\s\S]*Сегмент[\s\S]*Группа похожих покупателей\.[\s\S]*У VIVAA это родители\.[\s\S]*Explain in more detail[\s\S]*I know this/)
+    expect(shown({})).toMatch(/Reminder[\s\S]*Группа похожих покупателей/)
+    expect(shown({})).not.toContain('assistant-lesson')
+    expect(shown({ remembered: true })).toMatch(/<details[^>]*assistant-known[\s\S]*Сегмент/)
+  })
+
+  it('shows a check once in place of the question, and what became of it', () => {
+    const asking = message({ body: 'Дальше', question: 'Что такое сегмент?', check: { term: 'Сегмент', skipped: false } })
+    const shown = panel(view({ messages: [asking] }))
+    expect(shown.match(/Что такое сегмент\?/g)).toHaveLength(1)
+    expect(shown).toMatch(/Do you remember\?[\s\S]*I do not remember[\s\S]*Skip/)
+    expect(panel(view({ messages: [{ ...asking, check: { term: 'Сегмент', skipped: true } }] }))).toContain('The check was skipped.')
+    expect(panel(view({ messages: [message({ body: 'Верно', checked: { term: 'Сегмент', remembered: true } })] }))).toMatch(/Noted: you remember this[\s\S]*Сегмент/)
+  })
+
+  it('lists what the owner knows with a choice to correct it', () => {
+    const list = renderToStaticMarkup(createElement(KnowledgeList, { productId: 'p', terms: [{ key: 'сегмент', term: 'Сегмент', definition: 'Группа.', state: 'repeat', explainedAt: '2026-12-20T10:00:00.000Z', checkedAt: '2026-12-22T10:00:00.000Z', due: false }] }))
+    expect(list).toMatch(/Сегмент[\s\S]*Explained[\s\S]*I remember[\s\S]*Worth repeating[\s\S]*not remembered at the check on[\s\S]*Remove from the list/)
+    expect(renderToStaticMarkup(createElement(KnowledgeList, { productId: 'p', terms: [] }))).toContain('Nothing here yet.')
+  })
+
   it('lists the memory with its date and source, and offers the assistant\'s models with a vanished one marked', () => {
     const html = renderToStaticMarkup(createElement(MemoryList, { productId: 'p', onSource: () => undefined, memory: [{ id: 'k', text: 'Только выходные', createdAt: '2026-12-24T10:00:00.000Z', changedAt: null, sources: ['o'] }] }))
     expect(html).toMatch(/Только выходные[\s\S]*Your words[\s\S]*show the message[\s\S]*Change[\s\S]*Forget/)
@@ -122,7 +146,7 @@ describe('the assistant on the screen', () => {
         if (ts.isImportDeclaration(node)) return
         if (ts.isJsxText(node)) check(node.text)
         // The purposes of the screens and the log lines are not shown to the owner.
-        else if (ts.isStringLiteral(node) && !(ts.isPropertyAssignment(node.parent) && node.parent.name.getText(file) === 'purpose') && !['Another screen', 'The product'].includes(node.text)) check(node.text)
+        else if (ts.isStringLiteral(node) && !(ts.isPropertyAssignment(node.parent) && node.parent.name.getText(file) === 'purpose') && !['Another screen', 'The product', 'NFKC'].includes(node.text)) check(node.text)
         ts.forEachChild(node, visit)
       }
       visit(file)

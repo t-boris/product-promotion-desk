@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react'
-import { ASSISTANT_SCREENS, CARD_LIMITS, type AssistantCard, type AssistantMessage, type AssistantWhere, type SearchEnd, type SearchSummary, type SummaryPoint } from '../../../shared/assistant'
+import { Fragment, useState, type ReactNode } from 'react'
+import { ASSISTANT_SCREENS, CARD_LIMITS, termKey, type AssistantCard, type AssistantMessage, type AssistantWhere, type SearchEnd, type SearchSummary, type SummaryPoint, type TaughtTerm } from '../../../shared/assistant'
 import type { AssumptionState } from '../../../shared/research'
 import type { Product } from '../../../shared/types'
-import { call, useAction } from '../hooks'
+import { call, useAction, useQuery } from '../hooks'
+import { useT } from '../i18n'
 import { ASSUMPTION_STATE_LABELS } from '../pages/research/labels'
 import { customersHref, researchHref, searchPlanHref, storyHref } from '../route'
 import { Badge, Button, Disclosure, ErrorNote, Field, Hint } from '../ui'
@@ -13,7 +14,7 @@ export interface MessageActions {
   run: (work: () => Promise<unknown>) => void
 }
 
-/** One message of the conversation. `last` shows the quick answers; `current` is the leading proposal. */
+/** One message of the conversation. `last` shows the quick answers while nothing was said after it; `current` is the leading proposal. */
 export function Message({ product, message, actions, current, last, marked }: {
   product: Product; message: AssistantMessage; actions: MessageActions; current: boolean; last: boolean; marked: boolean
 }) {
@@ -28,24 +29,62 @@ export function Message({ product, message, actions, current, last, marked }: {
         <p>{message.kind === 'summary' ? 'The stories are saved in the study.' : 'Your message is kept.'}</p>
         {!message.forgotten && <div className="row"><Button disabled={actions.busy} onClick={() => actions.run(() => call('assistant.retry', { productId, messageId: message.id }))} data-testid="assistant-retry">Retry</Button><a href="#/settings">Open the AI settings</a></div>}
       </div>
-    ) : message.proposal ? <Proposal product={product} message={message} actions={actions} current={current} />
+    ) : message.proposal ? <Proposal product={product} message={message} current={current} />
     : message.summary ? <Summary summary={message.summary} program={message.program} />
     : (
       <div className="assist-say" translate="no">
         {message.body.split('\n\n').map((part, index) => <p key={index}>{part}</p>)}
-        {message.question && <p><strong>{message.question}</strong></p>}
+        {message.question && !message.check && <p><strong>{message.question}</strong></p>}
       </div>
     )
   const live = !message.forgotten && message.status === 'done'
-  const picks = live && message.picks.length > 0 && (last || current) && !message.setAside
+  const picks = live && message.picks.length > 0 && last && !message.setAside
   return (
     <div className={`assist-message${message.role === 'owner' ? ' from-owner' : ''}${message.forgotten ? ' forgotten' : ''}${marked ? ' marked' : ''}`} data-message={message.id} data-testid={`assistant-message-${message.kind}`}>
       {body}
+      {message.status === 'done' && message.terms.map((item) => <Term key={item.term} productId={productId} item={item} actions={actions} live={live} />)}
+      {message.checked && <p className="muted small" data-testid="assistant-checked"><span>{message.checked.remembered ? 'Noted: you remember this' : 'Noted: worth repeating'}</span>: <span translate="no">{message.checked.term}</span></p>}
+      {message.check && <Check productId={productId} message={message} actions={actions} live={live && last} />}
       {live && message.card && <StudyCard productId={productId} card={message.card} actions={actions} />}
       {live && message.kind === 'text' && message.where && message.where !== 'research' && <WhereButton where={message.where} />}
       {picks && <div className="assist-picks">{message.picks.map((pick) => <Button key={pick} disabled={actions.busy} onClick={() => actions.say(pick)} data-testid="assistant-pick"><span translate="no">{pick}</span></Button>)}</div>}
+      {current && last && live && !message.setAside && <div><Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.notNow', { productId: productId, proposalId: message.id }))} data-testid="assistant-not-now">Not now</Button></div>}
       {message.forgotten && <span className="hint" data-testid="assistant-forgotten">Forgotten: the AI no longer gets this message.</span>}
     </div>
+  )
+}
+
+/** A marketing term of the message: a whole lesson, one line of reminder, or only the name with the definition behind a press. */
+function Term({ productId, item, actions, live }: { productId: string; item: TaughtTerm; actions: MessageActions; live: boolean }) {
+  const t = useT()
+  if (item.remembered) return <details className="assist-known muted small" data-testid="assistant-known"><summary translate="no">{item.term}</summary><p translate="no">{item.definition}</p></details>
+  if (!item.lesson) return <p className="muted small" data-testid="assistant-reminder"><span>Reminder</span>: <strong translate="no">{item.term}</strong> · <span translate="no">{item.definition}</span></p>
+  return (
+    <section className="assist-lesson" data-testid="assistant-lesson">
+      <h3><span>Lesson</span>: <span translate="no">{item.term}</span></h3>
+      <p translate="no"><strong>{item.definition}</strong></p>
+      <p translate="no">{item.lesson}</p>
+      {live && <div className="row">
+        <Button disabled={actions.busy} onClick={() => actions.say(`${t('Explain in more detail')}: ${item.term}`)} data-testid="assistant-lesson-more">Explain in more detail</Button>
+        <Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.term', { productId, key: termKey(item.term), state: 'remembered' }))} data-testid="assistant-lesson-known">I know this</Button>
+      </div>}
+    </section>
+  )
+}
+
+/** A knowledge check stands where the one question of the message would be. It can be passed over and blocks nothing. */
+function Check({ productId, message, actions, live }: { productId: string; message: AssistantMessage; actions: MessageActions; live: boolean }) {
+  const t = useT()
+  if (message.check?.skipped) return <p className="muted small" data-testid="assistant-check-skipped">The check was skipped. Nothing changed in your knowledge.</p>
+  return (
+    <section className="assist-lesson" data-testid="assistant-check">
+      <h3>Do you remember?</h3>
+      <p translate="no">{message.question}</p>
+      {live && <div className="row">
+        <Button disabled={actions.busy} onClick={() => actions.say(t('I do not remember'))} data-testid="assistant-check-forgot">I do not remember</Button>
+        <Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.skipCheck', { productId, messageId: message.id }))} data-testid="assistant-check-skip">Skip</Button>
+      </div>}
+    </section>
   )
 }
 
@@ -61,7 +100,7 @@ function WhereButton({ where, primary = false }: { where: AssistantWhere; primar
   )
 }
 
-function Proposal({ product, message, actions, current }: { product: Product; message: AssistantMessage; actions: MessageActions; current: boolean }) {
+function Proposal({ product, message, current }: { product: Product; message: AssistantMessage; current: boolean }) {
   const proposal = message.proposal!
   const own = message.program ? undefined : 'no'
   if (message.setAside) {
@@ -77,11 +116,8 @@ function Proposal({ product, message, actions, current }: { product: Product; me
     <div className="assist-say">
       <p><strong translate={own}>{proposal.title}</strong></p>
       <p translate={own}>{proposal.reason}</p>
-      <p><strong translate={own}>{proposal.question}</strong></p>
-      {current && !message.forgotten && <>
-        {proposal.step === 'describe' ? <Describe product={product} /> : proposal.where !== 'research' && <WhereButton where={proposal.where} primary />}
-        <div><Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.notNow', { productId: product.id, proposalId: message.id }))} data-testid="assistant-not-now">Not now</Button></div>
-      </>}
+      {!message.check && <p><strong translate={own}>{proposal.question}</strong></p>}
+      {current && !message.forgotten && (proposal.step === 'describe' ? <Describe product={product} /> : proposal.where !== 'research' && <WhereButton where={proposal.where} primary />)}
     </div>
   )
 }
@@ -119,7 +155,8 @@ function Describe({ product }: { product: Product }) {
 function StudyCard({ productId, card: { id, state, studyId, card }, actions }: { productId: string; card: AssistantCard; actions: MessageActions }) {
   const create = (start: boolean): void => actions.run(async () => {
     const made = await call('assistant.card.create', { productId, cardId: id, start })
-    window.location.hash = researchHref(made.studyId, 'answers')
+    // A started search is watched where its plan and its Stop button are.
+    window.location.hash = start ? searchPlanHref(made.studyId) : researchHref(made.studyId, 'answers')
   })
   const details = (
     <dl>
@@ -145,7 +182,7 @@ function StudyCard({ productId, card: { id, state, studyId, card }, actions }: {
       <div className="assist-done" data-testid="assistant-card-created">
         <strong>{studyId ? 'The study is created' : 'The study made from this card was deleted'}</strong>
         <div className="muted" translate="no">{card.question}</div>
-        {studyId && <div><a className="btn" href={researchHref(studyId, 'answers')}>Open the study</a></div>}
+        {studyId && <CreatedStudy productId={productId} studyId={studyId} />}
       </div>
     )
   }
@@ -160,6 +197,21 @@ function StudyCard({ productId, card: { id, state, studyId, card }, actions }: {
       <p className="hint"><span>The most AI requests the search may make</span>: {CARD_LIMITS.requests}. <span>Nothing is published.</span></p>
     </article>
   )
+}
+
+/** What became of a study made from a card: its search under way, or the way to it. */
+function CreatedStudy({ productId, studyId }: { productId: string; studyId: string }) {
+  const search = useQuery('research.search', { productId, studyId }, ['research'])
+  if (search.data?.running) {
+    return (
+      <div className="stack" data-testid="assistant-searching">
+        <p className="row muted" role="status"><span className="ai-ring" aria-hidden="true" /><span>Searching…</span></p>
+        <p>I am looking for stories. You can close the panel or do something else. If I find something new or need you, a notification comes and a dot appears on the “Assistant” button.</p>
+        <div><a className="btn" href={searchPlanHref(studyId)}>Open the search</a></div>
+      </div>
+    )
+  }
+  return <div><a className="btn" href={researchHref(studyId, 'answers')}>Open the study</a></div>
 }
 
 const ENDS: Record<SearchEnd, { title: string; text: string; tip: string }> = {
@@ -179,7 +231,7 @@ function Summary({ summary, program }: { summary: SearchSummary; program: boolea
   // One number per story through the whole message, so the same story is the same link everywhere.
   const order = [...new Set([...summary.learned, ...summary.early, ...(judgement ? [judgement] : [])].flatMap((point) => point.stories))]
   const links = (stories: string[]): ReactNode => stories.length > 0 && (
-    <span className="assist-stories"> {stories.map((id) => <a key={id} href={storyHref(studyId, id)} data-testid="assistant-story"><span>story</span> {order.indexOf(id) + 1}</a>)}</span>
+    <span className="assist-stories"> {stories.map((id) => <Fragment key={id}><a href={storyHref(studyId, id)} data-testid="assistant-story"><span>story</span> {order.indexOf(id) + 1}</a> </Fragment>)}</span>
   )
   const points = (list: SummaryPoint[]): ReactNode => <ul>{list.map((point) => <li key={point.text}><span translate="no">{point.text}</span>{links(point.stories)}</li>)}</ul>
   const steps = [

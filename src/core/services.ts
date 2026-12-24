@@ -4,6 +4,7 @@
 import type { Account, AgentAsk, CapabilityKey, Channel, Claim, Id, MetricSnapshot, PostResultsView, PostStanding, SendAction } from '../shared/types'
 import type { PostMissionService } from './browser-agent/post-submit'
 import type { PublicFiles } from './ports'
+import type { NotificationSink } from './pipeline/attention-notify'
 import type { WatchMissionService } from './browser-agent/watch'
 import type { ResearchMissionService } from './browser-agent/research'
 import type { ResearchQuestions } from './research/questions'
@@ -202,7 +203,11 @@ export interface CoreServices {
   researchSearch?: ResearchSearch
   researchCustomers?: ResearchCustomerAnswers
   /** The marketing assistant: research tells it that a search of a study ended, and it says in the panel what was learned (REQ-004). */
-  assistant?: { searchEnded(ref: StudyRef, end: SearchEnded): void }
+  assistant?: {
+    searchEnded(ref: StudyRef, end: SearchEnded): void
+    /** Where its notifications go once automation runs; what came before that is sent then. */
+    notifyThrough(sink: NotificationSink): void
+  }
   researchQuestions?: ResearchQuestions
   researchReplies?: ResearchReplies
   /** How a picture of a post is fetched (the network and the name lookup); absent means the real ones. A seam for tests: nothing sets it in the application. */

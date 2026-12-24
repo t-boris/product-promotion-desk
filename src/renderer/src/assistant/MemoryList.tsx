@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ASSISTANT_LIMITS, type AssistantMemory } from '../../../shared/assistant'
+import { ASSISTANT_LIMITS, type AssistantMemory, type AssistantTerm, type TermState } from '../../../shared/assistant'
 import { call, useAction } from '../hooks'
 import { Button, ConfirmAction, ErrorNote, Hint, formatTime } from '../ui'
 
@@ -50,6 +50,45 @@ export function MemoryList({ productId, memory, onSource }: { productId: string;
         </div>
       ))}
       <Hint>These are your words, not customer answers and not stories of a study. “Forget” deletes the entry; the text of the messages stays in the saved conversation.</Hint>
+    </div>
+  )
+}
+
+const STATES: { value: TermState; label: string }[] = [
+  { value: 'explained', label: 'Explained' },
+  { value: 'remembered', label: 'I remember' },
+  { value: 'repeat', label: 'Worth repeating' }
+]
+
+/** What the owner knows of marketing: one list for all products, which decides what is explained in full and what in a word. */
+export function KnowledgeList({ productId, terms }: { productId: string; terms: AssistantTerm[] }) {
+  const [setTerm, setting] = useAction((key: string, state: TermState | null) => call('assistant.term', { productId, key, state }))
+  return (
+    <div className="assist-memory" data-testid="assistant-knowledge">
+      <ErrorNote error={setting.error} />
+      {terms.length === 0 ? (
+        <>
+          <p><strong>Nothing here yet.</strong></p>
+          <p>I start with the simplest and explain every term on the example of your product. What I explain appears in this list, and you can correct it.</p>
+        </>
+      ) : <Hint>By this list I decide what to explain in full and what in a word. It is yours and the same for all products. If I am wrong, correct it.</Hint>}
+      {terms.map((item) => (
+        <div className="assist-entry" key={item.key} data-testid="assistant-term">
+          <div className="assist-know-head">
+            <strong translate="no">{item.term}</strong>
+            <select className="input" value={item.state} disabled={setting.busy} aria-label="What you know" onChange={(event) => void setTerm(item.key, event.target.value as TermState)} data-testid="assistant-term-state">
+              {STATES.map((state) => <option key={state.value} value={state.value}>{state.label}</option>)}
+            </select>
+          </div>
+          <p translate="no">{item.definition}</p>
+          <div className="muted small">
+            <span>Explained on</span> {formatTime(item.explainedAt)}
+            {item.checkedAt && <> · <span>{item.state === 'repeat' ? 'not remembered at the check on' : 'remembered at the check on'}</span> {formatTime(item.checkedAt)}</>}
+          </div>
+          <div><Button variant="quiet" disabled={setting.busy} title="The next time the term comes up you get a full lesson again." onClick={() => void setTerm(item.key, null)} data-testid="assistant-term-remove">Remove from the list</Button></div>
+        </div>
+      ))}
+      {terms.length > 0 && <Hint>“I remember”: I speak briefly. “Worth repeating”: I explain it in full again when it is needed.</Hint>}
     </div>
   )
 }

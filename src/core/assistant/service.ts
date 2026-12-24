@@ -4,17 +4,19 @@
 import { ApiError } from '../../shared/api'
 import { ASSISTANT_LIMITS, ASSISTANT_SCREENS, CARD_LIMITS, type AssistantPlace, type AssistantProposal, type AssistantView, type SearchSummary, type StudyCard } from '../../shared/assistant'
 import { searchSources, visibleText, type SearchPlan, type StudyRef } from '../../shared/research'
-import type { AssistantModelUse, Id } from '../../shared/types'
+import { translateText } from '../../shared/i18n/translate'
+import type { Id } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { askWithRepair, type Parsed } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
-import { parseJson, tx } from '../db/database'
+import { newId, parseJson, tx } from '../db/database'
+import type { AppNotification, NotificationSink } from '../pipeline/attention-notify'
 import { localDayKey } from '../pipeline/scheduler-timing'
 import { AiError, type AiTask } from '../ports'
 import type { SearchEnded } from '../services'
 import { factsKey, productFacts, type Fact } from './facts'
-import { chatTask, proposalTask, readChat, readProposal, readSummary, summaryTask, type SummaryInput } from './prompts'
+import { chatTask, openSteps, plain, proposalTask, readChat, readProposal, readSummary, summaryTask, type SummaryInput } from './prompts'
 import { AssistantStore, type MessageData } from './store'
 
 /** Written by the program for a product nobody has described: there is nothing for the AI to think about yet (REQ-002). */
@@ -31,6 +33,9 @@ export class Assistant {
   /** The requests under way: the message, or the proposal of a product, and how to stop them. */
   private readonly running = new Map<string, AbortController>()
   private closing = false
+  private sink: NotificationSink | null = null
+  /** Notifications made before the application could show any: a search the last closing cut off. */
+  private early: AppNotification[] = []
 
   constructor(private readonly core: Core) {
     this.store = new AssistantStore(core)
@@ -46,6 +51,22 @@ export class Assistant {
       if (!parseJson<{ status: string }[]>(search.results, []).some((result) => result.status === 'pending')) continue
       this.searchEnded(search, { key: `closed:${search.runId}`, end: 'closed', added: 0, detail: null })
     }
+  }
+
+  notifyThrough(sink: NotificationSink): void {
+    this.sink = sink
+    for (const notification of this.early.splice(0)) sink.notify(notification)
+  }
+  /** One notification for one result (DEC-012), when the owner has notifications on. A press on it opens `path` of the product with the panel. */
+  private notify(productId: Id, id: Id, what: string, body: string, path: string): void {
+    const { notifications, language } = this.core.settings.app()
+    if (!notifications) return
+    const notification: AppNotification = {
+      id: `assistant:${id}`, kind: 'assistant', title: `${this.core.repos.product(productId).name}: ${translateText(what, language)}`, body: translateText(body, language),
+      hash: `#/${path}?product=${encodeURIComponent(productId)}&assistant=1`
+    }
+    if (this.sink) this.sink.notify(notification)
+    else this.early.push(notification)
   }
 
   async shutdown(): Promise<void> {
@@ -79,7 +100,7 @@ export class Assistant {
    * Runs one request in the background. `apply` writes the answer and `fail` the reason; both are skipped once the application closes, and what was
    * waiting is then found by `recover`. Nothing is repeated by itself.
    */
-  private ask<T>(key: string, use: AssistantModelUse, task: (model: string | undefined) => { task: AiTask; read: (raw: unknown) => Parsed<T> }, apply: (value: T) => void, fail: (reason: string) => void): void {
+  private ask<T>(key: string, task: () => { task: AiTask; read: (raw: unknown) => Parsed<T> }, apply: (value: T) => void, fail: (reason: string, stopped: boolean) => void): void {
     const abort = new AbortController()
     this.running.set(key, abort)
     void (async () => {
@@ -87,7 +108,7 @@ export class Assistant {
       try {
         if (!this.core.acceptsNewWork()) throw new ApiError('invalid_state', 'This computer cannot start work right now.')
         const engine = await readyEngine(this.core)
-        const { task: asked, read } = task(this.core.settings.app().assistantModels[engine.id][use] || undefined)
+        const { task: asked, read } = task()
         const value = await askWithRepair(engine, asked, read, { signal: abort.signal })
         if (abort.signal.aborted) throw new AiError('cancelled', 'cancelled')
         done = () => apply(value)
@@ -95,7 +116,7 @@ export class Assistant {
         const stopped = abort.signal.aborted || (error instanceof AiError && error.kind === 'cancelled')
         const reason = stopped ? 'You stopped the assistant.' : error instanceof ApiError || error instanceof AiError ? error.message : 'The assistant could not answer.'
         if (!stopped) this.core.log.warn('assistant', `The assistant could not answer: ${reason}`)
-        done = () => fail(reason)
+        done = () => fail(reason, stopped)
       }
       if (this.running.get(key) === abort) this.running.delete(key)
       if (this.closing || !this.core.db.open) return
@@ -153,18 +174,28 @@ export class Assistant {
   private prepare(productId: Id, facts: Fact[], why: 'first' | 'next'): AssistantView {
     const setAside = this.store.setAside(productId, facts)
     const key = factsKey(facts)
+    // Every kind of step is put aside: there is nothing to ask the AI for.
+    if (!openSteps(setAside).length) {
+      this.store.setProduct(productId, { state: 'nothing', proposalId: null, factsKey: key, error: null })
+      return this.changed(productId)
+    }
     this.store.setProduct(productId, { state: 'waiting', error: null })
-    this.ask(`${productId}:proposal`, 'background', (model) => ({
-      task: proposalTask({ productId, facts, history: this.store.history(productId).slice(-12), setAside, language: this.core.settings.app().language, model, next: why === 'next' }),
-      read: readProposal(facts, setAside)
+    this.ask(`${productId}:proposal`, () => ({
+      task: proposalTask({ productId, facts, history: this.store.history(productId).slice(-12), setAside, terms: this.store.terms(productId), language: this.core.settings.app().language, next: why === 'next' }),
+      read: readProposal(facts, setAside, this.store.terms(productId))
     }), (answer) => {
       if (answer.nothing) {
         this.store.setProduct(productId, { state: 'nothing', proposalId: null, factsKey: key, error: null, unseen: 1 })
         return
       }
-      const id = this.store.add(productId, { role: 'assistant', kind: 'first', data: { proposal: answer.proposal, basedOn: answer.basedOn } })
+      const id = this.store.add(productId, { role: 'assistant', kind: 'first', data: { proposal: answer.proposal, basedOn: answer.basedOn, terms: answer.terms, check: answer.check ? { term: answer.check, skipped: false } : null } })
+      this.store.taught(answer.terms, answer.check)
       this.store.setProduct(productId, { state: 'ready', proposalId: id, factsKey: key, error: null })
-    }, (reason) => this.store.setProduct(productId, { state: 'failed', factsKey: key, error: reason, unseen: 1 }))
+      this.notify(productId, id, 'new proposal', answer.proposal.title, 'overview')
+    }, (reason, stopped) => {
+      this.store.setProduct(productId, { state: 'failed', factsKey: key, error: reason, unseen: 1 })
+      if (!stopped) this.notify(productId, newId(), 'the proposal is not ready, you are needed', reason, 'overview')
+    })
     return this.changed(productId)
   }
 
@@ -211,7 +242,8 @@ export class Assistant {
 
   private answer(productId: Id, ownerId: Id, answerId: Id): AssistantView {
     const message = this.store.row(productId, ownerId)!
-    this.ask(`${productId}:chat`, 'chat', (model) => {
+    const pending = this.store.pendingCheck(productId, ownerId)
+    this.ask(`${productId}:chat`, () => {
       const memory = this.store.memory(productId)
       const state = this.store.product(productId)
       const proposal = state.proposalId ? this.store.row(productId, state.proposalId) : undefined
@@ -219,12 +251,16 @@ export class Assistant {
         task: chatTask({
           productId, facts: this.facts(productId), history: this.store.history(productId, ownerId), message: message.body, place: parseJson<MessageData>(message.data, {}).place ?? '',
           card: this.store.openCard(productId), proposal: proposal && !proposal.forgotten ? parseJson<MessageData>(proposal.data, {}).proposal ?? null : null,
-          language: this.core.settings.app().language, model
+          terms: this.store.terms(productId), pending, language: this.core.settings.app().language
         }),
-        read: readChat(new Set(memory.map((entry) => entry.id)))
+        read: readChat(new Set(memory.map((entry) => entry.id)), this.store.terms(productId), pending?.term ?? null)
       }
     }, (value) => {
-      this.store.settle(productId, answerId, { status: 'done', body: value.reply, data: { question: value.question, picks: value.picks, where: value.where } })
+      this.store.settle(productId, answerId, { status: 'done', body: value.reply, data: { question: value.question, picks: value.picks, where: value.where, terms: value.terms,
+        check: value.check ? { term: value.check, skipped: false } : null, checked: value.checked ? { term: pending!.term, remembered: value.checked === 'remembered' } : null } })
+      this.store.taught(value.terms, value.check)
+      for (const key of value.knows) this.store.setTerm(key, 'remembered')
+      if (value.checked) this.store.setTerm(plain(pending!.term), value.checked === 'remembered' ? 'remembered' : 'repeat', true)
       if (value.card) this.store.addCard(productId, answerId, value.card)
       // Forgotten while the AI worked: neither the words nor this answer to them may bring the fact back.
       if (this.store.row(productId, ownerId)?.forgotten) {
@@ -305,27 +341,42 @@ export class Assistant {
     const read = ended.added > 0
     const id = this.store.add(ref.productId, { role: 'assistant', kind: 'summary', studyId: study.id, status: read ? 'waiting' : 'done', data: { program: !read, summary } })
     if (read && !this.closing) this.sumUp(ref, id, summary)
-    else this.core.events.changed('assistant')
+    else {
+      if (!read) this.notifySearch(ref, id, summary)
+      this.core.events.changed('assistant')
+    }
+  }
+
+  /** A search that brought stories or needs the owner; one that ended with nothing new, or by the owner's Stop, only waits in the panel. */
+  private notifySearch(ref: StudyRef, messageId: Id, { end, added, detail, question }: SearchSummary): void {
+    const cut = end === 'failed' || end === 'closed'
+    if (!cut && !added) return
+    this.notify(ref.productId, messageId, cut ? 'the search stopped and needs you' : 'the search has ended', cut && detail ? detail : question, `research/${encodeURIComponent(ref.studyId)}`)
   }
 
   private sumUp(ref: StudyRef, messageId: Id, summary: SearchSummary): AssistantView {
     const { productId } = ref
     const current = this.core.services.researchAnalysis!.view(ref).current
     const included = current.stories.filter((story) => story.evidence.counts)
-    const input: Omit<SummaryInput, 'model'> = {
+    const input: SummaryInput = {
       productId, question: summary.question, condition: summary.judgement?.condition ?? '', assumptions: summary.assumptions.map(({ statement, state }) => ({ statement, state })),
       stories: included.slice(0, MAX_SUMMARY_STORIES).map(({ evidence, payment, stances }) => ({
         id: evidence.id, summary: evidence.summary, quote: evidence.quote, region: evidence.region, payment, stances: stances.map((stance) => `${stance.statement}: ${stance.stance}`)
       })),
       total: summary.stories,
       customers: this.core.services.researchCustomers!.list(ref).map((answer) => ({ who: answer.who, text: answer.text, assumption: answer.assumption?.statement ?? null })),
-      facts: this.facts(productId), language: this.core.settings.app().language
+      facts: this.facts(productId), terms: this.store.terms(productId), language: this.core.settings.app().language
     }
-    this.ask(`${productId}:summary:${messageId}`, 'background', (model) => ({ task: summaryTask({ ...input, model }), read: readSummary({ ...input, model }) }), ({ card, judgement, ...answer }) => {
+    this.ask(`${productId}:summary:${messageId}`, () => ({ task: summaryTask(input), read: readSummary(input) }), ({ card, judgement, terms, ...answer }) => {
       if (!this.store.row(productId, messageId)) return
-      this.store.settle(productId, messageId, { status: 'done', data: { summary: { ...summary, ...answer, judgement: judgement && summary.judgement ? { condition: summary.judgement.condition, ...judgement } : null } } })
+      this.store.settle(productId, messageId, { status: 'done', data: { summary: { ...summary, ...answer, judgement: judgement && summary.judgement ? { condition: summary.judgement.condition, ...judgement } : null }, terms } })
+      this.store.taught(terms)
       if (card) this.store.addCard(productId, messageId, card)
-    }, (reason) => this.store.settle(productId, messageId, { status: 'failed', error: reason }))
+      this.notifySearch(ref, messageId, summary)
+    }, (reason, stopped) => {
+      this.store.settle(productId, messageId, { status: 'failed', error: reason })
+      if (!stopped) this.notify(productId, messageId, 'the search has ended, but its summary needs you', reason, `research/${encodeURIComponent(ref.studyId)}`)
+    })
     return this.changed(productId)
   }
 
@@ -338,6 +389,18 @@ export class Assistant {
     if (entry.length > ASSISTANT_LIMITS.memory) throw new ApiError('invalid_input', `This is too long: at most ${ASSISTANT_LIMITS.memory} characters.`)
     if (!this.store.memory(productId).some((item) => item.id === id)) throw new ApiError('not_found', 'The assistant no longer remembers this.')
     this.store.change(productId, id, entry)
+    return this.changed(productId)
+  }
+  term(raw: Id, key: unknown, state: unknown): AssistantView {
+    const productId = this.product(raw)
+    if (state !== null && state !== 'explained' && state !== 'remembered' && state !== 'repeat') throw new ApiError('invalid_input', 'Choose what you know about the term.')
+    if (typeof key === 'string') this.store.setTerm(key, state)
+    return this.changed(productId)
+  }
+  skipCheck(raw: Id, messageId: Id): AssistantView {
+    const productId = this.product(raw)
+    const data = parseJson<MessageData>(this.store.row(productId, messageId)?.data, {})
+    if (data.check) this.store.settle(productId, messageId, { status: 'done', data: { ...data, check: { ...data.check, skipped: true } } })
     return this.changed(productId)
   }
   forget(raw: Id, id: Id): AssistantView {

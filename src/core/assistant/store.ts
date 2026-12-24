@@ -1,6 +1,6 @@
 // The rows of the assistant: conversation, leading proposal, set-aside proposals, cards and memory of each product.
 import type {
-  AssistantCard, AssistantMemory, AssistantMessage, AssistantProposal, AssistantView, AssistantWhere, SearchSummary, StudyCard
+  AssistantCard, AssistantMemory, AssistantMessage, AssistantProposal, AssistantTerm, AssistantView, AssistantWhere, SearchSummary, StudyCard, TaughtTerm, TermState
 } from '../../shared/assistant'
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
@@ -18,6 +18,9 @@ export interface MessageData {
   /** The facts a proposal rests on. */
   basedOn?: string[]
   summary?: SearchSummary
+  terms?: TaughtTerm[]
+  check?: AssistantMessage['check']
+  checked?: AssistantMessage['checked']
   /** What the owner had open when they wrote it. */
   place?: string
 }
@@ -45,6 +48,8 @@ export interface ProductRow {
 
 /** The conversation the window shows; older messages stay stored. */
 const SHOWN = 300
+/** Two checks have at least this many messages of the conversation between them, the owner's included. */
+const CHECK_EVERY = 8
 /** The words of an entry that carry its meaning: long enough, cut to a stem so that another ending of the same word still matches. */
 const stems = (text: string): Set<string> => new Set(plain(text).split(' ').filter((word) => word.length > 3 || /\d/.test(word)).map((word) => word.slice(0, 5)))
 
@@ -177,6 +182,36 @@ export class AssistantStore {
     })
   }
 
+  // ───────────── the terms the owner is taught ─────────────
+
+  /** With a product, no term is due while one of its last messages was a check: the owner works here, the checks come in between. */
+  terms(productId?: Id): AssistantTerm[] {
+    const checkedLately = productId !== undefined && this.rows(productId).slice(-CHECK_EVERY).some((row) => parseJson<MessageData>(row.data, {}).check)
+    return (this.core.db.prepare(`SELECT term_key AS key, term, definition, state, explained_at AS explainedAt, checked_at AS checkedAt, state = 'explained' AND reminders > 0 AS due
+      FROM assistant_terms ORDER BY rowid`).all() as (Omit<AssistantTerm, 'due'> & { due: number })[]).map((row) => ({ ...row, due: row.due === 1 && !checkedLately }))
+  }
+  /** Counts what a message taught. A check that was asked waits for the term to come up again before the next one, answered or not. */
+  taught(terms: TaughtTerm[], check: string | null = null): void {
+    for (const { term, definition, lesson } of terms) {
+      if (!lesson) this.core.db.prepare('UPDATE assistant_terms SET reminders = reminders + 1 WHERE term_key = ?').run(plain(term))
+      else this.core.db.prepare(`INSERT INTO assistant_terms (term_key, term, definition, explained_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (term_key) DO UPDATE SET definition = excluded.definition, state = 'explained', reminders = 0, explained_at = excluded.explained_at, checked_at = NULL`)
+        .run(plain(term), term, definition, this.now())
+    }
+    if (check) this.core.db.prepare('UPDATE assistant_terms SET reminders = 0 WHERE term_key = ?').run(plain(check))
+  }
+  setTerm(key: string, state: TermState | null, checked = false): void {
+    if (state === null) this.core.db.prepare('DELETE FROM assistant_terms WHERE term_key = ?').run(key)
+    else this.core.db.prepare('UPDATE assistant_terms SET state = ?, reminders = 0, checked_at = ? WHERE term_key = ?').run(state, checked ? this.now() : null, key)
+  }
+  /** The check the owner's message `ownerId` answers: the question of the message right before it. */
+  pendingCheck(productId: Id, ownerId: Id): { term: string; question: string } | null {
+    const rows = this.rows(productId).filter((row) => row.status === 'done')
+    const before = rows[rows.findIndex((row) => row.id === ownerId) - 1]
+    const data = parseJson<MessageData>(before?.data, {})
+    return data.check && !data.check.skipped && !before?.forgotten ? { term: data.check.term, question: data.question ?? data.proposal?.question ?? '' } : null
+  }
+
   /** The text of the conversation for the AI, without what was forgotten, failed or is still waiting. */
   history(productId: Id, before?: Id): { role: Row['role']; text: string }[] {
     const rows = this.rows(productId)
@@ -197,12 +232,12 @@ export class AssistantStore {
       return {
         id: row.id, role: row.role, kind: row.kind, body: row.body, status: row.status, error: row.error, program: data.program ?? false, forgotten: row.forgotten === 1,
         createdAt: row.createdAt, question: data.question ?? data.proposal?.question ?? '', picks: data.picks ?? data.proposal?.picks ?? [], where: data.where ?? data.proposal?.where ?? null,
-        proposal: data.proposal ?? null, setAside: row.setAside === 1, summary: data.summary ?? null, card: cards.get(row.id) ?? null
+        proposal: data.proposal ?? null, setAside: row.setAside === 1, summary: data.summary ?? null, terms: data.terms ?? [], check: data.check ?? null, checked: data.checked ?? null, card: cards.get(row.id) ?? null
       }
     })
     return {
       productId, proposalState: state.state, proposal: messages.find((message) => message.id === state.proposalId) ?? null, proposalError: state.error,
-      messages, memory: this.memory(productId), unseen: state.unseen === 1
+      messages, memory: this.memory(productId), terms: this.terms(), unseen: state.unseen === 1
     }
   }
 }
@@ -214,6 +249,7 @@ function said(row: Row): string {
   return [
     row.body, data.proposal ? `${data.proposal.title}. ${data.proposal.reason} ${data.proposal.question}` : '', data.question ?? '',
     summary ? [`Search ended in the study "${summary.question}".`, ...summary.learned.map((item) => `Learned: ${item.text}`), ...summary.early.map((item) => `Too early to believe: ${item.text}`),
-      summary.judgement ? `Condition "${summary.judgement.condition}": ${summary.judgement.value}. ${summary.judgement.text}` : '', summary.recommendation, summary.reason].filter(Boolean).join(' ') : ''
+      summary.judgement ? `Condition "${summary.judgement.condition}": ${summary.judgement.value}. ${summary.judgement.text}` : '', summary.recommendation, summary.reason].filter(Boolean).join(' ') : '',
+    ...(data.terms ?? []).filter((item) => item.lesson).map((item) => `Taught "${item.term}": ${item.lesson}`)
   ].filter(Boolean).join('\n')
 }

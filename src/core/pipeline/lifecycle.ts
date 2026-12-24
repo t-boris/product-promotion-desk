@@ -101,6 +101,7 @@ export class Automation {
     const notifier = new AttentionNotifier(core, sink)
     this.attention.onItems = (items) => notifier.consider(items)
     this.attention.start()
+    core.services.assistant?.notifyThrough(sink)
 
     // Uncertain sends are settled before anything is scheduled, so a send is never repeated blindly.
     await this.periodic.reconcileAtStartup()

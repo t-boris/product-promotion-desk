@@ -4,8 +4,8 @@ import { Button, ErrorNote } from '../ui'
 import { modelNote, modelOptions } from './engine-detail'
 
 const ASSISTANT_USES: { use: AssistantModelUse; name: string; note: string }[] = [
-  { use: 'chat', name: 'For the conversation', note: 'Answers you in the panel and prepares cards.' },
-  { use: 'background', name: 'For the background', note: 'The first word and the summary of an ended search, without your press.' }
+  { use: 'chat', name: 'Conversation with the assistant', note: 'Answers you in the panel, explains and prepares cards.' },
+  { use: 'background', name: 'All background work', note: 'Everything the AI does without a conversation with you: the proposals and summaries of the assistant, search and research, other background tasks, even when you started them with a button. It also applies to the studies you already have.' }
 ]
 
 /**
@@ -13,7 +13,7 @@ const ASSISTANT_USES: { use: AssistantModelUse; name: string; note: string }[] =
  * default. Nothing is typed: a name the engine does not list cannot be kept.
  */
 export function EngineModelField({ engine, label, saved, assistant, installed }: {
-  engine: EngineId; label: string; saved: string; /** The models of the marketing assistant; empty means the general one. */ assistant: Record<AssistantModelUse, string>; installed: boolean
+  engine: EngineId; label: string; saved: string; /** The models of the assistant's conversation and of the background work; empty means the general one. */ assistant: Record<AssistantModelUse, string>; installed: boolean
 }) {
   const models = useQuery('engines.models', { id: engine }, [], { skip: !installed })
   const [choose, state] = useAction((model: string) => call('engines.setModel', { id: engine, model }))
@@ -41,6 +41,7 @@ export function EngineModelField({ engine, label, saved, assistant, installed }:
           ))}
         </select>
       </label>
+      <span className="hint">The general model: the Studio, other conversations with the AI, and everything without a model of its own below.</span>
       {models.loading && !models.data && installed && <span className="hint">Reading the models {label} offers…</span>}
       {note && (
         <span className="hint" data-testid={`engine-model-note-${engine}`}>
@@ -56,7 +57,7 @@ export function EngineModelField({ engine, label, saved, assistant, installed }:
         </span>
       )}
       <fieldset className="engine-assistant-models" disabled={!installed || assistantState.busy || (models.loading && !models.data)}>
-        <legend><span>Models of the assistant</span> · <span className="muted">optional</span></legend>
+        <legend><span>Separate models</span> · <span className="muted">optional</span></legend>
         {ASSISTANT_USES.map(({ use, name, note: purpose }) => {
           const gone = Boolean(assistant[use] && models.data && !offered.some((model) => model.id === assistant[use]))
           return (

@@ -5,9 +5,9 @@ import { call, useAction, useQuery } from '../hooks'
 import { useT } from '../i18n'
 import { PAGES } from '../pages'
 import { parseResearchHash, type PageId } from '../route'
-import { Button, ErrorNote, Hint, IconButton, Loading } from '../ui'
+import { Button, ErrorNote, Hint, IconButton, Loading, SegmentedControl } from '../ui'
 import { useHash } from '../use-hash'
-import { MemoryList } from './MemoryList'
+import { KnowledgeList, MemoryList } from './MemoryList'
 import { Message, type MessageActions } from './Message'
 import { setAssistantOpen, useAssistantOpen } from './open-state'
 import './assistant.css'
@@ -47,6 +47,7 @@ export function AssistantPanel({ product, page }: { product: Product; page: Page
   const query = useQuery('assistant.view', { productId }, ['assistant'])
   const study = useQuery('research.get', { productId, studyId: studyId ?? '' }, ['research'], { skip: studyId === null })
   const [remembering, setRemembering] = useState(false)
+  const [tab, setTab] = useState<'product' | 'knowledge'>('product')
   const [marked, setMarked] = useState<string | null>(null)
   const [text, setText] = useState('')
   const view = query.data
@@ -106,7 +107,11 @@ export function AssistantPanel({ product, page }: { product: Product; page: Page
       <div className="assist-log" ref={log} data-testid="assistant-log">
         <ErrorNote error={query.error} />
         {!view ? !query.error && <Loading what="Loading" /> : remembering ? (
-          <MemoryList productId={productId} memory={view.memory} onSource={(id) => { setMarked(id); setRemembering(false) }} />
+          <>
+            <SegmentedControl label="What the assistant remembers" name="assistant-remembers" value={tab} onChange={setTab} testIdPrefix="assistant-remembers"
+              options={[{ value: 'product', label: 'This product' }, { value: 'knowledge', label: 'Your knowledge' }]} />
+            {tab === 'product' ? <MemoryList productId={productId} memory={view.memory} onSource={(id) => { setMarked(id); setRemembering(false) }} /> : <KnowledgeList productId={productId} terms={view.terms} />}
+          </>
         ) : (
           <>
             {view.messages.map((message, index) => (

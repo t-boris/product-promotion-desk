@@ -1158,5 +1158,25 @@ CREATE TABLE assistant_searches (
 INSERT INTO assistant_searches (search_key, study_id)
   SELECT 'closed:' || run_id, study_id FROM research_searches WHERE run_id IS NOT NULL GROUP BY run_id;
 `
+  },
+  {
+    id: 434,
+    name: 'assistant: the marketing terms the owner has been taught, shared by all products',
+    sql: `
+CREATE TABLE assistant_terms (
+  -- The words of the term without case and punctuation.
+  term_key TEXT PRIMARY KEY,
+  term TEXT NOT NULL,
+  -- General knowledge only: the example from a product stays in the message of that product.
+  definition TEXT NOT NULL,
+  -- "remembered" is only named, "repeat" gets a full lesson again when it is needed.
+  state TEXT NOT NULL DEFAULT 'explained' CHECK (state IN ('explained', 'remembered', 'repeat')),
+  -- How many messages reminded of it since the lesson or the last check.
+  reminders INTEGER NOT NULL DEFAULT 0,
+  explained_at TEXT NOT NULL,
+  -- When a check gave the state; empty when a lesson or the owner's own choice did.
+  checked_at TEXT
+);
+`
   }
 ]
