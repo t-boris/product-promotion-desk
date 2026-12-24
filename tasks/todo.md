@@ -2714,7 +2714,7 @@ Layout: the accepted preview. Everything new lives in `core/outreach`, `shared/o
 
 ## Plan: asked by the owner on 2026-12-24, after the three open features
 - [x] D1 marketing-assistant: when the conversation shows that Promotion Desk lacks something or something does not work, the assistant may offer an improvement: a card with a Markdown file the owner downloads (what is missing or broken, where, why it matters for the product, the proposal, how to check it). It sends and changes nothing. Requirement in MarkView, then code, both engines, Russian.
-- [ ] D2 ai-video-reel-creation-from-script-to-finished (REQ-012..020, DEC-096..115 accepted, preview approved): read everything, check the facts of Google Veo, the voice service and the ffmpeg licence in the official documentation, plan by slices, build, prove, release.
+- [x] D2 ai-video-reel-creation-from-script-to-finished (REQ-012..020, DEC-096..115 accepted, preview approved): read everything, check the facts of Google Veo, the voice service and the ffmpeg licence in the official documentation, plan by slices, build, prove, release.
 
 ### D2 by slices (1.14.0)
 Order that is held everywhere: request -> (site) -> script -> visuals -> sign-off -> price -> voice -> scenes -> assembly.
@@ -2725,4 +2725,11 @@ Order that is held everywhere: request -> (site) -> script -> visuals -> sign-of
 - [x] V5. Visit to a site: steps, screenshots, recording, questions before consequential presses, sign-in by the owner, no password in any frame.
 - [x] V6. Screens by the preview, post form, Settings, Russian.
 - [x] V7. One real video of 7 seconds (Codex, Google; one paid scene of 3 seconds); the script, its change and the check of famous people with Claude.
-- [ ] V8. A walk through the real screens on the real core, release, install.
+- [x] V8. A walk through the real screens on the real core: an own idea -> script (Codex) -> five pictures -> sign-off -> the price window (1.55 $, not paid) -> a free redo of a scene -> assembly again.
+
+### Review (1.14.0, 2026-12-24)
+- Paid with the owner's yes: one scene of 3 seconds and two phrases, about 0.22 $. A whole video of several scenes was not paid for.
+- The visit was proven on a local site in the project's Electron with both engines; a real public site and a real sign-in were not tried.
+- The check of the three delivered features found 12 defects in the work with companies and 13 gaps in the assistant and the research; they are fixed with tests that failed before.
+- Under a heavy load of the Mac `post-material.test.ts` may exceed its time; alone it passes in 7 seconds.
+- [ ] Install with the owner at the Mac (Keychain asks after every install).

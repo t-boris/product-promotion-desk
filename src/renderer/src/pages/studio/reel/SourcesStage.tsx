@@ -35,7 +35,7 @@ function SourceRow({ visual }: { visual: ReelVisual }) {
       </div>
       <div className="stack">
         <SegmentedControl label="Where it comes from" name={`reel-source-${visual.id}`} options={sources} value={visual.source} onChange={(source) => void act(() => update({ source }))} disabled={busy} testIdPrefix="reel-source-" />
-        {visual.source === 'ai' && <DraftField label="Description" value={visual.description} problem={visual.state === 'empty' ? visual.problem : null} onSave={(description) => save(() => update({ description }))} testId="reel-description" />}
+        {visual.source === 'ai' && <DraftField label="Description" rows={3} value={visual.description} problem={visual.state === 'empty' ? visual.problem : null} onSave={(description) => save(() => update({ description }))} testId="reel-description" />}
         {visual.source === 'own' && <OwnPicture visual={visual} />}
         {visual.source === 'screenshot' && (
           <>
