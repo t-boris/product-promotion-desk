@@ -318,5 +318,37 @@ export function cropTo(from: { width: number; height: number }, to: { width: num
   return { x: place(focus.x, width), y: place(focus.y, height), width, height }
 }
 
+/** How far a moving frame goes into a screenshot: a slow, calm movement. */
+const ZOOM = 1.25
+
+/** Where the moving frame is on the picture at the start and at the end, as fractions of the picture. */
+export function frameWay(picture: { width: number; height: number }, size: { width: number; height: number }, move: FrameMove, focus: { x: number; y: number }): { from: { x: number; y: number; width: number }; to: { x: number; y: number; width: number } } {
+  const whole = cropTo(picture, size, focus)
+  const near = (x: number, y: number): { x: number; y: number; width: number } => {
+    const width = whole.width / ZOOM
+    const height = whole.height / ZOOM
+    const place = (at: number, part: number): number => Math.min(1 - part, Math.max(0, at - part / 2))
+    return { x: place(x, width), y: place(y, height), width }
+  }
+  const far = { x: whole.x, y: whole.y, width: whole.width }
+  // A pan crosses the picture through the point: as far as the picture goes on each side, at most half a frame.
+  const across = { x: whole.width / ZOOM / 2, y: whole.height / ZOOM / 2 }
+  if (move === 'in') return { from: far, to: near(focus.x, focus.y) }
+  if (move === 'out') return { from: near(focus.x, focus.y), to: far }
+  if (move === 'left') return { from: near(focus.x + across.x, focus.y), to: near(focus.x - across.x, focus.y) }
+  if (move === 'right') return { from: near(focus.x - across.x, focus.y), to: near(focus.x + across.x, focus.y) }
+  if (move === 'up') return { from: near(focus.x, focus.y + across.y), to: near(focus.x, focus.y - across.y) }
+  return { from: near(focus.x, focus.y - across.y), to: near(focus.x, focus.y + across.y) }
+}
+
+/** The part of a screenshot its scene ever shows: a frame that crosses the picture shows more of it one way than a frame that stands still. */
+export function shownPart(picture: { width: number; height: number }, size: { width: number; height: number }, move: FrameMove, focus: { x: number; y: number }): { x: number; y: number; width: number; height: number } {
+  const { from, to } = frameWay(picture, size, move, focus)
+  const tall = (width: number): number => (width * picture.width * size.height) / size.width / picture.height
+  const x = Math.min(from.x, to.x)
+  const y = Math.min(from.y, to.y)
+  return { x, y, width: Math.max(from.x + from.width, to.x + to.width) - x, height: Math.max(from.y + tall(from.width), to.y + tall(to.width)) - y }
+}
+
 /** Whether two shapes are the same but for a rounding of the pixels. */
 export const sameShape = (a: { width: number; height: number }, b: { width: number; height: number }): boolean => Math.abs(a.width / a.height - b.width / b.height) < 0.02

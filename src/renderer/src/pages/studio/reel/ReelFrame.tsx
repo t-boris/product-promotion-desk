@@ -39,16 +39,16 @@ export function ReelPicture({ file, stamp, size, height, name, kept = null }: { 
   )
 }
 
-/** A screenshot of the site as it was captured; `shape` marks what stays when the video has another shape. */
-export function ShotPicture({ step, height, shape = null }: { step: VisitStep; height: number; shape?: ReelShape | null }) {
+/** A screenshot of the site as it was captured; `shape` marks what stays when the video has another shape, on the way the frame goes over it (`way`). */
+export function ShotPicture({ step, height, shape = null, way }: { step: VisitStep; height: number; shape?: ReelShape | null; way?: Pick<ReelVisual, 'move' | 'focus'> }) {
   const { reel } = useDesk()
   const size = step.shot ?? VISIT_WINDOW[reel.visit?.shape ?? '9:16']
-  return <ReelPicture file={{ kind: 'shot', step: step.n }} stamp={reel.visit?.startedAt ?? null} size={size} height={height} name={step.title} kept={keptPart(size, shape)} />
+  return <ReelPicture file={{ kind: 'shot', step: step.n }} stamp={reel.visit?.startedAt ?? null} size={size} height={height} name={step.title} kept={keptPart(size, shape, way)} />
 }
 
 /** A visual as a picture; until it has a size of its own the frame has the shape of the video. */
 export function VisualPicture({ visual, height }: { visual: ReelVisual; height: number }) {
   const { reel } = useDesk()
   const size = visual.width && visual.height ? { width: visual.width, height: visual.height } : REEL_SIZE[reel.shape ?? '9:16']
-  return <ReelPicture file={{ kind: 'visual', visualId: visual.id }} stamp={visual.picture} size={size} height={height} name={visual.name} kept={keptPart(size, reel.shape, visual.source === 'screenshot' ? visual.focus : undefined)} />
+  return <ReelPicture file={{ kind: 'visual', visualId: visual.id }} stamp={visual.picture} size={size} height={height} name={visual.name} kept={keptPart(size, reel.shape, visual.source === 'screenshot' ? visual : undefined)} />
 }

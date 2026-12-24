@@ -177,6 +177,41 @@ describe('a visit to a site', () => {
     expect(done.visit?.steps[2]).toMatchObject({ from: 11, to: 14 })
   })
 
+  it('captures the site again in another shape only when the owner asks, with the consent, the sign-in and the permission asked anew', async () => {
+    const whole: Play = async (request, hooks) => {
+      hooks.planned(TITLES)
+      hooks.stepStarted(1)
+      if (!(await hooks.askSignIn())) return end('no_sign_in', 1)
+      return refusedAtThree(request, hooks)
+    }
+    const answered = async (): Promise<void> => {
+      await until((r) => r.visit?.state === 'sign_in')
+      await call('reels.visit.signedIn', { id, signedIn: true })
+      await until((r) => r.visit?.state === 'permission')
+      await call('reels.visit.allow', { id, allow: true })
+    }
+    await visit(whole)
+    await answered()
+    const first = await until((r) => r.script !== null && r.scriptWork === null)
+    const old = store().path(id, store().get(id).doc.own.recording as string)
+
+    const changed = await call('reels.shape', { id, shape: '16:9' })
+    expect(changed.visit).toEqual(first.visit)
+    expect(requests).toHaveLength(1)
+    await expect(call('reels.visit.start', { id, confirmed: false } as never)).rejects.toThrow('Confirm which AI')
+    expect(requests).toHaveLength(1)
+
+    await call('reels.visit.start', { id, confirmed: true })
+    // Nothing of the answers of the first visit is taken over.
+    await answered()
+    const again = await until((r) => r.visit?.state === 'done' && r.scriptWork === null)
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.doneSteps ?? []).toEqual([])
+    expect((requests[1]?.window.width ?? 0) > (requests[1]?.window.height ?? 0)).toBe(true)
+    expect(again.visit).toMatchObject({ shape: '16:9', recording: { approvedAt: null } })
+    expect(existsSync(old)).toBe(false)
+  })
+
   it('begins a new recording when the one before was removed', async () => {
     await visit(refusedAtThree)
     await until((r) => r.visit?.state === 'permission')

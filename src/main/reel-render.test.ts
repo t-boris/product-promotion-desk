@@ -6,12 +6,14 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { translateText } from '../shared/i18n'
 import type { Reel, ReelScope, ReelServicesView } from '../shared/reel'
+import type { MediaItem } from '../shared/types'
 import type { PostOrigin, StudioIdea } from '../shared/studio'
 import { postsVideoHref, postsVideoOf, reelHref, studioVideoOf } from '../renderer/src/route'
 import { ServiceRow, type KeyStep } from '../renderer/src/pages/ReelServicesCard'
 import { dropPost, keepPost, keptPost, type KeptPost } from '../renderer/src/pages/review/kept-post'
 import { emptyForm } from '../renderer/src/pages/review/DraftEditor'
-import { emptyQuickForm } from '../renderer/src/pages/review/quick/quick-form'
+import { chooseVideo, emptyQuickForm, quickInput } from '../renderer/src/pages/review/quick/quick-form'
+import { toAttachment } from '../renderer/src/pages/review/PostEditorParts'
 import { VideoActions } from '../renderer/src/pages/review/quick/OwnVideo'
 import { IdeaCard } from '../renderer/src/pages/studio/IdeaCard'
 import { ConfirmMakeView } from '../renderer/src/pages/studio/reel/ConfirmMakeSheet'
@@ -22,6 +24,8 @@ import { DeleteRecordingSheet, WholeRecording } from '../renderer/src/pages/stud
 import { RedoBox } from '../renderer/src/pages/studio/reel/RedoBox'
 import { ShapeChangeSheet } from '../renderer/src/pages/studio/reel/ShapeChangeSheet'
 import { DeleteShotSheet } from '../renderer/src/pages/studio/reel/ShotTools'
+import { openReel } from '../renderer/src/pages/studio/reel/start-reel'
+import { VisualLook } from '../renderer/src/pages/studio/reel/VisualCard'
 import { VideosListView } from '../renderer/src/pages/studio/reel/VideosList'
 import { keptPart, lackOf, nothingCaptured, readClock, sceneList, scriptBlock, siteOnly } from '../renderer/src/pages/studio/reel/reel-view'
 import { ESTIMATES, LIST, SCENES, SERVICES, STATES, VISITED, english, lacking, reelOf } from './reel-fixtures'
@@ -31,6 +35,7 @@ vi.hoisted(() => {
 })
 vi.mock('../renderer/src/use-hash', () => ({ useHash: () => window.location.hash }))
 
+import { drawScript } from './reel-subtitles'
 const nothing = (): void => undefined
 const deskOf = (reel: Reel, services: ReelServicesView | undefined = SERVICES): ReelDesk => ({ reel, services, engine: 'Codex', busy: false, act: async () => true, save: async () => true, go: nothing, askVisit: nothing })
 /** What the core says itself (why a step or a scene failed): its words and their Russian are the core's. */
@@ -58,6 +63,9 @@ function wordsOf(html: string): string[] {
   return found.filter((words) => /[A-Za-z]{2}/.test(words))
 }
 const russian = (html: string): string => wordsOf(html).map((text) => translateText(text, 'ru')).join('\n')
+
+// The words are drawn in a page of Electron; the drawing itself is a script, run here with a pen that notes where it draws.
+vi.mock('electron', () => ({ WebContentsView: class {} }))
 
 describe('every state of the page', () => {
   it.each(Object.keys(STATES))('%s is drawn, and no word of it stays in English', (name) => {
@@ -219,6 +227,166 @@ describe('the Studio, the post and the Settings', () => {
     expect(drawn[4]).not.toContain('<input')
     expect(russian(drawn[4])).toContain('Сохранён в Связке ключей')
     expect(russian(drawn[6])).toContain('Удалить ключ Google?')
+  })
+})
+
+describe('what the owner is told before a visit, a crop and a payment', () => {
+  const textOf = (html: string): string => wordsOf(html).join(' ')
+  /** The bright parts of a page: left, top, width and height in percent. */
+  const kept = (html: string): number[][] => [...html.matchAll(/class="reel-keep" style="left:([\d.]+)%;top:([\d.]+)%;width:([\d.]+)%;height:([\d.]+)%"/g)].map((m) => m.slice(1).map(Number))
+  const RESHAPED = { ...reelOf('visuals'), shape: '16:9' as const, visuals: reelOf('visuals').visuals.map((v) => (v.id === 'v6' ? { ...v, focus: { x: 0.5, y: 0.1 } } : v)) }
+  const drawn = (reel: Reel, element: ReactElement, services = SERVICES): string => renderToStaticMarkup(createElement(DeskContext.Provider, { value: deskOf(reel, services) }, element))
+
+  it('names the engine that reads the site, what it sees after the sign-in, and that this cannot be taken back', () => {
+    const html = inDesk('site-ask', createElement(ConsentSheet, { shape: '9:16', onClose: nothing }))
+    for (const words of ['Codex will read the pages of the site', 'including what is seen after signing in', 'What the engine has read cannot be taken back.', 'not what Codex has already read', 'The consent is for one visit. After you sign in, the application does not ask again.']) expect(textOf(html)).toContain(words)
+  })
+
+  it('shows what stays of the screenshots and the recording in another shape, and offers to keep it or to capture again', () => {
+    const html = drawn({ ...RESHAPED, shape: '9:16' }, createElement(ShapeChangeSheet, { shape: '16:9', onClose: nothing }))
+    // Four screenshots and the recording: the one that is used is cut around the place its scene shows, the others in the middle.
+    expect(kept(html)).toEqual([[0, 34.2, 100, 31.6], [0, 0, 100, 31.6], [0, 34.2, 100, 31.6], [0, 34.2, 100, 31.6], [0, 34.2, 100, 31.6]])
+    for (const words of ['only the bright part stays', 'Capture again…', 'Keep it, cropped', 'your consent is needed again', 'the sign-in and the permission']) expect(textOf(html)).toContain(words)
+  })
+
+  it('marks what stays on every card before the approval, as the scene will show it', () => {
+    const html = drawn(RESHAPED, createElement(ReelView, { desk: deskOf(RESHAPED) }))
+    expect(html).toContain('data-testid="reel-approve-visual"')
+    expect(textOf(html)).toContain('The edges of the frame will be cropped.')
+    expect(textOf(html).match(/in 16:9 the bright part stays/g)).toHaveLength(2)
+    const step = RESHAPED.visit!.steps[1]
+    const card = (move: 'in' | 'down'): number[] => {
+      const visual = { ...RESHAPED.visuals[5], move }
+      return kept(drawn({ ...RESHAPED, visuals: [visual] }, createElement(VisualLook, { visual, height: 200 })))[0]
+    }
+    expect(step.shot).toEqual({ width: 1080, height: 1920 })
+    expect(card('in')).toEqual([0, 0, 100, 31.6])
+    // A frame that goes down shows more of the screenshot than one that comes closer: that is said too.
+    expect(card('down')[3]).toBeGreaterThan(31.6)
+    expect(kept(drawn(RESHAPED, createElement(VisualLook, { visual: RESHAPED.visuals[6], height: 200 })))).toEqual([[0, 34.2, 100, 31.6]])
+  })
+
+  it('offers the languages and the voices of the chosen voice service, and no other', () => {
+    const optionsOf = (html: string, name: string): string[] => [...(html.split(`data-testid="${name}"`)[1]?.split('</select>')[0] ?? '').matchAll(/<option value="([^"]*)"/g)].map((m) => m[1])
+    const html = page('script')
+    expect(optionsOf(html, 'reel-language')).toEqual(SERVICES.voice[0].languages)
+    expect(optionsOf(html, 'reel-voice')).toEqual(SERVICES.voice[0].voices.map((voice) => voice.id))
+    const other = { ...SERVICES, voice: [{ ...SERVICES.voice[0], languages: ['en', 'de'], voices: [{ id: 'Puck', name: 'Puck', gender: 'male' as const, tone: 'Upbeat' }] }] }
+    const another = drawn({ ...reelOf('script'), voice: 'Puck' }, createElement(ReelView, { desk: deskOf(reelOf('script'), other) }), other)
+    expect(optionsOf(another, 'reel-voice')).toEqual(['Puck'])
+    expect(optionsOf(another, 'reel-language')).toEqual(['en', 'de'])
+  })
+
+  it('offers no music anywhere', () => {
+    for (const name of Object.keys(STATES)) expect(textOf(page(name)).replace(/and no background music|Music None/g, ''), name).not.toMatch(/music/i)
+    expect(textOf(page('ask'))).toContain('no background music')
+  })
+
+  it('plays the recording beside its approval, and opens a cut before anything is decided', () => {
+    for (const name of ['visuals', 'blocked']) expect(page(name), name).toContain('data-testid="reel-play"')
+    const whole = page('visuals').split('data-testid="reel-recording"')[1]
+    for (const part of ['data-testid="reel-play"', 'data-testid="reel-recording-approve"', 'data-testid="reel-cut"']) expect(whole).toContain(part)
+  })
+
+  it('shows for a video of the site alone the price and the receiver of the voice-over, and no video service', () => {
+    const sheet = (name: string, state: string): string => textOf(inDesk(state, createElement(ConfirmMakeView, { scope: { kind: 'video' }, estimate: ESTIMATES[name], onClose: nothing, onConfirm: nothing })))
+    const decoded = decode(inDesk('approved-site', createElement(ConfirmMakeView, { scope: { kind: 'video' }, estimate: ESTIMATES['confirm-site'], onClose: nothing, onConfirm: nothing })))
+    expect(decoded).toContain('Google Gemini Speech')
+    expect(decoded).not.toContain('Google Gemini Omni')
+    expect(decoded.match(/class="reel-bill"/g)).toHaveLength(1)
+    for (const words of ['Voice-over', 'less than $0.01', 'Who gets it', 'The text of the script']) expect(sheet('confirm-site', 'approved-site')).toContain(words)
+    const unknown = { ...ESTIMATES['confirm-site'], voice: { ...ESTIMATES['confirm-site'].voice!, usd: null } }
+    expect(textOf(inDesk('approved-site', createElement(ConfirmMakeView, { scope: { kind: 'video' }, estimate: unknown, onClose: nothing, onConfirm: nothing })))).toContain('Cannot be estimated')
+    // With animated scenes too, the screenshots are named among what is not sent, never among what is.
+    const mixed = sheet('confirm', 'approved')
+    expect(mixed).toContain('5 approved pictures and the text of the script')
+    expect(mixed).toMatch(/Not sent Screenshots of the site \(scene 4\)\. The screen recording \(scene 5\)\. They are added on this Mac\./)
+  })
+
+  it('says nothing of a missing video service when a video needs none', () => {
+    for (const how of ['service', 'key'] as const) {
+      const html = drawn(reelOf('approved-site'), createElement(ReelView, { desk: deskOf(reelOf('approved-site'), lacking('video', how)) }), lacking('video', how))
+      expect(html).not.toContain('data-testid="reel-lack"')
+      expect(html).toContain('You approved the script and all visuals.')
+    }
+    expect(page('noservice')).toContain('data-testid="reel-lack"')
+  })
+
+  it('tells beside each key field how to get that key', () => {
+    for (const role of ['video', 'voice'] as const) {
+      const none = lacking(role, 'key')[role][0]
+      const html = renderToStaticMarkup(createElement(ServiceRow, { service: none, startAt: 'look', error: null, checking: false, busy: false, onChoose: nothing, onSave: async () => true, onCheck: nothing, onRemove: nothing }))
+      const [, pair] = html.split('class="reel-key-pair"')
+      expect(pair).toContain('type="password"')
+      expect(pair).toMatch(/<details class="reel-how" open="">.*<ol>(<li>.*?<\/li>){4}<\/ol>/)
+      for (const words of ['Create API key', 'Set up billing', 'paste it into the field beside']) expect(pair).toContain(words)
+      expect(html).toContain(`data-testid="reel-key-open-${role}"`)
+    }
+  })
+
+  it('lists every scene of a finished video, of every kind, to watch it and to make it again', () => {
+    const rows = page('done').split('data-testid="reel-done-scene"').slice(1)
+    expect(rows).toHaveLength(6)
+    rows.forEach((row, i) => {
+      expect(row).toContain('Watch')
+      expect(row).toContain(`data-testid="reel-redo-${i + 1}"`)
+    })
+    expect(rows[3]).toContain('screenshot')
+    expect(rows[4]).toContain('screen recording')
+  })
+
+  it('puts the finished video into the post it was begun from, and nothing the owner wrote or chose is lost', () => {
+    const file = { id: 'mv', name: 'party.mp4', path: '/m/party.mp4', mime: 'video/mp4', sha256: 'x' } as MediaItem
+    const quick = { ...emptyQuickForm(), caption: 'Our party', altText: 'A room', picture: { name: 'a.png', path: '/m/a.png', mime: 'image/png', sha256: 'y', mediaId: 'ma' }, source: 'picture' as const }
+    const put = chooseVideo(quick, toAttachment(file))
+    expect(put).toEqual({ ...quick, source: 'video', video: { name: 'party.mp4', path: '/m/party.mp4', mime: 'video/mp4', sha256: 'x', mediaId: 'mv' } })
+    expect(quickInput(put)).toMatchObject({ text: 'Our party', attachments: [{ mediaId: 'mv' }] })
+    // One press: the button of the finished video leads back to that very post.
+    expect(page('done-post')).toMatch(/href="[^"]*"[^>]*data-testid="reel-to-post">Put into the post/)
+    expect(postsVideoOf(decode(/href="([^"]*)" data-testid="reel-to-post"/.exec(page('done-post'))?.[1] ?? ''))).toEqual({ formKey: 'k1', mediaId: 'mv' })
+  })
+
+  it('opens the same page of a video from a post: the one begun before, or a new one', async () => {
+    const asked: [string, unknown][] = []
+    let begun: unknown = null
+    const invoke = window.ppd!.invoke
+    window.ppd!.invoke = (async (method: string, args: unknown) => {
+      asked.push([method, args])
+      return { ok: true, result: method === 'reels.of' ? begun : { id: 'new' } }
+    }) as never
+    const origin = { kind: 'post' as const, originId: 'k1', title: 'Our party' }
+    try {
+      await openReel('p1', origin)
+      expect(asked).toEqual([['reels.of', { kind: 'post', originId: 'k1' }], ['reels.create', { productId: 'p1', origin }]])
+      expect(studioVideoOf(window.location.hash)).toBe('new')
+      begun = { id: 'old', video: null }
+      await openReel('p1', origin)
+      expect(studioVideoOf(window.location.hash)).toBe('old')
+      expect(asked).toHaveLength(3)
+    } finally {
+      window.ppd!.invoke = invoke
+      window.location.hash = '#/studio'
+    }
+  })
+
+  it.each([[1080, 1920], [1920, 1080], [1080, 1080], [1080, 1350]])('draws the subtitles whole inside a frame of %d by %d', (width, height) => {
+    const said = 'Tomorrow is the birthday, and nothing is ready at home, so a team comes in the morning and prepares everything for the guests.'
+    const plates: number[][] = []
+    const lines: [string, number, number][] = []
+    let font = 0
+    const pen = { set font(value: string) { font = Number(/(\d+)px/.exec(value)?.[1]) }, measureText: (text: string) => ({ width: text.length * font * 0.55 }), beginPath: nothing, fill: nothing, roundRect: (...box: number[]) => plates.push(box), fillText: (...line: [string, number, number]) => lines.push(line) }
+    const canvas = { width: 0, height: 0, getContext: () => pen, toDataURL: () => 'data:image/png;base64,' }
+    new Function('document', `return ${drawScript(said, { width, height })}`)({ createElement: () => canvas })
+    expect([canvas.width, canvas.height]).toEqual([width, height])
+    expect(lines.map(([text]) => text).join(' ')).toBe(said)
+    expect(lines.length).toBeLessThanOrEqual(3)
+    expect(font).toBeGreaterThanOrEqual(Math.min(width, height) * 0.03)
+    for (const [x, y, w, h] of plates) {
+      expect(x).toBeGreaterThanOrEqual(width * 0.03)
+      expect(x + w).toBeLessThanOrEqual(width * 0.97)
+      expect(y).toBeGreaterThan(height * 0.5)
+      expect(y + h).toBeLessThanOrEqual(height * 0.94)
+    }
   })
 })
 

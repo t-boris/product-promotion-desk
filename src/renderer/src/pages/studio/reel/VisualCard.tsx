@@ -47,7 +47,7 @@ export function VisualLook({ visual, height, span }: { visual: ReelVisual; heigh
     )
   }
   if (visual.source === 'recording' && recordingOf(reel)) return <RecordingPlayer from={span?.from ?? visual.from ?? 0} to={span?.to ?? visual.to ?? undefined} height={height} />
-  if (visual.source === 'screenshot' && step) return <ShotPicture step={step} height={height} shape={reel.shape} />
+  if (visual.source === 'screenshot' && step) return <ShotPicture step={step} height={height} shape={reel.shape} way={visual} />
   if (mark === 'approved' || mark === 'waits') return <VisualPicture visual={visual} height={height} />
   return (
     <ReelFrame size={size} height={height}>
