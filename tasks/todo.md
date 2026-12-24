@@ -2713,5 +2713,5 @@ Layout: the accepted preview. Everything new lives in `core/outreach`, `shared/o
 - [ ] C10. Live run on a copy with an imitation of the mail provider and both engines, full suite, release 1.13.0, install.
 
 ## Plan: asked by the owner on 2026-12-24, after the three open features
-- [ ] D1 marketing-assistant: when the conversation shows that Promotion Desk lacks something or something does not work, the assistant may offer an improvement: a card with a Markdown file the owner downloads (what is missing or broken, where, why it matters for the product, the proposal, how to check it). It sends and changes nothing. Requirement in MarkView, then code, both engines, Russian.
+- [x] D1 marketing-assistant: when the conversation shows that Promotion Desk lacks something or something does not work, the assistant may offer an improvement: a card with a Markdown file the owner downloads (what is missing or broken, where, why it matters for the product, the proposal, how to check it). It sends and changes nothing. Requirement in MarkView, then code, both engines, Russian.
 - [ ] D2 ai-video-reel-creation-from-script-to-finished (REQ-012..020, DEC-096..115 accepted, preview approved): read everything, check the facts of Google Veo, the voice service and the ffmpeg licence in the official documentation, plan by slices, build, prove, release.
