@@ -421,6 +421,16 @@ export function customersHref(studyId: string): string {
   return `${researchHref(studyId, 'answers')}?customers=1`
 }
 
+/** Link to the open search plan of a study. */
+export function searchPlanHref(studyId: string): string {
+  return `${researchHref(studyId, 'answers')}?plan=1`
+}
+
+/** Whether the address asks for the open search plan. */
+export function searchPlanAsked(hash: string): boolean {
+  return splitHash(hash).query.get('plan') === '1'
+}
+
 /** Whether the address asks for the customer answers of the study. */
 export function customersAsked(hash: string): boolean {
   return splitHash(hash).query.get('customers') === '1'

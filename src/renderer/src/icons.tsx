@@ -122,6 +122,13 @@ const GLYPHS = {
   // The score of a post and the number of its comments, on the card of the Feed.
   arrowUp: <path d="M8 13V3.5M4 7.25 8 3.25l4 4" />,
   comment: <path d="M2.75 3.75h10.5v6.5H8.4L5 13v-2.75H2.75z" />,
+  close: <path d="M4 4l8 8M12 4l-8 8" />,
+  assistant: (
+    <>
+      <path d="M3.25 3h9.5c.7 0 1.25.55 1.25 1.25v5.5c0 .7-.55 1.25-1.25 1.25H8l-3.25 2.5V11h-1.5C2.55 11 2 10.45 2 9.75v-5.5C2 3.55 2.55 3 3.25 3z" />
+      <path d="M5.25 5.75h5.5M5.25 8.25h3.5" />
+    </>
+  ),
   sparkles: (
     <>
       <path d="M6.5 2.75 7.6 6l3.25 1.1L7.6 8.2 6.5 11.45 5.4 8.2 2.15 7.1 5.4 6z" />

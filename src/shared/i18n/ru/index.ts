@@ -5,6 +5,7 @@
  */
 
 import { RU_ACCOUNT_CHECK } from './account-check'
+import { RU_ASSISTANT } from './assistant'
 import { RU_CLOUD } from './cloud'
 import { RU_LOCATION } from './location'
 import { RU_ACCOUNTS } from './accounts'
@@ -406,6 +407,7 @@ const MODULES: readonly Record<string, string>[] = [
   RU_AI_ACTIVITY,
   RU_ACCOUNT_CHECK,
   RU_CLOUD,
+  RU_ASSISTANT,
   RU_LOCATION,
   RU_EXTRA
 ]

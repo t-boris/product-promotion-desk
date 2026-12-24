@@ -20,6 +20,7 @@ import {
   RESEARCH_TABS,
   parseResearchHash,
   researchHref,
+  searchPlanAsked,
   storyAsked,
   type ResearchTab
 } from '../route'
@@ -194,7 +195,12 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
   const [saved, setSaved] = useState(false)
 
   // A link to one story (the assistant names its basis with such links) selects exactly that story.
-  const story = storyAsked(useHash())
+  const hash = useHash()
+  const story = storyAsked(hash)
+  const planAsked = searchPlanAsked(hash)
+  useEffect(() => {
+    if (planAsked) setSearchOpen(true)
+  }, [planAsked])
   useEffect(() => {
     if (story) setDrilldown({ label: 'Story the assistant refers to', evidenceIds: [story] })
   }, [story])

@@ -1,4 +1,6 @@
 import { memo, useState } from 'react'
+import { AssistantPanel, AssistantToggle } from './assistant/AssistantPanel'
+import { useAssistantOpen } from './assistant/open-state'
 import { AgentQuestionDialog } from './AgentQuestionDialog'
 import { AiPill } from './AiProgress'
 import { FeedCount } from './FeedCount'
@@ -98,6 +100,7 @@ const Shell = memo(function Shell() {
   const Current = (PAGES.find((p) => p.id === route) ?? PAGES[0]).component
 
   const engine = engines.data?.find((e) => e.id === settings.data?.engineId)
+  const assistantOpen = useAssistantOpen() && currentProduct !== null
   const attentionCount = currentProduct ? (attention.data?.length ?? 0) : 0
   const accountsBadge = accountsSummary(
     currentProduct ? peopleOfProduct(currentProduct.id, profiles.data ?? [], accounts.data ?? [], channels.data ?? []).accounts : (accounts.data ?? []),
@@ -129,7 +132,7 @@ const Shell = memo(function Shell() {
   )
 
   return (
-    <div className={`shell ${menuOpen ? '' : 'menu-closed'}`} data-testid="shell">
+    <div className={`shell ${menuOpen ? '' : 'menu-closed'}${assistantOpen ? ' with-assistant' : ''}`} data-testid="shell">
       {menuOpen && (
         <aside className="sidebar" data-testid="sidebar">
           {/* The band is as high as the toolbar: the window buttons are drawn by macOS at its left, the toggle sits at its right. */}
@@ -213,6 +216,7 @@ const Shell = memo(function Shell() {
             >
               {state?.paused ? 'Resume automation' : 'Pause automation'}
             </Button>
+            {currentProduct && <AssistantToggle key={currentProduct.id} productId={currentProduct.id} />}
             <LanguageSwitcher />
           </div>
         </header>
@@ -220,6 +224,7 @@ const Shell = memo(function Shell() {
           <Current />
         </main>
       </div>
+      {assistantOpen && currentProduct && <AssistantPanel key={currentProduct.id} product={currentProduct} page={route} />}
       <AgentQuestionDialog />
     </div>
   )

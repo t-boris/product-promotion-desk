@@ -116,6 +116,8 @@ export interface AssistantMemory {
   createdAt: IsoTime
   /** Set once the owner changed the words. */
   changedAt: IsoTime | null
+  /** The messages it was taken from. */
+  sources: Id[]
 }
 export const ASSISTANT_LIMITS = { message: 4000, memory: 400 } as const
 

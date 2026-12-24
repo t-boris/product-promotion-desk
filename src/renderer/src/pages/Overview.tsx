@@ -1,3 +1,4 @@
+import { LeadCard } from '../assistant/LeadCard'
 import { useMemo, useState } from 'react'
 import { overviewSuggestions } from '../../../shared/overview-suggestions'
 import type { Product } from '../../../shared/types'
@@ -73,6 +74,7 @@ function OverviewBody({ product, days }: { product: Product; days: number }) {
 
   return (
     <div className="overview" data-testid="overview">
+      <LeadCard productId={product.id} />
       <ErrorNote error={error} />
       {noChannels ? (
         <EmptyState

@@ -55,7 +55,7 @@ describe('study data for the assistant', () => {
   it('stops a limited search at its AI requests and keeps what was found', async () => {
     webFinds(app.engine, Array.from({ length: 6 }, (_, i) => ({ ...story, url: `https://site${i}.test/a` })))
     const view = await app.core.services.researchSearch!.run(ref, 1, plan, 3)
-    expect(app.engine.calls.length).toBeLessThanOrEqual(3)
+    expect(app.engine.calls.filter((task) => task.label.startsWith('research.')).length).toBeLessThanOrEqual(3)
     expect(view.results[0]!.status).toBe('interrupted')
     expect(app.core.services.researchEvidence!.list(ref).length).toBeGreaterThan(0)
   })

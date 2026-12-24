@@ -122,9 +122,13 @@ describe('the marketing assistant', () => {
     const done = await settled()
     expect(done.messages.map((message) => [message.role, message.body, message.status])).toEqual([['owner', 'Уборка после праздников', 'done'], ['assistant', 'Понял.', 'done']])
     expect(asked('assistant.chat')[1]).toMatchObject({ model: 'opus' })
+    let release = (): void => undefined
+    app.engine.on('assistant.chat', () => new Promise((resolve) => { release = () => resolve(JSON.stringify(chat())) }))
     await call('assistant.send', { productId, text: 'ещё', place })
+    await new Promise((resolve) => setTimeout(resolve, 5))
     await expect(call('assistant.send', { productId, text: 'и ещё', place })).rejects.toMatchObject({ code: 'invalid_state' })
     await call('assistant.stop', { productId })
+    release()
     expect((await settled()).messages.at(-1)).toMatchObject({ status: 'failed', error: 'You stopped the assistant.' })
     await expect(call('assistant.send', { productId, text: '  ', place })).rejects.toMatchObject({ code: 'invalid_input' })
   })
@@ -228,7 +232,7 @@ describe('the marketing assistant', () => {
 
   it('remembers the owner\'s words with their source, corrects them, and keeps them to the product', async () => {
     const [entry] = (await say('Мы работаем только по выходным', { remember: ['Работают только по выходным.'] })).memory
-    expect(entry).toMatchObject({ text: 'Работают только по выходным.', changedAt: null })
+    expect(entry).toMatchObject({ text: 'Работают только по выходным.', changedAt: null, sources: [(await view()).messages[0]!.id] })
     await say('Повторю: выходные', { remember: ['работают только по выходным'] })
     expect((await view()).memory).toHaveLength(1)
     await call('assistant.memory.save', { productId, id: entry!.id, text: 'Работают каждый день' })

@@ -135,7 +135,10 @@ export class AssistantStore {
   // ───────────── memory ─────────────
 
   memory(productId: Id): AssistantMemory[] {
-    return this.core.db.prepare('SELECT id, entry AS text, created_at AS createdAt, changed_at AS changedAt FROM assistant_memory WHERE product_id = ? ORDER BY rowid').all(productId) as AssistantMemory[]
+    const sources = this.core.db.prepare(`SELECT l.memory_id AS memoryId, m.id FROM assistant_memory_messages l JOIN assistant_messages m ON m.id = l.message_id
+      WHERE m.product_id = ? AND m.role = 'owner' ORDER BY m.rowid`).all(productId) as { memoryId: Id; id: Id }[]
+    return (this.core.db.prepare('SELECT id, entry AS text, created_at AS createdAt, changed_at AS changedAt FROM assistant_memory WHERE product_id = ? ORDER BY rowid').all(productId) as Omit<AssistantMemory, 'sources'>[])
+      .map((entry) => ({ ...entry, sources: sources.filter((source) => source.memoryId === entry.id).map((source) => source.id) }))
   }
   /** Keeps what the owner said. A fact already kept only gains the message as one more source. */
   remember(productId: Id, entries: string[], sourceId: Id): void {
