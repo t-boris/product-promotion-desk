@@ -3,7 +3,7 @@
 // the owner creates from a card.
 import { ApiError } from '../../shared/api'
 import { ASSISTANT_LIMITS, ASSISTANT_SCREENS, CARD_LIMITS, type AssistantPlace, type AssistantProposal, type AssistantView, type SearchEnd, type SearchSummary, type StudyCard } from '../../shared/assistant'
-import { searchSources, visibleText, type SearchPlan, type StudyRef } from '../../shared/research'
+import { searchSources, visibleText, type ResearchStudy, type SearchPlan, type StudyRef } from '../../shared/research'
 import { translateText } from '../../shared/i18n/translate'
 import type { Id } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
@@ -379,7 +379,8 @@ export class Assistant {
       stories: current.sample.stories.evidenceIds.length, customers: this.core.services.researchCustomers!.list(ref).length,
       assumptions: current.assumptions.filter((item) => item.inCurrentQuestion).map((item) => ({ statement: item.statement, state: item.state, support: item.support.evidenceIds.length, counter: item.counter.evidenceIds.length })),
       learned: [], early: [], judgement: study.changeCondition ? { condition: study.changeCondition, value: 'too_early', text: '', stories: [] } : null,
-      recommendation: '', reason: '', next: 'more', where: 'research', detail: ended.detail
+      recommendation: '', reason: '', next: 'more', where: 'research',
+      detail: ended.end === 'stopped' ? this.stopReason(study) : ended.detail
     }
     // Without a new story there is nothing for the AI to read: the program says how the search ended and what to try, and the last judgement of
     // the condition stands while its stories do.
@@ -395,6 +396,14 @@ export class Assistant {
       if (!read) this.notifySearch(ref, id, summary)
       this.core.events.changed('assistant')
     }
+  }
+
+  /** Why a search was stopped: a search says only that it was, and the state of the study and of this computer say why. */
+  private stopReason({ paused, stage }: ResearchStudy): string {
+    if (paused) return 'The study is paused.'
+    if (stage === 'ended') return 'The study is ended.'
+    if (!this.core.acceptsNewWork()) return 'This computer cannot start work right now.'
+    return 'You stopped it, or changed the question of the study while it was running.'
   }
 
   /** A search that brought stories or needs the owner (`unread`: why its summary failed); one that ended with nothing new, or by the owner's Stop, only waits in the panel. */
