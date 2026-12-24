@@ -2,7 +2,7 @@
 type: feature
 id: ai-video-reel-creation-from-script-to-finished
 title: AI video (Reel) creation from script to finished clip
-status: active
+status: resolved
 owner: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created from the feature intake
