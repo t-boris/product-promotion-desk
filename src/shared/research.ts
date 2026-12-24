@@ -154,6 +154,8 @@ export interface SearchResult {
   detail?: string
   /** Found addresses the program discarded because they belong to an excluded place, by place. Absent when none was. */
   excluded?: { place: string; count: number }[]
+  /** Found pages left out because a part of their site is excluded and nothing tells which part they belong to. Absent when none was. */
+  unplaced?: number
 }
 
 export interface SearchView {
@@ -171,6 +173,14 @@ export function searchSources(plan: SearchPlan): SearchSource[] {
     ...plan.channelIds.map((channelId) => ({ kind: 'community' as const, channelId })),
     ...plan.links.map(({ url, channelId }) => ({ kind: 'link' as const, url, channelId }))
   ]
+}
+
+/** Why a source of a search gave nothing, in the application's words; null when it worked. One that needs the owner's sign-in is said first. */
+export function sourceTrouble(results: readonly { status: SearchStatus; issue?: SearchResult['issue']; found: number; detail?: string; web: boolean }[]): string | null {
+  const signIn = results.find((result) => (result.status === 'login' && !result.found) || (result.issue === 'login' && !result.web))
+  if (signIn) return signIn.detail ?? 'A source of the search needs you to sign in.'
+  const broken = results.find((result) => !result.found && ['unreachable', 'failed', 'partial'].includes(result.status))
+  return broken ? broken.detail ?? 'A source of the search could not be read.' : null
 }
 
 export function retryable(status: SearchStatus): boolean {
