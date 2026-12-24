@@ -15,7 +15,7 @@ import { DESCRIPTION_MAX, cleanFocus, drawPrompt, famousPrompt, isMove, readFamo
 import { hashOf, type ReelDoc, type ReelStore, type StoredReel } from './store'
 
 const EXTENSION: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' }
-const REFUSED_FAMOUS = 'This describes a real, famous person or somebody else\'s character. Describe a person who does not exist.'
+export const REFUSED_FAMOUS = 'This describes a real, famous person or somebody else\'s character. Describe a person who does not exist.'
 export const CLOSED = 'The application was closed before this was finished. Start it again.'
 
 export const scenesHash = (scenes: readonly ReelScene[]): string => hashOf(scenes.map((s) => [s.id, s.kind, s.title, s.shown, s.happens]))

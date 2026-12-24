@@ -13,10 +13,10 @@ import type { Core } from '../core'
 import { newId } from '../db/database'
 import { SPEECH_TAIL, assemble, movingClip, probe, stillClip, timing, trimSpeech } from './assembly'
 import { ServiceError, VIDEO_MAX_PICTURES, VIDEO_USD_PER_SECOND, VOICE_USD_PER_SECOND, serviceShape } from './google'
-import { directionsPrompt, readDirections, videoPrompt, type DirectedScene } from './prompts'
+import { directionsPrompt, famousPrompt, readDirections, readFamous, videoPrompt, type DirectedScene } from './prompts'
 import { GOOGLE, type ReelServices } from './services'
 import { approvalHash, busy, hashOf, type ReelDoc, type ReelStore, type SiteLook, type StoredReel, type StoredTake } from './store'
-import { CLOSED } from './visuals'
+import { CLOSED, REFUSED_FAMOUS } from './visuals'
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const refusedBy = (error: unknown): 'failed' | 'refused' => (error instanceof ServiceError && error.kind === 'refused' ? 'refused' : 'failed')
@@ -59,9 +59,13 @@ function usable(doc: ReelDoc, scene: ReelScene, seconds: number): StoredTake | n
   return take && take.raw && take.hash === sceneHash(doc, scene) && take.rawSeconds >= seconds - 0.6 ? take : null
 }
 
+/** A scene that was ordered and paid for, and is still to be collected. */
+const ordered = (doc: ReelDoc, scene: ReelScene, remark: string): boolean => doc.own.orders[scene.id]?.hash === sceneHash(doc, scene) && doc.own.orders[scene.id]?.remark === remark
+
 export class ReelMaker {
   /** The videos being made now in this run of the application. */
   private readonly running = new Map<Id, AbortController>()
+  private readonly runs = new Set<Promise<void>>()
 
   constructor(
     private readonly core: Core,
@@ -89,14 +93,14 @@ export class ReelMaker {
     if (scope.kind === 'scene' && (!one || one.kind !== 'animated')) throw new ApiError('invalid_input', 'Only an animated scene is made again by the video service.')
     const animated = scenes.filter((scene) => scene.kind === 'animated')
     // What was ordered and not collected is paid for already; a scene made again is always a new order.
-    const wanted = one ? [one] : animated.filter((scene) => !usable(doc, scene, lengthOf(doc, scene)) && doc.own.orders[scene.id]?.hash !== sceneHash(doc, scene))
+    const wanted = one ? [one] : animated.filter((scene) => !usable(doc, scene, lengthOf(doc, scene)) && !ordered(doc, scene, ''))
     const seconds = wanted.reduce((sum, scene) => sum + orderedSeconds(lengthOf(doc, scene)), 0)
     const silent = one ? [] : scenes.filter((scene) => doc.own.voices[scene.id]?.hash !== voiceHash(doc, scene))
     const people = [...new Set(wanted.flatMap((scene) => picturesOf(doc, scene.id)).filter((v) => v.source === 'own' && v.person === 'yes').map((v) => v.name))]
     const numbers = (list: readonly ReelScene[]): number[] => list.map((scene) => this.number(doc, scene.id))
     const needsVideo = wanted.length > 0 ? this.services.missing('video') : null
-    // The voice is a part of every video, so its key is asked for even when the words are spoken already only if something is still to be spoken.
-    const needsVoice = silent.length > 0 ? this.services.missing('voice') : null
+    // The voice is a part of every video: without its key nothing is made and nothing is paid for, even when the words are spoken already.
+    const needsVoice = this.services.missing('voice')
     const body: Omit<ReelEstimate, 'key'> = {
       video: wanted.length > 0 ? { service: this.services.label('video'), usd: Math.round(seconds * VIDEO_USD_PER_SECOND * 100) / 100, seconds, sceneNumbers: numbers(wanted), pictures: new Set(wanted.flatMap((scene) => picturesOf(doc, scene.id)).map((v) => v.id)).size, people } : null,
       voice: silent.length > 0 ? { service: this.services.label('voice'), usd: Math.max(0.01, Math.ceil(silent.reduce((sum, scene) => sum + wordsSeconds(scene.words), 0) * VOICE_USD_PER_SECOND * 100) / 100), sceneNumbers: numbers(silent) } : null,
@@ -122,7 +126,7 @@ export class ReelMaker {
   private launch(id: Id, work: (signal: AbortSignal) => Promise<void>): void {
     const stop = new AbortController()
     this.running.set(id, stop)
-    void work(stop.signal)
+    const run = work(stop.signal)
       .catch((error) => {
         this.core.log.error('studio', `Making a video failed: ${words(error)}`)
         this.store.editIfKept(id, (doc) => {
@@ -135,7 +139,9 @@ export class ReelMaker {
       })
       .finally(() => {
         if (this.running.get(id) === stop) this.running.delete(id)
+        this.runs.delete(run)
       })
+    this.runs.add(run)
   }
 
   /** Makes what the owner was shown and confirmed. */
@@ -166,16 +172,18 @@ export class ReelMaker {
         assembly: { state: 'waiting', problem: null }
       }
     })
-    this.launch(id, (signal) => this.whole(id, signal))
+    const priced = new Set((reel.doc.script?.scenes ?? []).filter((_, i) => estimate.video?.sceneNumbers.includes(i + 1)).map((scene) => scene.id))
+    this.launch(id, (signal) => this.whole(id, priced, signal))
     return reel
   }
 
   // ───────────── the steps ─────────────
 
-  private async whole(id: Id, signal: AbortSignal): Promise<void> {
+  /** `priced`: the scenes whose price the owner saw and confirmed. No other scene is ordered. */
+  private async whole(id: Id, priced: ReadonlySet<Id>, signal: AbortSignal): Promise<void> {
     const seconds = await this.voice(id, signal)
     if (!seconds) return
-    if (!(await this.animate(id, seconds, signal))) return
+    if (!(await this.animate(id, seconds, priced, signal))) return
     await this.finish(id, signal)
   }
 
@@ -249,18 +257,38 @@ export class ReelMaker {
   }
 
   /** The animated scenes, two at a time. A scene that fails does not stop the others: what is paid for is always collected. */
-  private async animate(id: Id, seconds: readonly number[], signal: AbortSignal): Promise<boolean> {
+  private async animate(id: Id, seconds: readonly number[], priced: ReadonlySet<Id>, signal: AbortSignal): Promise<boolean> {
     const { doc } = this.store.get(id)
     const scenes = doc.script?.scenes ?? []
     const queue = scenes.map((scene, i) => ({ scene, seconds: seconds[i] ?? scene.seconds })).filter((item) => item.scene.kind === 'animated')
-    const missing = queue.filter((item) => {
-      if (!usable(doc, item.scene, item.seconds)) return true
-      this.piece(id, item.scene.id, 'ready')
+    let failed = false
+    const wanted = queue.filter((item) => {
+      if (usable(doc, item.scene, item.seconds)) {
+        this.piece(id, item.scene.id, 'ready')
+        return false
+      }
+      if (priced.has(item.scene.id) || ordered(doc, item.scene, '')) return true
+      // The new words turned out longer than the scene that is kept: it is made anew only after its price was shown.
+      failed = true
+      this.piece(id, item.scene.id, 'failed', 'The new words last longer than this scene. Make the video again: you will see the price of a longer scene first.')
       return false
     })
-    const toOrder = missing.filter((item) => doc.own.orders[item.scene.id]?.hash !== sceneHash(doc, item.scene))
-    const directions = await this.directions(doc, toOrder.map((item) => this.directed(doc, item.scene, '')), id)
-    let failed = false
+    const toOrder = wanted.filter((item) => !ordered(doc, item.scene, ''))
+    let refused: string[]
+    try {
+      refused = await this.famous(id, toOrder.map((item) => this.directed(doc, item.scene, '')))
+    } catch (error) {
+      for (const item of wanted) this.piece(id, item.scene.id, 'failed', words(error))
+      this.fail(id, () => undefined)
+      return false
+    }
+    const missing = wanted.filter((item) => {
+      if (!refused.includes(String(this.number(doc, item.scene.id)))) return true
+      failed = true
+      this.piece(id, item.scene.id, 'refused', REFUSED_FAMOUS)
+      return false
+    })
+    const directions = await this.directions(doc, missing.filter((item) => toOrder.includes(item)).map((item) => this.directed(doc, item.scene, '')), id)
     // A key or an account that does not work fails every scene the same way: the rest is not even tried.
     let hopeless: string | null = null
     const work = async (): Promise<void> => {
@@ -291,6 +319,13 @@ export class ReelMaker {
 
   private directed(doc: ReelDoc, scene: ReelScene, remark: string): DirectedScene {
     return { n: this.number(doc, scene.id), shown: scene.shown, happens: scene.happens, remark, pictures: picturesOf(doc, scene.id).map((v) => ({ name: v.name, kind: v.kind })) }
+  }
+
+  /** The numbers of the scenes that ask for somebody famous: they are not sent to the video service. */
+  private async famous(id: Id, scenes: readonly DirectedScene[]): Promise<string[]> {
+    if (scenes.length === 0) return []
+    const texts = scenes.map((scene) => ({ key: String(scene.n), text: [scene.remark, scene.shown, scene.happens].filter(Boolean).join('. ') }))
+    return askWithRepair(this.core.engines.require(), { label: 'reel.people', title: 'Checking that nobody famous is shown', subject: id, prompt: famousPrompt(texts), timeoutMs: 3 * 60_000 }, readFamous(texts.map((t) => t.key)), {})
   }
 
   /** The scenes in English for the service. Without them the owner's own words go: the service reads other languages too, only less exactly. */
@@ -351,10 +386,23 @@ export class ReelMaker {
     const take: ReelTake = { id: takeId, sceneId: scene.id, kind: scene.kind, seconds: made.seconds, createdAt: this.core.clock.now().toISOString(), remark: made.remark }
     this.store.edit(id, (now) => {
       now.takes.push(take)
-      now.own.takes[takeId] = { file, raw: made.raw, rawSeconds: made.rawSeconds, hash: made.hash, look: made.look, shotStep: scene.kind === 'screenshot' ? (site?.shotStep ?? null) : null, fromRecording: scene.kind === 'recording' }
+      now.own.takes[takeId] = { file, raw: made.raw, rawSeconds: made.rawSeconds, hash: made.hash, look: made.look, shape: doc.shape ?? '9:16', shotStep: scene.kind === 'screenshot' ? (site?.shotStep ?? null) : null, fromRecording: scene.kind === 'recording' }
       delete now.own.orders[scene.id]
     })
     return takeId
+  }
+
+  /** A version made for another shape of the video is cut to the new one from what the service returned: nothing is paid for. */
+  private async reframe(id: Id, scene: ReelScene, take: StoredTake, signal: AbortSignal): Promise<void> {
+    const file = `take-${newId()}.mp4`
+    const { doc } = this.store.get(id)
+    await this.clip(id, doc, scene, take, take.seconds, this.store.path(id, file), signal)
+    this.store.edit(id, (now) => {
+      const own = now.own.takes[take.id]
+      if (!own) return
+      this.store.drop(id, own.file)
+      Object.assign(own, { file, shape: doc.shape ?? '9:16' })
+    })
   }
 
   private async clip(id: Id, doc: ReelDoc, scene: ReelScene, made: { raw: string | null; look: SiteLook | null }, seconds: number, out: string, signal: AbortSignal): Promise<void> {
@@ -416,6 +464,11 @@ export class ReelMaker {
           take = storedTake(doc, takeId)
         }
         if (!take) throw new ApiError('invalid_state', `Scene ${i + 1} was not made yet.`)
+        if (scene.kind === 'animated' && take.shape !== undefined && take.shape !== (doc.shape ?? '9:16')) {
+          await this.reframe(id, scene, take, signal)
+          doc = this.store.get(id).doc
+          take = storedTake(doc, take.id) as StoredTake
+        }
         this.piece(id, scene.id, 'ready')
         let clip = this.store.path(id, take.file)
         // A version made for another length of the scene is cut anew from what the service returned.
@@ -489,8 +542,10 @@ export class ReelMaker {
     const { doc } = this.store.get(id)
     const scene = doc.script?.scenes.find((s) => s.id === sceneId)
     if (!scene) return
-    const directions = await this.directions(doc, [this.directed(doc, scene, remark)], id)
     try {
+      const directed = this.directed(doc, scene, remark)
+      if (!ordered(doc, scene, remark) && (await this.famous(id, [directed])).length > 0) throw new ApiError('refused', REFUSED_FAMOUS)
+      const directions = await this.directions(doc, [directed], id)
       const takeId = await this.order(id, scene, storedTake(doc, doc.current[sceneId])?.seconds ?? scene.seconds, remark, directions.get(this.number(doc, sceneId)) ?? null, signal)
       this.compare(id, takeId)
     } catch (error) {
@@ -563,8 +618,10 @@ export class ReelMaker {
     this.running.get(id)?.abort()
   }
 
-  stopAll(): void {
+  /** The application waits for this before it closes the database: the number of a paid order is written down. */
+  async stopAll(): Promise<void> {
     for (const stop of this.running.values()) stop.abort()
+    await Promise.all(this.runs)
   }
 
   /** What an earlier run left in the middle says so. What was ordered stays written down and is collected when the owner goes on. */

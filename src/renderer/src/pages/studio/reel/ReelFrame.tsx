@@ -50,5 +50,5 @@ export function ShotPicture({ step, height, shape = null }: { step: VisitStep; h
 export function VisualPicture({ visual, height }: { visual: ReelVisual; height: number }) {
   const { reel } = useDesk()
   const size = visual.width && visual.height ? { width: visual.width, height: visual.height } : REEL_SIZE[reel.shape ?? '9:16']
-  return <ReelPicture file={{ kind: 'visual', visualId: visual.id }} stamp={visual.picture} size={size} height={height} name={visual.name} kept={keptPart(size, reel.shape)} />
+  return <ReelPicture file={{ kind: 'visual', visualId: visual.id }} stamp={visual.picture} size={size} height={height} name={visual.name} kept={keptPart(size, reel.shape, visual.source === 'screenshot' ? visual.focus : undefined)} />
 }

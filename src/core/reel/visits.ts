@@ -16,6 +16,7 @@ import { runVisit, type VisitEnd } from './visit-runner'
 import { settle } from './visuals'
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const CLOSED = 'The application was closed during the visit.'
 /** The browser session of a video's visit: its own, never an account's. */
 export const visitPartition = (id: Id): string => `persist:reel-${id}`
 
@@ -31,6 +32,8 @@ const newStep = (n: number, title: string): VisitStep => ({ n, title, state: 'wa
 
 export class ReelVisits {
   private readonly live = new Map<Id, Live>()
+  /** The visits under way, until the last of what they captured is kept. */
+  private readonly runs = new Set<Promise<void>>()
 
   constructor(
     private readonly core: Core,
@@ -54,7 +57,7 @@ export class ReelVisits {
       now.stage = 'visit'
       now.visit = { state: 'running', shape, engine: engine.label, startedAt: this.core.clock.now().toISOString(), url: null, steps: [], permission: null, stop: null, recordingNow: false, recordedSeconds: 0, recording: null, carriedOn: null }
     })
-    void this.run(id, false)
+    this.launch(id, false)
     return reel
   }
 
@@ -81,6 +84,13 @@ export class ReelVisits {
     }
   }
 
+  private launch(id: Id, again: boolean): void {
+    const run = this.run(id, again)
+      .catch((error) => this.core.log.error('studio', `A visit to a site for a video failed: ${words(error)}`))
+      .finally(() => this.runs.delete(run))
+    this.runs.add(run)
+  }
+
   private async run(id: Id, again: boolean): Promise<void> {
     const stop = new AbortController()
     const live: Live = { stop, page: null, signIn: null, permission: null }
@@ -88,7 +98,8 @@ export class ReelVisits {
     const { doc } = this.store.get(id)
     const visit = doc.visit as ReelVisit
     const frames = join(await this.store.ensureFolder(id), 'visit')
-    const before = again ? (visit.recording?.seconds ?? 0) : 0
+    // The time goes on from the recording that is kept; a removed one left nothing to go on from.
+    const before = again && doc.own.recording ? (visit.recording?.seconds ?? 0) : 0
     const set = (change: (visit: ReelVisit, doc: ReelDoc) => void): void => this.store.editIfKept(id, (now) => (now.visit ? change(now.visit, now) : undefined))
     const step = (now: ReelVisit, n: number): VisitStep | undefined => now.steps.find((s) => s.n === n)
     let end: VisitEnd | null = null
@@ -159,7 +170,8 @@ export class ReelVisits {
       await rm(frames, { recursive: true, force: true })
       this.live.delete(id)
     }
-    const ended = stop.signal.aborted ? 'owner' : (end?.ended ?? 'failed')
+    const closed = stop.signal.reason === CLOSED
+    const ended = closed ? 'interrupted' : stop.signal.aborted ? 'owner' : (end?.ended ?? 'failed')
     set((now, all) => {
       now.recordingNow = false
       now.permission = null
@@ -168,7 +180,7 @@ export class ReelVisits {
       else {
         const at = end?.step ?? open?.n ?? 1
         now.state = 'stopped'
-        now.stop = { step: at, kind: ended, reason: end?.reason || problem }
+        now.stop = { step: at, kind: ended, reason: closed ? CLOSED : end?.reason || problem }
         for (const s of now.steps) if (s.state === 'running' || s.state === 'owner' || (s.n === at && s.state === 'waiting')) s.state = ended === 'refused' ? 'refused' : 'failed'
       }
       for (const visual of all.visuals) if (visual.source === 'screenshot' || visual.source === 'recording') settle(all, visual)
@@ -187,7 +199,7 @@ export class ReelVisits {
       if (!now.visit) return this.store.drop(id, file)
       this.store.drop(id, now.own.recording)
       now.own.recording = file
-      now.visit.recording = { seconds: made.seconds, width: made.width, height: made.height, cuts: now.visit.recording?.cuts ?? [], approvedAt: null, removed: false }
+      now.visit.recording = { seconds: made.seconds, width: made.width, height: made.height, cuts: old ? (now.visit.recording?.cuts ?? []) : [], approvedAt: null, removed: false }
       now.visit.recordedSeconds = made.seconds
     })
   }
@@ -246,8 +258,10 @@ export class ReelVisits {
     return this.store.get(id)
   }
 
-  stopAll(): void {
-    for (const live of this.live.values()) live.stop.abort()
+  /** The application waits for this before it closes the database: what was captured is kept. */
+  async stopAll(): Promise<void> {
+    for (const live of this.live.values()) live.stop.abort(CLOSED)
+    await Promise.all(this.runs)
   }
 
   running(id: Id): boolean {
@@ -267,7 +281,7 @@ export class ReelVisits {
         now.stage = 'visit'
         for (const step of now.visit.steps) if (step.state !== 'done') step.state = 'waiting'
       })
-      void this.run(id, true)
+      this.launch(id, true)
       return reel
     }
     if (next !== 'captured' && next !== 'without') throw new ApiError('invalid_input', 'Choose how to go on.')
@@ -341,6 +355,7 @@ export class ReelVisits {
       this.store.drop(id, doc.own.recording)
       doc.own.recording = null
       Object.assign(recording, { removed: true, approvedAt: null })
+      for (const step of doc.visit?.steps ?? []) Object.assign(step, { from: null, to: null })
       this.dropTakes(id, doc, (take) => take.fromRecording)
       this.settled(doc)
     })
@@ -364,7 +379,7 @@ export class ReelVisits {
     visit.state = 'stopped'
     visit.recordingNow = false
     visit.permission = null
-    visit.stop = { step: open?.n ?? 1, kind: 'interrupted', reason: 'The application was closed during the visit.' }
+    visit.stop = { step: open?.n ?? 1, kind: 'interrupted', reason: CLOSED }
     if (open) open.state = 'failed'
   }
 

@@ -7,7 +7,7 @@ import { renameSync, rmSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ApiError } from '../../shared/api'
-import type { FrameMove, Reel, ReelListItem, ReelOrigin, ReelTake } from '../../shared/reel'
+import type { FrameMove, Reel, ReelListItem, ReelOrigin, ReelShape, ReelTake } from '../../shared/reel'
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
 import { newId } from '../db/database'
@@ -27,6 +27,8 @@ export interface StoredTake extends ReelTake {
   fromRecording: boolean
   /** For a scene of the site's material made again: how it is shown, kept with the visual when the owner chooses this version. */
   look: SiteLook | null
+  /** The shape its file was cut to; versions made before 1.14.1 do not say. */
+  shape?: ReelShape
 }
 
 export interface SiteLook {
@@ -71,6 +73,8 @@ export interface ReelPrivate {
   voices: Record<Id, StoredVoice>
   /** The versions of the scenes and the words that are in the finished video. */
   assembled: string | null
+  /** The language before the one the script is being written anew in: it comes back when that fails or is stopped. */
+  languageBefore?: string
 }
 
 export type ReelDoc = Omit<Reel, 'id' | 'productId' | 'approval' | 'createdAt' | 'updatedAt'> & { own: ReelPrivate }

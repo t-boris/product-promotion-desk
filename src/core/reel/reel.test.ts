@@ -156,6 +156,25 @@ describe('the script', () => {
     expect((await call('reels.get', { id: reel.id })).script).toEqual(reel.script)
   })
 
+  it('is written anew when the language changes, and the language comes back when that fails', async () => {
+    const reel = await scripted()
+    await call('reels.script.accept', { id: reel.id })
+    const ids = reel.script?.scenes.map((s) => s.id) ?? []
+    engine().on('reel.script.change', JSON.stringify({ title: 'T', scenes: [scene(1, { id: ids[0], words: 'Palabras uno.' }), scene(2, { id: ids[1], words: 'Palabras dos.' })] }))
+    expect((await call('reels.update', { id: reel.id, language: 'es' })).scriptWork).toBe('changing')
+    const spanish = await until(reel.id, (r) => r.scriptWork === null)
+    expect(spanish.language).toBe('es')
+    expect(spanish.script?.acceptedAt).toBeNull()
+    expect(spanish.script?.scenes.map((s) => [s.id, s.words])).toEqual([[ids[0], 'Palabras uno.'], [ids[1], 'Palabras dos.']])
+    expect(engine().calls.find((c) => c.label === 'reel.script.change')?.prompt).toContain('Spanish')
+    engine().on('reel.script.change', 'nothing useful')
+    await call('reels.update', { id: reel.id, language: 'en' })
+    const failed = await until(reel.id, (r) => r.scriptWork === null)
+    expect(failed).toMatchObject({ language: 'es' })
+    expect(failed.scriptProblem).toBeTruthy()
+    expect(failed.script?.scenes[0]?.words).toBe('Palabras uno.')
+  })
+
   it('refuses scenes the site has nothing for, and scripts that are too long', () => {
     const read = readScript({ host: 'x.com', steps: [{ n: 1, title: 'Home', saw: 'A page', shot: true, from: null, to: null }], notDone: [], recordingSeconds: null })
     expect(read({ title: 'T', scenes: [scene(1, { kind: 'screenshot', step: 2 })] })).toMatchObject({ ok: false })
@@ -344,6 +363,74 @@ describe('making the video', () => {
     expect(done.current[second]).toBe(compare.redo?.newTakeId)
     expect(done.video?.mediaId).not.toBe(reel.video?.mediaId)
     expect(paid('omni')).toHaveLength(orders + 1)
+  })
+
+  /** New words for a scene, accepted and approved again. */
+  async function reworded(reel: Reel, words: string): Promise<void> {
+    const scenes = (reel.script?.scenes ?? []).map((s, i) => (i === 0 ? { ...s, words } : s))
+    await call('reels.script.save', { id: reel.id, scenes })
+    await call('reels.script.accept', { id: reel.id })
+    await call('reels.approve', { id: reel.id })
+  }
+
+  it('never orders a scene whose price was not shown: words that came out longer stop before it', async () => {
+    await keys()
+    const reel = await make((await approved()).id)
+    const orders = paid('omni').length
+    await reworded(reel, 'Other words of the scene.')
+    expect((await call('reels.estimate', { id: reel.id, scope: { kind: 'video' } })).video).toBeNull()
+    play.spoken = 6.5
+    const stopped = await make(reel.id)
+    expect(paid('omni')).toHaveLength(orders)
+    expect(stopped.making).toMatchObject({ state: 'failed', voice: { state: 'ready' }, scenes: [{ state: 'failed', problem: expect.stringContaining('price of a longer scene') }, { state: 'ready' }] })
+    expect((await call('reels.estimate', { id: reel.id, scope: { kind: 'video' } })).video).toMatchObject({ sceneNumbers: [1], seconds: 7 })
+    expect((await make(reel.id)).making?.state).toBe('done')
+    expect(paid('omni')).toHaveLength(orders + 1)
+  })
+
+  it('makes nothing without the key of the voice, even when the words are spoken already', async () => {
+    await keys()
+    const { id } = await approved()
+    play.video = 'refused'
+    await make(id)
+    const orders = paid('omni').length
+    play.video = 'ok'
+    await call('reels.services.removeKey', { role: 'voice', serviceId: 'google-gemini' })
+    const estimate = await call('reels.estimate', { id, scope: { kind: 'video' } })
+    expect(estimate).toMatchObject({ voice: null, missing: 'voice_key' })
+    await expect(call('reels.make', { id, scope: { kind: 'video' }, key: estimate.key })).rejects.toThrow('every video has a voice-over')
+    expect(paid('omni')).toHaveLength(orders)
+  })
+
+  it('cuts the scenes it has to another shape without paying for them again', async () => {
+    await keys()
+    const reel = await make((await approved()).id)
+    const orders = paid('omni').length
+    const store = new ReelStore(world.core)
+    const files = Object.values(store.get(reel.id).doc.own.takes).map((take) => take.file)
+    await call('reels.shape', { id: reel.id, shape: '4:5' })
+    for (const visual of reel.visuals) await call('reels.visuals.approve', { id: reel.id, visualId: visual.id, approved: true })
+    await call('reels.approve', { id: reel.id })
+    expect((await make(reel.id)).video).toMatchObject({ width: 1080, height: 1350 })
+    expect(paid('omni')).toHaveLength(orders)
+    const takes = Object.values(store.get(reel.id).doc.own.takes)
+    expect(takes.every((take) => take.shape === '4:5' && !files.includes(take.file) && existsSync(store.path(reel.id, take.file)))).toBe(true)
+    expect(files.some((file) => existsSync(store.path(reel.id, file)))).toBe(false)
+  })
+
+  it('sends no scene that asks for somebody famous to the video service, from the script or from a remark', async () => {
+    await keys()
+    const { id } = await approved()
+    engine().on('reel.people', JSON.stringify({ refused: ['1'] }))
+    const stopped = await make(id)
+    expect(stopped.making).toMatchObject({ state: 'failed', scenes: [{ state: 'refused', problem: expect.stringContaining('famous') }, { state: 'ready' }] })
+    expect(paid('omni')).toHaveLength(1)
+    const second = stopped.script?.scenes[1]?.id as string
+    engine().on('reel.people', JSON.stringify({ refused: ['2'] }))
+    const redone = await make(id, { kind: 'scene', sceneId: second, remark: 'Make her look like a famous actress' })
+    expect(redone.redo).toMatchObject({ state: 'failed', problem: expect.stringContaining('famous') })
+    expect(paid('omni')).toHaveLength(1)
+    expect(engine().calls.filter((c) => c.label === 'reel.people').at(-1)?.prompt).toContain('famous actress')
   })
 
   it('a redo that fails leaves the scene as it was', async () => {
