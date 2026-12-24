@@ -15,6 +15,7 @@ export interface Fact {
 
 const MAX_STUDIES = 8
 const MAX_CLAIMS = 40
+const MAX_CAMPAIGNS = 5
 
 export const memoryFact = (id: Id): string => `memory.${id}`
 
@@ -44,6 +45,7 @@ export function productFacts(core: Core, productId: Id, memory: AssistantMemory[
   const channels = core.repos.listChannels().filter((channel) => channel.productId === productId)
   const published = core.db.prepare("SELECT 1 FROM opportunities WHERE product_id = ? AND state = 'confirmed' LIMIT 1").get(productId) !== undefined
   const studies = core.services.research!.list(productId)
+  const campaigns = core.services.outreach?.home(productId).campaigns ?? []
   const fact = (id: string, name: string, text: string): Fact => ({ id, text: `${name}: ${text || '(none yet)'}` })
   return [
     fact('product.description', `Product "${oneLine(product.name, 120)}"`, product.description?.trim().slice(0, 2000) ?? ''),
@@ -56,6 +58,9 @@ export function productFacts(core: Core, productId: Id, memory: AssistantMemory[
     fact('posts', 'Published posts', published ? 'some posts were published' : ''),
     ...(studies.length ? studies.slice(0, MAX_STUDIES).map((study) => ({ id: `research.study.${study.id}`, text: studyFact(core, productId, study.id) }))
       : [fact('research.studies', 'Studies', '')]),
+    // Counts only: no company, person or letter is told to the AI here.
+    ...campaigns.slice(0, MAX_CAMPAIGNS).map((item) => fact(`outreach.campaign.${item.id}`, `Campaign with companies "${oneLine(item.title, 120)}"`,
+      `question: ${oneLine(item.question, 300)}; state: ${item.state}; companies: ${item.companies}; companies that answered: ${item.replied}`)),
     ...memory.map((entry) => ({ id: memoryFact(entry.id), text: `The owner said: ${entry.text}` }))
   ]
 }

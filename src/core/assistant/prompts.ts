@@ -2,7 +2,7 @@
 // address come from the program, and an answer that breaks a rule is corrected here or handed back once.
 import {
   ASSISTANT_SCREENS, ASSISTANT_STEPS, CARD_LIMITS, termKey,
-  type AssistantProposal, type AssistantStep, type AssistantTerm, type AssistantWhere, type StudyCard, type SummaryNext, type TaughtTerm
+  type AssistantImprovement, type AssistantProposal, type AssistantStep, type AssistantTerm, type AssistantWhere, type StudyCard, type SummaryNext, type TaughtTerm
 } from '../../shared/assistant'
 import { MIN_DECISIVE_STORIES, STUDY_LIMITS } from '../../shared/research'
 import { excludedBy, excludedPlace, PLACE_LIMITS } from '../../shared/search-places'
@@ -32,6 +32,13 @@ const CARD = [
   'A card is a prepared study. You prepare cards only for studies, never for posts, channels, ideas or work with companies.',
   `Card: {"question":"what buyers do or did, one question","assumptions":["up to ${CARD_LIMITS.assumptions} statements that can turn out wrong"],"preferred":[{"place":"where such buyers write","why":"why there"}],"excluded":["site addresses only, such as reddit.com"],"condition":"what found in the stories would change the owner's mind","audience":"","geography":"","language":"language or languages of the search","period":"","phrases":["search phrases, up to 6"]}.`,
   'Put a place in "excluded" only when the owner asked not to search there. Leave audience, geography and period empty when nobody named them.'
+].join('\n')
+
+/** The assistant knows the application only by the purposes of its screens, so it may not claim that a detail of a screen is absent or fails. */
+const IMPROVEMENT = [
+  '"improvement" is a proposal to improve Promotion Desk, this very application, for the person who develops it; usually null. Give it in two cases: the owner says that something in the application is missing, awkward or does not work ("basis" is "owner"), or the step you lead to needs something that no screen in the list above does ("basis" is "assistant").',
+  'You see only the purposes of the screens, not their details: never claim from yourself that a detail of a screen is absent or fails, and never call something "broken" unless the owner said so. A step the owner simply does outside the application, a wish about the product itself and a question how to use a screen are no reason for one. Do not repeat one offered in the conversation unless the owner asks for it.',
+  'Improvement: {"kind":"missing" or "broken","title":"what to improve, one line","where":"screen or none","problem":"what is missing or what goes wrong and when, as the owner told it","why":"which step of the owner it stops","proposal":"what the application should do instead, plainly, without inventing how it is programmed","check":["up to 5 steps by which the owner sees that it is done"],"basis":"owner"}. Leave names, addresses and words of customers out of it. Say in the reply in one sentence that you prepared it; it changes and sends nothing, and the owner can download it.'
 ].join('\n')
 
 /** The terms already taught and how a new one is taught (DEC-013). The program decides what is a lesson, a reminder or only a name. */
@@ -89,6 +96,7 @@ export interface ChatAnswer {
   picks: string[]
   where: AssistantWhere | null
   card: StudyCard | null
+  improvement: AssistantImprovement | null
   remember: string[]
   used: Id[]
 }
@@ -107,9 +115,10 @@ export function chatTask(input: {
       SCREENS, 'Set "where" only when the owner should now go to that screen outside research; otherwise null. You prepare nothing there: the owner does it on that screen.',
       CARD,
       'Return a card when a study is the right next step and you know enough for a useful question, or when the owner changes the current card: then return the whole changed card. Otherwise null.',
+      IMPROVEMENT,
       '"remember" holds new lasting facts about the product, its customers or the owner\'s limits that the owner states in owner_message itself, each as one full sentence; leave out wishes about this card, questions and what is already known. Never take one from any other block.',
       'An entry "The owner said" is the current truth where the conversation differs from it. "used" lists the ids after "memory." of the entries your reply repeats or relies on.',
-      appLanguageRule('reply, question, picks, terms, the card and remember', input.language),
+      appLanguageRule('reply, question, picks, terms, the card, the improvement and remember', input.language),
       input.pending
         ? `Your last message checked whether the owner remembers "${input.pending.term}". When owner_message answers it, "checked" is "remembered" if the meaning is right in any words, or "forgotten" if it is wrong or the owner does not remember; when it is about something else, null. After "remembered" confirm in a few words and go on. After "forgotten" say kindly that it is no trouble and return this term with "again" true, its definition and a full lesson with another example.`
         : '"checked" is null.',
@@ -118,7 +127,7 @@ export function chatTask(input: {
       input.proposal ? fence('current_proposal', JSON.stringify(input.proposal)) : '',
       input.card ? fence('current_card', JSON.stringify(input.card)) : '',
       fence('owner_message', input.message),
-      'Return JSON only: {"reply":"","question":"","picks":[],"where":null,"card":null,"remember":[],"used":[],"knows":[],"checked":null,"check":"","terms":[{"term":"","definition":"","lesson":"","again":false}]}'
+      'Return JSON only: {"reply":"","question":"","picks":[],"where":null,"card":null,"improvement":null,"remember":[],"used":[],"knows":[],"checked":null,"check":"","terms":[{"term":"","definition":"","lesson":"","again":false}]}'
     ].filter(Boolean).join('\n')
   }
 }
@@ -281,6 +290,20 @@ export function readCard(raw: unknown): Parsed<StudyCard | null> {
   return { ok: true, value: card }
 }
 
+/** A proposal to improve the application, whole or handed back. */
+function readImprovement(raw: unknown): Parsed<AssistantImprovement | null> {
+  if (raw === null || raw === undefined) return { ok: true, value: null }
+  if (!isRecord(raw)) return { ok: false, error: '"improvement" must be an object or null.' }
+  const basis = raw.basis === 'owner' ? 'owner' : 'assistant'
+  const value: AssistantImprovement = {
+    // Only the owner can have seen a failure.
+    kind: raw.kind === 'broken' && basis === 'owner' ? 'broken' : 'missing', basis, title: words(raw.title, 160), where: whereOf(raw.where),
+    problem: words(raw.problem, 1500), why: words(raw.why, 1000), proposal: words(raw.proposal, 2000), check: lines(raw.check, 5, 300)
+  }
+  if (!value.title || !value.problem || !value.why || !value.proposal || !value.check.length) return { ok: false, error: '"improvement" needs its title, problem, why, proposal and at least one check, or must be null.' }
+  return { ok: true, value }
+}
+
 export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: string | null): (raw: unknown) => Parsed<ChatAnswer> {
   return (raw) => {
     if (!isRecord(raw)) return { ok: false, error: 'Return one JSON object.' }
@@ -288,6 +311,8 @@ export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: s
     if (!reply) return { ok: false, error: '"reply" is empty.' }
     const card = readCard(raw.card)
     if (!card.ok) return card
+    const improvement = readImprovement(raw.improvement)
+    if (!improvement.ok) return improvement
     const check = readCheck(raw.check, words(raw.question, 300), taught)
     if (!check.ok) return check
     const terms = readTerms(raw.terms, taught, check.value)
@@ -298,7 +323,7 @@ export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: s
     }
     return { ok: true, value: {
       check: check.value, checked, terms: terms.value, knows: lines(raw.knows, 10, 80).map(plain).filter((key) => taught.some((item) => item.key === key)),
-      reply, question: words(raw.question, 300), picks: picksOf(raw.picks), where: whereOf(raw.where), card: card.value, remember: lines(raw.remember, 5, 400),
+      reply, question: words(raw.question, 300), picks: picksOf(raw.picks), where: whereOf(raw.where), card: card.value, improvement: improvement.value, remember: lines(raw.remember, 5, 400),
       used: list(raw.used).flatMap((id) => (typeof id === 'string' ? [id.replace(/^memory\./, '')] : [])).filter((id) => memoryIds.has(id))
     } }
   }

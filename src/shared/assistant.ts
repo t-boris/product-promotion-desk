@@ -10,6 +10,7 @@ export type AssistantStep = (typeof ASSISTANT_STEPS)[number]
 /** The screens a step can be carried out on: the address after `#/`, its name in the menu, and what the AI is told it is for. */
 export const ASSISTANT_SCREENS = [
   { id: 'research', label: 'Research', purpose: 'studies of buyers: a question, a search for public stories, customer answers, conclusions' },
+  { id: 'outreach', label: 'Work with companies', purpose: 'testing an offer with companies by letters: a criterion, who to write to, letters the owner sends, answers, trials and orders' },
   { id: 'setup/sources', label: 'Setup', purpose: 'the product description, website and documents' },
   { id: 'setup/passport', label: 'Passport', purpose: 'approved statements about the product: benefits, proof, limits' },
   { id: 'setup/positioning', label: 'Positioning', purpose: 'who the product is for and what is offered to them' },
@@ -115,6 +116,20 @@ export interface AssistantTerm {
 /** The words of a text without case and punctuation: how a term is told from another. */
 export const termKey = (text: string): string => text.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
+/** What Promotion Desk itself lacks or does wrong for a step of the owner (REQ-008). It becomes a file on a press and goes nowhere by itself. */
+export interface AssistantImprovement {
+  kind: 'missing' | 'broken'
+  title: string
+  /** The screen it is about; null when no screen fits. */
+  where: AssistantWhere | null
+  problem: string
+  why: string
+  proposal: string
+  check: string[]
+  /** Who noticed it: the owner said so, or the assistant concluded it from what the application can do. */
+  basis: 'owner' | 'assistant'
+}
+
 export interface AssistantMessage {
   id: Id
   role: 'owner' | 'assistant'
@@ -140,6 +155,7 @@ export interface AssistantMessage {
   /** What the owner's answer to a check showed. */
   checked: { term: string; remembered: boolean } | null
   card: AssistantCard | null
+  improvement: AssistantImprovement | null
 }
 
 export interface AssistantMemory {

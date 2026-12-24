@@ -1016,6 +1016,8 @@ export interface ApiMethods {
   'assistant.stop': [{ productId: Id }, AssistantView]
   'assistant.seen': [{ productId: Id }, AssistantView]
   'assistant.card.create': [{ productId: Id; cardId: Id; start: boolean }, { studyId: Id }]
+  /** Saves the proposal of a message to improve Promotion Desk as a Markdown file where the owner chooses; null when they chose nothing. */
+  'assistant.improvement.save': [{ productId: Id; messageId: Id }, { path: string | null }]
   'assistant.memory.save': [{ productId: Id; id: Id; text: string }, AssistantView]
   'assistant.memory.forget': [{ productId: Id; id: Id }, AssistantView]
   /** The owner corrects what the assistant thinks they know; `null` takes the term off the list. */

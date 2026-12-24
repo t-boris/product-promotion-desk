@@ -1,6 +1,6 @@
 // The rows of the assistant: conversation, leading proposal, set-aside proposals, cards and memory of each product.
 import type {
-  AssistantCard, AssistantMemory, AssistantMessage, AssistantProposal, AssistantTerm, AssistantView, AssistantWhere, SearchSummary, StudyCard, TaughtTerm, TermState
+  AssistantCard, AssistantImprovement, AssistantMemory, AssistantMessage, AssistantProposal, AssistantTerm, AssistantView, AssistantWhere, SearchSummary, StudyCard, TaughtTerm, TermState
 } from '../../shared/assistant'
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
@@ -21,6 +21,7 @@ export interface MessageData {
   terms?: TaughtTerm[]
   check?: AssistantMessage['check']
   checked?: AssistantMessage['checked']
+  improvement?: AssistantImprovement | null
   /** What the owner had open when they wrote it. */
   place?: string
 }
@@ -232,7 +233,7 @@ export class AssistantStore {
       return {
         id: row.id, role: row.role, kind: row.kind, body: row.body, status: row.status, error: row.error, program: data.program ?? false, forgotten: row.forgotten === 1,
         createdAt: row.createdAt, question: data.question ?? data.proposal?.question ?? '', picks: data.picks ?? data.proposal?.picks ?? [], where: data.where ?? data.proposal?.where ?? null,
-        proposal: data.proposal ?? null, setAside: row.setAside === 1, summary: data.summary ?? null, terms: data.terms ?? [], check: data.check ?? null, checked: data.checked ?? null, card: cards.get(row.id) ?? null
+        proposal: data.proposal ?? null, setAside: row.setAside === 1, summary: data.summary ?? null, terms: data.terms ?? [], check: data.check ?? null, checked: data.checked ?? null, card: cards.get(row.id) ?? null, improvement: data.improvement ?? null
       }
     })
     return {
@@ -250,6 +251,7 @@ function said(row: Row): string {
     row.body, data.proposal ? `${data.proposal.title}. ${data.proposal.reason} ${data.proposal.question}` : '', data.question ?? '',
     summary ? [`Search ended in the study "${summary.question}".`, ...summary.learned.map((item) => `Learned: ${item.text}`), ...summary.early.map((item) => `Too early to believe: ${item.text}`),
       summary.judgement ? `Condition "${summary.judgement.condition}": ${summary.judgement.value}. ${summary.judgement.text}` : '', summary.recommendation, summary.reason].filter(Boolean).join(' ') : '',
+    data.improvement ? `Offered a proposal to improve Promotion Desk: "${data.improvement.title}". ${data.improvement.proposal}` : '',
     ...(data.terms ?? []).filter((item) => item.lesson).map((item) => `Taught "${item.term}": ${item.lesson}`)
   ].filter(Boolean).join('\n')
 }
