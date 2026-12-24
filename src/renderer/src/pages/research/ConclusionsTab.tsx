@@ -24,6 +24,7 @@ import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, ConfirmAction, Disclosure, EmptyState, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
+import { outreachNewHref } from '../../route'
 import { AnalysisSummary } from './AnalysisPanel'
 import { CollectionIssue, EvidenceSummary, ResearchAddressLink, ORIGIN_LABELS, RegionLabel, SCENARIO_LABELS, studyStoppedReason, themeForCounts } from './labels'
 import { CoveragePanel } from './Coverage'
@@ -247,6 +248,9 @@ export function ConclusionsTab({
         onEndStudy={endStudy}
         onSaved={onReload}
       />
+      <Card title="Test it with companies" actions={<a className="btn" href={outreachNewHref({ studyId: study.id })} data-testid="research-to-outreach">Create a campaign from the conclusion</a>}>
+        <Hint>The question, the assumptions and this conclusion come along. People from the discussions never become recipients.</Hint>
+      </Card>
     </div>
   )
 }

@@ -172,6 +172,8 @@ describe('answers', () => {
     let v = await run('outreach.check')
     expect(v.events.map((e) => [e.link, e.basis]).sort()).toEqual([['review', 'colleague'], ['review', 'domain']])
     expect(v.numbers).toMatchObject({ humanMessages: 0 })
+    // A meeting alone is no task: it says nothing about what to build.
+    expect(v.events.find((e) => e.basis === 'colleague')!.labels).not.toContain('task')
     expect(v.next).toBe('review_reply')
     const colleague = v.events.find((e) => e.basis === 'colleague')!
     v = await call('outreach.event.link', { id: colleague.id, companyId: colleague.companyId })
@@ -315,6 +317,16 @@ describe('letters and drafts', () => {
     await expect(call('outreach.letters.approve', { letterIds: ids(v) })).rejects.toMatchObject({ code: 'invalid_state' })
     await postal()
     expect((await view()).letters.every((l) => l.problems.map((p) => p.code).join() === 'postal_missing')).toBe(true)
+  })
+
+  it('lets the words of the owner lead an answer: they are instructions there, and a source of their own', async () => {
+    await importEight()
+    const company = (await view()).companies[0]!
+    let prompt = ''
+    t.engine.on('outreach.letters', (task) => { prompt = task.prompt; return JSON.stringify({ subject: 'Example', body: 'Hello, I will send you an example tomorrow. Which idea would you like to show?', facts: [{ text: 'I will send you an example tomorrow.', source: 'owner' }], reasons: { useful: 'u', now: 'n', never: 'x', ask: 'a' } }) })
+    const v = await run('outreach.letters.reply', { companyId: company.id, task: 'Пришлю пример завтра' })
+    expect(prompt).toContain("the owner's own instructions")
+    expect(v.letters.at(-1)).toMatchObject({ kind: 'reply', facts: [{ source: 'owner', confirmed: true }] })
   })
 
   it('needs the separate choice to write drafts, then writes eight and reads each again', async () => {

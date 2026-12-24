@@ -74,7 +74,7 @@ export function useMainVariant(): 'primary' | 'ghost' {
   return scope && scope.forms.length > 0 ? 'ghost' : 'primary'
 }
 
-export function Card({ title, actions, children, className = '' }: { title?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function Card({ title, actions, children, className = '' }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <div className={`card ${className}`}>
       {(title || actions) && (

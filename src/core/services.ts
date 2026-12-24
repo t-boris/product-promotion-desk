@@ -24,6 +24,7 @@ import type { MediaSuggestion, MediaSuggestionKind } from '../shared/studio'
 import type { IdeaLinks } from './studio/ideas'
 import type { StudioMaterials } from './studio/session-material'
 import type { TranscriptionService } from './transcribe/service'
+import type { OutreachHome } from '../shared/outreach'
 
 /** Implemented by the passports module (I-1); consumed by drafting and sending (I-5, I-6). */
 /** How a search of a study ended: its own key (an end is told once), the stories it added and what a failed step said. */
@@ -199,6 +200,8 @@ export interface OutreachService {
   checkDue(stop?: () => boolean): Promise<number>
   /** Before a product is deleted: refuses while a campaign still holds data of companies, and forgets the password of its mailbox. */
   releaseProduct(productId: Id): void
+  /** The campaigns of a product with their counts, without any company in them. */
+  home(productId: Id): OutreachHome
   notifyThrough(sink: NotificationSink): void
 }
 

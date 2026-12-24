@@ -728,6 +728,7 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^Ask the AI for a plan for (.+)$/, (_, ch) => `Попросить у ИИ план для ${ch}`],
   [/^Choose a content mix for (.+)$/, (_, ch) => `Выбрать микс контента для ${ch}`],
   [/^Check (.+) the app could not confirm$/, (_, x) => `Проверить ${x}, которые приложение не смогло подтвердить`],
+  [/^Decide on (\d+) drafts? that waits? for you$/, (_, n) => `Ждут вашего решения: ${ruCount(n, 'черновик', 'черновика', 'черновиков')}`],
   [/^Decide on (.+) that (?:is|are) waiting for you$/, (_, x) => `Разобрать ${x}, ожидающие вашего решения`],
   [/^Nothing was sent on (.+) for (\d+) days$/, (_, ch, d) => `В ${ch} ничего не отправлялось ${ruCount(d, 'день', 'дня', 'дней')}`],
   [/^Sun enters (.+)$/, (_, sign) => `Солнце входит в знак ${ZODIAC_RU[sign] ?? sign}`],
@@ -799,7 +800,6 @@ export const RU_PATTERNS: readonly PatternRule[] = [
   [/^(.+) has no password of its own\. The AI signs in through$/, (_, p) => `У ${p} нет собственного пароля. ИИ входит через`],
   [/^with its saved login; you are never asked for an? (.+) password\.$/, (_, p) => `с его сохранённым входом; пароль от ${p} никогда не запрашивается.`],
   [/^(.+), (\d+) weeks$/, (_, dt, w) => `${dt}, ${ruCount(w, 'неделя', 'недели', 'недель')}`],
-  [/^Decide on (.+) that (?:is|are) waiting for you$/, (_, what) => `Разобрать ${what}, ожидающие вашего решения`],
   [/^(\d+) of (\d+) posts left \((.+?) h\)$/, (_, a, b, h) => `Осталось ${a} из ${b} постов (${h} ч)`],
   [/^(\d+) accounts?$/, (_, n) => ruCount(n, 'аккаунт', 'аккаунта', 'аккаунтов')],
   [

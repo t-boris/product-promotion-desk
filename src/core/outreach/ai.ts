@@ -181,25 +181,26 @@ export class OutreachAi {
     return this.ask(campaign.productId, signal, ({ product, ui }) => ({
       label: 'outreach.letters', title: 'Writing a letter to a company', subject: campaign.id, timeoutMs: 240_000,
       prompt: [
-        task ? 'Write the next message of a dialogue with one company, as the owner describes it in owner_task. You have not seen the correspondence: do not refer to anything the company wrote.' : 'Write the first letter to one company: the public reason for writing, one concrete thing the sender offers, who the sender is, and ONE question that asks for one action.',
+        task ? 'Write the next message of a dialogue with one company, as the owner describes it in owner_task. You have not seen the correspondence: do not refer to anything the company wrote beyond what owner_task tells of it.' : 'Write the first letter to one company: the public reason for writing, one concrete thing the sender offers, who the sender is, and ONE question that asks for one action.',
         DATA_RULE,
-        `Write subject and body in ${language}. Plain text, 90 to 170 words, short paragraphs, courteous, no markup.`,
-        'Use only facts of the data. No price, deadline or result unless offer.confirmed says it. Nothing excluded by the offer, no request for access, code, real data or internal matters. No template variables. Do not guess a title or a gender: greet by the full name, or the team.',
+        task ? 'owner_task is the exception: these are the owner\'s own instructions, whatever their language. The letter says everything they ask to say and asks what they ask to ask; a promise, date or answer in them may stand in the letter, with the source "owner". Leave out what they do not need: do not sell the offer again.' : '',
+        `Write subject and body in ${language}. Plain text, ${task ? '30 to 130' : '90 to 170'} words, short paragraphs, courteous, no markup.`,
+        `Use only facts of the data. No price, deadline or result unless offer.confirmed${task ? ' or owner_task' : ''} says it. Nothing excluded by the offer, no request for access, code, real data or internal matters. No template variables. Do not guess a title or a gender: greet by the full name, or the team.`,
         'When conditionsToRespect is given, respect it in the text (for example, say that the use of AI would be agreed first). Mention AI only as offer.aiRole says.',
         'End the body before the signature: the program adds the signature, the postal address and the wording of refusal itself.',
-        'facts: every statement of the letter about the company or the sender, each copied exactly as it stands in the body, with its source: a page from sources, or "offer", "brand", "product". When no source supports a statement, leave the statement out.',
+        `facts: every statement of the letter about the company or the sender, each copied exactly as it stands in the body, with its source: a page from sources, or "offer", "brand", "product"${task ? ', "owner"' : ''}. When no source supports a statement, leave the statement out.`,
         appLanguageRule('reasons (for the owner only)', ui),
         'reasons: useful (what the offer gives this company), now (the public fact that gives the occasion), never (what must not be promised), ask (the one action asked).',
         product, block, ...(task ? [fence('owner_task', task)] : []), 'Reply with JSON only.',
         '{"subject":"…","body":"…","facts":[{"text":"…","source":"…"}],"reasons":{"useful":"…","now":"…","never":"…","ask":"…"}}'
-      ].join('\n')
+      ].filter(Boolean).join('\n')
     }), (raw) => {
       if (!isRecord(raw)) return { ok: false, error: 'Return one object.' }
       const subject = plainText(String(raw.subject ?? ''), 200), body = letterText(raw.body)
       if (!subject || body.length < 40) return { ok: false, error: 'subject and body must be filled.' }
       if (holdsCredential(body)) return { ok: false, error: 'The letter must hold no credential.' }
       const reasons = isRecord(raw.reasons) ? raw.reasons : {}
-      const facts = (Array.isArray(raw.facts) ? raw.facts.filter(isRecord) : []).slice(0, 20).map((f) => ({ text: long(f.text, 600), source: long(f.source, 500) })).filter((f) => f.text).map((f) => ({ ...f, confirmed: sources.has(f.source) }))
+      const facts = (Array.isArray(raw.facts) ? raw.facts.filter(isRecord) : []).slice(0, 20).map((f) => ({ text: long(f.text, 600), source: long(f.source, 500) })).filter((f) => f.text).map((f) => ({ ...f, confirmed: sources.has(f.source) || (Boolean(task) && f.source === 'owner') }))
       return { ok: true, value: { subject, body, facts, reasons: { useful: text(reasons.useful, 500), now: text(reasons.now, 500), never: text(reasons.never, 500), ask: text(reasons.ask, 300) } } }
     })
   }

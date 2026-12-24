@@ -30,6 +30,7 @@ const NAV_ICONS: Record<PageId, IconName> = {
   inbox: 'inbox',
   feed: 'feed',
   research: 'research',
+  outreach: 'outreach',
   people: 'people',
   studio: 'studio',
   posts: 'posts',

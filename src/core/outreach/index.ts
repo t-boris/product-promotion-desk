@@ -25,6 +25,7 @@ export function register(core: Core): void {
     cleanUp: () => base.cleanup.run(),
     checkDue: (stop) => mailbox.checkDue(stop),
     releaseProduct: (productId) => campaigns.releaseProduct(productId),
+    home: (productId) => campaigns.home(productId),
     notifyThrough: (sink) => { base.sink = sink }
   }
   core.onShutdown(async () => {
