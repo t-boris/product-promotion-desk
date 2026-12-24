@@ -134,8 +134,10 @@ import type {
   SourceKind,
   SourceScope,
   AnalysisStage,
-  OverviewView
+  OverviewView,
+  AssistantModelUse
 } from './types'
+import type { AssistantPlace, AssistantView } from './assistant'
 import type { CardSlide, PostType, QuickCard } from './quick-post'
 import type { AccountAccess, InstagramPostForm, InstagramUserTag, VideoAs, VideoCover } from './types'
 import type { QuickAssessArgs, QuickAssessment, QuickCaptionArgs, QuickCaptionResult, QuickPictureArgs, QuickPictureResult, QuickTrendsArgs, QuickTrendsResult } from './quick-ai'
@@ -304,6 +306,8 @@ export interface ApiMethods {
   /** The models the engine offers (the engine's own list, kept until the next re-check). */
   'engines.models': [{ id: EngineId }, EngineModel[]]
   /** The model an engine is asked for: empty for the engine's own default, otherwise one the engine offers. */
+  /** The model of the assistant's conversation or of its background requests; empty means the engine's general model (DEC-004). */
+  'engines.setAssistantModel': [{ id: EngineId; use: AssistantModelUse; model: string }, AppSettings]
   'engines.setModel': [{ id: EngineId; model: string }, AppSettings]
 
   // products and passports (REQ-001)
@@ -998,6 +1002,18 @@ export interface ApiMethods {
   'research.customerAnswers.save': [StudyRef & { input: CustomerAnswerInput }, CustomerAnswer[]]
   'research.customerAnswers.remove': [StudyRef & { id: Id }, CustomerAnswer[]]
   'research.analysis': [StudyRef, AnalysisView]
+  /** The marketing assistant. `view` only reads; `open` may start the one request a day without a press (DEC-003); the rest are presses. */
+  'assistant.view': [{ productId: Id }, AssistantView]
+  'assistant.open': [{ productId: Id }, AssistantView]
+  'assistant.propose': [{ productId: Id }, AssistantView]
+  'assistant.notNow': [{ productId: Id; proposalId: Id }, AssistantView]
+  'assistant.send': [{ productId: Id; text: string; place: AssistantPlace }, AssistantView]
+  'assistant.retry': [{ productId: Id; messageId: Id }, AssistantView]
+  'assistant.stop': [{ productId: Id }, AssistantView]
+  'assistant.seen': [{ productId: Id }, AssistantView]
+  'assistant.card.create': [{ productId: Id; cardId: Id; start: boolean }, { studyId: Id }]
+  'assistant.memory.save': [{ productId: Id; id: Id; text: string }, AssistantView]
+  'assistant.memory.forget': [{ productId: Id; id: Id }, AssistantView]
   'research.analysis.review': [EvidenceRef & { input: LabelReviewInput }, AnalysisView]
   /** Confirms every AI label of one story that the owner has not reviewed: the story was looked at and found right. */
   'research.analysis.confirmStory': [EvidenceRef, AnalysisView]
@@ -1076,6 +1092,7 @@ export type ChangeScope =
   | 'media'
   | 'people'
   | 'research'
+  | 'assistant'
   | 'studio'
   /** A transcription or the download of the speech model moved on (several times a second while one runs). */
   | 'transcripts'

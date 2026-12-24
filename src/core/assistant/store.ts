@@ -1,0 +1,216 @@
+// The rows of the assistant: conversation, leading proposal, set-aside proposals, cards and memory of each product.
+import type {
+  AssistantCard, AssistantMemory, AssistantMessage, AssistantProposal, AssistantView, AssistantWhere, SearchSummary, StudyCard
+} from '../../shared/assistant'
+import type { Id } from '../../shared/types'
+import type { Core } from '../core'
+import { newId, parseJson, tx } from '../db/database'
+import { factHash, type Fact } from './facts'
+import { plain } from './prompts'
+
+/** What a message holds besides its text. */
+export interface MessageData {
+  program?: boolean
+  question?: string
+  picks?: string[]
+  where?: AssistantWhere | null
+  proposal?: AssistantProposal
+  /** The facts a proposal rests on. */
+  basedOn?: string[]
+  summary?: SearchSummary
+  /** What the owner had open when they wrote it. */
+  place?: string
+}
+interface Row {
+  id: Id
+  role: 'owner' | 'assistant'
+  kind: 'text' | 'first' | 'summary'
+  body: string
+  data: string
+  status: 'done' | 'waiting' | 'failed'
+  error: string | null
+  replyTo: Id | null
+  forgotten: number
+  createdAt: string
+  setAside: number
+}
+export interface ProductRow {
+  state: AssistantView['proposalState']
+  proposalId: Id | null
+  factsKey: string | null
+  preparedOn: string | null
+  error: string | null
+  unseen: number
+}
+
+/** The conversation the window shows; older messages stay stored. */
+const SHOWN = 300
+/** The words of an entry that carry its meaning: long enough, cut to a stem so that another ending of the same word still matches. */
+const stems = (text: string): Set<string> => new Set(plain(text).split(' ').filter((word) => word.length > 3 || /\d/.test(word)).map((word) => word.slice(0, 5)))
+
+/** Whether `text` repeats the fact `entry`: most of the entry's words stand in it. */
+export function repeats(text: string, entry: string): boolean {
+  const wanted = stems(entry)
+  if (!wanted.size) return plain(text).includes(plain(entry))
+  const there = stems(text)
+  return [...wanted].filter((word) => there.has(word)).length / wanted.size >= 0.6
+}
+
+export class AssistantStore {
+  constructor(private readonly core: Core) {}
+
+  private now(): string {
+    return this.core.clock.now().toISOString()
+  }
+
+  product(productId: Id): ProductRow {
+    this.core.db.prepare('INSERT OR IGNORE INTO assistant_products (product_id) VALUES (?)').run(productId)
+    return this.core.db.prepare('SELECT state, proposal_id AS proposalId, facts_key AS factsKey, prepared_on AS preparedOn, error, unseen FROM assistant_products WHERE product_id = ?').get(productId) as ProductRow
+  }
+  setProduct(productId: Id, fields: Partial<ProductRow>): void {
+    const next = { ...this.product(productId), ...fields }
+    this.core.db.prepare(`UPDATE assistant_products SET state = @state, proposal_id = @proposalId, facts_key = @factsKey, prepared_on = @preparedOn, error = @error, unseen = @unseen
+      WHERE product_id = @productId`).run({ ...next, productId })
+  }
+
+  rows(productId: Id): Row[] {
+    return this.core.db.prepare(`SELECT m.id, m.role, m.kind, m.body, m.data_json AS data, m.status, m.error, m.reply_to AS replyTo, m.forgotten, m.created_at AS createdAt,
+      EXISTS (SELECT 1 FROM assistant_set_aside s WHERE s.message_id = m.id) AS setAside FROM assistant_messages m WHERE m.product_id = ? ORDER BY m.rowid`).all(productId) as Row[]
+  }
+  row(productId: Id, id: Id): Row | undefined {
+    return this.rows(productId).find((row) => row.id === id)
+  }
+
+  add(productId: Id, message: { role: Row['role']; kind?: Row['kind']; body?: string; data?: MessageData; status?: Row['status']; replyTo?: Id | null; studyId?: Id | null }): Id {
+    const id = newId()
+    this.core.db.prepare(`INSERT INTO assistant_messages (id, product_id, study_id, role, kind, body, data_json, status, reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, productId, message.studyId ?? null, message.role, message.kind ?? 'text', message.body ?? '', JSON.stringify(message.data ?? {}), message.status ?? 'done', message.replyTo ?? null, this.now())
+    if (message.role === 'assistant' && (message.status ?? 'done') === 'done') this.setProduct(productId, { unseen: 1 })
+    return id
+  }
+  /** Writes the outcome of a waiting message; one deleted meanwhile (with its study or product) stays gone. */
+  settle(productId: Id, id: Id, fields: { status: Row['status']; body?: string; data?: MessageData; error?: string | null }): void {
+    const row = this.row(productId, id)
+    if (!row) return
+    this.core.db.prepare('UPDATE assistant_messages SET status = ?, body = ?, data_json = ?, error = ? WHERE id = ?')
+      .run(fields.status, fields.body ?? row.body, fields.data ? JSON.stringify(fields.data) : row.data, fields.error ?? null, id)
+    if (fields.status !== 'waiting') this.setProduct(productId, { unseen: 1 })
+  }
+
+  // ───────────── cards ─────────────
+
+  /** The newest version replaces an open one. */
+  addCard(productId: Id, messageId: Id, card: StudyCard): void {
+    this.core.db.prepare("UPDATE assistant_cards SET state = 'replaced' WHERE product_id = ? AND state = 'open'").run(productId)
+    this.core.db.prepare('INSERT INTO assistant_cards (id, product_id, message_id, card_json) VALUES (?, ?, ?, ?)').run(newId(), productId, messageId, JSON.stringify(card))
+  }
+  cards(productId: Id): (AssistantCard & { messageId: Id })[] {
+    return (this.core.db.prepare('SELECT id, message_id AS messageId, card_json AS card, state, study_id AS studyId FROM assistant_cards WHERE product_id = ? ORDER BY rowid').all(productId) as
+      { id: Id; messageId: Id; card: string; state: AssistantCard['state']; studyId: Id | null }[]).map((row) => ({ ...row, card: JSON.parse(row.card) as StudyCard }))
+  }
+  cardCreated(id: Id, studyId: Id): void {
+    this.core.db.prepare("UPDATE assistant_cards SET state = 'created', study_id = ? WHERE id = ?").run(studyId, id)
+  }
+  /** The card the conversation is working on; one whose message is forgotten is no longer given to the AI. */
+  openCard(productId: Id): StudyCard | null {
+    const hidden = new Set(this.rows(productId).filter((row) => row.forgotten).map((row) => row.id))
+    return this.cards(productId).find((card) => card.state === 'open' && !hidden.has(card.messageId))?.card ?? null
+  }
+
+  // ───────────── proposals put aside ─────────────
+
+  putAside(productId: Id, messageId: Id, proposal: AssistantProposal, basedOn: string[], facts: Fact[]): void {
+    const hashes = Object.fromEntries(facts.filter((fact) => basedOn.includes(fact.id)).map((fact) => [fact.id, factHash(fact)]))
+    this.core.db.prepare('INSERT OR IGNORE INTO assistant_set_aside (message_id, product_id, step, title, facts_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(messageId, productId, proposal.step, proposal.title, JSON.stringify(hashes), this.now())
+  }
+  /** The proposals still put aside: every fact behind them is as it was. */
+  setAside(productId: Id, facts: Fact[]): { step: string; title: string }[] {
+    const now = new Map(facts.map((fact) => [fact.id, factHash(fact)]))
+    return (this.core.db.prepare('SELECT step, title, facts_json AS facts FROM assistant_set_aside WHERE product_id = ? ORDER BY rowid').all(productId) as { step: string; title: string; facts: string }[])
+      .filter((row) => Object.entries(parseJson<Record<string, string>>(row.facts, {})).every(([id, hash]) => now.get(id) === hash))
+      .map(({ step, title }) => ({ step, title }))
+  }
+
+  // ───────────── memory ─────────────
+
+  memory(productId: Id): AssistantMemory[] {
+    return this.core.db.prepare('SELECT id, entry AS text, created_at AS createdAt, changed_at AS changedAt FROM assistant_memory WHERE product_id = ? ORDER BY rowid').all(productId) as AssistantMemory[]
+  }
+  /** Keeps what the owner said. A fact already kept only gains the message as one more source. */
+  remember(productId: Id, entries: string[], sourceId: Id): void {
+    for (const text of entries) {
+      const known = this.memory(productId).find((entry) => plain(entry.text) === plain(text))
+      const id = known?.id ?? newId()
+      if (!known) this.core.db.prepare('INSERT INTO assistant_memory (id, product_id, entry, created_at) VALUES (?, ?, ?, ?)').run(id, productId, text, this.now())
+      this.link(id, sourceId)
+    }
+  }
+  link(memoryId: Id, messageId: Id): void {
+    this.core.db.prepare('INSERT OR IGNORE INTO assistant_memory_messages (memory_id, message_id) SELECT id, ? FROM assistant_memory WHERE id = ?').run(messageId, memoryId)
+  }
+  change(productId: Id, id: Id, text: string): void {
+    this.core.db.prepare('UPDATE assistant_memory SET entry = ?, changed_at = ? WHERE id = ? AND product_id = ?').run(text, this.now(), id, productId)
+  }
+  /**
+   * Deletes the entry and hides from the AI every message it stands in, as a whole: those it was taken from, the replies to them, the replies
+   * that relied on it, and any other message that repeats it. The owner still reads them.
+   */
+  forget(productId: Id, id: Id): void {
+    tx(this.core.db, () => {
+      const entry = this.memory(productId).find((item) => item.id === id)
+      if (!entry) return
+      const linked = new Set((this.core.db.prepare('SELECT message_id AS id FROM assistant_memory_messages WHERE memory_id = ?').all(id) as { id: Id }[]).map((row) => row.id))
+      const fact = `memory.${id}`
+      const hidden = this.rows(productId).filter((row) => {
+        const data = parseJson<MessageData>(row.data, {})
+        return linked.has(row.id) || (row.replyTo !== null && linked.has(row.replyTo)) || data.basedOn?.includes(fact) || repeats(said(row), entry.text)
+      })
+      const mark = this.core.db.prepare('UPDATE assistant_messages SET forgotten = 1 WHERE id = ?')
+      for (const row of hidden) mark.run(row.id)
+      this.core.db.prepare('DELETE FROM assistant_memory WHERE id = ?').run(id)
+      const current = this.product(productId)
+      if (hidden.some((row) => row.id === current.proposalId)) this.setProduct(productId, { state: 'none', proposalId: null, factsKey: null })
+    })
+  }
+
+  /** The text of the conversation for the AI, without what was forgotten, failed or is still waiting. */
+  history(productId: Id, before?: Id): { role: Row['role']; text: string }[] {
+    const rows = this.rows(productId)
+    const end = before ? rows.findIndex((row) => row.id === before) : -1
+    return (end < 0 ? rows : rows.slice(0, end)).filter((row) => !row.forgotten && row.status === 'done').slice(-30).map((row) => ({ role: row.role, text: said(row).slice(0, 2500) })).filter((line) => line.text)
+  }
+
+  /** The end of a search is told once. */
+  takeSearch(key: string, studyId: Id): boolean {
+    return this.core.db.prepare('INSERT OR IGNORE INTO assistant_searches (search_key, study_id) VALUES (?, ?)').run(key, studyId).changes > 0
+  }
+
+  view(productId: Id): AssistantView {
+    const state = this.product(productId)
+    const cards = new Map(this.cards(productId).map(({ messageId, ...card }) => [messageId, card]))
+    const messages = this.rows(productId).slice(-SHOWN).map((row): AssistantMessage => {
+      const data = parseJson<MessageData>(row.data, {})
+      return {
+        id: row.id, role: row.role, kind: row.kind, body: row.body, status: row.status, error: row.error, program: data.program ?? false, forgotten: row.forgotten === 1,
+        createdAt: row.createdAt, question: data.question ?? data.proposal?.question ?? '', picks: data.picks ?? data.proposal?.picks ?? [], where: data.where ?? data.proposal?.where ?? null,
+        proposal: data.proposal ?? null, setAside: row.setAside === 1, summary: data.summary ?? null, card: cards.get(row.id) ?? null
+      }
+    })
+    return {
+      productId, proposalState: state.state, proposal: messages.find((message) => message.id === state.proposalId) ?? null, proposalError: state.error,
+      messages, memory: this.memory(productId), unseen: state.unseen === 1
+    }
+  }
+}
+
+/** Everything a message says, as plain text. */
+function said(row: Row): string {
+  const data = parseJson<MessageData>(row.data, {})
+  const summary = data.summary
+  return [
+    row.body, data.proposal ? `${data.proposal.title}. ${data.proposal.reason} ${data.proposal.question}` : '', data.question ?? '',
+    summary ? [`Search ended in the study "${summary.question}".`, ...summary.learned.map((item) => `Learned: ${item.text}`), ...summary.early.map((item) => `Too early to believe: ${item.text}`),
+      summary.judgement ? `Condition "${summary.judgement.condition}": ${summary.judgement.value}. ${summary.judgement.text}` : '', summary.recommendation, summary.reason].filter(Boolean).join(' ') : ''
+  ].filter(Boolean).join('\n')
+}

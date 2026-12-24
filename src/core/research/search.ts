@@ -12,6 +12,7 @@ import { newId } from '../db/database'
 import type { ResearchEvidence } from './evidence'
 import { canonicalAddress } from './intake'
 import { publicAddress, redditThread, SearchReader } from './search-reader'
+import type { RequestMeter } from './requests'
 import type { ResearchStudies } from './studies'
 
 function suggested(study: ResearchStudy): SearchPlan {
@@ -170,9 +171,9 @@ export class ResearchSearch {
     const plan = this.validate(ref, input)
     if (!searchSources(plan).length) throw new ApiError('invalid_input', 'Choose at least one source to search.')
     if (limit === undefined) return this.execute(ref, study, plan, newId(), [])
-    const { release } = this.studies.meter(study.id, limit)
+    const { meter, release } = this.studies.meter(study.id, limit)
     try {
-      return await this.execute(ref, study, plan, newId(), [])
+      return await this.execute(ref, study, plan, newId(), [], undefined, meter)
     } finally {
       release()
     }
@@ -187,9 +188,11 @@ export class ResearchSearch {
     return this.execute(ref, study, saved.plan, runId, saved.results, index)
   }
 
-  private async execute(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, runId: Id, results: SearchResult[], retryIndex?: number): Promise<SearchView> {
+  private async execute(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, runId: Id, results: SearchResult[], retryIndex?: number, meter?: RequestMeter): Promise<SearchView> {
     const reader = new SearchReader(this.core, this.studies, this.evidence)
     const sources = searchSources(plan)
+    const before = new Set(this.evidence.list(ref).map((item) => item.id))
+    let failure: string | null = null
     const indices = retryIndex === undefined ? sources.map((_, i) => i) : [retryIndex]
     const dispatch = <T>(work: () => T): T => this.studies.startJob(ref, (current) => {
       if (current.version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
@@ -210,10 +213,25 @@ export class ResearchSearch {
       if (reader.collected.size && !results.some((result) => result.status === 'interrupted')) {
         await this.core.services.researchAnalysis?.labelPending(ref, [...reader.collected])
       }
+    } catch (error) {
+      failure = error instanceof ApiError ? error.message : this.evidence.failure(error)
+      throw error
     } finally {
       this.running.delete(study.id)
       this.core.events.changed('research')
+      this.ended(ref, indices.flatMap((i) => results[i] ?? []), before, failure, meter)
     }
     return this.view(ref)
+  }
+
+  /** Tells the assistant how this search ended, once. A study deleted meanwhile has nobody to tell about. */
+  private ended(ref: StudyRef, results: SearchResult[], before: Set<Id>, failure: string | null, meter?: RequestMeter): void {
+    if (!this.core.services.assistant || !this.core.db.open || !this.studies.list(ref.productId).some((study) => study.id === ref.studyId)) return
+    const added = this.evidence.list(ref).filter((item) => item.counts && !before.has(item.id)).length
+    const stopped = results.some((result) => result.status === 'interrupted' || result.status === 'pending')
+    const failed = failure !== null || (results.length > 0 && results.every((result) => !['found', 'empty'].includes(result.status)))
+    const end = added ? (meter?.refused === 'limit' ? 'limit' : stopped && !failure ? 'stopped' : 'read')
+      : meter?.refused === 'limit' ? 'limit' : stopped && !failure ? 'stopped' : failed ? 'failed' : 'empty'
+    this.core.services.assistant.searchEnded(ref, { key: newId(), end, added, detail: failure ?? results.find((result) => result.detail)?.detail ?? null })
   }
 }

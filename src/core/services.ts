@@ -9,6 +9,9 @@ import type { ResearchMissionService } from './browser-agent/research'
 import type { ResearchQuestions } from './research/questions'
 import type { ResearchReplies } from './research/replies'
 import type { ResearchSearch } from './research/search'
+import type { ResearchCustomerAnswers } from './research/customer-answers'
+import type { StudyRef } from '../shared/research'
+import type { SearchEnd } from '../shared/assistant'
 import type { ResearchEvidence } from './research/evidence'
 import type { ResearchAnalysis } from './research/analysis'
 import type { ResearchStudies } from './research/studies'
@@ -22,6 +25,14 @@ import type { StudioMaterials } from './studio/session-material'
 import type { TranscriptionService } from './transcribe/service'
 
 /** Implemented by the passports module (I-1); consumed by drafting and sending (I-5, I-6). */
+/** How a search of a study ended: its own key (an end is told once), the stories it added and what a failed step said. */
+export interface SearchEnded {
+  key: string
+  end: SearchEnd
+  added: number
+  detail: string | null
+}
+
 export interface KnowledgeProvider {
   /** Currently approved passport version, or null before the first approval. */
   activeVersionId(productId: Id): Id | null
@@ -189,6 +200,9 @@ export interface CoreServices {
   researchEvidence?: ResearchEvidence
   researchAnalysis?: ResearchAnalysis
   researchSearch?: ResearchSearch
+  researchCustomers?: ResearchCustomerAnswers
+  /** The marketing assistant: research tells it that a search of a study ended, and it says in the panel what was learned (REQ-004). */
+  assistant?: { searchEnded(ref: StudyRef, end: SearchEnded): void }
   researchQuestions?: ResearchQuestions
   researchReplies?: ResearchReplies
   /** How a picture of a post is fetched (the network and the name lookup); absent means the real ones. A seam for tests: nothing sets it in the application. */

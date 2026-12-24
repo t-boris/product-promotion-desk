@@ -31,6 +31,7 @@ export function register(core: Core): void {
   core.services.researchQuestions = questions
   core.services.researchReplies = replies
   core.services.researchSearch = search
+  core.services.researchCustomers = customers
   core.services.research = studies
   core.services.researchEvidence = evidence
   evidence.minimizeAfterUpgrade()

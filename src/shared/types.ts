@@ -1266,6 +1266,9 @@ export interface AutomationState {
 /** Who carries out an approved publication: the platform's connector (default), or the AI in the account's own browser (B1). */
 export type PublishWith = 'connector' | 'ai_browser'
 
+/** What the assistant asks the AI for: the conversation with the owner, or what it prepares without a press. */
+export type AssistantModelUse = 'chat' | 'background'
+
 export interface AppSettings {
   engineId: EngineId | null
   /**
@@ -1273,6 +1276,8 @@ export interface AppSettings {
    * used before the owner could choose. Set only through `engines.setModel`, which keeps only a model the engine itself offers.
    */
   models: Record<EngineId, string>
+  /** The models of the marketing assistant (DEC-004); empty means the engine's general model above. Set only through `engines.setAssistantModel`. */
+  assistantModels: Record<EngineId, Record<AssistantModelUse, string>>
   notifications: boolean
   webMode: { enabled: boolean; port: number }
   /**
