@@ -5,8 +5,8 @@ import type {
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
 import { newId, parseJson, tx } from '../db/database'
-import { factHash, type Fact } from './facts'
-import { plain } from './prompts'
+import { factHash, memoryFact, type Fact } from './facts'
+import { plain, repeats } from './words'
 
 /** What a message holds besides its text. */
 export interface MessageData {
@@ -51,16 +51,6 @@ export interface ProductRow {
 const SHOWN = 300
 /** Two checks have at least this many messages of the conversation between them, the owner's included. */
 const CHECK_EVERY = 8
-/** The words of an entry that carry its meaning: long enough, cut to a stem so that another ending of the same word still matches. */
-const stems = (text: string): Set<string> => new Set(plain(text).split(' ').filter((word) => word.length > 3 || /\d/.test(word)).map((word) => word.slice(0, 5)))
-
-/** Whether `text` repeats the fact `entry`: most of the entry's words stand in it. */
-export function repeats(text: string, entry: string): boolean {
-  const wanted = stems(entry)
-  if (!wanted.size) return plain(text).includes(plain(entry))
-  const there = stems(text)
-  return [...wanted].filter((word) => there.has(word)).length / wanted.size >= 0.6
-}
 
 export class AssistantStore {
   constructor(private readonly core: Core) {}
@@ -126,15 +116,21 @@ export class AssistantStore {
   // ───────────── proposals put aside ─────────────
 
   putAside(productId: Id, messageId: Id, proposal: AssistantProposal, basedOn: string[], facts: Fact[]): void {
-    const hashes = Object.fromEntries(facts.filter((fact) => basedOn.includes(fact.id)).map((fact) => [fact.id, factHash(fact)]))
+    // The facts it rested on may be gone by now (a deleted study): then it waits for a change in what is known instead of for nothing.
+    const behind = facts.filter((fact) => basedOn.includes(fact.id))
+    const hashes = Object.fromEntries((behind.length ? behind : facts).map((fact) => [fact.id, factHash(fact)]))
     this.core.db.prepare('INSERT OR IGNORE INTO assistant_set_aside (message_id, product_id, step, title, facts_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(messageId, productId, proposal.step, proposal.title, JSON.stringify(hashes), this.now())
   }
-  /** The proposals still put aside: every fact behind them is as it was. */
+  /** The proposals still put aside: every fact behind them is as it was. The title of a forgotten one is not given out. */
   setAside(productId: Id, facts: Fact[]): { step: string; title: string }[] {
     const now = new Map(facts.map((fact) => [fact.id, factHash(fact)]))
-    return (this.core.db.prepare('SELECT step, title, facts_json AS facts FROM assistant_set_aside WHERE product_id = ? ORDER BY rowid').all(productId) as { step: string; title: string; facts: string }[])
-      .filter((row) => Object.entries(parseJson<Record<string, string>>(row.facts, {})).every(([id, hash]) => now.get(id) === hash))
+    return (this.core.db.prepare(`SELECT s.step, CASE WHEN m.forgotten = 1 THEN '' ELSE s.title END AS title, s.facts_json AS facts FROM assistant_set_aside s
+      JOIN assistant_messages m ON m.id = s.message_id WHERE s.product_id = ? ORDER BY s.rowid`).all(productId) as { step: string; title: string; facts: string }[])
+      .filter((row) => {
+        const behind = Object.entries(parseJson<Record<string, string>>(row.facts, {}))
+        return behind.length > 0 && behind.every(([id, hash]) => now.get(id) === hash)
+      })
       .map(({ step, title }) => ({ step, title }))
   }
 
@@ -170,24 +166,43 @@ export class AssistantStore {
       const entry = this.memory(productId).find((item) => item.id === id)
       if (!entry) return
       const linked = new Set((this.core.db.prepare('SELECT message_id AS id FROM assistant_memory_messages WHERE memory_id = ?').all(id) as { id: Id }[]).map((row) => row.id))
-      const fact = `memory.${id}`
-      const hidden = this.rows(productId).filter((row) => {
-        const data = parseJson<MessageData>(row.data, {})
-        return linked.has(row.id) || (row.replyTo !== null && linked.has(row.replyTo)) || data.basedOn?.includes(fact) || repeats(said(row), entry.text)
-      })
-      const mark = this.core.db.prepare('UPDATE assistant_messages SET forgotten = 1 WHERE id = ?')
-      for (const row of hidden) mark.run(row.id)
+      const holds = this.holds(productId)
+      const hidden = this.rows(productId).filter((row) => linked.has(row.id) || (row.replyTo !== null && linked.has(row.replyTo)) || holds(row, entry))
+      for (const row of hidden) this.hide(row.id)
       this.core.db.prepare('DELETE FROM assistant_memory WHERE id = ?').run(id)
       const current = this.product(productId)
-      if (hidden.some((row) => row.id === current.proposalId)) this.setProduct(productId, { state: 'none', proposalId: null, factsKey: null })
+      // A proposal under way stays under way: `hideForgotten` looks at it when it comes.
+      if (hidden.some((row) => row.id === current.proposalId)) this.setProduct(productId, { proposalId: null, factsKey: null, ...(current.state === 'waiting' ? {} : { state: 'none' }) })
     })
+  }
+  hide(messageId: Id): void {
+    this.core.db.prepare('UPDATE assistant_messages SET forgotten = 1 WHERE id = ?').run(messageId)
+  }
+  /** Tells whether a message holds an entry: it rests on it, or its words or its card repeat it. */
+  private holds(productId: Id): (row: Row, entry: AssistantMemory) => boolean {
+    const cards = new Map(this.cards(productId).map(({ messageId, card }) => [messageId, JSON.stringify(card)]))
+    return (row, entry) => Boolean(parseJson<MessageData>(row.data, {}).basedOn?.includes(memoryFact(entry.id))) || repeats(`${said(row)}\n${cards.get(row.id) ?? ''}`, entry.text)
+  }
+  /** Of the entries a request was given, those the owner had the assistant forget since. */
+  gone(productId: Id, given: AssistantMemory[]): AssistantMemory[] {
+    const kept = new Set(this.memory(productId).map((entry) => entry.id))
+    return given.filter((entry) => !kept.has(entry.id))
+  }
+  /** Hides an answer that was being written while an entry it holds was forgotten: `forget` could not see it yet. */
+  hideForgotten(productId: Id, messageId: Id, gone: AssistantMemory[], used: Id[] = []): boolean {
+    const row = this.row(productId, messageId)
+    const holds = this.holds(productId)
+    if (!row || !gone.some((entry) => used.includes(entry.id) || holds(row, entry))) return false
+    this.hide(messageId)
+    return true
   }
 
   // ───────────── the terms the owner is taught ─────────────
 
   /** With a product, no term is due while one of its last messages was a check: the owner works here, the checks come in between. */
   terms(productId?: Id): AssistantTerm[] {
-    const checkedLately = productId !== undefined && this.rows(productId).slice(-CHECK_EVERY).some((row) => parseJson<MessageData>(row.data, {}).check)
+    // The message being written is not one of those between two checks.
+    const checkedLately = productId !== undefined && this.rows(productId).filter((row) => row.status !== 'waiting').slice(-CHECK_EVERY).some((row) => parseJson<MessageData>(row.data, {}).check)
     return (this.core.db.prepare(`SELECT term_key AS key, term, definition, state, explained_at AS explainedAt, checked_at AS checkedAt, state = 'explained' AND reminders > 0 AS due
       FROM assistant_terms ORDER BY rowid`).all() as (Omit<AssistantTerm, 'due'> & { due: number })[]).map((row) => ({ ...row, due: row.due === 1 && !checkedLately }))
   }
@@ -218,6 +233,18 @@ export class AssistantStore {
     const rows = this.rows(productId)
     const end = before ? rows.findIndex((row) => row.id === before) : -1
     return (end < 0 ? rows : rows.slice(0, end)).filter((row) => !row.forgotten && row.status === 'done').slice(-30).map((row) => ({ role: row.role, text: said(row).slice(0, 2500) })).filter((line) => line.text)
+  }
+
+  /** The proposals to improve the application already offered in this conversation, however long ago. */
+  improvements(productId: Id): AssistantImprovement[] {
+    return this.rows(productId).flatMap((row) => (row.forgotten ? [] : parseJson<MessageData>(row.data, {}).improvement ?? []))
+  }
+
+  /** The last judgement of this condition that rests on stories; a forgotten message gives none. */
+  lastJudgement(productId: Id, studyId: Id, condition: string): SearchSummary['judgement'] {
+    return this.rows(productId).filter((row) => row.kind === 'summary' && row.status === 'done' && !row.forgotten)
+      .map((row) => parseJson<MessageData>(row.data, {}).summary)
+      .findLast((summary) => summary?.studyId === studyId && summary.judgement?.condition === condition && summary.judgement.text !== '')?.judgement ?? null
   }
 
   /** The end of a search is told once. */

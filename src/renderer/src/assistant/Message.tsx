@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from 'react'
 import { ASSISTANT_SCREENS, CARD_LIMITS, termKey, type AssistantCard, type AssistantImprovement, type AssistantMessage, type AssistantWhere, type SearchEnd, type SearchSummary, type SummaryPoint, type TaughtTerm } from '../../../shared/assistant'
-import type { AssumptionState } from '../../../shared/research'
+import { MIN_DECISIVE_STORIES, type AssumptionState } from '../../../shared/research'
 import type { Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
 import { useT } from '../i18n'
@@ -246,12 +246,19 @@ function CreatedStudy({ productId, studyId }: { productId: string; studyId: stri
 const ENDS: Record<SearchEnd, { title: string; text: string; tip: string }> = {
   read: { title: 'The search has ended', text: '', tip: '' },
   empty: { title: 'The search has ended without new stories', text: 'This does not mean that the assumptions are wrong: nothing was learned.', tip: 'Try other phrases or other places in the search plan, or ask your own customers.' },
+  partial: { title: 'The search has ended, but a part of it did not work', text: 'What was found before is saved.', tip: 'See in the search plan which part did not work, then retry it.' },
   stopped: { title: 'The search was stopped', text: 'What was found before is saved.', tip: 'Start it again from the search plan when you are ready.' },
   limit: { title: 'The search reached its limit of AI requests', text: 'What was found before is saved.', tip: 'Start it again from the search plan to go on.' },
   failed: { title: 'The search failed', text: 'It is not repeated by itself.', tip: 'Check the AI engine in Settings, then retry the failed step in the search plan.' },
   closed: { title: 'The search was cut off when the application closed', text: 'What was found before is saved.', tip: 'Start it again from the search plan.' }
 }
 const JUDGEMENTS = { met: 'Met', not_met: 'Not met', too_early: 'Too early to judge' } as const
+
+/** Why the program itself says that it is too early to judge. */
+function unjudged(stories: number, cited: number): string {
+  if (stories < MIN_DECISIVE_STORIES) return 'there are too few stories to judge by.'
+  return cited ? 'too few of the stories speak for it.' : 'the stories of the study have not been compared with it yet.'
+}
 
 /** What an ended search gave: the numbers are the program's, the words are the AI's, and every point leads to its stories. */
 function Summary({ summary, program }: { summary: SearchSummary; program: boolean }) {
@@ -275,7 +282,7 @@ function Summary({ summary, program }: { summary: SearchSummary; program: boolea
       <p><span>Public stories in the study</span>: {summary.stories} · <span>new</span>: {summary.added}</p>
       {summary.customers > 0 && <p><span>Customer answers, separately</span>: {summary.customers}. <span>You entered them, no link proves them, and they are not added to the stories.</span></p>}
       {end.text && <p>{end.text}</p>}
-      {summary.end !== 'read' && summary.detail && <p>{summary.detail}</p>}
+      {summary.detail && <p>{summary.detail}</p>}
       {summary.learned.length > 0 && <><p><strong>What we learned</strong></p>{points(summary.learned)}</>}
       {!program && summary.learned.length === 0 && <><p><strong>What we learned</strong></p><p>Nothing firm yet: no point is supported by enough stories.</p></>}
       {summary.early.length > 0 && <><p><strong>What it is too early to believe</strong></p>{points(summary.early)}</>}
@@ -290,7 +297,7 @@ function Summary({ summary, program }: { summary: SearchSummary; program: boolea
         <div className={`assist-judge ${judgement.value}`} data-testid="assistant-judgement">
           <div className="row"><strong>What would change your mind</strong><Badge tone={judgement.value === 'met' ? 'warn' : 'neutral'}>{JUDGEMENTS[judgement.value]}</Badge></div>
           <p className="muted" translate="no">«{judgement.condition}»</p>
-          <p><span>Basis</span>: {judgement.text ? <span translate="no">{judgement.text}</span> : <span>there are too few stories to judge by.</span>}{links(judgement.stories)}</p>
+          <p><span>Basis</span>: {judgement.text ? <span translate="no">{judgement.text}</span> : <span>{unjudged(summary.stories, judgement.stories.length)}</span>}{links(judgement.stories)}</p>
         </div>
       )}
       <p><strong>What I would do</strong></p>

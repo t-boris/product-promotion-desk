@@ -2,7 +2,7 @@
 // local day, and the message after an ended search. Everything else is a press. It writes nothing but its own conversation, except the study
 // the owner creates from a card.
 import { ApiError } from '../../shared/api'
-import { ASSISTANT_LIMITS, ASSISTANT_SCREENS, CARD_LIMITS, type AssistantPlace, type AssistantProposal, type AssistantView, type SearchSummary, type StudyCard } from '../../shared/assistant'
+import { ASSISTANT_LIMITS, ASSISTANT_SCREENS, CARD_LIMITS, type AssistantPlace, type AssistantProposal, type AssistantView, type SearchEnd, type SearchSummary, type StudyCard } from '../../shared/assistant'
 import { searchSources, visibleText, type SearchPlan, type StudyRef } from '../../shared/research'
 import { translateText } from '../../shared/i18n/translate'
 import type { Id } from '../../shared/types'
@@ -16,9 +16,10 @@ import { localDayKey } from '../pipeline/scheduler-timing'
 import { AiError, type AiTask } from '../ports'
 import type { SearchEnded } from '../services'
 import { factsKey, productFacts, type Fact } from './facts'
-import { chatTask, openSteps, plain, proposalTask, readChat, readProposal, readSummary, summaryTask, type SummaryInput } from './prompts'
+import { chatTask, openSteps, proposalTask, readChat, readProposal, readSummary, summaryTask, type SummaryInput } from './prompts'
 import { improvementFile } from './improvement'
 import { AssistantStore, type MessageData } from './store'
+import { plain, repeats } from './words'
 
 /** Written by the program for a product nobody has described: there is nothing for the AI to think about yet (REQ-002). */
 const DESCRIBE: AssistantProposal = {
@@ -28,6 +29,13 @@ const DESCRIBE: AssistantProposal = {
 }
 const CLOSED = 'The application was closed before the answer came.'
 const MAX_SUMMARY_STORIES = 60
+/** The button under a knowledge check. Its words are an answer that needs no judging. */
+const FORGOT = 'I do not remember'
+/** The ends of a search the owner has to do something about, as their notification says it. */
+const NEEDS_OWNER: Partial<Record<SearchEnd, string>> = {
+  failed: 'the search stopped and needs you', closed: 'the search stopped and needs you', limit: 'the search reached its limit and needs you',
+  partial: 'part of the search did not work, you are needed'
+}
 
 export class Assistant {
   private readonly store: AssistantStore
@@ -42,16 +50,21 @@ export class Assistant {
     this.store = new AssistantStore(core)
   }
 
-  /** What a closed application left waiting will not come: it is said, with Retry. Searches it cut off are told once. */
+  /** What a closed application left waiting will not come: it is said once, with a notification for background work and with Retry. */
   recover(): void {
-    this.core.db.prepare("UPDATE assistant_messages SET status = 'failed', error = ? WHERE status = 'waiting'").run(CLOSED)
-    this.core.db.prepare("UPDATE assistant_products SET state = 'failed', error = ? WHERE state = 'waiting'").run(CLOSED)
     const cut = this.core.db.prepare(`SELECT r.study_id AS studyId, r.run_id AS runId, r.results, s.product_id AS productId FROM research_searches r
       JOIN research_studies s ON s.id = r.study_id WHERE r.run_id IS NOT NULL`).all() as { studyId: Id; runId: Id; results: string; productId: Id }[]
     for (const search of cut) {
       if (!parseJson<{ status: string }[]>(search.results, []).some((result) => result.status === 'pending')) continue
       this.searchEnded(search, { key: `closed:${search.runId}`, end: 'closed', added: 0, detail: null })
     }
+    const waiting = this.core.db.prepare("SELECT id, product_id AS productId, data_json AS data FROM assistant_messages WHERE status = 'waiting'").all() as { id: Id; productId: Id; data: string }[]
+    for (const { id, productId, data } of waiting) {
+      this.store.settle(productId, id, { status: 'failed', error: CLOSED })
+      const { summary } = parseJson<MessageData>(data, {})
+      if (summary) this.notifySearch({ productId, studyId: summary.studyId }, id, summary, CLOSED)
+    }
+    for (const { productId } of this.core.db.prepare("SELECT product_id AS productId FROM assistant_products WHERE state = 'waiting'").all() as { productId: Id }[]) this.proposalFailed(productId, CLOSED)
   }
 
   notifyThrough(sink: NotificationSink): void {
@@ -180,24 +193,36 @@ export class Assistant {
       this.store.setProduct(productId, { state: 'nothing', proposalId: null, factsKey: key, error: null })
       return this.changed(productId)
     }
-    this.store.setProduct(productId, { state: 'waiting', error: null })
-    this.ask(`${productId}:proposal`, () => ({
-      task: proposalTask({ productId, facts, history: this.store.history(productId).slice(-12), setAside, terms: this.store.terms(productId), language: this.core.settings.app().language, next: why === 'next' }),
-      read: readProposal(facts, setAside, this.store.terms(productId))
-    }), (answer) => {
+    // The facts are taken as thought over from here on: a request the closing application cut off is not repeated by itself either.
+    this.store.setProduct(productId, { state: 'waiting', factsKey: key, error: null })
+    const given = this.store.memory(productId)
+    this.ask(`${productId}:proposal`, () => {
+      const offered = this.store.improvements(productId)
+      return {
+        task: proposalTask({ productId, facts, history: this.store.history(productId).slice(-12), setAside, terms: this.store.terms(productId), offered, language: this.core.settings.app().language, next: why === 'next' }),
+        read: readProposal(facts, setAside, this.store.terms(productId), offered)
+      }
+    }, (answer) => {
       if (answer.nothing) {
         this.store.setProduct(productId, { state: 'nothing', proposalId: null, factsKey: key, error: null, unseen: 1 })
         return
       }
-      const id = this.store.add(productId, { role: 'assistant', kind: 'first', data: { proposal: answer.proposal, basedOn: answer.basedOn, terms: answer.terms, check: answer.check ? { term: answer.check, skipped: false } : null } })
+      const id = this.store.add(productId, { role: 'assistant', kind: 'first', data: { proposal: answer.proposal, basedOn: answer.basedOn, terms: answer.terms, improvement: answer.improvement, check: answer.check ? { term: answer.check, skipped: false } : null } })
       this.store.taught(answer.terms, answer.check)
+      if (this.store.hideForgotten(productId, id, this.store.gone(productId, given))) {
+        this.store.setProduct(productId, { state: 'none', proposalId: null, factsKey: null, error: null })
+        return
+      }
       this.store.setProduct(productId, { state: 'ready', proposalId: id, factsKey: key, error: null })
       this.notify(productId, id, 'new proposal', answer.proposal.title, 'overview')
     }, (reason, stopped) => {
-      this.store.setProduct(productId, { state: 'failed', factsKey: key, error: reason, unseen: 1 })
-      if (!stopped) this.notify(productId, newId(), 'the proposal is not ready, you are needed', reason, 'overview')
+      this.proposalFailed(productId, reason, !stopped)
     })
     return this.changed(productId)
+  }
+  private proposalFailed(productId: Id, reason: string, tell = true): void {
+    this.store.setProduct(productId, { state: 'failed', error: reason, unseen: 1 })
+    if (tell) this.notify(productId, newId(), 'the proposal is not ready, you are needed', reason, 'overview')
   }
 
   /** A press: Retry after a failure, or "suggest the next step" when nothing is prepared. */
@@ -243,18 +268,21 @@ export class Assistant {
 
   private answer(productId: Id, ownerId: Id, answerId: Id): AssistantView {
     const message = this.store.row(productId, ownerId)!
-    const pending = this.store.pendingCheck(productId, ownerId)
+    const asked = this.store.pendingCheck(productId, ownerId)
+    const pending = asked && { ...asked, forgot: [FORGOT, translateText(FORGOT, 'ru')].some((words) => plain(words) === plain(message.body)) }
+    const given = this.store.memory(productId)
     this.ask(`${productId}:chat`, () => {
       const memory = this.store.memory(productId)
+      const offered = this.store.improvements(productId)
       const state = this.store.product(productId)
       const proposal = state.proposalId ? this.store.row(productId, state.proposalId) : undefined
       return {
         task: chatTask({
           productId, facts: this.facts(productId), history: this.store.history(productId, ownerId), message: message.body, place: parseJson<MessageData>(message.data, {}).place ?? '',
           card: this.store.openCard(productId), proposal: proposal && !proposal.forgotten ? parseJson<MessageData>(proposal.data, {}).proposal ?? null : null,
-          terms: this.store.terms(productId), pending, language: this.core.settings.app().language
+          terms: this.store.terms(productId), pending, offered, language: this.core.settings.app().language
         }),
-        read: readChat(new Set(memory.map((entry) => entry.id)), this.store.terms(productId), pending?.term ?? null)
+        read: readChat(new Set(memory.map((entry) => entry.id)), this.store.terms(productId), pending, offered)
       }
     }, (value) => {
       this.store.settle(productId, answerId, { status: 'done', body: value.reply, data: { question: value.question, picks: value.picks, where: value.where, terms: value.terms, improvement: value.improvement,
@@ -265,10 +293,12 @@ export class Assistant {
       if (value.card) this.store.addCard(productId, answerId, value.card)
       // Forgotten while the AI worked: neither the words nor this answer to them may bring the fact back.
       if (this.store.row(productId, ownerId)?.forgotten) {
-        this.core.db.prepare('UPDATE assistant_messages SET forgotten = 1 WHERE id = ?').run(answerId)
+        this.store.hide(answerId)
         return
       }
-      this.store.remember(productId, value.remember, ownerId)
+      const gone = this.store.gone(productId, given)
+      this.store.hideForgotten(productId, answerId, gone, value.used)
+      this.store.remember(productId, value.remember.filter((text) => !gone.some((entry) => repeats(text, entry.text))), ownerId)
       for (const id of value.used) this.store.link(id, answerId)
     }, (reason) => this.store.settle(productId, answerId, { status: 'failed', error: reason }))
     return this.changed(productId)
@@ -351,8 +381,14 @@ export class Assistant {
       learned: [], early: [], judgement: study.changeCondition ? { condition: study.changeCondition, value: 'too_early', text: '', stories: [] } : null,
       recommendation: '', reason: '', next: 'more', where: 'research', detail: ended.detail
     }
-    // Without a new story there is nothing for the AI to read: the program says how the search ended and what to try.
+    // Without a new story there is nothing for the AI to read: the program says how the search ended and what to try, and the last judgement of
+    // the condition stands while its stories do.
     const read = ended.added > 0
+    if (!read && summary.judgement) {
+      const counted = new Set(current.stories.map((item) => item.evidence.id))
+      const last = this.store.lastJudgement(ref.productId, study.id, study.changeCondition)
+      if (last?.stories.every((id) => counted.has(id))) summary.judgement = last
+    }
     const id = this.store.add(ref.productId, { role: 'assistant', kind: 'summary', studyId: study.id, status: read ? 'waiting' : 'done', data: { program: !read, summary } })
     if (read && !this.closing) this.sumUp(ref, id, summary)
     else {
@@ -361,11 +397,11 @@ export class Assistant {
     }
   }
 
-  /** A search that brought stories or needs the owner; one that ended with nothing new, or by the owner's Stop, only waits in the panel. */
-  private notifySearch(ref: StudyRef, messageId: Id, { end, added, detail, question }: SearchSummary): void {
-    const cut = end === 'failed' || end === 'closed'
-    if (!cut && !added) return
-    this.notify(ref.productId, messageId, cut ? 'the search stopped and needs you' : 'the search has ended', cut && detail ? detail : question, `research/${encodeURIComponent(ref.studyId)}`)
+  /** A search that brought stories or needs the owner (`unread`: why its summary failed); one that ended with nothing new, or by the owner's Stop, only waits in the panel. */
+  private notifySearch(ref: StudyRef, messageId: Id, { end, added, detail, question }: SearchSummary, unread?: string): void {
+    const needs = NEEDS_OWNER[end]
+    if (!needs && !added && !unread) return
+    this.notify(ref.productId, messageId, needs ?? (unread ? 'the search has ended, but its summary needs you' : 'the search has ended'), (needs ? detail : unread) ?? question, `research/${encodeURIComponent(ref.studyId)}`)
   }
 
   private sumUp(ref: StudyRef, messageId: Id, summary: SearchSummary): AssistantView {
@@ -379,17 +415,19 @@ export class Assistant {
       })),
       total: summary.stories,
       customers: this.core.services.researchCustomers!.list(ref).map((answer) => ({ who: answer.who, text: answer.text, assumption: answer.assumption?.statement ?? null })),
-      facts: this.facts(productId), terms: this.store.terms(productId), language: this.core.settings.app().language
+      end: summary.end, facts: this.facts(productId), terms: this.store.terms(productId), offered: this.store.improvements(productId), language: this.core.settings.app().language
     }
-    this.ask(`${productId}:summary:${messageId}`, () => ({ task: summaryTask(input), read: readSummary(input) }), ({ card, judgement, terms, ...answer }) => {
+    const given = this.store.memory(productId)
+    this.ask(`${productId}:summary:${messageId}`, () => ({ task: summaryTask(input), read: readSummary(input) }), ({ card, judgement, terms, improvement, ...answer }) => {
       if (!this.store.row(productId, messageId)) return
-      this.store.settle(productId, messageId, { status: 'done', data: { summary: { ...summary, ...answer, judgement: judgement && summary.judgement ? { condition: summary.judgement.condition, ...judgement } : null }, terms } })
+      this.store.settle(productId, messageId, { status: 'done', data: { summary: { ...summary, ...answer, judgement: judgement && summary.judgement ? { condition: summary.judgement.condition, ...judgement } : null }, terms, improvement } })
       this.store.taught(terms)
       if (card) this.store.addCard(productId, messageId, card)
+      this.store.hideForgotten(productId, messageId, this.store.gone(productId, given))
       this.notifySearch(ref, messageId, summary)
     }, (reason, stopped) => {
       this.store.settle(productId, messageId, { status: 'failed', error: reason })
-      if (!stopped) this.notify(productId, messageId, 'the search has ended, but its summary needs you', reason, `research/${encodeURIComponent(ref.studyId)}`)
+      if (!stopped) this.notifySearch(ref, messageId, summary, reason)
     })
     return this.changed(productId)
   }
