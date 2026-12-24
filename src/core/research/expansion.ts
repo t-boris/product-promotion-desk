@@ -290,8 +290,10 @@ export class ResearchExpansion {
       // A run that searched has something to tell; one that found nothing to search for ended before any search.
       const searched = rounds.some((round) => round.steps.some((step) => step.action === 'search' && !['waiting', 'skipped', 'stopped'].includes(step.status)))
       if (searched || outcome === 'failed') {
-        const end = outcome === 'requests' ? 'limit' : outcome === 'stopped' ? 'stopped' : added ? 'read' : outcome === 'failed' ? 'failed' : 'empty'
-        this.core.services.assistant?.searchEnded(ref, { key: id, end, added, detail })
+        const broken = rounds.flatMap((round) => round.steps).find((step) => step.action === 'search' && step.status === 'failed')
+        const partial = outcome === 'failed' || broken !== undefined
+        const end = outcome === 'requests' ? 'limit' : outcome === 'stopped' ? 'stopped' : outcome === 'failed' && !added ? 'failed' : partial ? 'partial' : added ? 'read' : 'empty'
+        this.core.services.assistant?.searchEnded(ref, { key: id, end, added, detail: detail ?? broken?.detail ?? null })
       }
     }
     return this.view(ref)

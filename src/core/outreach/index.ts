@@ -92,13 +92,14 @@ export function register(core: Core): void {
     'outreach.drafts.resolve': then((a) => letters.resolve(a, a.id, a.decision)),
     'outreach.watch': then((a) => mailbox.setWatch(a, a.input)),
     'outreach.check': then((a) => mailbox.check(a)),
-    'outreach.event.link': then((a) => mailbox.link(a, a.id, a.companyId)),
+    'outreach.event.link': then((a) => mailbox.link(a, a.id, a.companyId, a.reason)),
     'outreach.event.label': then((a) => mailbox.label(a, a.id, a.input)),
     'outreach.event.seen': then((a) => mailbox.seen(a, a.id)),
     'outreach.event.words': (a) => mailbox.words(a, a.id),
     'outreach.record.save': then((a) => campaigns.saveRecord(a, a.kind, a.id, a.companyId, a.input)),
     'outreach.record.remove': then((a) => campaigns.removeRecord(a, a.kind, a.id)),
     'outreach.snapshot': then((a) => campaigns.snapshot(a, a.decision)),
+    'outreach.export.text': (a) => ({ text: campaigns.exportText(a).text }),
     'outreach.export': async (a) => {
       const { name, text } = campaigns.exportText(a)
       if (!core.mediaTools) throw new ApiError('unavailable', 'A file cannot be saved from here.')

@@ -41,7 +41,7 @@ export function EngineModelField({ engine, label, saved, assistant, installed }:
           ))}
         </select>
       </label>
-      <span className="hint">The general model: the Studio, other conversations with the AI, and everything without a model of its own below.</span>
+      <span className="hint">The general model: the conversations in the Studio, other conversations with the AI, and everything without a model of its own below.</span>
       {models.loading && !models.data && installed && <span className="hint">Reading the models {label} offers…</span>}
       {note && (
         <span className="hint" data-testid={`engine-model-note-${engine}`}>

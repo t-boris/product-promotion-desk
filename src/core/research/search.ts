@@ -2,7 +2,7 @@
 // sources. A failure retries the corresponding saved read, never a URL supplied by a result.
 import { ApiError } from '../../shared/api'
 import {
-  retryable, searchSources, type ResearchStudy, type SearchPlan, type SearchResult, type SearchView, type StudyRef
+  retryable, searchSources, sourceTrouble, type ResearchStudy, type SearchPlan, type SearchResult, type SearchView, type StudyRef
 } from '../../shared/research'
 import { excludedBy, excludedPlace, PLACE_LIMITS } from '../../shared/search-places'
 import type { Channel, Id } from '../../shared/types'
@@ -219,19 +219,19 @@ export class ResearchSearch {
     } finally {
       this.running.delete(study.id)
       this.core.events.changed('research')
-      this.ended(ref, indices.flatMap((i) => results[i] ?? []), before, failure, meter)
+      this.ended(ref, indices.flatMap((i) => (results[i] ? [{ ...results[i], web: sources[i].kind === 'web' }] : [])), before, failure, meter)
     }
     return this.view(ref)
   }
 
   /** Tells the assistant how this search ended, once. A study deleted meanwhile has nobody to tell about. */
-  private ended(ref: StudyRef, results: SearchResult[], before: Set<Id>, failure: string | null, meter?: RequestMeter): void {
+  private ended(ref: StudyRef, results: (SearchResult & { web: boolean })[], before: Set<Id>, failure: string | null, meter?: RequestMeter): void {
     if (!this.core.services.assistant || !this.core.db.open || !this.studies.list(ref.productId).some((study) => study.id === ref.studyId)) return
     const added = this.evidence.list(ref).filter((item) => item.counts && !before.has(item.id)).length
     const stopped = results.some((result) => result.status === 'interrupted' || result.status === 'pending')
     const failed = failure !== null || (results.length > 0 && results.every((result) => !['found', 'empty'].includes(result.status)))
-    const end = added ? (meter?.refused === 'limit' ? 'limit' : stopped && !failure ? 'stopped' : 'read')
-      : meter?.refused === 'limit' ? 'limit' : stopped && !failure ? 'stopped' : failed ? 'failed' : 'empty'
-    this.core.services.assistant.searchEnded(ref, { key: newId(), end, added, detail: failure ?? results.find((result) => result.detail)?.detail ?? null })
+    const trouble = failure ?? sourceTrouble(results)
+    const end = meter?.refused === 'limit' ? 'limit' : stopped && !failure ? 'stopped' : failed && !added ? 'failed' : trouble ? 'partial' : added ? 'read' : 'empty'
+    this.core.services.assistant.searchEnded(ref, { key: newId(), end, added, detail: trouble ?? results.find((result) => result.detail)?.detail ?? null })
   }
 }

@@ -45,3 +45,6 @@ export class UnavailableSecretStore implements SecretStore {
     return ''
   }
 }
+
+/** The owner's key of a service that makes AI videos or their voice (REQ-020): one per service and role, so changing one never touches the other. */
+export const reelServiceKey = (role: string, serviceId: string): string => `reel-${role}:${serviceId}`

@@ -3,12 +3,12 @@
 import { randomUUID } from 'node:crypto'
 import { ApiError } from '../../shared/api'
 import {
-  CRITERION_EVENTS, EMPTY_BRIEF, EMPTY_OFFER, FACTS, KEEP_DAYS, OPTION_FIELDS, OUTREACH_LIMITS, SOURCE_TYPES, STEP_KINDS, TIME_PARTS, type Aggregate, type Amount, type Brand, type BrandInput, type CampaignBrief, type CampaignRef, type CampaignRow, type CampaignView, type Company, type CompanyInput,
+  BRIEF_FIELDS, CRITERION_EVENTS, EMPTY_BRIEF, EMPTY_OFFER, FACTS, KEEP_DAYS, OPTION_FIELDS, OUTREACH_LIMITS, SOURCE_TYPES, STEP_KINDS, TIME_PARTS, type Aggregate, type Amount, type Brand, type BrandInput, type CampaignBrief, type CampaignRef, type CampaignRow, type CampaignView, type Company, type CompanyInput,
   type Criterion, type Fact, type Finding, type Group, type InboxEvent, type OfferTerms, type OutreachDecision, type OutreachHome, type OwnerRecordKind, type RecordData, type RecordKind, type ResearchBasis, type ResultSnapshot
 } from '../../shared/outreach'
-import { answerOf, criterionOf, fingerprintOf, nextOf, numbersOf, paidOrders, type Records } from '../../shared/outreach-metrics'
+import { closedLink } from '../../shared/outreach-letters'
+import { answerOf, criterionOf, dayIn, fingerprintOf, nextOf, numbersOf, paidOrders, type Records } from '../../shared/outreach-metrics'
 import type { Id } from '../../shared/types'
-import { holdsCredential } from '../assist/kit'
 import { parseEmail } from '../channels/mailboxes'
 import { requireText } from '../channels/errors'
 import { tx } from '../db/database'
@@ -17,6 +17,7 @@ import type { OutreachAi } from './ai'
 import { line, long, pick, reasonOf, type OutreachBase } from './base'
 import type { OutreachLetters } from './letters'
 import type { OutreachMailbox } from './mailbox'
+import { withoutNames } from './names'
 import { plainDomain, sharedHost } from './reading'
 import { checkSite, type SiteProbe } from './site'
 import { newWatch } from './store'
@@ -24,7 +25,6 @@ import { newWatch } from './store'
 const DAY = 86_400_000
 const date = (value: unknown): string => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value.trim() : '')
 const number = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e12 ? value : null)
-const EMAIL = /[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[a-z]{2,}/gi
 
 export class OutreachCampaigns {
   constructor(private readonly base: OutreachBase, private readonly ai: OutreachAi, private readonly mailbox: OutreachMailbox, private readonly letters: OutreachLetters, private readonly probe: SiteProbe | null) {}
@@ -41,7 +41,13 @@ export class OutreachCampaigns {
     if (!input) return null
     const { event, threshold, windowDays } = input
     if (!CRITERION_EVENTS.includes(event as never) || !Number.isInteger(threshold) || threshold! < 1 || threshold! > 1000 || !Number.isInteger(windowDays) || windowDays! < 1 || windowDays! > 365) throw new ApiError('invalid_input', 'Choose the action, how many companies must do it and in how many days.')
-    return { event: event!, threshold: threshold!, windowDays: windowDays!, weak: line(input.weak, 500), insufficient: line(input.insufficient, 500), setAt: this.store.now(), afterSending: ref !== null && this.store.sends(ref.campaignId).length > 0 }
+    return { event: event!, threshold: threshold!, windowDays: windowDays!, success: line(input.success, 500), weak: line(input.weak, 500), insufficient: line(input.insufficient, 500), setAt: this.store.now(), afterSending: ref !== null && this.store.sends(ref.campaignId).length > 0 }
+  }
+  /** Whether a letter had gone out before the criterion was set. Letters may be linked later, so it is asked of what is linked now. */
+  private judged(ref: CampaignRef, campaign: ReturnType<OutreachBase['store']['campaign']>): ReturnType<OutreachBase['store']['campaign']> {
+    const { criterion } = campaign
+    if (!criterion || campaign.state === 'cleaned') return campaign
+    return { ...campaign, criterion: { ...criterion, afterSending: this.store.sends(ref.campaignId).some((s) => s.sentAt < (s.sentAt.length === 10 ? criterion.setAt.slice(0, 10) : criterion.setAt)) } }
   }
 
   create(rawProduct: Id, input: Partial<CampaignBrief> & { studyId?: Id; criterion?: Partial<Criterion> | null }): CampaignView {
@@ -134,7 +140,8 @@ export class OutreachCampaigns {
   research(ref: CampaignRef, choice: 'accept' | 'keep'): void {
     const campaign = this.base.editable(ref)
     const now = this.researchNow(ref, campaign.research, campaign.researchKept)
-    if (now) this.store.setCampaign(ref, choice === 'accept' ? { research: now, researchKept: null } : { researchKept: OutreachCampaigns.same(now) })
+    // What was seen and sent until now rests on the version it was done with, so that one is kept.
+    if (now) this.store.setCampaign(ref, choice === 'accept' ? { research: now, researchKept: null, researchHistory: [...(campaign.researchHistory ?? []), { ...campaign.research!, replacedAt: now.takenAt }] } : { researchKept: OutreachCampaigns.same(now) })
     this.base.changed()
   }
 
@@ -174,11 +181,18 @@ export class OutreachCampaigns {
       if (failed && queries.length === 1) throw failed
     })
   }
-  /** One address is one finding. A page that would not open before and does now replaces its empty line; what the owner corrected stays. */
+  /**
+   * One address is one finding. A page that would not open before and does now replaces its empty line; what the owner
+   * corrected stays. A page that speaks about another direction as well stays one finding with both.
+   */
   private keepFinding(ref: CampaignRef, finding: Omit<Finding, 'checkedAt' | 'excluded' | 'corrected'>): boolean {
     const known = this.store.records(ref.campaignId, 'finding'), address = canonicalAddress(finding.url)
     const old = known.find((f) => canonicalAddress(f.url) === address)
     if (old) {
+      if (finding.read !== 'unavailable' && finding.direction && finding.direction !== old.direction && !old.also?.some((a) => a.direction === finding.direction)) {
+        this.store.setRecord(ref.campaignId, 'finding', old.id, { also: [...(old.also ?? []), { direction: finding.direction, stance: finding.stance }] })
+        return false
+      }
       if (!old.corrected && old.read !== 'full' && finding.read !== 'unavailable') this.store.setRecord(ref.campaignId, 'finding', old.id, { ...finding, checkedAt: this.store.now() })
       return false
     }
@@ -249,10 +263,12 @@ export class OutreachCampaigns {
 
   saveBrand(rawProduct: Id, input: BrandInput): Brand {
     const productId = this.base.product(rawProduct), old = this.store.brand(productId), next: Brand = { ...old }
-    for (const key of ['publicName', 'founder', 'site', 'siteText', 'replyTested'] as const) if (input[key] !== undefined) next[key] = line(input[key], 300)
+    for (const key of ['publicName', 'founder', 'site', 'siteText', 'replyTested', 'language'] as const) if (input[key] !== undefined) next[key] = line(input[key], 300)
     for (const key of ['description', 'signature', 'postal', 'optOut', 'siteBrief'] as const) if (input[key] !== undefined) next[key] = long(input[key], 3000)
+    if (input.brief) next.brief = Object.fromEntries(BRIEF_FIELDS.map((f) => [f, long(input.brief![f], 1000)])) as unknown as Brand['brief']
+    if (next.description !== old.description) next.descriptionVersion = Math.max(old.descriptionVersion, old.description ? 1 : 0) + 1
     if (input.sender !== undefined) next.sender = input.sender.trim() ? parseEmail(input.sender, 'The sender address') : ''
-    if (!next.optOut) throw new ApiError('invalid_input', 'The wording of refusal is required in every letter.')
+    if (!/\p{L}{3}/u.test(next.optOut)) throw new ApiError('invalid_input', 'The wording of refusal is required in every letter.')
     if (input.materials) next.materials = input.materials.slice(0, 30).map((m) => ({ name: line(m.name, 160), kind: pick(m.kind, ['working', 'simulation', 'local'] as const, 'simulation'), url: line(m.url, 1000), note: line(m.note, 500) })).filter((m) => m.name)
     for (const m of next.materials) if (m.kind !== 'local' && m.url && !publicAddress(m.url)) throw new ApiError('invalid_input', `The address of "${m.name}" is not public. Mark it as local, or give its public address.`)
     if (input.domains) next.domains = input.domains.slice(0, 20).map((d) => ({ domain: plainDomain(String(d.domain)), state: pick(d.state, ['proposed', 'free', 'bought', 'connected', 'rejected'] as const, 'proposed'), risk: line(d.risk, 300), source: line(d.source, 300), firstYear: line(d.firstYear, 40), renewal: line(d.renewal, 40), checkedAt: date(d.checkedAt) })).filter((d) => d.domain)
@@ -303,7 +319,8 @@ export class OutreachCampaigns {
     const domain = input.domain?.trim() ? plainDomain(input.domain) : ''
     const data = {
       name: line(input.name, 160), domain, otherDomains: [...new Set((input.otherDomains ?? []).map(plainDomain))].filter((d) => d && d !== domain), segment: line(input.segment), signal: line(input.signal, 600), signalUrl: input.signalUrl?.trim() ? publicAddress(input.signalUrl) ?? '' : '',
-      feature: line(input.feature, 600), why: line(input.why, 600), unknown: line(input.unknown, 600), risk: line(input.risk, 600), conditions: line(input.conditions, 600)
+      feature: line(input.feature, 600), why: line(input.why, 600), unknown: line(input.unknown, 600), risk: line(input.risk, 600), conditions: line(input.conditions, 600),
+      client: line(input.client, 160), project: line(input.project, 300)
     }
     if (!data.name) throw new ApiError('invalid_input', 'Enter the name of the company.')
     if (input.signalUrl?.trim() && !data.signalUrl) throw new ApiError('invalid_input', 'The page of the reason is not a public web address.')
@@ -326,7 +343,9 @@ export class OutreachCampaigns {
     if (group === 'excluded' && !why) throw new ApiError('invalid_input', 'Say why it is left out.')
     const contact = company.contacts.find((c) => c.id === company.contactId)
     if ((group === 'first' || group === 'reserve') && contact && this.store.blocked(ref.productId, contact.email)) throw new ApiError('invalid_state', 'This person asked not to be written to. Choose another recipient of the company.')
-    this.change(ref, id, { group, excludeReason: group === 'excluded' ? why : '' }, `Group: ${group}`, why)
+    const chosen = group === 'first' || group === 'reserve', before = chosen && !company.again ? this.base.earlier(ref, company)[0] : undefined
+    if (before && !why) throw new ApiError('invalid_state', before.refused ? 'This company said no in another campaign of the product. Say why you write again.' : 'Another campaign of the product wrote to this company already. Say why you write again.')
+    this.change(ref, id, { group, excludeReason: group === 'excluded' ? why : '', ...(before ? { again: why } : {}) }, `Group: ${group}`, why)
   }
   removeCompany(ref: CampaignRef, id: Id): void {
     this.base.editable(ref)
@@ -400,9 +419,16 @@ export class OutreachCampaigns {
     } else if (kind === 'trial') {
       const before = old as RecordData['trial'] | null, meetingAt = date(raw.meetingAt)
       needsCompany()
+      const today = dayIn(this.store.now(), this.store.campaign(ref).watch.timezone), day = (value: unknown, known: string | undefined): string => {
+        const said = date(value) || (known ?? '')
+        if (said && dayIn(said.length === 10 ? `${said}T12:00:00Z` : said) > today) throw new ApiError('invalid_input', 'This day has not come yet. Write down the day the company told you.')
+        return said
+      }
+      // An older record has no such days: they stay open and the day of the record stands for them.
+      const givenAt = day(raw.givenAt, before ? before.givenAt : today), datedAt = meetingAt ? day(raw.datedAt, before?.meetingAt ? before.datedAt : today) : ''
       const moved = before && before.meetingAt !== '' && meetingAt !== before.meetingAt, reason = line(raw.reason, 400)
       if (moved && !reason) throw new ApiError('invalid_input', 'Say why the meeting moved.')
-      data = { basis: line(raw.basis, 600), executor: line(raw.executor, 160), project: line(raw.project, 300), input: line(raw.input, 600), action: line(raw.action, 600), expected: line(raw.expected, 600), limits: line(raw.limits, 600), meetingAt, moved: moved ? [...before.moved, { from: before.meetingAt, reason, at: this.store.now() }] : before?.moved ?? [], confirmed: raw.confirmed === true }
+      data = { basis: line(raw.basis, 600), executor: line(raw.executor, 160), project: line(raw.project, 300), input: line(raw.input, 600), action: line(raw.action, 600), expected: line(raw.expected, 600), limits: line(raw.limits, 600), meetingAt, moved: moved ? [...before.moved, { from: before.meetingAt, reason, at: this.store.now() }] : before?.moved ?? [], confirmed: raw.confirmed === true, unclear: raw.unclear === true, ...(givenAt ? { givenAt } : {}), ...(datedAt ? { datedAt } : {}) }
       if (!data.action) throw new ApiError('invalid_input', 'Say which one action the client should be able to do.')
       if (moved) this.store.addRecord(ref.campaignId, 'step', { kind: 'moved', at: this.store.now(), note: reason, source: '' }, companyId)
     } else if (kind === 'step') {
@@ -446,7 +472,7 @@ export class OutreachCampaigns {
     return { companies: store.companies(campaignId), sends: store.sends(campaignId), events: store.events(campaignId), trials: store.records(campaignId, 'trial'), steps: store.records(campaignId, 'step'), orders: store.records(campaignId, 'order'), payments: store.records(campaignId, 'payment') }
   }
   private result(ref: CampaignRef, records: Records): Pick<CampaignView, 'numbers' | 'criterionResult' | 'answer' | 'next'> {
-    const campaign = this.store.campaign(ref), now = this.store.now(), { watch } = campaign
+    const campaign = this.judged(ref, this.store.campaign(ref)), now = this.store.now(), { watch } = campaign
     const numbers = numbersOf(records, now)
     const first = records.sends.filter((s) => s.confirmedBy === 'provider').map((s) => s.sentAt).sort()[0]
     // Mail counts as read for the whole window only from the first letter on, and only when every area could be looked at.
@@ -463,11 +489,12 @@ export class OutreachCampaigns {
   }
 
   view(ref: CampaignRef): CampaignView {
-    const { researchKept, ...campaign } = this.base.campaign(ref)
+    const { researchKept, ...campaign } = this.judged(ref, this.base.campaign(ref))
     const { store } = this, id = ref.campaignId, records = this.records(id), offers = store.records(id, 'offer'), snapshots = store.records(id, 'snapshot'), last = snapshots.at(-1)
     return {
       campaign, researchNow: this.researchNow(ref, campaign.research, researchKept), ...records, events: records.events, letters: this.letters.views(ref), queries: store.records(id, 'query'), findings: store.records(id, 'finding'), options: store.records(id, 'option'),
-      offers, costs: store.records(id, 'cost'), snapshots, brand: store.brand(ref.productId), mailbox: this.mailbox.view(ref.productId), noContact: store.noContact(ref.productId).map(({ eventId: _e, ...n }) => n), ...this.result(ref, records),
+      offers, costs: store.records(id, 'cost'), snapshots, brand: store.brand(ref.productId), mailbox: this.mailbox.view(ref.productId), noContact: store.noContact(ref.productId).map(({ eventId: _e, ...n }) => n),
+      earlier: records.companies.flatMap((c) => this.base.earlier(ref, c)), notNow: records.companies.flatMap((c) => { const reason = this.letters.whyNot(ref, c.id, 'first'); return reason ? [{ companyId: c.id, reason }] : [] }), ...this.result(ref, records),
       stale: last !== undefined && last.fingerprint !== fingerprintOf(records, offers.length, campaign.criterion), job: this.base.jobs.get(id)?.job ?? null, jobError: this.base.errors.get(id) ?? null, cleanup: this.base.cleanup.of(id, campaign.cleanupAt), now: store.now()
     }
   }
@@ -485,59 +512,57 @@ export class OutreachCampaigns {
   inbox(rawProduct: Id): InboxEvent[] {
     const productId = this.base.product(rawProduct)
     this.base.cleanup.overdue()
+    const mailbox = this.store.mailbox(productId).connected
     return this.store.campaigns(productId).filter((c) => c.state !== 'cleaned').flatMap((c) => {
       const names = new Map(this.store.companies(c.id).map((x) => [x.id, x.name]))
-      return this.store.events(c.id).filter((e) => e.link !== 'dismissed' && (e.seenAt === null || (e.link === 'review' && c.state !== 'closed'))).map((event) => ({ id: event.id, campaignId: c.id, campaign: c.title, company: event.companyId ? names.get(event.companyId) ?? null : null, event }))
+      return this.store.events(c.id).filter((e) => e.link !== 'dismissed' && (e.seenAt === null || (e.link === 'review' && c.state !== 'closed'))).map((event) => ({ id: event.id, campaignId: c.id, campaign: c.title, company: event.companyId ? names.get(event.companyId) ?? null : null, mailbox, event }))
     }).sort((a, b) => b.event.receivedAt.localeCompare(a.event.receivedAt))
   }
 
   /** Freezes the answer as it is now; the owner's decision, when given, stays with what it was made on. */
-  snapshot(ref: CampaignRef, decision?: Pick<OutreachDecision, 'kind' | 'grounds' | 'next' | 'factor'>): void {
+  snapshot(ref: CampaignRef, decision?: Pick<OutreachDecision, 'kind' | 'grounds' | 'next' | 'factor' | 'group'>): void {
     this.base.editable(ref)
     let kept: OutreachDecision | null = null
     if (decision) {
-      kept = { kind: pick(decision.kind, ['continue', 'change', 'stop', 'insufficient'] as const, 'insufficient'), grounds: long(decision.grounds, 2000), next: long(decision.next, 1000), factor: line(decision.factor, 200), at: this.store.now() }
+      kept = { kind: pick(decision.kind, ['continue', 'change', 'stop', 'insufficient'] as const, 'insufficient'), grounds: long(decision.grounds, 2000), next: long(decision.next, 1000), factor: line(decision.factor, 200), group: line(decision.group, 300), at: this.store.now() }
       if (!kept.grounds || !kept.next) throw new ApiError('invalid_input', 'Write the grounds and what happens next, or why it ends here.')
       if (kept.kind === 'change' && !kept.factor) throw new ApiError('invalid_input', 'Choose the one thing to change in the next test.')
+      if (kept.kind === 'change' && !kept.group) throw new ApiError('invalid_input', 'Say which companies the next test is compared with.')
     }
-    const view = this.view(ref), { campaign, companies } = view
+    const view = this.view(ref), { campaign, companies } = view, sent = view.sends.filter((s) => s.confirmedBy === 'provider')
     const data: ResultSnapshot = {
       answer: view.answer, next: view.next, criterion: campaign.criterion, criterionResult: view.criterionResult, numbers: view.numbers, checkedFrom: campaign.watch.checkedFrom, checkedTo: campaign.watch.checkedTo, missing: view.mailbox.missing,
       segment: [campaign.companyType, campaign.buyerRole, campaign.geography].filter(Boolean).join(', '), offerVersions: [...new Set(view.sends.map((s) => s.offerVersion).filter((v): v is number => v !== null))].sort((a, b) => a - b),
       groups: { first: companies.filter((c) => c.group === 'first').length, reserve: companies.filter((c) => c.group === 'reserve').length, excluded: companies.filter((c) => c.group === 'excluded').length },
-      observations: view.findings.filter((f) => !f.excluded && f.read !== 'unavailable').map((f) => ({ text: f.summary, url: f.url, stance: f.stance })), fingerprint: fingerprintOf(this.records(ref.campaignId), view.offers.length, campaign.criterion), decision: kept
+      observations: view.findings.filter((f) => !f.excluded && f.read !== 'unavailable').map((f) => ({ text: f.summary, url: f.url, stance: f.stance })), fingerprint: fingerprintOf(this.records(ref.campaignId), view.offers.length, campaign.criterion), decision: kept,
+      letters: { versions: [...new Set(sent.flatMap((s) => (s.letterVersion ? [s.letterVersion] : [])))].sort((a, b) => a - b), changed: sent.filter((s) => s.text === 'changed').length, none: sent.filter((s) => s.text === 'none').length },
+      study: campaign.research && { version: campaign.research.version, takenAt: campaign.research.takenAt }
     }
     this.store.addRecord(ref.campaignId, 'snapshot', data)
     this.base.changed()
   }
 
   /**
-   * The campaign as Markdown for a discussion: method, dates, figures, public links and the decision. Companies become numbers; whatever still
-   * looks like a person, an address or a link into the mailbox is taken out.
+   * The campaign as Markdown for a discussion: method, dates, figures, public links and the decision. Companies become numbers; people,
+   * addresses, links in the owner's own words, ids of mail and end clients are taken out.
    */
   exportText(ref: CampaignRef): { name: string; text: string } {
     const v = this.view(ref), c = v.campaign, n = v.numbers, a = c.aggregate
     const decision = v.snapshots.findLast((s) => s.decision)?.decision
-    const named = v.companies.flatMap((x, i) => [...new Set([x.name, x.domain, ...x.otherDomains])].filter((t) => t.length > 2).map((t) => [t, `Company ${i + 1}`] as const)).sort((x, y) => y[0].length - x[0].length)
-    const people = v.companies.flatMap((x) => x.contacts.map((p) => p.name)).filter((t) => t.trim().length > 2)
-    const clean = (raw: string): string => {
-      let t = raw.replace(EMAIL, '[address]')
-      for (const [word, label] of named) t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), label)
-      for (const word of people) t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), '[person]')
-      return holdsCredential(t) ? '[removed]' : t.replace(/\s+/g, ' ').trim()
-    }
+    const clean = withoutNames({ companies: v.companies, people: [v.brand.founder], clients: [...v.trials.map((t) => t.project), ...v.orders.flatMap((o) => [o.payer, o.project])] })
+    const domains = v.companies.flatMap((x) => [x.domain, ...x.otherDomains]).filter(Boolean)
     const day = (iso: string | null): string => (iso ? iso.slice(0, 10) : 'not known')
     const out = [`# ${clean(c.title)}`, '', `Date: ${day(v.now)}`, '', '## Question', '', clean(c.question), '', '## Figures', '']
-    if (a) out.push(`- Companies: ${a.companies}`, `- Letters sent: ${a.letters}`, `- Companies that answered: ${a.replied}`, `- Messages of people: ${a.humanMessages}`, `- Automatic replies: ${a.autoReplies}`, `- Not delivered: ${a.bounced}`, `- Tasks: ${a.tasks}`, `- Showings: ${a.shown}`, `- Companies that paid: ${a.paidCompanies}`, `- Companies that came back: ${a.repeated}`, `- Criterion: ${a.criterion.replace('_', ' ')}`, ...(a.decision ? [`- Decision: ${a.decision}`] : []), '', 'The data of single companies was deleted. The conclusions can no longer be checked against their sources.')
+    if (a) out.push(`- Companies: ${a.companies}`, `- Letters sent: ${a.letters}`, `- Companies that answered: ${a.replied}`, `- Messages of people: ${a.humanMessages}`, `- Automatic replies: ${a.autoReplies}`, `- Not delivered: ${a.bounced}`, `- Tasks: ${a.tasks}`, `- Showings: ${a.shown}`, `- Companies that paid: ${a.paidCompanies}`, `- Companies that came back: ${a.repeated}`, `- Criterion: ${a.criterion.replace('_', ' ')}`, ...(a.decision ? [`- Decision: ${a.decision}`] : []), '', 'The data of single companies was deleted. The history of orders and payments of single companies is gone for good, the conclusions can no longer be checked against their sources, and a late repeat order cannot be linked to this campaign.')
     else {
       out.push(...n.funnel.map((r) => `- ${{ sent: 'Sent, confirmed by the mailbox', replied: 'Answered', task: 'Gave a task and a date', shown: 'Shown to the client', paid: 'Paid', repeat: 'Came back with a new order' }[r.stage]}: ${r.companies.length} companies, ${r.records} records`),
         `- Not delivered: ${n.bounced}; automatic replies: ${n.autoReplies}; delivery of the rest is not known`, '', '## Method', '',
         `- Mail read from ${day(c.watch.checkedFrom)} to ${day(c.watch.checkedTo)}${v.mailbox.missing.length ? `; not read: ${v.mailbox.missing.join(', ')}` : ''}`,
         ...(c.criterion ? [`- Criterion: ${c.criterion.event.replaceAll('_', ' ')}, at least ${c.criterion.threshold} in ${c.criterion.windowDays} days${c.criterion.afterSending ? ' (set after the letters went out: a look back)' : ''}; now: ${v.criterionResult.state.replace('_', ' ')}`] : ['- No criterion was set']),
         '- One case shows no cause. Silence is not a refusal.')
-      const links = v.findings.filter((f) => !f.excluded && f.read !== 'unavailable' && !named.some(([d]) => plainDomain(f.url) === d || plainDomain(f.url).endsWith(`.${d}`)))
+      const links = v.findings.filter((f) => !f.excluded && f.read !== 'unavailable' && !closedLink(f.url) && !domains.some((d) => plainDomain(f.url) === d || plainDomain(f.url).endsWith(`.${d}`)))
       if (links.length) out.push('', '## Public observations', '', ...links.map((f) => `- (${f.stance}) ${clean(f.summary)} [${new URL(f.url).hostname}](${f.url})${f.read === 'partial' ? ' (read in part)' : ''}`))
-      if (decision) out.push('', '## Decision', '', `${decision.kind}, ${day(decision.at)}`, '', clean(decision.grounds), '', `Next: ${clean(decision.next)}`)
+      if (decision) out.push('', '## Decision', '', `${decision.kind}, ${day(decision.at)}`, '', clean(decision.grounds), '', `Next: ${clean(decision.next)}`, ...(decision.factor ? ['', `The one change: ${clean(decision.factor)}${decision.group ? `; compared with: ${clean(decision.group)}` : ''}`] : []))
     }
     return { name: `campaign-${day(v.now)}.md`, text: `${out.join('\n')}\n` }
   }

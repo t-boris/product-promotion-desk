@@ -121,8 +121,9 @@ function NewCampaignForm({ productId, studyId, linking, from }: { productId: Id;
   const [event, setEvent] = useState<CriterionEvent | ''>('')
   const [threshold, setThreshold] = useState('1')
   const [days, setDays] = useState('14')
+  const [then, setThen] = useState({ success: '', weak: '', insufficient: '' })
   const [save, saving] = useAction(async () => {
-    const view = await call('outreach.create', { productId, input: { ...brief, ...(studyId ? { studyId } : {}), criterion: event ? { event, threshold: Number(threshold), windowDays: Number(days) } : null } })
+    const view = await call('outreach.create', { productId, input: { ...brief, ...(studyId ? { studyId } : {}), criterion: event ? { event, threshold: Number(threshold), windowDays: Number(days), ...then } : null } })
     window.location.hash = outreachHref(view.campaign.id, linking ? 'import' : undefined)
   })
   const set = (key: keyof CampaignBrief) => (value: string) => setBrief((now) => ({ ...now, [key]: value }))
@@ -142,6 +143,7 @@ function NewCampaignForm({ productId, studyId, linking, from }: { productId: Id;
             <Choice label="What must happen to go on" value={event} onChange={setEvent} options={[['', 'Decide later'], ...entries(EVENT_LABEL)]} />
             {event && <Text label="In how many companies" type="number" value={threshold} onChange={setThreshold} />}
             {event && <Text label="In how many days" type="number" value={days} onChange={setDays} />}
+            {event && ([['success', 'What you do on success'], ['weak', 'What you do on a weak result'], ['insufficient', 'What you do with too little data']] as const).map(([key, label]) => <Text key={key} label={label} rows={2} value={then[key]} onChange={(value) => setThen({ ...then, [key]: value })} />)}
           </div>
         </Disclosure>
         <ErrorNote error={saving.error} />

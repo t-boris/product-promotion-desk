@@ -1,7 +1,7 @@
 // The files of the work that travel with the cloud copy: the picture library and its videos (media/), the pictures read from posts
 // (post-pictures/) and the profiles' pictures (profiles/). Never: the sign-ins to sites (chrome-profiles/, Partitions/), the speech models
 // (downloaded again), diagnostics, shrunk copies, temporary work, a file still being added (media/incoming-*) or the AI's work folder
-// (media/work/). Each file is hashed once per size and change time, and kept in the cloud once under its sha256.
+// (media/work/) or the work on AI videos (media/reels/: what was captured on a site stays on the computer it was captured on). Each file is hashed once per size and change time, and kept in the cloud once under its sha256.
 
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -26,7 +26,7 @@ export function travels(rel: string): boolean {
   if (!UPLOADED_FOLDERS.includes(top as (typeof UPLOADED_FOLDERS)[number]) || parts.length < 2) return false
   if (parts.some((part) => part === '' || part === '.' || part === '..' || part.startsWith('.'))) return false
   if (rel.endsWith('.cloud-part') || rel.endsWith('.tmp')) return false
-  if (top === 'media' && (name === 'work' || (parts.length === 2 && name?.startsWith('incoming-')))) return false
+  if (top === 'media' && (name === 'work' || name === 'reels' || (parts.length === 2 && name?.startsWith('incoming-')))) return false
   return true
 }
 

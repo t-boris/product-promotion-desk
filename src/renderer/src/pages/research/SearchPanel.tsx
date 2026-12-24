@@ -133,7 +133,7 @@ export function SearchResults({ view, disabled, retryReason = null, onRetry, onC
   return (
     <div className="search-results" aria-live="polite" data-testid="research-results">
       <strong>{view.running ? 'Search progress' : partial ? 'Partial results' : 'Last search'}</strong>
-      {view.results.map(({ status, found, issue, detail, excluded }, index) => {
+      {view.results.map(({ status, found, issue, detail, excluded, unplaced }, index) => {
         const source = sources[index]
         const channel = source.kind === 'community' ? view.channels.find((item) => item.id === source.channelId) : null
         return (
@@ -147,6 +147,11 @@ export function SearchResults({ view, disabled, retryReason = null, onRetry, onC
             {!!excluded?.length && (
               <span className="muted small" data-testid="research-excluded-found">
                 <span>Addresses discarded from excluded places</span>: <span translate="no">{excluded.map(({ place, count }) => `${place} ${count}`).join(', ')}</span>
+              </span>
+            )}
+            {!!unplaced && (
+              <span className="muted small" data-testid="research-unplaced-found">
+                <span>Left out: a part of the site is excluded, and the page does not tell which part it is from</span>: {unplaced}
               </span>
             )}
             {retryable(status) && <Button variant="quiet" disabled={disabled} onClick={() => onRetry(index)} data-testid="research-retry">Retry this step</Button>}

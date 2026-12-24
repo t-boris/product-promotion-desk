@@ -52,6 +52,27 @@ describe('study data for the assistant', () => {
     expect(app.core.services.researchEvidence!.list(ref).map((item) => item.url)).toEqual(['https://other.test/a'])
   })
 
+  it('keeps a ban on a part of a site when the address does not name the part but the search result or the page does, and leaves out what nothing tells', async () => {
+    const found = ['aaa', 'bbb', 'ccc', 'ddd'].map((id) => ({ ...story, url: `https://old.reddit.com/comments/${id}` })).concat({ ...story, url: 'https://www.reddit.com/r/miami/comments/eee/t/' }, { ...story, url: 'https://www.reddit.com/r/Parenting/comments/fff/t/' }, { ...story, url: 'https://other.test/a' })
+    webFinds(app.engine, found)
+    app.engine.on(WEB_FIND, JSON.stringify({ issue: null, links: found.map(({ url }) => ({ url, community: url.endsWith('aaa') ? 'r/Parenting' : null })) }))
+    const page = app.engine.scripts.get(WEB_PAGE) as (task: Parameters<typeof pageOf>[0]) => string
+    const community: Record<string, string> = { bbb: 'https://www.reddit.com/r/Parenting/', ccc: 'reddit.com/r/Miami' }
+    app.engine.on(WEB_PAGE, (task) => JSON.stringify({ ...JSON.parse(page(task)), community: community[pageOf(task).slice(-3)] ?? null }))
+    const view = await call()('research.search.run', { ...ref, version: 1, plan: { ...plan, excluded: ['reddit.com/r/parenting'] } })
+    expect(view.results).toEqual([{ status: 'found', found: 3, excluded: [{ place: 'reddit.com/r/parenting', count: 3 }], unplaced: 1 }])
+    expect(app.core.services.researchEvidence!.list(ref).map((item) => item.url).sort()).toEqual(['https://other.test/a', 'https://reddit.com/comments/ccc', 'https://reddit.com/comments/eee'])
+    // A page the search result already places in the excluded part is never opened.
+    expect(app.engine.calls.filter((task) => task.label === WEB_PAGE).map(pageOf)).not.toContain('https://www.reddit.com/comments/aaa')
+    expect(app.engine.calls.find((task) => task.label === WEB_PAGE)!.prompt).toContain('"community":null')
+  })
+
+  it('does not ask for the community when only whole sites are excluded', async () => {
+    webFinds(app.engine, [{ ...story, url: 'https://other.test/a' }])
+    await call()('research.search.run', { ...ref, version: 1, plan: { ...plan, excluded: ['reddit.com'] } })
+    expect(app.engine.calls.some((task) => task.prompt.includes('"community"'))).toBe(false)
+  })
+
   it('stops a limited search at its AI requests and keeps what was found', async () => {
     webFinds(app.engine, Array.from({ length: 6 }, (_, i) => ({ ...story, url: `https://site${i}.test/a` })))
     const view = await app.core.services.researchSearch!.run(ref, 1, plan, 3)

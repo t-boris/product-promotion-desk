@@ -86,8 +86,8 @@ function researchFailure(error: unknown): string {
 }
 
 const ASSISTANT_CHAT = /^assistant\.chat\b/
-/** The other conversations of the owner with the AI: the Studio, and the questions about a post of the Feed. */
-const CONVERSATION = /^(?:studio|finding\.assist)\b/
+/** The other conversations of the owner with the AI: a workbench of the Studio, and the questions about a post of the Feed. What the Studio does at a press without one (ideas, their mix, translation) is background work. */
+const CONVERSATION = /^(?:studio\.(?:talk|cross)|finding\.assist)\b/
 
 /**
  * An engine that is asked for the model the owner chose for it in Settings, unless the task names one (a model is tried that way before it is kept): the

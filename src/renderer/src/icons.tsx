@@ -130,6 +130,19 @@ const GLYPHS = {
   arrowUp: <path d="M8 13V3.5M4 7.25 8 3.25l4 4" />,
   comment: <path d="M2.75 3.75h10.5v6.5H8.4L5 13v-2.75H2.75z" />,
   close: <path d="M4 4l8 8M12 4l-8 8" />,
+  // A video made with the AI, and a site.
+  video: (
+    <>
+      <rect x="1.75" y="3.75" width="8.75" height="8.5" rx="1.75" />
+      <path d="M10.5 7.1 14.25 5v6L10.5 8.9" />
+    </>
+  ),
+  globe: (
+    <>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M1.75 8h12.5M8 1.75c2 1.8 2.9 3.9 2.9 6.25S10 12.45 8 14.25C6 12.45 5.1 10.35 5.1 8S6 3.55 8 1.75z" />
+    </>
+  ),
   assistant: (
     <>
       <path d="M3.25 3h9.5c.7 0 1.25.55 1.25 1.25v5.5c0 .7-.55 1.25-1.25 1.25H8l-3.25 2.5V11h-1.5C2.55 11 2 10.45 2 9.75v-5.5C2 3.55 2.55 3 3.25 3z" />

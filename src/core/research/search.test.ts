@@ -474,6 +474,12 @@ describe('read-only story collection (I-2)', () => {
     }
   })
 
+  it('removes a child\'s name that only the page tells to be one, though the AI did not flag it', async () => {
+    webFinds(app.engine, [{ ...story, url: 'https://forum.test/a', names: [], summary: 'Kaisley blew out the candles while a cleaner tidied up.', sourceText: `${story.sourceText} Our daughter Kaisley turned five that day.` }])
+    await run()
+    expect(JSON.stringify(app.core.services.researchEvidence!.list(ref))).not.toContain('Kaisley')
+  })
+
   it('reads the found pages one by one, keeps what each gave at once, says how far it is, and names the reason of a failure', async () => {
     const pages = ['a', 'b', 'c', 'd'].map((name) => ({ ...story, url: `https://forum.test/${name}`, sourceText: `${story.sourceText} (${name})` }))
     webFinds(app.engine, pages)

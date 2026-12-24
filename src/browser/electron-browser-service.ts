@@ -1,14 +1,16 @@
-import { BaseWindow, session as electronSession, WebContentsView, type Session, type WebContents } from 'electron'
+import { session as electronSession, type Session, type WebContents } from 'electron'
 import type { Account, PageReport, UiLanguage } from '../shared/types'
 import { ControlledSession } from '../core/browser-session'
-import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVerifier } from '../core/ports'
+import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVerifier, VisitPage, VisitWindow } from '../core/ports'
 import { ElectronRawPage, type AgentSurface } from './agent-page'
+import { openAgentWindow } from './agent-window'
 import { pageReadingScript, type PageReading } from './page-scripts'
 import { PageRecorder } from './page-recorder'
 import { addressOf, forgetReports, saveReport } from './page-report'
 import { isSessionAddress } from '../core/session-address'
-import { cleanUserAgent, normalizeBrowserUrl, persistentPartition, siteOrigins } from './targets'
+import { cleanUserAgent, normalizeBrowserUrl, persistentPartition, siteOrigins, visitPartition } from './targets'
 import { UserBrowserWindow } from './user-window'
+import { ElectronVisitPage } from './visit-page'
 
 /** Size of the hidden agent window: sites lay out and test visibility against a real viewport, not 0 x 0. */
 const AGENT_VIEWPORT = { width: 1280, height: 900 }
@@ -121,35 +123,6 @@ export function describeInstagramPublishRequest(url: string, method: string, upl
 const BACKGROUND_KINDS = new Set(['xhr', 'ping', 'other', 'subFrame'])
 
 /**
- * The AI's page lives in a window of its own that the owner does not see until the AI is shown to them. A window that is not shown draws nothing, and a
- * page that draws on the client (Pinterest's sign-in page: no text and no redirect, for ever) never comes to life in it, so a check of the session
- * saw a blank page and called a signed-in account signed out. So the window is "shown" from the start but cannot be seen: fully transparent, passing
- * every mouse event through, taking no focus and out of Mission Control. A transparent window is not an occluded one: the page keeps drawing.
- */
-function ghost(win: BaseWindow): void {
-  win.setOpacity(0)
-  win.setIgnoreMouseEvents(true)
-  win.setFocusable(false)
-  win.setHiddenInMissionControl(true)
-  win.showInactive()
-}
-
-/** The window as the owner is meant to see it (the AI shown at work): opaque, theirs to click, and brought forward with focus when asked. */
-function seen(win: BaseWindow, focus = false): void {
-  win.setOpacity(1)
-  win.setIgnoreMouseEvents(false)
-  win.setFocusable(true)
-  win.setHiddenInMissionControl(false)
-  if (focus) {
-    win.show()
-    win.moveTop()
-    win.focus()
-  } else {
-    win.showInactive()
-  }
-}
-
-/**
  * Electron implementation of the browser service (REQ-002, REQ-004, DEC-038).
  *
  *  - one persistent session per account (`persist:` partition) and exactly one ControlledSession per account,
@@ -171,6 +144,8 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
   private readonly recorders = new Map<string, PageRecorder>()
   /** The account of each partition, for the network layer, which knows a partition and a page, not an account. */
   private readonly owners = new Map<string, AccountBrowser>()
+  /** The open visits to websites (REQ-012) by their session. */
+  private readonly visits = new Map<string, Set<ElectronVisitPage>>()
 
   /** `options.diagnosticsDir`: where page reports are saved (DEC-016); without it they are only returned. */
   constructor(
@@ -413,74 +388,36 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     for (const page of [...entry.agentPages]) page.dispose()
   }
 
-  /**
-   * A page in a window of its own that starts out of sight (`ghost`). BaseWindow (not BrowserWindow) keeps it out of
-   * BrowserWindow.getAllWindows(), which the main process uses to tell whether an application window is open.
-   */
+  /** A page in a window of its own that starts out of sight (see agent-window.ts). */
   private createAgentSurface(partition: string, label: string, visible = false): AgentSurface {
     this.configureSession(partition)
-    const win = new BaseWindow({ show: false, title: `${label} — account browser`, ...AGENT_VIEWPORT })
-    const view = new WebContentsView({
-      webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false }
-    })
-    win.contentView.addChildView(view)
-    view.setBounds({ x: 0, y: 0, ...AGENT_VIEWPORT })
-    // On macOS Electron 45, calling setOpacity(0)+showInactive() and then setOpacity(1) on the same tick leaves
-    // the BaseWindow permanently stuck at opacity 0. When a task creates its surface directly via reveal(), skip
-    // ghost() so seen() shows it cleanly at opacity 1.
-    if (!visible) ghost(win)
-
-    const contents = view.webContents
-    let revealTimer: ReturnType<typeof setTimeout> | null = null
-    const dispose = (): void => {
-      if (revealTimer) {
-        clearTimeout(revealTimer)
-        revealTimer = null
-      }
-      if (!contents.isDestroyed()) contents.close()
-      if (!win.isDestroyed()) win.destroy()
-    }
-    // The owner may close the window they watch the AI in: it only goes out of sight (it keeps drawing), the page and the AI's work go on.
-    win.on('close', (event: { preventDefault(): void }) => {
-      event.preventDefault()
-      if (revealTimer) {
-        clearTimeout(revealTimer)
-        revealTimer = null
-      }
-      ghost(win)
-    })
-    const reveal = (focus: boolean, title?: string): void => {
-      if (win.isDestroyed()) return
-      win.setTitle(`${label} — ${title ?? 'the AI is working here'}`)
-      seen(win, focus)
-      if (focus && !contents.isDestroyed()) contents.focus()
-      // If the window was previously ghosted and re-revealed, macOS AppKit can drop a same-tick setOpacity(1);
-      // re-assert opacity 1 (and focus if lost) after a tick so the window can never stay invisible.
-      if (revealTimer) clearTimeout(revealTimer)
-      revealTimer = setTimeout(() => {
-        revealTimer = null
-        if (win.isDestroyed()) return
-        const stuckHidden = typeof win.getOpacity === 'function' && win.getOpacity() < 1
-        if (stuckHidden) win.setOpacity(1)
-        const needsFocus = focus && (stuckHidden || (typeof win.isFocused === 'function' && !win.isFocused()))
-        if (needsFocus && !contents.isDestroyed()) {
-          win.moveTop()
-          win.focus()
-          contents.focus()
-        }
-      }, 60)
-      revealTimer.unref?.()
-    }
-    contents.setAudioMuted(true)
+    const surface = openAgentWindow({ partition, viewport: AGENT_VIEWPORT, title: `${label} — account browser`, watching: (what) => `${label} — ${what ?? 'the AI is working here'}`, visible })
     const recorder = this.recorders.get(partition)
-    if (recorder) this.watchConsole(contents, recorder)
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    contents.on('will-navigate', (event, url) => {
-      if (!/^https?:\/\//.test(url)) event.preventDefault()
-    })
-    // A crashed page is dropped; the next operation creates a fresh one.
-    contents.on('render-process-gone', dispose)
-    return { contents, dispose, reveal }
+    if (recorder) this.watchConsole(surface.contents, recorder)
+    return surface
+  }
+
+  /**
+   * A page for the AI's visit to a website for a video (REQ-012): a session of its own, set up like an account's, and no account anywhere near it.
+   * The visits of one session share its cookies, so a retry finds the owner signed in.
+   */
+  async openVisit(options: { partition: string; window: VisitWindow; title: string }): Promise<VisitPage> {
+    const partition = visitPartition(options.partition)
+    this.configureSession(partition)
+    const page: ElectronVisitPage = await ElectronVisitPage.open({ ...options, partition }, this.tickets, () => this.visits.get(partition)?.delete(page))
+    const open = this.visits.get(partition) ?? new Set()
+    this.visits.set(partition, open.add(page))
+    return page
+  }
+
+  /** The video is deleted, or its owner wants the sign-in gone: closes its visits and erases everything the sites kept in the session. */
+  async forgetVisit(name: string): Promise<void> {
+    const partition = visitPartition(name)
+    for (const page of [...(this.visits.get(partition) ?? [])]) await page.close()
+    this.visits.delete(partition)
+    const ses = electronSession.fromPartition(partition)
+    await ses.clearStorageData()
+    await ses.clearCache()
   }
 
   /** Applied once per partition: no permission prompts, no downloads, and a plain-Chromium user agent. */

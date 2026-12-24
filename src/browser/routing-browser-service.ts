@@ -4,7 +4,7 @@
 // one live browser at a time. Everything the core asks goes to the browser that serves the account.
 
 import type { Account, PageReport } from '../shared/types'
-import type { BrowserService, BrowserSession, OwnerPage, PageObserver } from '../core/ports'
+import type { BrowserService, BrowserSession, OwnerPage, PageObserver, VisitPage, VisitWindow } from '../core/ports'
 import { chooseBrowser } from './browser-choice'
 
 /** What a browser service of this application offers: the contract, and the optional parts of it every one of them has. */
@@ -86,6 +86,15 @@ export class RoutingBrowserService implements FullBrowserService {
   }
   async ownerPage(account: Account): Promise<OwnerPage | null> {
     return (await this.serving(account).ownerPage?.(account)) ?? null
+  }
+
+  /** The visit to a website for a video is no account's: it is always made in the application's own browser. */
+  openVisit(options: { partition: string; window: VisitWindow; title: string }): Promise<VisitPage> {
+    if (!this.internal.openVisit) return Promise.reject(new Error('This browser cannot visit a site for a video.'))
+    return this.internal.openVisit(options)
+  }
+  async forgetVisit(partition: string): Promise<void> {
+    await this.internal.forgetVisit?.(partition)
   }
 
   /** The sites' data is erased in the browser that serves the account now: that is where the mission and its check work. */

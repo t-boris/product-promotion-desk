@@ -1,7 +1,7 @@
 // What the parts of the work with companies share: the campaign checked against its product, one piece of work at a time per campaign, and the
 // words of a refusal.
 import { ApiError } from '../../shared/api'
-import type { CampaignRef, Job } from '../../shared/outreach'
+import type { CampaignRef, Company, Earlier, Job } from '../../shared/outreach'
 import type { Id } from '../../shared/types'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
@@ -9,6 +9,7 @@ import { AiError } from '../ports'
 import type { AppNotification, NotificationSink } from '../pipeline/attention-notify'
 import type { OutreachCleanup } from './cleanup'
 import { MailError, type OutreachMailPort } from './mail-port'
+import { domainOf, sharedHost } from './reading'
 import { OutreachStore } from './store'
 
 interface Running { job: Job; abort: AbortController; done: Promise<void> }
@@ -34,6 +35,18 @@ export class OutreachBase {
     this.product(ref.productId)
     this.cleanup.overdue()
     return this.store.campaign(ref)
+  }
+  /** What the other campaigns of the product had with this company, by the person's address or by a domain that is the company's own (REQ-027). */
+  earlier(ref: CampaignRef, company: Company): Earlier[] {
+    const domains = [company.domain, ...company.otherDomains].filter((d) => d && !sharedHost(d)), emails = company.contacts.map((c) => c.email)
+    const same = (address: string): boolean => emails.includes(address) || domains.includes(domainOf(address))
+    return this.store.campaigns(ref.productId).filter((c) => c.id !== ref.campaignId && c.state !== 'cleaned').flatMap((c): Earlier[] => {
+      const cards = new Set(this.store.companies(c.id).filter((x) => [x.domain, ...x.otherDomains].some((d) => domains.includes(d)) || x.contacts.some((p) => same(p.email))).map((x) => x.id))
+      const sends = this.store.sends(c.id).filter((s) => cards.has(s.companyId) || same(s.to))
+      const no = this.store.events(c.id).filter((e) => e.source === 'mail' && e.link === 'linked' && e.companyId !== null && cards.has(e.companyId) && e.labels.some((l) => l === 'refusal' || l === 'stop'))
+      const at = [...sends.map((s) => s.sentAt), ...no.map((e) => e.receivedAt)].sort().at(-1)
+      return at === undefined ? [] : [{ companyId: company.id, campaign: c.title, sentAt: at, refused: no.length > 0 }]
+    })
   }
   /** For changes: a closed campaign keeps its records as they are, a cleaned one has none. */
   editable(ref: CampaignRef): ReturnType<OutreachStore['campaign']> {

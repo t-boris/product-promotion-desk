@@ -80,6 +80,7 @@ export function QuickComposer({
   idea = '',
   sessionId = null,
   studio = null,
+  onCreateVideo,
   captionExtras,
   pictureExtras,
   thinkItThrough
@@ -106,6 +107,8 @@ export function QuickComposer({
   sessionId?: Id | null
   /** Set when the form was opened from the Studio (`StudioWrite`). */
   studio?: StudioWrite | null
+  /** Leaves for the Studio to make the post's video with the AI; offered where the form can be kept meanwhile (a new post). */
+  onCreateVideo?: () => void
   /** The ticked channel that is on a platform: the AI help is asked about a channel of the platform it writes for (`channelOnPlatform`). */
   channelOn?: (platform: string | null) => Id | null
   captionExtras?: (context: QuickSlotContext) => ReactNode
@@ -163,7 +166,7 @@ export function QuickComposer({
       <div className="quick-pair">
         <div className="quick-fields">
           <CaptionField value={form.caption} onChange={context.setCaption} platforms={platforms} disabled={disabled} autoFocus={autoFocus} extras={captionExtras?.(context)} />
-          <PictureSlot productId={productId} form={form} onChange={onChange} platforms={platforms} live={live} liveSlides={liveSlides} slideAt={slideAt} onSlideAt={setSlideAt} cut={cut} disabled={disabled} reelOffered={reelAvailable} extras={pictureExtras?.(context)} />
+          <PictureSlot productId={productId} form={form} onChange={onChange} platforms={platforms} live={live} liveSlides={liveSlides} slideAt={slideAt} onSlideAt={setSlideAt} cut={cut} disabled={disabled} reelOffered={reelAvailable} onCreateVideo={onCreateVideo} extras={pictureExtras?.(context)} />
           {reelShown && <PostVideoAs value={form.videoAs} onChange={(videoAs) => onChange((current) => withVideoAs(current, videoAs))} disabled={disabled} />}
           {/* Said only once the channel has answered, so a saved Reel is not called set aside while its channel is asked. */}
           {ways !== undefined && reelSetAside(form, reelShown, platforms) && <Hint data-testid="quick-reel-set-aside">{REEL_SET_ASIDE}</Hint>}

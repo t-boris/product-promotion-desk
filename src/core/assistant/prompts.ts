@@ -1,8 +1,8 @@
 // What the assistant asks the AI and how its answers are read. The AI only writes words: numbers, states, the minimum of stories and every
 // address come from the program, and an answer that breaks a rule is corrected here or handed back once.
 import {
-  ASSISTANT_SCREENS, ASSISTANT_STEPS, CARD_LIMITS, termKey,
-  type AssistantImprovement, type AssistantProposal, type AssistantStep, type AssistantTerm, type AssistantWhere, type StudyCard, type SummaryNext, type TaughtTerm
+  ASSISTANT_SCREENS, ASSISTANT_STEPS, CARD_LIMITS,
+  type AssistantImprovement, type AssistantProposal, type AssistantStep, type AssistantTerm, type AssistantWhere, type SearchEnd, type StudyCard, type SummaryNext, type TaughtTerm
 } from '../../shared/assistant'
 import { MIN_DECISIVE_STORIES, STUDY_LIMITS } from '../../shared/research'
 import { excludedBy, excludedPlace, PLACE_LIMITS } from '../../shared/search-places'
@@ -10,6 +10,7 @@ import type { Id } from '../../shared/types'
 import { appLanguageRule, fence, isRecord, plainText, type Parsed } from '../assist/kit'
 import type { AiTask } from '../ports'
 import type { Fact } from './facts'
+import { countsIn, numbersIn, plain, repeats } from './words'
 
 export interface HistoryLine {
   role: 'owner' | 'assistant'
@@ -35,11 +36,15 @@ const CARD = [
 ].join('\n')
 
 /** The assistant knows the application only by the purposes of its screens, so it may not claim that a detail of a screen is absent or fails. */
-const IMPROVEMENT = [
-  '"improvement" is a proposal to improve Promotion Desk, this very application, for the person who develops it; usually null. Give it in two cases: the owner says that something in the application is missing, awkward or does not work ("basis" is "owner"), or the step you lead to needs something that no screen in the list above does ("basis" is "assistant").',
-  'You see only the purposes of the screens, not their details: never claim from yourself that a detail of a screen is absent or fails, and never call something "broken" unless the owner said so. A step the owner simply does outside the application, a wish about the product itself and a question how to use a screen are no reason for one. Do not repeat one offered in the conversation unless the owner asks for it.',
-  'Improvement: {"kind":"missing" or "broken","title":"what to improve, one line","where":"screen or none","problem":"what is missing or what goes wrong and when, as the owner told it","why":"which step of the owner it stops","proposal":"what the application should do instead, plainly, without inventing how it is programmed","check":["up to 5 steps by which the owner sees that it is done"],"basis":"owner"}. Leave names, addresses and words of customers out of it. Say in the reply in one sentence that you prepared it; it changes and sends nothing, and the owner can download it.'
-].join('\n')
+const improving = (offered: AssistantImprovement[], conversation: boolean): string => [
+  `"improvement" is a proposal to improve Promotion Desk, this very application, for the person who develops it; usually null. ${conversation
+    ? 'Give it in two cases: the owner says that something in the application is missing, awkward or does not work ("basis" is "owner"), or the step you lead to needs something that no screen in the list above does ("basis" is "assistant").'
+    : 'Give it only when the step you name needs something that no screen in the list above does; "basis" is "assistant".'}`,
+  'You see only the purposes of the screens, not their details: never claim from yourself that a detail of a screen is absent or fails, and never call something "broken" unless the owner said so. A step the owner simply does outside the application, a wish about the product itself and a question how to use a screen are no reason for one.',
+  offered.length ? `Do not offer again, in the same or other words, one of offered_improvements${conversation ? ', unless owner_message asks for it: then set "asked" to true' : ''}.` : '',
+  offered.length ? fence('offered_improvements', JSON.stringify(offered.map(({ kind, title, where }) => ({ kind, title, where })))) : '',
+  `Improvement: {"kind":"missing" or "broken","title":"what to improve, one line","where":"screen or none","problem":"what is missing or what goes wrong and when, as the owner told it","why":"which step of the owner it stops","proposal":"what the application should do instead, plainly, without inventing how it is programmed","check":["up to 5 steps by which the owner sees that it is done"],"basis":"${conversation ? 'owner' : 'assistant'}"${conversation ? ',"asked":false' : ''}}. Leave names, addresses and words of customers out of it. ${conversation ? 'Say in the reply in one sentence that you prepared it; it' : 'It'} changes and sends nothing, and the owner can download it.`
+].filter(Boolean).join('\n')
 
 /** The terms already taught and how a new one is taught (DEC-013). The program decides what is a lesson, a reminder or only a name. */
 const teaching = (terms: AssistantTerm[]): string => [
@@ -53,7 +58,7 @@ const TERM = '{"term":"","definition":"","lesson":""}'
 const checking = (terms: AssistantTerm[]): string => {
   const due = terms.filter((item) => item.due).map((item) => item.term)
   return due.length
-    ? `It is time to check whether the owner remembers one of these concepts: ${JSON.stringify(due)}. When your message rests on one of them, put its name in "check"; otherwise "check" is empty. With a check "question" is not about the product: it asks the owner in one short friendly sentence what this concept means in their own words, "picks" is empty, and your text neither explains the concept nor gives the answer away. Answer what the owner asked first; when they ask about this very concept, explain it instead of checking.`
+    ? `It is time to check whether the owner remembers one of these concepts: ${JSON.stringify(due)}. When your message rests on one of them, put its name in "check"; otherwise "check" is empty. With a check "question" is not about the product: it asks the owner in one short friendly sentence what this concept means in their own words, "picks" is empty, and your text neither explains the concept nor gives the answer away, and asks nothing else. Answer what the owner asked first; when they ask about this very concept, explain it instead of checking.`
     : '"check" stays empty.'
 }
 
@@ -64,7 +69,7 @@ const historyBlock = (history: HistoryLine[]): string => fence('conversation', h
 export const openSteps = (setAside: { step: string }[]): AssistantStep[] =>
   ASSISTANT_STEPS.filter((step) => step !== 'describe' && !setAside.some((item) => item.step === step))
 
-export function proposalTask(input: { productId: Id; facts: Fact[]; history: HistoryLine[]; setAside: { step: string; title: string }[]; terms: AssistantTerm[]; language: 'en' | 'ru'; next: boolean }): AiTask {
+export function proposalTask(input: { productId: Id; facts: Fact[]; history: HistoryLine[]; setAside: { step: string; title: string }[]; terms: AssistantTerm[]; offered: AssistantImprovement[]; language: 'en' | 'ru'; next: boolean }): AiTask {
   const open = openSteps(input.setAside)
   return {
     label: input.next ? 'assistant.next' : 'assistant.first', subject: `assistant:${input.productId}`, timeoutMs: 180_000, system: SYSTEM,
@@ -72,17 +77,24 @@ export function proposalTask(input: { productId: Id; facts: Fact[]; history: His
       'Name the single most important next step for this product now, the reason for it from the product\'s own facts, and one question to the owner.',
       ORDER,
       'Choose the most important step even when it lies outside research. For the step "proof" and for unproven answers to "who" and "pain" the usual screen is "research".',
-      SCREENS, PICKS, teaching(input.terms), checking(input.terms),
+      SCREENS, PICKS, teaching(input.terms), checking(input.terms), improving(input.offered, false),
       'Never ask what a fact or an earlier answer already says.',
       input.setAside.length ? `The owner put the proposals in set_aside aside. Do not propose them again in other words; propose the next most important step. "step" must be one of: ${open.join(', ')}.` : '',
       '"basedOn" lists the ids in square brackets of the facts the step rests on, one to four of them.',
       'When nothing sensible is left to propose, answer {"nothing":true}.',
-      appLanguageRule('title, reason, question, picks and terms', input.language),
+      appLanguageRule('title, reason, question, picks, terms and the improvement', input.language),
       factsBlock(input.facts), historyBlock(input.history),
       input.setAside.length ? fence('set_aside', JSON.stringify(input.setAside)) : '',
-      'Return JSON only: {"nothing":false,"step":"' + (open[0] ?? 'who') + '","title":"the step in one sentence","reason":"two or three sentences","question":"","picks":[],"where":"research","basedOn":["product.description"],"check":"","terms":[' + TERM + ']}'
+      'Return JSON only: {"nothing":false,"step":"' + (open[0] ?? 'who') + '","title":"the step in one sentence","reason":"two or three sentences","question":"","picks":[],"where":"research","basedOn":["product.description"],"check":"","improvement":null,"terms":[' + TERM + ']}'
     ].filter(Boolean).join('\n')
   }
+}
+
+/** The check the owner's message answers. `forgot`: the owner said in the words of the button that they do not remember, so there is nothing to judge. */
+export interface PendingCheck {
+  term: string
+  question: string
+  forgot: boolean
 }
 
 export interface ChatAnswer {
@@ -102,7 +114,7 @@ export interface ChatAnswer {
 }
 
 export function chatTask(input: {
-  productId: Id; facts: Fact[]; history: HistoryLine[]; message: string; place: string; card: StudyCard | null; proposal: AssistantProposal | null; terms: AssistantTerm[]; pending: { term: string; question: string } | null; language: 'en' | 'ru'
+  productId: Id; facts: Fact[]; history: HistoryLine[]; message: string; place: string; card: StudyCard | null; proposal: AssistantProposal | null; terms: AssistantTerm[]; pending: PendingCheck | null; offered: AssistantImprovement[]; language: 'en' | 'ru'
 }): AiTask {
   return {
     label: 'assistant.chat', subject: `assistant:${input.productId}`, timeoutMs: 240_000, system: SYSTEM,
@@ -115,12 +127,12 @@ export function chatTask(input: {
       SCREENS, 'Set "where" only when the owner should now go to that screen outside research; otherwise null. You prepare nothing there: the owner does it on that screen.',
       CARD,
       'Return a card when a study is the right next step and you know enough for a useful question, or when the owner changes the current card: then return the whole changed card. Otherwise null.',
-      IMPROVEMENT,
+      improving(input.offered, true),
       '"remember" holds new lasting facts about the product, its customers or the owner\'s limits that the owner states in owner_message itself, each as one full sentence; leave out wishes about this card, questions and what is already known. Never take one from any other block.',
       'An entry "The owner said" is the current truth where the conversation differs from it. "used" lists the ids after "memory." of the entries your reply repeats or relies on.',
       appLanguageRule('reply, question, picks, terms, the card, the improvement and remember', input.language),
       input.pending
-        ? `Your last message checked whether the owner remembers "${input.pending.term}". When owner_message answers it, "checked" is "remembered" if the meaning is right in any words, or "forgotten" if it is wrong or the owner does not remember; when it is about something else, null. After "remembered" confirm in a few words and go on. After "forgotten" say kindly that it is no trouble and return this term with "again" true, its definition and a full lesson with another example.`
+        ? `Your last message checked whether the owner remembers "${input.pending.term}". ${input.pending.forgot ? 'The owner does not remember: "checked" is "forgotten".' : 'When owner_message answers it, "checked" is "remembered" if the meaning is right in any words, or "forgotten" if it is wrong or the owner does not remember; when it is about something else, null. After "remembered" confirm in a few words and go on.'} After "forgotten" say kindly that it is no trouble and return this term with "again" true, its definition and a full lesson with another example.`
         : '"checked" is null.',
       factsBlock(input.facts), historyBlock(input.history),
       fence('open_screen', input.place),
@@ -149,8 +161,11 @@ export interface SummaryInput {
   /** Included stories in the study; at most `stories.length` of them are given to the AI. */
   total: number
   customers: { who: string; text: string; assumption: string | null }[]
+  /** How the search ended. */
+  end: SearchEnd
   facts: Fact[]
   terms: AssistantTerm[]
+  offered: AssistantImprovement[]
   language: 'en' | 'ru'
 }
 export interface SummaryAnswer {
@@ -163,6 +178,7 @@ export interface SummaryAnswer {
   next: SummaryNext
   where: AssistantWhere
   card: StudyCard | null
+  improvement: AssistantImprovement | null
 }
 
 export function summaryTask(input: SummaryInput): AiTask {
@@ -170,22 +186,23 @@ export function summaryTask(input: SummaryInput): AiTask {
     label: 'assistant.summary', subject: `assistant:${input.productId}`, timeoutMs: 240_000, system: SYSTEM,
     prompt: [
       'A search for public stories has just ended. Tell the owner what was learned, what it is too early to believe, and the one next step you recommend with its reason.',
+      'study.search says how it ended. When it is not "read" or "empty", the search did not do all it was asked: do not speak of it as complete.',
       `"learned": only what at least ${MIN_DECISIVE_STORIES} of the stories show, each point with the ids of those stories. "early": what fewer stories hint at, or what stays unknown, with the ids there are.`,
       'An assumption in the state no_data or insufficient is too early to believe, never learned. Give the number of the assumption a point is about in "assumption", or null.',
-      'No stories about something does not mean that it does not exist. Do not write any counts of stories or customers: the application shows them itself.',
+      'No stories about something does not mean that it does not exist. Do not write any counts of stories or customers: the application shows them itself. The text of a judgement may only repeat the number in the owner\'s condition.',
       'What customers told the owner is the owner\'s word, not verified by a link: say so whenever you mention it and never mix it with the public stories.',
       input.condition
-        ? '"judgement": whether the owner\'s condition in the study is "met", "not_met" or "too_early" to judge by the public stories, why in one or two sentences, and the ids of the stories it rests on: {"value":"too_early","text":"","stories":[]}.'
+        ? `"judgement": whether the owner's condition in the study is "met", "not_met" or "too_early" to judge by the public stories, why in one or two sentences, and the ids of the stories it rests on; "met" needs at least ${MIN_DECISIVE_STORIES} of them: {"value":"too_early","text":"","stories":[]}.`
         : '"judgement" is null: the owner named no condition.',
       ORDER,
       '"next" is "customers" (ask the owner\'s own customers), "more" (search for more stories), "decision" (record the decision), "study" (a new study: then give its card) or "outside" (a step outside research: then "where" names its screen). Choose the most important one even when it lies outside research.',
-      SCREENS, CARD, teaching(input.terms),
-      appLanguageRule('every text, terms and the card', input.language),
-      fence('study', JSON.stringify({ question: input.question, condition: input.condition || null, assumptions: input.assumptions.map((item, index) => ({ number: index + 1, ...item })) })),
+      SCREENS, CARD, teaching(input.terms), improving(input.offered, false),
+      appLanguageRule('every text, terms, the card and the improvement', input.language),
+      fence('study', JSON.stringify({ question: input.question, search: input.end, condition: input.condition || null, assumptions: input.assumptions.map((item, index) => ({ number: index + 1, ...item })) })),
       fence('public_stories', input.stories.map((story, index) => JSON.stringify({ ...story, id: `S${index + 1}` })).join('\n')),
       input.customers.length ? fence('customer_answers_entered_by_owner', input.customers.map((answer) => JSON.stringify(answer)).join('\n')) : '',
       factsBlock(input.facts),
-      'Return JSON only: {"learned":[{"text":"","stories":["S1"],"assumption":1}],"early":[{"text":"","stories":[],"assumption":null}],"judgement":null,"recommendation":"","reason":"","next":"customers","where":"research","card":null,"terms":[' + TERM + ']}'
+      'Return JSON only: {"learned":[{"text":"","stories":["S1"],"assumption":1}],"early":[{"text":"","stories":[],"assumption":null}],"judgement":null,"recommendation":"","reason":"","next":"customers","where":"research","card":null,"improvement":null,"terms":[' + TERM + ']}'
     ].filter(Boolean).join('\n')
   }
 }
@@ -223,18 +240,21 @@ export function readTerms(raw: unknown, taught: AssistantTerm[], check: string |
   }
   return { ok: true, value: out }
 }
-/** The term a message checks, by the name it was taught under. */
-function readCheck(raw: unknown, question: string, taught: AssistantTerm[]): Parsed<string | null> {
+/** The term a message checks, by the name it was taught under. The check is the one question of the message, whose `text` may not answer it. */
+function readCheck(raw: unknown, question: string, text: string, taught: AssistantTerm[]): Parsed<string | null> {
   const key = plain(words(raw, 80))
   if (!key) return { ok: true, value: null }
   const due = taught.find((item) => item.key === key && item.due)
   if (!due) return { ok: false, error: '"check" must be empty or one of the concepts listed for it.' }
-  return question ? { ok: true, value: due.term } : { ok: false, error: 'A check needs its question.' }
+  if (!question) return { ok: false, error: 'A check needs its question.' }
+  if (/[?？]/.test(text)) return { ok: false, error: 'With a check the text asks nothing else: the check is the only question. Leave the other question out.' }
+  if (repeats(text, due.definition) || repeats(question, due.definition)) return { ok: false, error: `Do not say what "${due.term}" means in a message that checks it.` }
+  return { ok: true, value: due.term }
 }
 
-export type ProposalAnswer = { nothing: true } | { nothing: false; terms: TaughtTerm[]; check: string | null; proposal: AssistantProposal; basedOn: string[] }
+export type ProposalAnswer = { nothing: true } | { nothing: false; terms: TaughtTerm[]; check: string | null; proposal: AssistantProposal; basedOn: string[]; improvement: AssistantImprovement | null }
 
-export function readProposal(facts: Fact[], setAside: { step: string; title: string }[], taught: AssistantTerm[]): (raw: unknown) => Parsed<ProposalAnswer> {
+export function readProposal(facts: Fact[], setAside: { step: string; title: string }[], taught: AssistantTerm[], offered: AssistantImprovement[]): (raw: unknown) => Parsed<ProposalAnswer> {
   const known = new Set(facts.map((fact) => fact.id))
   const open = openSteps(setAside)
   return (raw) => {
@@ -248,16 +268,15 @@ export function readProposal(facts: Fact[], setAside: { step: string; title: str
     if (!proposal.title || !proposal.reason || !proposal.question) return { ok: false, error: 'Give the title, the reason and one question.' }
     if (!basedOn.length) return { ok: false, error: '"basedOn" must name at least one fact by its id.' }
     if (!open.includes(step)) return { ok: false, error: `The owner put the step "${step}" aside. "step" must be one of: ${open.join(', ')}; or answer {"nothing":true}.` }
-    const check = readCheck(raw.check, words(raw.question, 300), taught)
+    const check = readCheck(raw.check, proposal.question, `${proposal.title} ${proposal.reason}`, taught)
     if (!check.ok) return check
     const terms = readTerms(raw.terms, taught, check.value)
     if (!terms.ok) return terms
-    return { ok: true, value: { nothing: false, terms: terms.value, check: check.value, proposal: { step, where, ...proposal }, basedOn } }
+    const improvement = readImprovement(raw.improvement, offered, false)
+    if (!improvement.ok) return improvement
+    return { ok: true, value: { nothing: false, terms: terms.value, check: check.value, proposal: { step, where, ...proposal, ...(check.value ? { picks: [] } : {}) }, basedOn, improvement: improvement.value } }
   }
 }
-
-/** The words of a text without case and punctuation, to compare two of them. */
-export const plain = termKey
 
 /** A card the application can turn into a study as it is; a problem names what to correct. */
 export function readCard(raw: unknown): Parsed<StudyCard | null> {
@@ -290,47 +309,46 @@ export function readCard(raw: unknown): Parsed<StudyCard | null> {
   return { ok: true, value: card }
 }
 
-/** A proposal to improve the application, whole or handed back. */
-function readImprovement(raw: unknown): Parsed<AssistantImprovement | null> {
+/** A proposal to improve the application, whole or handed back. One already offered comes again only when the owner asks for it. */
+function readImprovement(raw: unknown, offered: AssistantImprovement[], conversation: boolean): Parsed<AssistantImprovement | null> {
   if (raw === null || raw === undefined) return { ok: true, value: null }
   if (!isRecord(raw)) return { ok: false, error: '"improvement" must be an object or null.' }
-  const basis = raw.basis === 'owner' ? 'owner' : 'assistant'
+  const basis = conversation && raw.basis === 'owner' ? 'owner' : 'assistant'
   const value: AssistantImprovement = {
     // Only the owner can have seen a failure.
     kind: raw.kind === 'broken' && basis === 'owner' ? 'broken' : 'missing', basis, title: words(raw.title, 160), where: whereOf(raw.where),
     problem: words(raw.problem, 1500), why: words(raw.why, 1000), proposal: words(raw.proposal, 2000), check: lines(raw.check, 5, 300)
   }
   if (!value.title || !value.problem || !value.why || !value.proposal || !value.check.length) return { ok: false, error: '"improvement" needs its title, problem, why, proposal and at least one check, or must be null.' }
+  const again = offered.some((item) => item.kind === value.kind && item.where === value.where && (repeats(value.title, item.title) || repeats(item.title, value.title)))
+  if (again && !(conversation && raw.asked === true)) return { ok: false, error: 'This "improvement" was already offered in the conversation: it must be null, and the text must not announce it.' }
   return { ok: true, value }
 }
 
-export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: string | null): (raw: unknown) => Parsed<ChatAnswer> {
+export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: PendingCheck | null, offered: AssistantImprovement[]): (raw: unknown) => Parsed<ChatAnswer> {
   return (raw) => {
     if (!isRecord(raw)) return { ok: false, error: 'Return one JSON object.' }
     const reply = typeof raw.reply === 'string' ? raw.reply.split(/\n{2,}/).map((part) => plainText(part, 1500)).filter(Boolean).slice(0, 8).join('\n\n') : ''
     if (!reply) return { ok: false, error: '"reply" is empty.' }
     const card = readCard(raw.card)
     if (!card.ok) return card
-    const improvement = readImprovement(raw.improvement)
+    const improvement = readImprovement(raw.improvement, offered, true)
     if (!improvement.ok) return improvement
-    const check = readCheck(raw.check, words(raw.question, 300), taught)
+    const check = readCheck(raw.check, words(raw.question, 300), reply, taught)
     if (!check.ok) return check
     const terms = readTerms(raw.terms, taught, check.value)
     if (!terms.ok) return terms
-    const checked = pending && (raw.checked === 'remembered' || raw.checked === 'forgotten') ? raw.checked : null
-    if (checked === 'forgotten' && !terms.value.some((item) => item.lesson && plain(item.term) === plain(pending!))) {
-      return { ok: false, error: `The owner forgot "${pending}": return it in "terms" with "again" true, its definition and a full lesson.` }
+    const checked = pending?.forgot ? 'forgotten' : pending && (raw.checked === 'remembered' || raw.checked === 'forgotten') ? raw.checked : null
+    if (checked === 'forgotten' && !terms.value.some((item) => item.lesson && plain(item.term) === plain(pending!.term))) {
+      return { ok: false, error: `The owner forgot "${pending!.term}": return it in "terms" with "again" true, its definition and a full lesson.` }
     }
     return { ok: true, value: {
       check: check.value, checked, terms: terms.value, knows: lines(raw.knows, 10, 80).map(plain).filter((key) => taught.some((item) => item.key === key)),
-      reply, question: words(raw.question, 300), picks: picksOf(raw.picks), where: whereOf(raw.where), card: card.value, improvement: improvement.value, remember: lines(raw.remember, 5, 400),
+      reply, question: words(raw.question, 300), picks: check.value ? [] : picksOf(raw.picks), where: whereOf(raw.where), card: card.value, improvement: improvement.value, remember: lines(raw.remember, 5, 400),
       used: list(raw.used).flatMap((id) => (typeof id === 'string' ? [id.replace(/^memory\./, '')] : [])).filter((id) => memoryIds.has(id))
     } }
   }
 }
-
-/** A count of stories, families or customers in the AI's words could contradict the Research screen, so it is handed back. */
-const COUNTED = /\d+\s*(?:[\p{L}-]+\s+){0,2}(?:stor(?:y|ies)|customers?|famil(?:y|ies)|истори\p{L}*|клиент\p{L}*|сем(?:ья|ьи|ей|ье))(?!\p{L})/iu
 
 export function readSummary(input: SummaryInput): (raw: unknown) => Parsed<SummaryAnswer> {
   const byId = new Map(input.stories.map((story, index) => [`S${index + 1}`, story.id]))
@@ -362,12 +380,18 @@ export function readSummary(input: SummaryInput): (raw: unknown) => Parsed<Summa
       const text = words(given.text ?? given.why ?? given.basis, 600)
       if (!value || !text) return { ok: false, error: '"judgement" must be {"value":"met" or "not_met" or "too_early","text":"why","stories":["S1"]}.' }
       const stories = cited(given.stories)
-      const decided = value !== 'too_early' && input.total >= MIN_DECISIVE_STORIES
+      // "Met" is a verdict of its own and needs the minimum of stories behind it; "not met" may rest on the few there are of a studied sample.
+      const decided = value !== 'too_early' && input.total >= MIN_DECISIVE_STORIES && (value !== 'met' || stories.length >= MIN_DECISIVE_STORIES || !stories.length)
       if (decided && !stories.length) return { ok: false, error: 'A judgement of "met" or "not_met" must name the stories it rests on.' }
       // Below the minimum of stories the program judges, and its own sentence stands for the AI's reason.
       judgement = decided || value === 'too_early' ? { value, text, stories } : { value: 'too_early', text: '', stories }
     }
-    const counted = [...learned, ...early].map((item) => item.text).concat(recommendation, reason).find((text) => COUNTED.test(text))
+    // A count in the AI's words could contradict the Research screen, so it is handed back. A recommendation may say in words how many to ask;
+    // a judgement may repeat a number of the owner's condition or the number of stories it names.
+    const allowed = judgement ? [...numbersIn(input.condition), judgement.stories.length] : []
+    const counted = [...learned, ...early].map((item) => item.text).concat(reason).find((text) => countsIn(text).length > 0)
+      ?? (/\d/.test(recommendation) && countsIn(recommendation).length ? recommendation : undefined)
+      ?? (judgement && countsIn(judgement.text).some((count) => !allowed.includes(count)) ? judgement.text : undefined)
     if (counted) return { ok: false, error: `Leave counts out: "${counted.slice(0, 160)}".` }
     const next = (['customers', 'more', 'decision', 'study', 'outside'] as const).find((item) => item === raw.next)
     const where = whereOf(raw.where) ?? 'none'
@@ -377,6 +401,8 @@ export function readSummary(input: SummaryInput): (raw: unknown) => Parsed<Summa
     if (next === 'study' && !card.value) return { ok: false, error: 'A new study as the next step needs its card.' }
     const terms = readTerms(raw.terms, input.terms)
     if (!terms.ok) return terms
-    return { ok: true, value: { terms: terms.value, learned, early, judgement, recommendation, reason, next, where: next === 'outside' ? where : 'research', card: card.value } }
+    const improvement = readImprovement(raw.improvement, input.offered, false)
+    if (!improvement.ok) return improvement
+    return { ok: true, value: { terms: terms.value, improvement: improvement.value, learned, early, judgement, recommendation, reason, next, where: next === 'outside' ? where : 'research', card: card.value } }
   }
 }

@@ -6,7 +6,8 @@ import { extname, join } from 'node:path'
 import { ApiError } from '../../shared/api'
 import type { MediaShape } from '../../shared/types'
 import type { Core } from '../core'
-import { AiError, type AiEngine } from '../ports'
+import { newId } from '../db/database'
+import { AiError, type AiEngine, type AiImage } from '../ports'
 
 export const IMAGE_TIMEOUT_MS = 6 * 60 * 1000
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp']
@@ -24,18 +25,18 @@ export async function imageEngine(core: Core): Promise<AiEngine> {
 
 /**
  * Has the engine make one picture in a folder of its own and hands the file to `use` while it exists; the folder is removed afterwards,
- * so `use` must copy what it keeps. Asking again always makes a new picture.
+ * so `use` must copy what it keeps. Asking again always makes a new picture. `images` are pictures of the media folder it is shown (one to redraw).
  */
 export async function withMadeImage<T>(
   core: Core,
-  args: { label: string; subject: string; prompt: string; folder: string },
+  args: { label: string; subject: string; prompt: string; folder: string; images?: AiImage[] },
   use: (file: string, engineLabel: string) => Promise<T>
 ): Promise<T> {
   const engine = await imageEngine(core)
-  const draft = join(args.folder, `draft-${Date.now()}`)
+  const draft = join(args.folder, `draft-${newId()}`)
   await mkdir(draft, { recursive: true })
   try {
-    await engine.run({ label: args.label, subject: args.subject, prompt: args.prompt, makeFiles: { dir: draft }, timeoutMs: IMAGE_TIMEOUT_MS })
+    await engine.run({ label: args.label, subject: args.subject, prompt: args.prompt, makeFiles: { dir: draft }, ...(args.images?.length ? { images: args.images } : {}), timeoutMs: IMAGE_TIMEOUT_MS })
     const made = (await readdir(draft)).filter((name) => IMAGE_EXTENSIONS.includes(extname(name).toLowerCase())).sort()
     if (made.length === 0) throw new ApiError('picture_failed', `${engine.label} did not make a picture file. Try again, or choose your own picture.`)
     return await use(join(draft, made[0]), engine.label)

@@ -8,6 +8,7 @@ import { register as registerResearch } from './research'
 import { register as registerAssistant } from './assistant'
 import { register as registerOutreach } from './outreach'
 import { register as registerMedia } from './media'
+import { register as registerReel } from './reel'
 import { register as registerFiles } from './files'
 import { register as registerTranscription } from './transcribe'
 import { register as registerCloud } from './cloud'
@@ -22,6 +23,7 @@ export function registerModules(core: Core): void {
   registerMedia(core) // pictures of posts (DEC-030); before the pipeline: drafts read their pictures from it
   registerTranscription(core, core.speechModelFiles ? { files: core.speechModelFiles } : {}) // speech to text on the computer (DEC-103); before the pipeline: the Studio queues recordings with it
   registerPipeline(core) // I-4..I-8: monitoring, drafting, sending, scheduler, lifecycle, results
+  registerReel(core) // AI videos: after the media library they are kept in and the Studio they grow from
   registerResearch(core)
   registerAssistant(core) // the marketing assistant: reads every module above, writes only its own conversation
   registerOutreach(core) // work with companies; before the cloud copy: an overdue cleanup deletes here before anything is saved there

@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { postTypeOfPlatform, type PostType } from '../../../../shared/quick-post'
 import { hasTopicField } from '../../../../shared/topic-tag'
 import { originIds, postAbout, type MediaSuggestion, type PostOrigin } from '../../../../shared/studio'
-import type { GroupChannelOption, Id, IsoTime } from '../../../../shared/types'
+import type { Attachment, GroupChannelOption, Id, IsoTime } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, ErrorNote, useOpenForm } from '../../ui'
+import { openReel } from '../studio/reel/start-reel'
 import { DraftEditor, emptyForm, toInput, type DraftForm } from './DraftEditor'
+import { dropPost, keepPost, newPostKey, type KeptPost } from './kept-post'
 import { PostDrafter } from './PostDrafter'
 import { toAttachment } from './PostEditorParts'
 import { PostFromMaterial } from './PostFromMaterial'
@@ -20,7 +22,7 @@ import { blockedChannels, channelOnPlatform, chosenPlatforms } from './quick/kin
 import { QuickComposer } from './quick/QuickComposer'
 import { QUICK_SLOTS } from './quick/quick-slots'
 import { previewVoices } from './quick/preview-model'
-import { emptyQuickForm, formAsSent, quickInput, quickQuestion, quickReason, reelChoice, withMaterial, type QuickForm } from './quick/quick-form'
+import { chooseVideo, emptyQuickForm, formAsSent, quickInput, quickQuestion, quickReason, reelChoice, withMaterial, type QuickForm } from './quick/quick-form'
 import { useSendWays } from './send-ways'
 import { savePlan, saveReason } from './quick/save-plan'
 import { storeDrawn } from './quick/store-card'
@@ -42,31 +44,41 @@ import { NOTHING_GIVEN, afterTicks, kindAfter } from './quick/switch-kind'
  * gives the text, the title or the card's headline, and one line about which picture or video would suit the post, shown under the fields and
  * saved with the post. The session's picture or video is put in the post as before. Nothing is saved, approved or sent by this: the owner reads,
  * changes and saves the draft, and the saved post remembers what it was made from.
+ *
+ * "Create a video with AI" leaves for the Studio: the form is kept as it is (`kept-post.ts`) and opened again with `kept`; `video` is a finished
+ * video to put into the post, the kept one or a new one.
  */
-export function PublicationForm({ productId, channelId, platform, author, plannedAt = null, origin = null, onCreated, onCancel }: { productId: Id; channelId: Id; platform: string; author: PostAuthor; /** What the post is made from in the Studio, or null. */ origin?: PostOrigin | null; /** The time the post is planned for when it was started from a day of the calendar; the draft is saved with it. */ plannedAt?: IsoTime | null; /** `note` says what could not be done beside saving (a time a channel cannot take). */ onCreated: (channelId: Id, note?: string) => void; onCancel: () => void }) {
+export function PublicationForm({ productId, channelId, platform, author, plannedAt = null, origin = null, kept = null, video = null, onCreated, onCancel }: { /** The form as it was left for the Studio, to go on with. */ kept?: KeptPost | null; /** The finished video the post starts with. */ video?: Attachment | null; productId: Id; channelId: Id; platform: string; author: PostAuthor; /** What the post is made from in the Studio, or null. */ origin?: PostOrigin | null; /** The time the post is planned for when it was started from a day of the calendar; the draft is saved with it. */ plannedAt?: IsoTime | null; /** `note` says what could not be done beside saving (a time a channel cannot take). */ onCreated: (channelId: Id, note?: string) => void; onCancel: () => void }) {
   // The form is open on demand, so "Save as draft" is the screen's filled button while it is the form opened last.
   const saveVariant = useOpenForm()
   // One form for each kind of post; the channels ticked decide which one is shown.
-  const [form, setForm] = useState<DraftForm>(emptyForm(true))
+  const [form, setForm] = useState<DraftForm>(() => {
+    const start = kept?.form ?? emptyForm(true)
+    // A channel of articles shows the video among the files of the post.
+    return video && !kept ? { ...start, attachments: [video] } : start
+  })
   // A picture post is saved with the link the owner wrote (none): the core gives each version its own channel's site address with that channel's tags
   // (DEC-044), and the preview shows each platform's own, with its own account's name, from the core's answer about the channels (`previewVoices`).
-  const [quick, setQuick] = useState<QuickForm>(emptyQuickForm())
+  const [quick, setQuick] = useState<QuickForm>(() => {
+    const start = kept?.quick ?? emptyQuickForm()
+    return video ? chooseVideo(start, video) : start
+  })
   // The channel the screen is on is ticked until the owner ticks anything; nothing else is ticked for them.
-  const [picked, setPicked] = useState<Id[] | null>(null)
+  const [picked, setPicked] = useState<Id[] | null>(kept?.picked ?? null)
   const chosen = picked ?? [channelId]
   // The platform of every channel, from the last answer of the core: the kind is known before the next answer comes (the question depends on the kind).
   const [known, setKnown] = useState<GroupChannelOption[] | undefined>(undefined)
   const own = { channelId, platform }
   const platforms = chosenPlatforms(known, chosen, own)
   // With nothing ticked the form stays the kind it was: unticking the last channel must not swap the fields for the other kind's empty ones.
-  const [lastKind, setLastKind] = useState<PostType>(() => postTypeOfPlatform(platform))
+  const [lastKind, setLastKind] = useState<PostType>(() => kept?.lastKind ?? postTypeOfPlatform(platform))
   const kind = kindAfter(platforms, lastKind)
   // What each kind's fields were last given from the other's, so that words changed there are never written over (`carried`).
-  const [given, setGiven] = useState(NOTHING_GIVEN)
+  const [given, setGiven] = useState(kept?.given ?? NOTHING_GIVEN)
   // A post from the Studio is being written by itself right now. When the ticks swap the fields for the other kind's meanwhile, its answer has
   // nowhere to go: the start is armed again at once, so the writer of the fields shown writes the post and the form is not left empty.
   const flying = useRef(false)
-  const [auto, setAuto] = useState(origin !== null)
+  const [auto, setAuto] = useState(origin !== null && kept === null)
   const toggle = (id: Id): void => {
     const next = toggled(chosen, id)
     const after = afterTicks(chosenPlatforms(known, next, own), kind, { form, quick, given })
@@ -102,7 +114,7 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   const sessionId = origin?.sessionId ?? null
   const offered = useQuery('studio.materials.forPost', { sessionId: sessionId ?? '' }, [], { skip: sessionId === null })
   const first = useQuery('media.item', { id: offered.data?.preselect ?? '' }, [], { skip: !offered.data?.preselect })
-  const placed = useRef(false)
+  const placed = useRef(kept !== null)
   const [placedNow, setPlacedNow] = useState(false)
   useEffect(() => {
     if (placed.current || !first.data) return
@@ -115,10 +127,22 @@ export function PublicationForm({ productId, channelId, platform, author, planne
   // The writer starts by itself once, and only after the session's picture or video is in the post: it is told whether the post shows a video.
   const materialSettled = sessionId === null || offered.error !== null || (offered.data !== undefined && (!offered.data.preselect || first.error !== null || first.data === null || placedNow))
   // The AI's line about the picture or the video, from the call that wrote the post; saved with the post, and kept while channels change.
-  const [suggestion, setSuggestion] = useState<MediaSuggestion | null>(null)
+  const [suggestion, setSuggestion] = useState<MediaSuggestion | null>(kept?.suggestion ?? null)
   const starts = auto && materialSettled
   const studio = useMemo<StudioWrite | null>(() => (origin ? { auto: starts, onStarted: () => { flying.current = true; setAuto(false) }, onDropped: () => setAuto(true), onEnded: () => { flying.current = false }, onSuggestion: setSuggestion } : null), [origin !== null, starts])
   const fromMaterial = sessionId !== null && offered.data ? materialNote(offered.data, first.data?.name ?? null) : null
+  // Once the owner has left for a video, the form is kept under its key, and what is changed afterwards is kept too.
+  const [keptKey, setKeptKey] = useState<string | null>(kept?.key ?? null)
+  const asKept = (key: string): KeptPost => ({ key, productId, channelId, plannedAt, origin, form, quick, picked, lastKind, given, suggestion })
+  useEffect(() => {
+    if (keptKey) keepPost(asKept(keptKey))
+  }, [keptKey, form, quick, picked, lastKind, given, suggestion])
+  const [createVideo, creatingVideo] = useAction(async () => {
+    const key = keptKey ?? newPostKey()
+    keepPost(asKept(key))
+    setKeptKey(key)
+    await openReel(productId, { kind: 'post', originId: key, title: quick.caption.trim().split('\n')[0].slice(0, 80) || author.name })
+  })
   const [create, creating] = useAction(async () => {
     // A card, and every slide of a carousel, is drawn and stored when the post is saved, not before: nothing is stored for a post that is never saved.
     const sent = formAsSent(quick, reelShown)
@@ -137,6 +161,8 @@ export function PublicationForm({ productId, channelId, platform, author, planne
         }
       }
     }
+    setKeptKey(null)
+    dropPost(keptKey)
     setForm(emptyForm(true))
     setQuick(emptyQuickForm())
     setGiven(NOTHING_GIVEN)
@@ -186,7 +212,7 @@ export function PublicationForm({ productId, channelId, platform, author, planne
           </div>
         )}
         {kind === 'quick' ? (
-          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} channelOn={(wanted) => channelOnPlatform(known, chosen, wanted, own)} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} sessionId={sessionId} studio={studio} />
+          <QuickComposer {...QUICK_SLOTS} productId={productId} channelId={chosen[0] ?? null} form={quick} onChange={setQuick} platforms={platforms} channelOn={(wanted) => channelOnPlatform(known, chosen, wanted, own)} lookAlso={lookAlso} author={author} voices={voices} disabled={creating.busy} autoFocus={picked === null} idea={about} sessionId={sessionId} studio={studio} onCreateVideo={() => void createVideo()} />
         ) : (
           <>
             <PostFromMaterial productId={productId} channelId={channelId} form={form} onChange={setForm} />
@@ -207,14 +233,20 @@ export function PublicationForm({ productId, channelId, platform, author, planne
           blocked={blocked}
           alone="This product has no other channel that can post. Connect another one to write a post for several channels."
         />
-        <ErrorNote error={creating.error} />
+        <ErrorNote error={creating.error ?? creatingVideo.error} />
         <div className="form-actions">
           {reason && (
             <span className="muted small" data-testid="create-publication-reason">
               {reason}
             </span>
           )}
-          <Button onClick={onCancel} disabled={creating.busy}>
+          <Button
+            onClick={() => {
+              dropPost(keptKey)
+              onCancel()
+            }}
+            disabled={creating.busy}
+          >
             Cancel
           </Button>
           <Button variant={saveVariant} onClick={() => void create()} disabled={creating.busy || stopped || intent.kind === 'none'} data-testid={kind === 'quick' ? 'quick-save' : 'create-publication'} data-post-type={kind}>

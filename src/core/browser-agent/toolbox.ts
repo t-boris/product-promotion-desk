@@ -26,6 +26,7 @@ import { NUMBERS_MAX_ITEMS_PER_CALL, readNumberItems } from './post-numbers'
 import { HUMAN_CHECK_LEAD, SITE_WARNING_LEAD, StepTrace, describeCall, type StepSubject } from './trace'
 import { WATCH_ANALYSIS_MAX, WATCH_IDEA_MAX, WATCH_IMAGES_MAX, WATCH_MAX_ITEMS_PER_CALL, WATCH_TOPICS_MAX, canonicalWatchUrl, openProblem, postBodyText, readWatchItems, type WatchSetup, type WatchStat } from './watch'
 import { ACCOUNT_CHECK_INSTRUCTIONS, ACCOUNT_CHECK_TOOLS, pressAccountMenu, pressSwitch, recordIdentity, type AccountCheckSetup } from './account-check'
+import { VISIT_INSTRUCTIONS, VISIT_TOOLS, VisitDesk, type VisitSetup } from './visit'
 
 export interface TaskValue {
   value: string
@@ -117,6 +118,12 @@ export interface ToolboxDeps {
    * no typing, no key, no script, no navigation, no question to the owner. Never together with another mode.
    */
   check?: AccountCheckSetup
+  /**
+   * Makes this the visit to a website for a video (REQ-012): the AI goes through one site step by step while the application films it. Its tools and rules
+   * are its own (visit.ts): no key, no script, no file, and no press that buys, publishes, deletes or submits without the owner's yes. The page is not an
+   * account's. Never together with another mode.
+   */
+  visit?: VisitSetup
 }
 
 const DEFAULT_MAX_CALLS = 250
@@ -721,18 +728,20 @@ export class BrowserToolbox implements McpToolHost {
   private pending: { question: string; promise: Promise<string>; answer: { text: string } | null } | null = null
   private readonly maxCalls: number
   private readonly askWaitMs: number
+  private readonly visit: VisitDesk | null
 
   constructor(private readonly deps: ToolboxDeps) {
     const names = Object.keys(deps.files ?? {})
     const withUpload = names.length > 0 ? [...TOOLS.slice(0, 4), uploadTool(names), ...TOOLS.slice(4)] : TOOLS
     if (deps.watch?.numbers && deps.watch.people) throw new Error('A look reads numbers or people, never both.')
-    if ([deps.post, deps.join, deps.watch, deps.research, deps.check].filter((mode) => mode !== undefined).length > 1) throw new Error('A mission is a post, a join, a watch, a research or an account check, never more than one of them.')
-    this.tools = deps.check ? checkTools() : deps.watch ? (deps.watch.people ? peopleTools(deps.watch) : deps.watch.numbers ? numbersTools(deps.watch) : watchTools(deps.watch)) : deps.research ? researchTools(deps.research) : deps.join ? joinTools(deps.join) : deps.post ? postTools((deps.post.authority.content.attachments ?? []).map((f) => f.name), deps.post.authority.content.flair ?? null, Boolean(deps.post.authority.content.topicTag), placeOf(deps.post.authority.content) !== null) : deps.remember ? withUpload : withUpload.filter((t) => t.name !== 'remember_lesson')
-    this.instructions = deps.check ? ACCOUNT_CHECK_INSTRUCTIONS : deps.watch ? (deps.watch.people ? PEOPLE_INSTRUCTIONS : deps.watch.numbers ? NUMBERS_INSTRUCTIONS : WATCH_INSTRUCTIONS) : deps.research ? RESEARCH_INSTRUCTIONS : deps.join ? JOIN_INSTRUCTIONS : deps.post ? [POST_INSTRUCTIONS, (deps.post.authority.content.attachments ?? []).length > 0 ? POST_PICTURES : '', deps.post.authority.content.flair ? POST_FLAIR : '', deps.post.authority.content.topicTag ? POST_TOPIC : '', placeOf(deps.post.authority.content) !== null ? POST_LOCATION : ''].filter((part) => part !== '').join(' ') : INSTRUCTIONS
+    if ([deps.post, deps.join, deps.watch, deps.research, deps.check, deps.visit].filter((mode) => mode !== undefined).length > 1) throw new Error('A mission is a post, a join, a watch, a research, an account check or a visit, never more than one of them.')
+    this.tools = deps.visit ? VISIT_TOOLS : deps.check ? checkTools() : deps.watch ? (deps.watch.people ? peopleTools(deps.watch) : deps.watch.numbers ? numbersTools(deps.watch) : watchTools(deps.watch)) : deps.research ? researchTools(deps.research) : deps.join ? joinTools(deps.join) : deps.post ? postTools((deps.post.authority.content.attachments ?? []).map((f) => f.name), deps.post.authority.content.flair ?? null, Boolean(deps.post.authority.content.topicTag), placeOf(deps.post.authority.content) !== null) : deps.remember ? withUpload : withUpload.filter((t) => t.name !== 'remember_lesson')
+    this.instructions = deps.visit ? VISIT_INSTRUCTIONS : deps.check ? ACCOUNT_CHECK_INSTRUCTIONS : deps.watch ? (deps.watch.people ? PEOPLE_INSTRUCTIONS : deps.watch.numbers ? NUMBERS_INSTRUCTIONS : WATCH_INSTRUCTIONS) : deps.research ? RESEARCH_INSTRUCTIONS : deps.join ? JOIN_INSTRUCTIONS : deps.post ? [POST_INSTRUCTIONS, (deps.post.authority.content.attachments ?? []).length > 0 ? POST_PICTURES : '', deps.post.authority.content.flair ? POST_FLAIR : '', deps.post.authority.content.topicTag ? POST_TOPIC : '', placeOf(deps.post.authority.content) !== null ? POST_LOCATION : ''].filter((part) => part !== '').join(' ') : INSTRUCTIONS
     this.maxCalls = deps.maxCalls ?? DEFAULT_MAX_CALLS
     this.trace = deps.post ? new StepTrace() : null
     this.rhythm = deps.rhythm ?? { at: null, reserved: null }
     this.askWaitMs = deps.askWaitMs ?? DEFAULT_ASK_WAIT_MS
+    this.visit = deps.visit ? new VisitDesk(deps.visit, { withPage: deps.withPage, sleep: deps.sleep, say: deps.say, waitMs: this.askWaitMs }) : null
   }
 
   async call(name: string, args: Record<string, unknown>): Promise<McpToolResult> {
@@ -795,11 +804,14 @@ export class BrowserToolbox implements McpToolHost {
   }
 
   private async callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult> {
+    // A visit waits for its owner as long as they need: those calls are not counted.
+    if (this.visit?.waiting) return this.visit.call(name, args)
     this.calls += 1
     if (this.calls > this.maxCalls && !AFTER_THE_LIMIT.has(name)) {
       this.refusedForLimit = true
       return fail(`This mission used all ${this.maxCalls} tool calls. Only ${this.looking ? `${this.recordTool} (save what you ${this.deps.watch?.numbers || this.deps.watch?.people ? 'read' : 'judged'}) and ` : ''}report_result (say how it went) still work: use them now.`)
     }
+    if (this.visit) return this.visit.call(name, args)
     // A post mission has a smaller set of tools, and the set is kept here as well as in the list the AI is shown.
     if ((this.deps.post || this.deps.join || this.deps.watch || this.deps.research || this.deps.check) && !this.tools.some((t) => t.name === name)) return fail(`There is no tool called "${name}" in this mission.`)
     try {

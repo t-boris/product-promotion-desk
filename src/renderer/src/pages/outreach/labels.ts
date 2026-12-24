@@ -1,6 +1,6 @@
 // The words of the work with companies. Every state of the shared types has one here, so a screen never shows an internal name.
 import type {
-  AnswerKey, CampaignState, CriterionEvent, CriterionResult, DecisionKind, DnsFact, DomainState, DraftState, Fact, Group, HumanLabel, Job, LetterProblem, LetterVersion, LinkBasis, MailboxState, MailKind, MaterialKind, NextStep, OfferTerms, OptionField, Order, OutreachTab, SourceType, Stance, StepKind, TimePart
+  AnswerKey, CampaignState, CriterionEvent, CriterionResult, DecisionKind, DnsFact, DomainState, DraftState, Fact, Group, HumanLabel, Job, LetterProblem, LetterVersion, LinkBasis, MailboxState, MailKind, MaterialKind, NextStep, OfferTerms, OptionField, Order, OutreachTab, SiteBrief, SourceType, Stance, StepKind, TimePart
 } from '../../../../shared/outreach'
 import type { Tone } from '../../tone'
 
@@ -17,6 +17,8 @@ export const NEXT_LABEL: Record<NextStep, string> = {
   approve: 'Read the letters and approve them',
   wait: 'Wait for answers',
   ask_rule: 'Ask which rule the client should try at the meeting',
+  agree_example: 'Agree on a public example you may show',
+  talk: 'Talk to the company first: something about the task is not clear',
   open_trial: 'Write down the task and the date of the meeting',
   confirm_shown: 'After the meeting, confirm that it was shown',
   next_task: 'Ask about the next task, a paid one',
@@ -26,7 +28,7 @@ export const NEXT_LABEL: Record<NextStep, string> = {
   decide: 'Write down your decision'
 }
 export const NEXT_TAB: Record<NextStep, OutreachTab | 'import'> = {
-  link_sent: 'import', connect: 'letters', check_mail: 'replies', find_companies: 'companies', write: 'companies', approve: 'letters', wait: 'replies', ask_rule: 'replies', open_trial: 'result', confirm_shown: 'result', next_task: 'result', review_reply: 'replies',
+  link_sent: 'import', connect: 'letters', check_mail: 'replies', find_companies: 'companies', write: 'companies', approve: 'letters', wait: 'replies', ask_rule: 'replies', agree_example: 'replies', talk: 'result', open_trial: 'result', confirm_shown: 'result', next_task: 'result', review_reply: 'replies',
   check_address: 'replies', check_reading: 'replies', decide: 'result'
 }
 
@@ -97,6 +99,7 @@ export const DECISION_LABEL: Record<DecisionKind, string> = { continue: 'Go on',
 
 export const MATERIAL_LABEL: Record<MaterialKind, string> = { working: 'Works', simulation: 'Simulation', local: 'On this computer only' }
 export const DOMAIN_LABEL: Record<DomainState, string> = { proposed: 'Proposed', free: 'Free when checked', bought: 'Bought', connected: 'Connected', rejected: 'Not chosen' }
+export const BRIEF_LABEL: Record<keyof SiteBrief, string> = { audience: 'Who the page is for', firstScreen: 'First screen', example: 'What a visitor can try', trial: 'How the free trial works', limits: 'Limits', contact: 'How to get in touch' }
 export const DNS_LABEL: Record<DnsFact, string> = { found: 'Found', absent: 'Not found', unknown: 'Not known' }
 export const CHECK_LABEL: Record<'ok' | 'placeholder' | 'different' | 'unavailable', string> = { ok: 'Opens, the text is there', placeholder: 'Opens, but it is a placeholder', different: 'Opens, but the text is not there', unavailable: 'Does not open' }
 

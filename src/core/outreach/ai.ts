@@ -109,7 +109,7 @@ export class OutreachAi {
         'Fill a field only from the evidence or the product. Otherwise use null and say in gaps what is not known and why. Never turn "hires" or "named a price" into "pays".',
         'arguments: what speaks for it. against: the strongest objection. returnWhen: the event that would make this option worth another look.',
         appLanguageRule('all values', ui), product, this.brief(campaign),
-        fence('evidence', JSON.stringify(findings.filter((f) => !f.excluded && f.read !== 'unavailable').slice(0, 60).map((f) => ({ direction: f.direction, summary: f.summary, about: f.about, facts: f.facts, stance: f.stance, before: f.before, payer: f.payer, estimate: f.estimate })))),
+        fence('evidence', JSON.stringify(findings.filter((f) => !f.excluded && f.read !== 'unavailable').slice(0, 60).map((f) => ({ direction: f.direction, alsoAbout: f.also?.map((a) => a.direction), summary: f.summary, about: f.about, facts: f.facts, stance: f.stance, before: f.before, payer: f.payer, estimate: f.estimate })))),
         'Reply with JSON only.', '{"options":[{"name":"…","values":{"customer":"…","costs":null},"gaps":"…","arguments":"…","against":"…","returnWhen":"…"}]}'
       ].join('\n')
     }), (raw) => {
@@ -161,12 +161,27 @@ export class OutreachAi {
     })
   }
 
+  /**
+   * Whether a source the AI named can hold a statement. Its meaning cannot be judged here, but a number or a name that stands nowhere in that
+   * source was made up: such a statement waits for the owner.
+   */
+  private supported(statement: string, source: string, known: Map<string, string>, names: string): boolean {
+    const text = known.get(source)
+    if (text === undefined) return false
+    const numbers = statement.match(/\d[\d.,]*/g)?.map((n) => n.replace(/[.,]+$/, '')) ?? [], has = (all: string, part: string): boolean => new RegExp(`(?<![\\p{L}\\p{N}])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(all)
+    // Names are looked for in everything the writer was given: a page may tell of the company in the words of its card.
+    const named = [...statement.matchAll(/(?<=[\p{L}\p{N},)] )\p{Lu}{4,}[\p{L}\p{N}&]*(?![\p{L}\p{N}])/gu)].map((m) => m[0])
+    return numbers.every((n) => has(text, n)) && named.every((n) => has(names, n))
+  }
+
   /** What a writer may know: only what is meant for the reader, never an address, an internal note or a word of the mail. */
-  private forWriter(campaign: Campaign, brand: Brand, offer: Offer | null, company: Company): { block: string; sources: Set<string>; language: string } {
+  private forWriter(campaign: Campaign, brand: Brand, offer: Offer | null, company: Company): { block: string; sources: Map<string, string>; language: string } {
     const { internal: _internal, ...terms } = offer ?? { internal: '' }
     const contact = company.contacts.find((c) => c.id === company.contactId)
     const materials = brand.materials.filter((m) => m.kind !== 'local' && m.url).map((m) => ({ name: m.name, url: m.url, whatItIs: m.kind === 'working' ? 'works, can be tried' : 'a simulation that only illustrates; never call it a working demo' }))
-    const sources = new Set([...company.sources, company.signalUrl, ...materials.map((m) => m.url), brand.site, 'offer', 'brand', 'product'].filter(Boolean))
+    // Every source with the words it is known by here: the pages of the company by what its card says of them.
+    const card = [company.name, company.signal, company.feature, company.why, company.conditions, company.segment].join('\n'), about = [brand.publicName, brand.founder, brand.description, brand.site].join('\n')
+    const sources = new Map<string, string>([...[...company.sources, company.signalUrl].map((url) => [url, card] as const), [brand.site, about], ...materials.map((m) => [m.url, `${m.name}\n${about}`] as const), ['offer', Object.values(terms).join('\n')], ['brand', about]].filter(([url]) => url) as [string, string][])
     const language = campaign.letterLanguage || 'English'
     const data = {
       recipient: contact?.kind === 'personal' && contact.name ? { name: contact.name, role: contact.role } : 'the team of the company (no person is known: address the team)',
@@ -178,7 +193,9 @@ export class OutreachAi {
 
   write(campaign: Campaign, brand: Brand, offer: Offer | null, company: Company, signal: AbortSignal, task?: string): Promise<WrittenLetter> {
     const { block, sources, language } = this.forWriter(campaign, brand, offer, company)
-    return this.ask(campaign.productId, signal, ({ product, ui }) => ({
+    if (task) sources.set('owner', task)
+    const names = [...sources.values()].join('\n')
+    return this.ask(campaign.productId, signal, ({ product, ui }) => { sources.set('product', product); return {
       label: 'outreach.letters', title: 'Writing a letter to a company', subject: campaign.id, timeoutMs: 240_000,
       prompt: [
         task ? 'Write the next message of a dialogue with one company, as the owner describes it in owner_task. You have not seen the correspondence: do not refer to anything the company wrote beyond what owner_task tells of it.' : 'Write the first letter to one company: the public reason for writing, one concrete thing the sender offers, who the sender is, and ONE question that asks for one action.',
@@ -194,13 +211,13 @@ export class OutreachAi {
         product, block, ...(task ? [fence('owner_task', task)] : []), 'Reply with JSON only.',
         '{"subject":"…","body":"…","facts":[{"text":"…","source":"…"}],"reasons":{"useful":"…","now":"…","never":"…","ask":"…"}}'
       ].filter(Boolean).join('\n')
-    }), (raw) => {
+    } }, (raw) => {
       if (!isRecord(raw)) return { ok: false, error: 'Return one object.' }
       const subject = plainText(String(raw.subject ?? ''), 200), body = letterText(raw.body)
       if (!subject || body.length < 40) return { ok: false, error: 'subject and body must be filled.' }
       if (holdsCredential(body)) return { ok: false, error: 'The letter must hold no credential.' }
       const reasons = isRecord(raw.reasons) ? raw.reasons : {}
-      const facts = (Array.isArray(raw.facts) ? raw.facts.filter(isRecord) : []).slice(0, 20).map((f) => ({ text: long(f.text, 600), source: long(f.source, 500) })).filter((f) => f.text).map((f) => ({ ...f, confirmed: sources.has(f.source) || (Boolean(task) && f.source === 'owner') }))
+      const facts = (Array.isArray(raw.facts) ? raw.facts.filter(isRecord) : []).slice(0, 20).map((f) => ({ text: long(f.text, 600), source: long(f.source, 500) })).filter((f) => f.text).map((f) => ({ ...f, confirmed: this.supported(f.text, f.source, sources, `${names}\n${sources.get('product') ?? ''}`) }))
       return { ok: true, value: { subject, body, facts, reasons: { useful: text(reasons.useful, 500), now: text(reasons.now, 500), never: text(reasons.never, 500), ask: text(reasons.ask, 300) } } }
     })
   }

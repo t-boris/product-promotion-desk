@@ -30,6 +30,7 @@ export function PictureSlot({
   cut,
   disabled,
   reelOffered = false,
+  onCreateVideo,
   extras
 }: {
   productId: string
@@ -46,6 +47,8 @@ export function PictureSlot({
   disabled: boolean
   /** A Reel can be chosen for the video here (one Facebook Page through its API): the video's notes say so. */
   reelOffered?: boolean
+  /** Leaves for the Studio to make the post's video with the AI. */
+  onCreateVideo?: () => void
   extras?: ReactNode
 }) {
   const id = useId()
@@ -101,6 +104,7 @@ export function PictureSlot({
           onChoose={(video: Attachment) => onChange((current) => chooseVideo(current, video))}
           onRemove={() => onChange(withoutVideo)}
           cover={form.videoCover}
+          onCreate={onCreateVideo}
           onCover={(cover) => onChange((current) => withVideoCover(current, cover))}
         />
       ) : (

@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { ApiError } from '../../shared/api'
 import { OUTREACH_LIMITS, type CampaignRef, type DraftPlanRow, type Letter, type LetterProblem, type LetterVersion } from '../../shared/outreach'
-import { difference, letterProblems, sameLetter, withRequired } from '../../shared/outreach-letters'
+import { difference, grownFrom, letterProblems, sameLetter, withRequired } from '../../shared/outreach-letters'
 import type { Id } from '../../shared/types'
 import { holdsCredential } from '../assist/kit'
 import type { OutreachAi } from './ai'
@@ -52,10 +52,20 @@ export class OutreachLetters {
     const heard = this.store.events(ref.campaignId).filter((e) => e.companyId === companyId && e.source === 'mail' && e.link !== 'dismissed')
     if (heard.some((e) => e.link === 'review' || (e.confirmedAt === null && e.labels.some((l) => l === 'refusal' || l === 'stop' || l === 'unclear')))) return 'A message of this company waits for your check.'
     if (heard.some((e) => e.labels.includes('refusal'))) return 'This company said no.'
+    if (kind === 'first' && !company.again) {
+      const before = this.base.earlier(ref, company)
+      if (before.length) return before.some((e) => e.refused) ? 'This company said no in another campaign of the product. Say why you write again.' : 'Another campaign of the product wrote to this company already. Say why you write again.'
+    }
     const sends = this.store.sends(ref.campaignId).filter((s) => s.companyId === companyId)
     if (kind === 'first' && sends.length > 0) return 'A letter to this company was sent already.'
     if (kind === 'reply' && !sends.some((s) => s.confirmedBy === 'provider' && s.to === contact.email)) return 'There is no sent letter to this person to continue from.'
     return null
+  }
+
+  /** The same for a letter that exists: it goes to the person it was written to, whoever is chosen now. */
+  private barred(ref: CampaignRef, letter: Pick<StoredLetter, 'companyId' | 'contactId' | 'kind'>): string | null {
+    const contact = this.store.company(ref.campaignId, letter.companyId).contacts.find((c) => c.id === letter.contactId)
+    return contact && this.store.blocked(ref.productId, contact.email) ? 'This person asked not to be written to.' : this.whyNot(ref, letter.companyId, letter.kind)
   }
 
   write(ref: CampaignRef, companyIds: Id[]): void {
@@ -118,8 +128,10 @@ export class OutreachLetters {
   }
   rewrite(ref: CampaignRef, letterIds: Id[], how: 'formal' | 'another'): void {
     const campaign = this.base.active(ref)
-    const letters = [...new Set(letterIds)].map((id) => this.store.letter(ref.campaignId, id))
-    if (letters.length === 0) throw new ApiError('invalid_input', 'Choose the letters.')
+    const wanted = [...new Set(letterIds)].map((id) => this.store.letter(ref.campaignId, id))
+    if (wanted.length === 0) throw new ApiError('invalid_input', 'Choose the letters.')
+    const letters = wanted.filter((l) => this.barred(ref, l) === null)
+    if (letters.length === 0) throw new ApiError('invalid_state', this.barred(ref, wanted[0]!)!)
     this.base.start(ref, 'tone', letters.length, async ({ signal, step }) => {
       let failed: unknown = null
       for (const [index, { id }] of letters.entries()) {
@@ -132,7 +144,7 @@ export class OutreachLetters {
           const next = await this.ai.rewrite(campaign, brand, { subject: last.subject, body: body.trim(), facts: letter.facts }, company, how === 'formal' ? 'formal' : 'another', signal)
           const now = this.store.letter(ref.campaignId, id)
           // The owner edited the letter meanwhile: their text wins.
-          if (signal.aborted || now.versions.at(-1)!.n !== last.n) continue
+          if (signal.aborted || now.versions.at(-1)!.n !== last.n || this.barred(ref, now) !== null) continue
           this.add(now, { subject: letter.kind === 'reply' ? last.subject : next.subject, body: withRequired(next.body, brand), origin: how === 'formal' ? 'tone' : 'ai', offerVersion: last.offerVersion }, next.facts)
         } catch (error) {
           if (signal.aborted) throw error
@@ -178,7 +190,7 @@ export class OutreachLetters {
     const { versions, facts, reasons, replyTo } = this.store.letter(ref.campaignId, letterId)
     const said = line(source, 500)
     if (!facts[index] || !said) throw new ApiError('invalid_input', 'Say what confirms this statement.')
-    this.store.setLetter(letterId, { versions, facts: facts.map((f, i) => (i === index ? { ...f, source: said, confirmed: true } : f)), reasons, replyTo })
+    this.store.setLetter(letterId, { versions, facts: facts.map((f, i) => (i === index ? { ...f, source: said, confirmed: true, by: 'owner' as const } : f)), reasons, replyTo })
     this.base.changed()
   }
   remove(ref: CampaignRef, letterId: Id): void {
@@ -191,29 +203,31 @@ export class OutreachLetters {
 
   // ───────────────────────────── drafts ─────────────────────────────
 
+  /** Why this letter may not be written into the mailbox now, whatever stands there; null when it may. Asked for the plan and right before a write. */
+  private stands(ref: CampaignRef, context: ReturnType<OutreachLetters['context']>, letter: StoredLetter): string | null {
+    const last = letter.versions.at(-1)!, company = context.companies.find((c) => c.id === letter.companyId)!
+    if (letter.draft?.state === 'sent') return 'This letter was sent already.'
+    const why = this.barred(ref, letter)
+    if (why) return why
+    if (company.contactId !== letter.contactId) return 'Another recipient is chosen for this company now.'
+    if (this.problems(context, letter).length) return 'The letter does not pass the check.'
+    if (!last.approvedAt) return 'This version is not approved.'
+    if (last.offerVersion !== (this.store.records(ref.campaignId, 'offer').at(-1)?.version ?? null)) return 'The offer changed after this version was written.'
+    if (letter.draft && letter.draft.mailbox !== this.store.mailbox(ref.productId).connected) return 'Its draft was written in another mailbox.'
+    return null
+  }
   /** What a press on "Save drafts" would do, letter by letter, with the reason for every one it leaves out. */
   plan(ref: CampaignRef, letterIds: Id[]): DraftPlanRow[] {
     this.base.active(ref)
-    const context = this.context(ref), mailbox = this.store.mailbox(ref.productId)
-    const offer = this.store.records(ref.campaignId, 'offer').at(-1)?.version ?? null
+    const context = this.context(ref)
     return [...new Set(letterIds)].map((id): DraftPlanRow => {
-      const letter = this.store.letter(ref.campaignId, id), last = letter.versions.at(-1)!
-      const company = context.companies.find((c) => c.id === letter.companyId)!, contact = company.contacts.find((c) => c.id === letter.contactId)
-      const row = { letterId: id, company: company.name, to: contact?.email ?? '' }
-      const why = this.whyNot(ref, letter.companyId, letter.kind)
-      const problems = this.problems(context, letter)
-      const skip = (reason: string): DraftPlanRow => ({ ...row, action: 'skip', reason, problems })
-      if (letter.draft?.state === 'sent') return skip('This letter was sent already.')
-      if (why) return skip(why)
-      if (company.contactId !== letter.contactId) return skip('Another recipient is chosen for this company now.')
-      if (problems.length) return skip('The letter does not pass the check.')
-      if (!last.approvedAt) return skip('This version is not approved.')
-      if (last.offerVersion !== offer) return skip('The offer changed after this version was written.')
-      if (letter.draft && letter.draft.mailbox !== mailbox.connected) return skip('Its draft was written in another mailbox.')
-      if (letter.draft?.state === 'conflict') return skip('The text was changed in Gmail. Compare the two first.')
-      if (letter.draft?.state === 'missing') return skip('Its draft is gone from Gmail. Say what happened to it first.')
-      if (letter.draft?.state === 'saved' && letter.draft.version === last.n && !letter.draft.replaces) return { ...row, action: 'same', reason: '', problems }
-      return { ...row, action: letter.draft && letter.draft.state !== 'failed' ? 'update' : 'new', reason: '', problems }
+      const letter = this.store.letter(ref.campaignId, id), { draft } = letter
+      const company = context.companies.find((c) => c.id === letter.companyId)!
+      const row = { letterId: id, company: company.name, to: company.contacts.find((c) => c.id === letter.contactId)?.email ?? '', problems: this.problems(context, letter) }
+      const why = this.stands(ref, context, letter) ?? (draft?.state === 'conflict' ? 'The text was changed in Gmail. Compare the two first.' : draft?.state === 'missing' ? 'Its draft is gone from Gmail. Say what happened to it first.' : null)
+      if (why) return { ...row, action: 'skip', reason: why }
+      if (draft?.state === 'saved' && draft.version === letter.versions.at(-1)!.n && !draft.replaces) return { ...row, action: 'same', reason: '' }
+      return { ...row, action: draft && draft.state !== 'failed' ? 'update' : 'new', reason: '' }
     })
   }
   private drafting(ref: CampaignRef): void {
@@ -237,24 +251,30 @@ export class OutreachLetters {
     }))
   }
 
-  /** The application's own draft of a letter as the mailbox holds it now: by its Message-ID, else by its thread and recipient. */
-  private async current(session: MailSession, draft: DraftData, to: string): Promise<MailItem | null> {
+  /** The application's own draft of a letter as the mailbox holds it now: by its Message-ID, else by its thread, recipient and words. */
+  private async current(productId: Id, session: MailSession, draft: DraftData, to: string): Promise<MailItem | null> {
     const ids = [draft.messageId, ...(draft.replaces ? [draft.replaces] : [])]
     const byId = await session.find({ area: 'drafts', messageIds: ids, text: true })
     const mine = byId.find((i) => bareId(i.messageId) === bareId(draft.messageId)) ?? byId[0]
     if (mine) return mine
     if (!draft.threadId) return null
-    // Gmail gives an edited draft a new id and keeps its thread. Somebody else's draft with the same subject is in another thread.
-    return (await session.find({ area: 'drafts', threads: [draft.threadId], text: true })).find((i) => i.to.length === 1 && i.to[0] === to) ?? null
+    // Gmail gives an edited draft a new id and keeps its thread. The owner may have begun a letter of their own there: what does not come from our
+    // text is not ours, so it is neither compared nor replaced, and the owner is asked what became of our draft.
+    const { postal, optOut, signature } = this.store.brand(productId)
+    return (await session.find({ area: 'drafts', threads: [draft.threadId], text: true })).find((i) => i.to.length === 1 && i.to[0] === to && grownFrom(draft.savedText, i.text, [postal, optOut, signature])) ?? null
   }
 
   private async one(ref: CampaignRef, session: MailSession, letterId: Id, over?: string): Promise<void> {
+    // `over`: the text in Gmail the owner has seen and agreed to replace.
     // Everything is asked again right before the write: the mailbox, the permission, the ban, the check of the text and the version.
     const mailbox = this.store.mailbox(ref.productId)
     if (this.store.campaign(ref).state !== 'active' || mailbox.state !== 'connected' || !mailbox.drafts || mailbox.connected !== session.account) throw new MailError('stopped', 'The mailbox or the campaign was changed. Nothing more was written.')
     const letter = this.store.letter(ref.campaignId, letterId), last = letter.versions.at(-1)!
     const row = this.plan(ref, [letterId])[0]!
-    if (row.action !== 'new' && row.action !== 'update' && over === undefined) return
+    if (over !== undefined) {
+      const bar = this.stands(ref, this.context(ref), letter)
+      if (bar) throw new ApiError('invalid_state', bar)
+    } else if (row.action !== 'new' && row.action !== 'update') return
     const to = row.to, before = letter.draft
     const set = (patch: Partial<DraftData>): DraftData => {
       const next: DraftData = { state: 'unknown', version: last.n, detail: '', messageId: '', threadId: null, savedText: '', savedSubject: '', replaces: null, ...(this.store.letter(ref.campaignId, letterId).draft ?? {}), mailbox: session.account, at: this.store.now(), ...patch }
@@ -264,7 +284,8 @@ export class OutreachLetters {
     }
     let old: MailItem | null = null
     if (before) {
-      old = await this.current(session, before, to)
+      old = await this.current(ref.productId, session, before, to)
+      if (!old && over !== undefined) throw new ApiError('not_found', 'The draft is no longer in Gmail.')
       if (!old) {
         const sent = await session.find({ area: 'sent', messageIds: [before.messageId], ...(before.threadId ? { threads: [before.threadId] } : {}) })
         if (sent.some((i) => i.to.includes(to) && i.at >= before.at.slice(0, 10))) return void set({ state: 'sent', detail: '' })
@@ -310,7 +331,7 @@ export class OutreachLetters {
     const letter = this.store.letter(ref.campaignId, letterId), { draft } = letter
     if (!draft) throw new ApiError('invalid_state', 'This letter has no draft in Gmail yet.')
     const to = this.store.company(ref.campaignId, letter.companyId).contacts.find((c) => c.id === letter.contactId)?.email ?? ''
-    const item = await this.mailbox.open(ref, (session) => this.current(session, draft, to))
+    const item = await this.mailbox.open(ref, (session) => this.current(ref.productId, session, draft, to))
     const last = letter.versions.at(-1)!
     return item ? { found: true, subject: item.subject, lines: difference(last.body, item.text) } : { found: false, subject: '', lines: [] }
   }
@@ -325,23 +346,22 @@ export class OutreachLetters {
       if (draft.state !== 'missing' && draft.state !== 'failed' && draft.state !== 'unknown') throw new ApiError('invalid_state', 'The draft is still in Gmail.')
       // Looked for once more: what is still there is not forgotten.
       const to = this.store.company(ref.campaignId, letter.companyId).contacts.find((c) => c.id === letter.contactId)?.email ?? ''
-      if (await this.mailbox.open(ref, (session) => this.current(session, draft, to))) throw new ApiError('invalid_state', 'The draft is in Gmail. Compare it with the letter.')
+      if (await this.mailbox.open(ref, (session) => this.current(ref.productId, session, draft, to))) throw new ApiError('invalid_state', 'The draft is in Gmail. Compare it with the letter.')
       this.store.setDraft(letterId, null)
       return this.base.changed()
     }
     if (decision === 'mine') {
       this.drafting(ref)
-      if (!last.approvedAt) throw new ApiError('invalid_state', 'Approve this version first.')
+      // Asked before the mailbox is opened, and once more right before the write: the draft keeps its state until every check has passed.
+      const bar = this.stands(ref, this.context(ref), letter)
+      if (bar) throw new ApiError('invalid_state', bar)
     }
     if (this.base.jobs.has(ref.campaignId)) throw new ApiError('busy', 'Something is still running in this campaign. Wait or press Stop.')
     const to = this.store.company(ref.campaignId, letter.companyId).contacts.find((c) => c.id === letter.contactId)?.email ?? ''
     await this.mailbox.open(ref, async (session) => {
-      const item = await this.current(session, draft, to)
+      const item = await this.current(ref.productId, session, draft, to)
       if (!item) throw new ApiError('not_found', 'The draft is no longer in Gmail.')
-      if (decision === 'mine') {
-        this.store.setDraft(letterId, { ...draft, state: 'unknown', messageId: item.messageId ?? draft.messageId, savedText: '', replaces: null })
-        return this.one(ref, session, letterId, item.text)
-      }
+      if (decision === 'mine') return this.one(ref, session, letterId, item.text)
       this.add(letter, { subject: item.subject, body: item.text.trim(), origin: 'gmail', offerVersion: last.offerVersion })
       this.store.setDraft(letterId, { ...draft, state: 'saved', version: last.n + 1, at: this.store.now(), messageId: item.messageId ?? draft.messageId, threadId: item.threadId, savedText: item.text, savedSubject: item.subject, replaces: null, detail: '' })
     })
@@ -359,7 +379,7 @@ export class OutreachLetters {
         const letter = this.store.letter(ref.campaignId, id), draft = letter.draft!
         const company = this.store.company(ref.campaignId, letter.companyId), to = company.contacts.find((c) => c.id === letter.contactId)?.email ?? ''
         step(index, company.name)
-        const item = await this.current(session, draft, to)
+        const item = await this.current(ref.productId, session, draft, to)
         let state: DraftData['state']
         if (item) state = bareId(item.messageId) !== bareId(draft.replaces) && sameLetter(item.text, draft.savedText) && item.subject.trim() === draft.savedSubject.trim() ? 'saved' : draft.state === 'unknown' ? 'unknown' : 'conflict'
         else if ((await session.find({ area: 'sent', messageIds: [draft.messageId], ...(draft.threadId ? { threads: [draft.threadId] } : {}) })).some((i) => i.to.includes(to) && i.at >= draft.at.slice(0, 10))) state = 'sent'

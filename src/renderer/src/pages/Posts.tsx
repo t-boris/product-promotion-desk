@@ -3,7 +3,8 @@ import { channelDisplayName } from '../../../shared/channel-name'
 import { localDay } from '../../../shared/local-day'
 import { isPersonalHumanAccount } from '../../../shared/personal-account'
 import { originOfAskedIdea, originOfSession, type PostOrigin } from '../../../shared/studio'
-import type { Channel, Id, IsoTime, Product } from '../../../shared/types'
+import { postTypeOfPlatform } from '../../../shared/quick-post'
+import type { Attachment, Channel, Id, IsoTime, Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
 import { useCurrentProduct } from '../product-context'
 import { Button, EmptyState, ErrorNote, Field, Hint, Loading, MenuItem, OpenFormsScope, Page, RowMenu, SegmentedControl } from '../ui'
@@ -15,7 +16,7 @@ import { usePaging } from '../list-paging'
 import { ShowMore } from './ShowMore'
 import { NoProduct } from './ProductScreen'
 import { PostDetail } from './posts/PostDetail'
-import { postsCalendarAsked, postsHref, postsIdeaOf, postsPostOf, postsSessionOf } from '../route'
+import { postsCalendarAsked, postsHref, postsIdeaOf, postsPostOf, postsSessionOf, postsVideoOf } from '../route'
 import { Campaigns } from './posts/Campaigns'
 import { DatesAhead } from './posts/DatesAhead'
 import { LaunchVenues } from './posts/LaunchVenues'
@@ -28,6 +29,8 @@ import { POST_SORTS, POST_STATE_FILTERS, buildPostRows, stateCounts, visibleRows
 import { shortTime } from './posts/short-time'
 import { useMixCards } from './posts/useMixCards'
 import { useMainActionOwner } from './review/main-action'
+import { keptPost, type KeptPost } from './review/kept-post'
+import { toAttachment } from './review/PostEditorParts'
 import { PublicationForm } from './review/PublicationForm'
 import './review/review.css'
 import './posts/posts.css'
@@ -67,6 +70,9 @@ interface Writing {
   plannedAt: IsoTime | null
   /** What the post is made from in the Studio ("Make a post" on an idea, "Make the post" in the workbench), or absent. */
   origin?: PostOrigin
+  /** The form as it was left for the Studio, where its video was made, and the finished video to put into it. */
+  kept?: KeptPost
+  video?: Attachment
 }
 
 /**
@@ -224,6 +230,32 @@ function PostsScreen({ product }: { product: Product }) {
     window.history.replaceState(null, '', postsHref())
   }, [askedKey, target?.id])
 
+  // A post left for the Studio, where its video is made, opens again as it was; the video's page also names the finished video, for that post or a new one.
+  const [askedVideo, setAskedVideo] = useState(() => {
+    const asked = postsVideoOf(window.location.hash)
+    if (asked) return asked
+    // Whichever way the owner comes back to Posts, what they wrote is still open; a link that asks for something else is answered first.
+    const elsewhere = askedIdea !== null || askedSession !== null || postsPostOf(window.location.hash) !== null || postsCalendarAsked(window.location.hash)
+    const left = elsewhere ? null : keptPost(product.id)
+    return left ? { formKey: left.key, mediaId: null } : null
+  })
+  const [videoPut, setVideoPut] = useState(false)
+  const videoQuery = useQuery('media.item', { id: askedVideo?.mediaId ?? '' }, [], { skip: !askedVideo?.mediaId })
+  useEffect(() => {
+    if (!askedVideo || !target || (askedVideo.mediaId && videoQuery.data === undefined && !videoQuery.error)) return
+    const kept = askedVideo.formKey ? keptPost(product.id, askedVideo.formKey) : null
+    const video = videoQuery.data && videoQuery.data.productId === product.id ? toAttachment(videoQuery.data) : null
+    // The form is gone after a restart of the application: the video still starts a new post, on a channel that shows videos when there is one.
+    const fresh = channels.find((channel) => channel.id === target.id && postTypeOfPlatform(channel.platform) === 'quick') ?? channels.filter(canPost).find((channel) => postTypeOfPlatform(channel.platform) === 'quick') ?? target
+    if (kept || video) {
+      setNote(null)
+      setVideoPut(kept !== null && video !== null)
+      setWriting({ channelId: kept?.channelId ?? fresh.id, plannedAt: kept?.plannedAt ?? null, origin: kept?.origin ?? undefined, kept: kept ?? undefined, video: video ?? undefined })
+    }
+    setAskedVideo(null)
+    window.history.replaceState(null, '', postsHref())
+  }, [askedVideo, videoQuery.data, videoQuery.error, target?.id])
+
   // An idea's "post made" link names the post: it is shown, wherever the filters were.
   const [askedPost, setAskedPost] = useState(() => postsPostOf(window.location.hash))
   useEffect(() => {
@@ -239,7 +271,7 @@ function PostsScreen({ product }: { product: Product }) {
   const nothingYet = !loading && rows.length === 0 && !noChannels
   // With nothing written yet the empty state's "Write one myself" is the screen's filled button; the header then does not offer a second one with the same name.
   const emptyOffersWrite = nothingYet && view === 'list' && writing === null
-  const error = channelsQuery.error ?? cardsQuery.error ?? repliesQuery.error ?? groupsQuery.error ?? (askedSession !== null ? sessionQuery.error : askedIdea !== null ? ideaQuery.error : null)
+  const error = channelsQuery.error ?? cardsQuery.error ?? repliesQuery.error ?? groupsQuery.error ?? (askedSession !== null ? sessionQuery.error : askedIdea !== null ? ideaQuery.error : askedVideo !== null ? videoQuery.error : null)
 
   const suggestControl =
     channels.length > 1 && channelId === null ? (
@@ -409,6 +441,11 @@ function PostsScreen({ product }: { product: Product }) {
 
       {writing !== null && target && (
         <div className="posts-scroll">
+          {videoPut && (
+            <div className="note good" role="status" data-testid="posts-video-put">
+              <div>The video was put into the post. The caption and the channels stay as they were.</div>
+            </div>
+          )}
           {writing.plannedAt && (
             <Hint data-testid="posts-planned-for">
               Planned for {shortTime(writing.plannedAt)}. It is saved as a draft with this time; nothing is sent until you approve it.
@@ -421,13 +458,19 @@ function PostsScreen({ product }: { product: Product }) {
             author={{ name: authorName, target: channelDisplayName(channels.find((c) => c.id === writing.channelId) ?? target) }}
             plannedAt={writing.plannedAt}
             origin={writing.origin ?? null}
+            kept={writing.kept ?? null}
+            video={writing.video ?? null}
             onCreated={(_created, saveNote) => {
               // The post just made is shown among all of them, wherever the filters were.
               setNote(saveNote ?? null)
               clearFilters()
+              setVideoPut(false)
               setWriting(null)
             }}
-            onCancel={() => setWriting(null)}
+            onCancel={() => {
+              setVideoPut(false)
+              setWriting(null)
+            }}
           />
         </div>
       )}

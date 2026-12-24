@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ReelServicesCard } from './ReelServicesCard'
 import { SpeechCard } from './SpeechCard'
 import { DEFAULT_SCHEDULE_GRACE_HOURS, graceChoices } from '../../../shared/schedule'
 import type { EngineId } from '../../../shared/types'
@@ -73,7 +74,7 @@ export function SettingsPage() {
   }
 
   return (
-    <Page title="Settings" subtitle="AI engine, language, notifications, appearance, publishing, base mailbox, local web access and version">
+    <Page title="Settings" subtitle="AI engine, video generation, voice-over, language, notifications, appearance, publishing, base mailbox, local web access and version">
       <Card
         title="AI engine"
         actions={
@@ -219,6 +220,10 @@ A post or a reply you gave a time goes out the same way when its time comes, wit
       </Card>
 
       <LocationCard />
+
+      <ReelServicesCard role="video" />
+
+      <ReelServicesCard role="voice" />
 
       <SpeechCard />
 

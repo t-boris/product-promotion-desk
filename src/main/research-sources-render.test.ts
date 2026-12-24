@@ -462,9 +462,10 @@ describe('the sources of a study', () => {
         plan: { phrases: ['party'], period: '', language: '', web: true, channelIds: ['c'], links: [
           { url: 'https://example.test/down', channelId: null }, { url: 'https://example.test/empty', channelId: null }
         ] },
-        results: [{ status: 'found', found: 2 }, { status: 'login', found: 0 }, { status: 'unreachable', found: 0 }, { status: 'empty', found: 0 }]
+        results: [{ status: 'found', found: 2 }, { status: 'login', found: 0 }, { status: 'unreachable', found: 0 }, { status: 'empty', found: 0, unplaced: 2 }]
       }
     }))
+    expect(markup).toContain('<span>Left out: a part of the site is excluded, and the page does not tell which part it is from</span>: 2')
     expect(markup).toMatch(/Partial results.*Web search.*Stories found.*r\/Test.*Sign-in required.*Page unreachable.*No matching stories/s)
     for (const retry of presses.get('research-retry')!) retry()
     expect(onRetry.mock.calls).toEqual([[1], [2]])

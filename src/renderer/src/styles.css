@@ -1546,7 +1546,7 @@ table.table {
   color: var(--text-1);
 }
 .hint a,
-.note a,
+.note a:not(.btn),
 .empty a:not(.btn) {
   color: var(--accent-on-tint);
 }

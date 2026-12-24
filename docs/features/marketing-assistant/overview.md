@@ -2,7 +2,7 @@
 type: feature
 id: marketing-assistant
 title: Marketing Assistant — Маркетинговый ассистент
-status: active
+status: resolved
 owner: Boris Tsekinovsky
 created: 2026-12-24
 provenance: Created by an AI agent through MarkView from Conversation with the product owner, 2026-12-24

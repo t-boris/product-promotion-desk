@@ -10,6 +10,7 @@ import { Button, ErrorNote, Hint, Loading, SegmentedControl } from '../../ui'
 import { AngleCard } from './AngleCard'
 import { IdeaPosts } from './IdeaPosts'
 import { MaterialPanel } from './MaterialPanel'
+import { openReel } from './reel/start-reel'
 import { SeriesList } from './SeriesList'
 import { SeriesPanel } from './SeriesPanel'
 import { StudioTranslate } from './StudioTranslate'
@@ -61,6 +62,7 @@ export function WorkbenchView({
   knownPlatforms,
   backHref,
   makeHref,
+  onMakeVideo,
   onPlan,
   onView,
   onText,
@@ -91,6 +93,8 @@ export function WorkbenchView({
   /** The Studio without a workbench: at a narrow width this is the way back to the ideas. */
   backHref: string
   makeHref: string
+  /** Opens the page of an AI video made from the session; without it the workbench offers none. */
+  onMakeVideo?: () => void
   /** Opens the panel of a new series; without it the workbench offers none. */
   onPlan?: () => void
   onView: (view: View) => void
@@ -139,6 +143,11 @@ export function WorkbenchView({
           <a className={planning ? 'btn' : 'btn btn-primary'} href={makeHref} data-testid="workbench-make">
             Make the post
           </a>
+          {onMakeVideo && (
+            <Button icon="video" onClick={onMakeVideo} disabled={acting} data-testid="workbench-video">
+              Make a video
+            </Button>
+          )}
           {onPlan && (
             <Button onClick={onPlan} disabled={planning || planOff !== null} title={planOff ?? undefined} data-testid="workbench-series">
               Plan a series
@@ -325,6 +334,7 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
   // The series made from the session; while one is written its rows move, and each move is told as a change of the Studio.
   const series = useQuery('studio.series.list', { sessionId: session?.id ?? '' }, ['studio'], { skip: session === null })
   // A post of a series that failed is written again alone; the others stay as they are.
+  const [makeVideo, makingVideo] = useAction((id: string, title: string) => openReel(productId, { kind: 'session', originId: id, title }))
   const [retry, retrying] = useAction(async (postId: string) => {
     await call('studio.series.retry', { postId })
     series.reload()
@@ -365,9 +375,10 @@ export function Workbench({ productId, ideaId, sessionId, backHref }: { productI
         busy={busy}
         acting={acting.busy}
         blocked={blocked}
-        error={saying.error ?? crossing.error ?? acting.error}
+        error={saying.error ?? crossing.error ?? acting.error ?? makingVideo.error}
         progress={busy ? <AiProgressPanel subject={sessionSubject(session.id)} /> : null}
         planning={planning}
+        onMakeVideo={() => void makeVideo(session.id, session.idea?.title ?? session.title)}
         onPlan={() => setPlanning(true)}
         series={
           <>

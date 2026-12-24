@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useState } from 'react'
-import { OUTREACH_TABS, type CampaignView, type OutreachTab } from '../../../../shared/outreach'
+import { KEEP_DAYS, OUTREACH_TABS, type CampaignView, type OutreachTab } from '../../../../shared/outreach'
 import type { Id } from '../../../../shared/types'
 import { AiProgressPanel } from '../../AiProgress'
 import { call, useAction, useQuery } from '../../hooks'
@@ -155,12 +155,27 @@ function Tabs({ desk: { view }, tab }: { desk: Desk; tab: OutreachTab }) {
   )
 }
 
+/** What the deletion takes for good, said before the closure and again after it (REQ-030, REQ-037). */
+function Lost({ done }: { done?: boolean }) {
+  return (
+    <ul data-testid="outreach-lost">
+      <li>{done ? 'The history of orders and payments of single companies was deleted for good.' : 'The history of orders and payments of single companies is lost for good.'}</li>
+      <li>The conclusions can no longer be checked against their sources.</li>
+      <li>A repeat order that comes later cannot be linked to this campaign and does not change its figures.</li>
+      {!done && <li>The older restore points of the whole database are deleted too, with the other work in them. The work as it is now stays.</li>}
+      {!done && <li>A computer that is switched off cleans its copy at its next start, so the deletion may end later than day 90.</li>}
+    </ul>
+  )
+}
+
 /** What becomes of the data: the closure, its 90 days, and the way back. */
-function KeepingCard({ desk: { view, campaign, run, busy } }: { desk: Desk }) {
+export function KeepingCard({ desk: { view, campaign, run, busy } }: { desk: Desk }) {
   const { campaign: c } = view
   const [remove, removing] = useAction(async () => { await call('outreach.delete', campaign); window.location.hash = outreachHref() })
   const [exported, exporting] = useAction(async () => call('outreach.export', campaign))
   const [path, setPath] = useState<string | null>(null)
+  const [shown, setShown] = useState<string | null>(null)
+  const [show, showing] = useAction(async () => setShown((await call('outreach.export.text', campaign)).text))
   const what = 'Everything of single companies goes: cards, contacts, trials, orders, payments, costs, conclusions, letters and links to the mail. The figures of the whole campaign and the list of who asked not to be written to stay.'
   return (
     <Disclosure title="Closing and the data of companies" defaultOpen={c.state === 'closed'} testId="outreach-keeping">
@@ -169,12 +184,16 @@ function KeepingCard({ desk: { view, campaign, run, busy } }: { desk: Desk }) {
           <Note tone="warn" actions={<Button disabled={busy} onClick={() => void run('outreach.reopen')} data-testid="outreach-reopen">Open again</Button>}>
             <span>The campaign is closed. Its data of companies is deleted on</span> <strong>{moment(c.cleanupAt, c.watch.timezone)}</strong>
           </Note>
-        ) : <Hint>The campaign is open, so nothing is deleted. After you close it, the data of companies is kept for 90 days.</Hint>}
+        ) : <Hint><span>The campaign is open, so nothing is deleted. After you close it, the data of companies is kept for 90 days.</span> <span>If you close it now, the data is deleted on</span> <strong data-testid="outreach-cleanup-date">{moment(new Date(Date.parse(view.now) + KEEP_DAYS * 86_400_000).toISOString(), c.watch.timezone)}</strong></Hint>}
         <Hint>{what}</Hint>
         <Hint>The deletion reaches this computer, the cloud copy and the copies set aside on your computers. Letters in Gmail stay where they are.</Hint>
-        <ErrorNote error={removing.error ?? exporting.error} />
+        <Lost />
+        <Hint>Open the campaign again before that day and nothing is deleted. A campaign that is open or paused is never deleted by itself.</Hint>
+        <ErrorNote error={removing.error ?? exporting.error ?? showing.error} />
+        {shown !== null && <><Hint>This is all the file will hold. Read it before you pass it on: a name the application does not know would stay in it.</Hint><pre className="outreach-diff" translate="no" data-testid="outreach-export-shown">{shown}</pre></>}
         {path && <Hint role="status"><span>Saved to</span> <span translate="no">{path}</span></Hint>}
         <div className="row">
+          <Button disabled={showing.busy} onClick={() => void show()} data-testid="outreach-export-show">Show what is exported</Button>
           <Button disabled={exporting.busy} onClick={() => void exported().then((done) => done?.path && setPath(done.path))} data-testid="outreach-export">Export without personal data</Button>
           {c.state !== 'closed' && <ConfirmAction label="Close the campaign" question="Close this campaign? Checks and work of the AI stop. You can open it again within 90 days." confirmLabel="Close the campaign" variant="secondary" disabled={busy} onConfirm={() => run('outreach.close')} testId="outreach-close" confirmTestId="outreach-close-confirm" />}
           {c.state === 'closed' && <ConfirmAction label="Delete the data now" question="Delete the data of the companies now? This cannot be undone." confirmLabel="Delete the data" disabled={busy} onConfirm={() => run('outreach.clean')} testId="outreach-clean" confirmTestId="outreach-clean-confirm" />}
@@ -185,7 +204,7 @@ function KeepingCard({ desk: { view, campaign, run, busy } }: { desk: Desk }) {
   )
 }
 
-function Cleaned({ desk: { view, campaign, run, busy } }: { desk: Desk }) {
+export function Cleaned({ desk: { view, campaign, run, busy } }: { desk: Desk }) {
   const a = view.campaign.aggregate, k = view.cleanup
   const [remove, removing] = useAction(async () => { await call('outreach.delete', campaign); window.location.hash = outreachHref() })
   const [exported, exporting] = useAction(async () => call('outreach.export', campaign))
@@ -199,7 +218,7 @@ function Cleaned({ desk: { view, campaign, run, busy } }: { desk: Desk }) {
             <dt>Companies that paid</dt><dd>{a.paidCompanies}</dd><dt>Companies that came back</dt><dd>{a.repeated}</dd><dt>Criterion</dt><dd>{CRITERION_LABEL[a.criterion]}</dd><dt>Your decision</dt><dd>{a.decision ? DECISION_LABEL[a.decision] : 'None'}</dd>
           </dl>
         ) : <Hint>No figures were kept.</Hint>}
-        <Hint>The conclusions can no longer be checked against their sources.</Hint>
+        <Lost done />
       </Card>
       {k && (
         <Card title="Cleanup" actions={<Badge tone={k.finishedAt ? 'good' : 'warn'}>{k.finishedAt ? 'Finished' : 'Not finished'}</Badge>}>

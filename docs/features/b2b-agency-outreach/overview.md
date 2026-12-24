@@ -2,7 +2,7 @@
 type: feature
 id: b2b-agency-outreach
 title: B2B Outreach — от исследования до повторного заказа
-status: active
+status: resolved
 owner: Boris Tsekinovsky
 ui_change: yes
 understanding:

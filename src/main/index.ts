@@ -29,7 +29,8 @@ import { NetSiteProbe } from './site-probe'
 import { ElectronMediaTools } from './media-tools'
 import { followTheme } from './native-theme'
 import { WindowSoundDecoder } from './sound-decoder'
-import { whisperBinary } from './whisper-binary'
+import { shippedProgram } from './shipped-program'
+import { drawSubtitle } from './reel-subtitles'
 import { createNotificationSink } from './notifications'
 import { createTray } from './tray'
 import { cloudConfig, computerName } from './cloud-host'
@@ -96,6 +97,7 @@ async function start(): Promise<void> {
   })
   const restore = await restoreBeforeStart(cloud, systemClock)
 
+  const programPlace = { platform: process.platform, arch: process.arch, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }
   const core = createCore({
     dbPath: join(dataDir, 'ppd.sqlite'),
     dataDir,
@@ -123,7 +125,9 @@ async function start(): Promise<void> {
     outreachMail: new GmailOutreachMail(),
     siteProbe: new NetSiteProbe(),
     // Speech to text on the computer (Studio, DEC-103): the program shipped with the application, where there is one for this computer.
-    transcription: { binary: whisperBinary({ platform: process.platform, arch: process.arch, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }), run: runProcess, decoder: new WindowSoundDecoder(join(import.meta.dirname, '../preload/sound.cjs')) },
+    transcription: { binary: shippedProgram('whisper-cli', programPlace), run: runProcess, decoder: new WindowSoundDecoder(join(import.meta.dirname, '../preload/sound.cjs')) },
+    // An AI video is put together on the computer: the program shipped with the application, and subtitles drawn in a page nobody sees.
+    reel: { ffmpeg: shippedProgram('ffmpeg', programPlace), run: runProcess, subtitle: drawSubtitle },
     secrets: vault,
     cloud,
     clipboard: new TimedClipboard({ writeText: (text) => clipboard.writeText(text), readText: () => clipboard.readText() }),

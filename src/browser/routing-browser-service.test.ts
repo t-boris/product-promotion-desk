@@ -155,4 +155,15 @@ describe('RoutingBrowserService', () => {
     // the other browser was still asked to forget it
     expect(internal.calls).toContain('forget:f')
   })
+
+  it('makes a visit to a website only in the built-in browser', async () => {
+    const { routing, internal, chrome } = make()
+    const options = { partition: 'persist:reel-1', window: { width: 540, height: 960, scale: 2 }, title: 'A site' }
+    await expect(routing.openVisit(options)).rejects.toThrow('cannot visit')
+    Object.assign(internal, { openVisit: async () => ({ who: 'internal' }), forgetVisit: async (partition: string) => void internal.calls.push(`forget visit:${partition}`) })
+    Object.assign(chrome, { openVisit: async () => ({ who: 'chrome' }) })
+    expect(await routing.openVisit(options)).toEqual({ who: 'internal' })
+    await routing.forgetVisit('persist:reel-1')
+    expect(internal.calls).toEqual(['forget visit:persist:reel-1'])
+  })
 })

@@ -1,6 +1,6 @@
 // DEC-079: continuing a study. The gaps of the reading carry the next action; the run searches for the "search" gaps without reading an
 // address the study has, proposes questions for the "ask" gaps, repeats within the limits and says why it ended.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedChannel } from '../../connectors/test-helpers'
 import { RedditConnector } from '../../connectors/reddit/connector'
 import type { StudyRef } from '../../shared/research'
@@ -124,6 +124,16 @@ describe('continuing a study (DEC-079)', () => {
     const analysis = await app.core.router.call('research.analysis', ref)
     expect(analysis.snapshots[0]!.result.sample.stories.evidenceIds).toHaveLength(3)
     expect(analysis.insightsIssue).toBeUndefined()
+  })
+
+  it('tells the assistant about a search that did not work even when an earlier one brought a story', async () => {
+    finds = [['https://example.test/three'], ['https://down.test/a']]
+    pages.set('https://example.test/three', story('https://example.test/three', 'A Miami family booked a full package with cleanup.'))
+    const read = app.engine.scripts.get(WEB_PAGE) as (task: AiTask) => string
+    app.engine.on(WEB_PAGE, (task) => (pageOf(task).includes('down.test') ? JSON.stringify({ issue: 'unreachable', finds: [] }) : read(task)))
+    const told = vi.spyOn(app.core.services.assistant!, 'searchEnded').mockReturnValue(undefined)
+    await run()
+    expect(told.mock.calls.map(([, ended]) => ended)).toMatchObject([{ end: 'partial', added: 1, detail: expect.stringMatching(/would not open|could not/) }])
   })
 
   it('stops at the iteration limit while rounds keep finding stories', async () => {

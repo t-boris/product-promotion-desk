@@ -38,17 +38,45 @@ function siteOf(host: string): string {
   return host
 }
 
+/** Whether a host is a site or a subdomain of it. */
+const within = (host: string, site: string): boolean => siteOf(host) === siteOf(site) || siteOf(host).endsWith(`.${siteOf(site)}`)
+
 /** The excluded place an address belongs to (the site, any subdomain of it, or the named part of it), or null. */
 export function excludedBy(address: string, excluded: readonly string[]): string | null {
   const page = parts(address.replace(/[?#].*$/, '').slice(0, PLACE_LIMITS.address)) ?? hostOnly(address)
   if (!page) return null
-  const host = siteOf(page.host)
   return excluded.find((entry) => {
     const ban = parts(entry)
     if (!ban) return false
-    const site = siteOf(ban.host)
-    return (host === site || host.endsWith(`.${site}`)) && (ban.path === '' || page.path === ban.path || page.path.startsWith(`${ban.path}/`))
+    return within(page.host, ban.host) && (ban.path === '' || page.path === ban.path || page.path.startsWith(`${ban.path}/`))
   }) ?? null
+}
+
+/** Whether an address may belong to an excluded part of its site: it is on that site, and does not itself name another part of the same kind. `named`: the address is the one of a community, which at the root of a site is a part by itself. */
+export function maybeExcluded(address: string, excluded: readonly string[], named = false): boolean {
+  const page = hostOnly(address)
+  if (!page) return false
+  return excluded.some((entry) => {
+    const ban = parts(entry)
+    if (!ban?.path || !within(page.host, ban.host)) return false
+    // "/r/parenting" stands beside "/r/miami"; at the root of a site the first word of an address need not be a part of it.
+    const beside = ban.path.slice(0, ban.path.lastIndexOf('/') + 1)
+    return beside === '/' ? !named : !page.path.startsWith(beside)
+  })
+}
+
+/** The address of a community as a page or a search result names it ("r/parenting", "/r/parenting", a full address), on the site of `page`; null when it names none. */
+export function communityAddress(raw: unknown, page: string): string | null {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text || /\s/.test(text)) return null
+  try {
+    const { origin } = new URL(page)
+    const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? new URL(text) : /^[^/]+\.[a-z]{2,}(?:\/|$)/i.test(text) ? new URL(`https://${text}`) : new URL(`/${text.replace(/^\/+/, '')}`, origin)
+    const [named, own] = [hostOnly(url.href)!, hostOnly(page)!]
+    return named.path && (within(named.host, own.host) || within(own.host, named.host)) ? url.href : null
+  } catch {
+    return null
+  }
 }
 
 /** The host and path of an address too long or unusual for a typed place. */

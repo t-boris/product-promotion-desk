@@ -41,8 +41,10 @@ export function kindOf(item: MailItem): { kind: MailKind; returnAt: string | nul
   }
   const words = `${item.subject}\n${ownWords(text)}`
   const away = /out of (?:the )?office|on (?:vacation|holiday|annual leave|parental leave|leave)|away from (?:the )?office|currently away|will be back|i am away|i'm away|нет на месте|в отпуске|отсутству/i.test(words)
+  // A subject that opens with it is written by the mailbox, not by a person who answers.
+  const said = /^(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office|away from (?:the )?office|автоответ|автоматический ответ|(?:я )?(?:вне офиса|нет на месте|в отпуске))/i.test(item.subject.trim())
   const machine = (auto !== '' && auto !== 'no') || 'x-autoreply' in item.headers || 'x-autorespond' in item.headers || /auto[_-]?reply/i.test(item.headers['precedence'] ?? '') || 'x-auto-response-suppress' in item.headers && away
-  if (machine || /^(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|автоответ|автоматический ответ)/i.test(item.subject.trim())) return away ? { kind: 'away', returnAt: returnDate(words, item.at) } : { kind: 'auto', returnAt: null }
+  if (machine || said) return away ? { kind: 'away', returnAt: returnDate(words, item.at) } : { kind: 'auto', returnAt: null }
   // Without the mark of a program an "I am away" may be written by a person: it is not counted as an automatic reply.
   if (!ownWords(text) && !item.subject.trim()) return { kind: 'unknown', returnAt: null }
   return { kind: 'human', returnAt: null }
@@ -71,8 +73,26 @@ export function returnDate(words: string, receivedAt: string): string | null {
   return null
 }
 
+// "Do not contact me" is a request; "do not send a quote yet" is not, nor is "we do not write code". What the verb is about decides.
+const NOT_OURS = "(?<!\\b(?:we|i|they)\\s)(?<!\\b(?:we|i|they)\\s(?:really|usually|generally)\\s)"
+const TO_US = "(?=\\s*(?:$|[.!,;)\\n]|(?:to\\s+)?(?:me|us|this address|my (?:address|e-?mail|inbox)|our (?:company|agency|team|staff|office|studio|firm|people)|any(?:one|body)|again|any ?more|any longer|any further|in (?:the )?future|further|here)\\b))"
+const STOP = new RegExp([
+  `${NOT_OURS}\\b(?:do not|don't|dont|never|please not)\\s+(?:ever\\s+)?(?:contact|e-?mail|write|message|call|reach out|get in touch)${TO_US}`,
+  `\\b(?:stop|cease|quit)\\s+(?:contacting|e-?mailing|writing|messaging|calling|reaching out)${TO_US}`,
+  "\\b(?:stop|do not|don't|dont)\\s+(?:send(?:ing)?)\\s+(?:(?:me|us)\\s+)?(?:any\\s+|more\\s+|further\\s+|these\\s+|such\\s+)*(?:e-?mails?|messages?|letters?|mail|anything|(?:me|us)\\s+(?:any\\s+)?more)\\b",
+  "\\b(?:prefer|rather|like|want|wish|care)\\s+not\\s+(?:to\\s+)?(?:hear from|be contacted|receive|get (?:any|more|these|e-?mails)|be e-?mailed)", "\\b(?:do not|don't|dont|no longer)\\s+(?:want|wish|care)\\s+to\\s+(?:hear from|be contacted|receive|get (?:any|more|these|e-?mails))",
+  "\\bno longer\\s+(?:contact|e-?mail|write to)\\s+(?:me|us)\\b", "\\bleave (?:me|us) alone\\b", "\\bopt(?:ing)?(?: me| us)?[- ]out\\b", "\\bunsubscribe\\b", "\\bremove (?:me|us|my (?:address|e-?mail|name)|our (?:address|company|agency|domain))\\b", "\\btake (?:me|us) off\\b",
+  "\\bno (?:more|further) (?:e-?mails?|messages|contact|letters)\\b", "^\\W*(?:please\\s+)?stop(?:\\s+please|\\s+it)?\\W*(?:$|\\n)",
+  "(?<![а-яё])(?:больше\\s+)?не\\s+(?:пишите|писать|присылайте|присылать|беспокойте|беспокоить|звоните|связывайтесь)(?![а-яё])", "прекратите\\s+(?:писать|присылать|рассылк|звонить)", "отпишите", "удалите\\s+(?:меня|нас|мой адрес|наш адрес)", "^\\W*стоп\\W*(?:$|\\n)"
+].join('|'), 'i')
+/** For a time or on a condition: it may be a request to wait, so the owner decides what it means. */
+const FOR_NOW = /\b(?:do not|don't|dont)\s+(?:contact|e-?mail|write|message|call|reach out)[^.!?\n]*\b(?:yet|until|till|before|for now|right now)\b|не\s+(?:пишите|присылайте|звоните)[^.!?\n]*(?:пока|до\s)|пока\s+не\s+(?:пишите|присылайте|звоните)/i
+const EVERYBODY = /\bany(?:one|body)\b[^.!?\n]{0,40}\b(?:here|at|in|from|on)\b|\bany of us\b|\b(?:whole|entire) (?:company|agency|team|office|studio|firm)\b|\bour (?:company|agency|team|staff|office|studio|firm|domain|people)\b|(?:никому|всей|нашей|нашу|наше|наш)\s+(?:из\s+)?(?:нас|нам|у нас|компани|агентств|команд|студи|домен)/i
+/** Whether a request to stop names the whole company: then it holds for all of its addresses (REQ-034). */
+export const stopsCompany = (text: string): boolean => ownWords(text).replace(/[’‘]/g, "'").split(/[.!?\n]+/).some((s) => STOP.test(s) && EVERYBODY.test(s))
+
 const RULES: { label: HumanLabel; rule: string; test: RegExp }[] = [
-  { label: 'stop', rule: 'Asks not to be written to', test: /\b(?:do not|don't|please stop|stop) (?:contact|e-?mail|writ|messag|send)\w*|\bunsubscribe\b|\bremove (?:me|us|my (?:address|e-?mail))\b|\btake (?:me|us) off\b|\bno (?:more|further) (?:e-?mails?|messages|contact)\b|не пишите|не писать|больше не (?:пишите|присылайте)|отпишите|удалите (?:меня|мой адрес)/i },
+  { label: 'stop', rule: 'Asks not to be written to', test: STOP },
   { label: 'refusal', rule: 'Says no', test: /\bnot interested\b|\bno,? thank(?:s| you)\b|\bwe(?:'ll| will)? pass\b|\bnot (?:a (?:good )?fit|for us|looking)\b|\bdon't need\b|\bhave (?:our own|in-house)\b|не интересн|не нужн|нет,? спасибо/i },
   { label: 'example', rule: 'Asks to see an example', test: /\b(?:send|share|show|see|have)\b[^.?!\n]{0,60}\b(?:examples?|samples?|demo|portfolio|something you(?:'ve| have) (?:built|done))\b|(?:пришлите|покажите|посмотреть)[^.?!\n]{0,40}(?:пример|образец|демо)/i },
   { label: 'task', rule: 'Describes something to build', test: /\b(?:we|our client|the client|client) (?:needs?|wants?|would (?:like|need))\b|\bcould you (?:build|make|create|put together)\b|\bwe have a (?:project|pitch)\b|(?:нам|клиенту) (?:нужн|нужен)|(?:можете|могли бы вы) (?:сделать|собрать)/i },
@@ -81,7 +101,8 @@ const RULES: { label: HumanLabel; rule: string; test: RegExp }[] = [
 ]
 /** The labels local rules propose for a message of a person, each with the rule that gave it. The owner confirms what it means. */
 export function labelsOf(text: string): { labels: HumanLabel[]; rules: string[] } {
-  const words = ownWords(text)
+  const words = ownWords(text).replace(/[’‘]/g, "'")
+  if (FOR_NOW.test(words)) return { labels: ['unclear'], rules: ['Asks not to be written to for now'] }
   const found = RULES.filter((r) => r.test.test(words))
   const negated = found.some((r) => r.label === 'refusal' || r.label === 'stop')
   const kept = found.filter((r) => !(negated && r.label === 'interest'))

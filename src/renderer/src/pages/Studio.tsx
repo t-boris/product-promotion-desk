@@ -4,7 +4,7 @@ import type { Product } from '../../../shared/types'
 import { AiProgressPanel } from '../AiProgress'
 import { useAssistBlock } from '../assist/useAssistBlock'
 import { call, useAction, useQuery } from '../hooks'
-import { postFromIdeaHref, postHref, studioHref, studioPlaceOf } from '../route'
+import { postFromIdeaHref, postHref, studioHref, studioPlaceOf, studioVideoOf } from '../route'
 import { useHash } from '../use-hash'
 import { Button, EmptyState, ErrorNote, Loading, useOpenForm } from '../ui'
 import { ProductScreen } from './ProductScreen'
@@ -14,6 +14,9 @@ import { IdeaCompact } from './studio/IdeaCompact'
 import { IdeaControls } from './studio/IdeaControls'
 import { IdeaSources } from './studio/IdeaSources'
 import { MixBar } from './studio/MixBar'
+import { ReelPage } from './studio/reel/ReelPage'
+import { openReel } from './studio/reel/start-reel'
+import { VideosList } from './studio/reel/VideosList'
 import { StudioSessions } from './studio/StudioSessions'
 import { Workbench } from './studio/Workbench'
 import { SEARCH_DELAY_MS, START_FILTERS, canSelect, emptyListLine, moreIdeasLabel, nothingKept, repeatedNote, toggleSelected, type IdeaFilters } from './studio/studio-view'
@@ -27,11 +30,13 @@ import './studio.css'
  *
  * The address says what is open (`#/studio?idea=…` or `?session=…`), so a reload returns there. With a workbench open the board is a narrow list
  * beside it; at a narrow width only the workbench is shown, with the way back. The AI only proposes; nothing is written, approved or posted here.
+ * With `?video=…` the page is an AI video, from its script to the finished file (`ReelPage`).
  */
 export function StudioPage() {
+  const video = studioVideoOf(useHash())
   return (
-    <ProductScreen title="Studio" subtitle="Ideas for posts: ask, keep, mix, make a post" nextStage={false}>
-      {(product) => <IdeasBoard product={product} />}
+    <ProductScreen title="Studio" subtitle={video ? 'Making a video' : 'Ideas for posts and videos: ask, keep, mix, make a post or a video'} nextStage={false}>
+      {(product) => (video ? <ReelPage key={video} id={video} /> : <IdeasBoard product={product} />)}
     </ProductScreen>
   )
 }
@@ -165,7 +170,8 @@ function IdeasBoard({ product }: { product: Product }) {
     await call('studio.ideas.remove', { id })
     setSelected((ids) => ids.filter((other) => other !== id))
   })
-  const cardBusy = changing.busy || removing.busy
+  const [makeVideo, makingVideo] = useAction((idea: StudioIdea) => openReel(product.id, { kind: 'idea', originId: idea.id, title: idea.title }))
+  const cardBusy = changing.busy || removing.busy || makingVideo.busy
 
   const empty = nothingKept(list.counts, filters)
   const more = moreIdeasLabel(list.ideas.length, list.total)
@@ -179,6 +185,7 @@ function IdeasBoard({ product }: { product: Product }) {
       busy={cardBusy}
       knownPlatforms={platforms.data ?? []}
       makeHref={postFromIdeaHref(idea.id, product.id)}
+      onMakeVideo={() => void makeVideo(idea)}
       developHref={studioHref({ ideaId: idea.id })}
       postHrefOf={postHref}
       onSelect={() => setSelected((ids) => toggleSelected(ids, idea.id))}
@@ -236,11 +243,12 @@ function IdeasBoard({ product }: { product: Product }) {
             onTopic={setTopic}
             onStart={() => void startTopic()}
           />
+          <VideosList productId={product.id} />
         </>
       )}
       {working && <ErrorNote error={asking.error ?? mixing.error} />}
 
-      <ErrorNote error={pages.error ?? changing.error ?? removing.error} />
+      <ErrorNote error={pages.error ?? changing.error ?? removing.error ?? makingVideo.error} />
       {pages.first && !pages.error && <Loading what="Loading the ideas" />}
 
       {!pages.first && empty && (

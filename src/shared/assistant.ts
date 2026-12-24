@@ -60,8 +60,8 @@ export interface AssistantCard {
   card: StudyCard
 }
 
-/** Why the summary was written without the AI: there was nothing to read. */
-export type SearchEnd = 'read' | 'empty' | 'stopped' | 'limit' | 'failed' | 'closed'
+/** How a search ended. `read`: with new stories; `empty`: without; `partial`: one of its sources gave nothing because it did not work. */
+export type SearchEnd = 'read' | 'empty' | 'partial' | 'stopped' | 'limit' | 'failed' | 'closed'
 export type SummaryNext = 'customers' | 'more' | 'decision' | 'study' | 'outside'
 /** Something said about the stories, with the stories it rests on. */
 export interface SummaryPoint {
@@ -85,7 +85,7 @@ export interface SearchSummary {
   reason: string
   next: SummaryNext
   where: AssistantWhere
-  /** What a failed step of the search said. */
+  /** What the search said of a step that failed or left something out. */
   detail: string | null
 }
 

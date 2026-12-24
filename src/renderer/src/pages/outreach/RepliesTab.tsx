@@ -1,17 +1,18 @@
 import { useState } from 'react'
+import { endedCompanies } from '../../../../shared/outreach-metrics'
 import { HUMAN_LABELS, type HumanLabel, type MailEvent, type MailKind } from '../../../../shared/outreach'
 import type { Id } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { outreachHref } from '../../route'
 import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Hint, Switch } from '../../ui'
-import { BASIS_LABEL, HUMAN_LABEL, KIND_LABEL, KIND_TONE } from './labels'
+import { BASIS_LABEL, HUMAN_LABEL, KIND_LABEL, KIND_TONE, MATERIAL_LABEL } from './labels'
 import { MailboxCard } from './MailboxCard'
 import { Choice, FormBox, Note, OutLink, Text, entries, gmailLink, moment, nameOf, useDesk } from './parts'
 
 export function RepliesTab() {
   const { view, locked } = useDesk()
   const { events, campaign: { watch }, numbers, mailbox } = view
-  const zone = watch.timezone
+  const zone = watch.timezone, ended = endedCompanies(view)
   const review = events.filter((e) => e.link === 'review'), dismissed = events.filter((e) => e.link === 'dismissed')
   const mail = events.filter((e) => e.link === 'linked' && e.source === 'mail'), reminders = events.filter((e) => e.source === 'reminder')
   const byCompany = [...new Set(mail.map((e) => e.companyId))].map((id) => ({ id, list: mail.filter((e) => e.companyId === id).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)) })).sort((a, b) => b.list[0]!.receivedAt.localeCompare(a.list[0]!.receivedAt))
@@ -34,7 +35,8 @@ export function RepliesTab() {
       {byCompany.map(({ id, list }) => (
         <Card key={id} title={<span translate="no">{nameOf(view.companies, id)}</span>} actions={<a className="btn" href={outreachHref(view.campaign.id, 'result')}>Trial and orders</a>}>
           <ul className="outreach-lines">{list.map((e) => <Event key={e.id} e={e} />)}</ul>
-          {list.some((e) => e.kind === 'human') && !list.some((e) => e.labels.includes('stop')) && !locked && <Reply companyId={id!} />}
+          {!locked && <Advice companyId={id!} list={list} ended={ended.has(id!)} />}
+          {list.some((e) => e.kind === 'human') && !list.some((e) => e.labels.includes('stop')) && !ended.has(id!) && !locked && <Reply companyId={id!} />}
         </Card>
       ))}
       {reminders.length > 0 && <Card title="It has been quiet"><Hint>The working days you chose have passed. Nothing was written to these companies.</Hint><ul className="outreach-lines">{reminders.map((e) => <li key={e.id}><span translate="no">{nameOf(view.companies, e.companyId)}</span><span className="muted small">{moment(e.receivedAt, zone)}</span></li>)}</ul></Card>}
@@ -54,6 +56,8 @@ function WatchCard() {
       <div className="stack" data-testid="outreach-watch">
         {w.error && <Note tone="warn" actions={!locked && mailbox.state === 'connected' && <Button disabled={idle} onClick={() => void run('outreach.check')}>Try again</Button>}>{w.error} <span>Whether there are new answers is not known. The next check reads everything from the last complete one, with a small overlap.</span></Note>}
         <dl className="kv outreach-kv-wide">
+          <dt>Mailbox</dt><dd translate="no">{mailbox.connected || '—'}</dd>
+          <dt>Last attempt</dt><dd>{moment(w.lastAttemptAt, zone)}</dd>
           <dt>Last complete check</dt><dd>{moment(w.lastSuccessAt, zone)}</dd>
           <dt>Period that was read</dt><dd>{w.checkedTo ? `${moment(w.checkedFrom, zone)} – ${moment(w.checkedTo, zone)}` : 'None yet'}</dd>
           <dt>Next check</dt><dd>{w.nextAt && state === 'active' ? moment(w.nextAt, zone) : 'Not planned'}</dd>
@@ -74,6 +78,29 @@ function WatchCard() {
   )
 }
 
+/** What to do about one company, by what it said (REQ-035). Nothing is done by itself. */
+function Advice({ companyId, list, ended }: { companyId: Id; list: MailEvent[]; ended: boolean }) {
+  const { view } = useDesk()
+  const said = (label: HumanLabel): boolean => list.some((e) => e.kind === 'human' && e.labels.includes(label))
+  const materials = view.brand.materials.filter((m) => m.kind !== 'local' && m.url)
+  const away = list.find((e) => e.kind === 'away' && e.returnAt === null && e.seenAt === null && e.confirmedAt === null)
+  const bounced = list.some((e) => e.kind === 'bounced')
+  return (
+    <>
+      {ended && <Note testId="outreach-ended">The company said no, so this attempt is closed. No answer and no reminder is proposed for it.</Note>}
+      {!ended && said('task') && <Note tone="good" testId="outreach-advice-task" actions={<a className="btn" href={outreachHref(view.campaign.id, 'result')}>Write down the task</a>}>They gave a task. Write down the one action the client should be able to do, the expected result and the date of the meeting.</Note>}
+      {!ended && !said('task') && said('example') && (
+        <Note testId="outreach-advice-example">
+          <span>They ask for an example. Agree on one that is public and that you may show, and ask which rule their client should try. This is no task yet.</span>
+          {materials.length > 0 ? <ul>{materials.map((m) => <li key={m.url}><OutLink href={m.url}><span translate="no">{m.name}</span></OutLink> <Badge tone={m.kind === 'working' ? 'good' : 'warn'}>{MATERIAL_LABEL[m.kind]}</Badge></li>)}</ul> : <p>No public example is written down yet. Add one in the card of the site and the brand.</p>}
+        </Note>
+      )}
+      {!ended && bounced && <Note tone="warn" testId="outreach-advice-address" actions={<a className="btn" href={outreachHref(view.campaign.id, 'companies', companyId)}>Check the address</a>}>A letter came back. Compare the address with its source. The recipient is not changed by itself.</Note>}
+      {away && <Hint>The person is away and does not say until when. No reminder comes until you press "Noted" on that message.</Hint>}
+    </>
+  )
+}
+
 function Event({ e }: { e: MailEvent }) {
   const { view, campaign, run, busy, locked } = useDesk()
   const zone = view.campaign.watch.timezone
@@ -81,17 +108,19 @@ function Event({ e }: { e: MailEvent }) {
   const [kind, setKind] = useState<MailKind>(e.kind)
   const [labels, setLabels] = useState<HumanLabel[]>(e.labels)
   const [returnAt, setReturnAt] = useState(e.returnAt?.slice(0, 10) ?? '')
-  const [whole, setWhole] = useState(false)
+  const [whole, setWhole] = useState(e.wholeCompany ?? false)
+  const [reason, setReason] = useState('')
   const [company, setCompany] = useState<Id>(e.companyId ?? view.companies[0]?.id ?? '')
   const [words, setWords] = useState<string | null>(null)
   const [read, reading] = useAction(async () => setWords((await call('outreach.event.words', { ...campaign, id: e.id })).text))
-  const link = (companyId: Id | null) => run('outreach.event.link', { id: e.id, companyId })
+  const link = (companyId: Id | null) => run('outreach.event.link', { id: e.id, companyId, reason })
   const href = gmailLink(view, e.gmailId), guess = e.companyId ? nameOf(view.companies, e.companyId) : null
   return (
     <li data-testid="outreach-event">
       <div className="outreach-grow">
         <div className="row"><Badge tone={KIND_TONE[e.kind]}>{KIND_LABEL[e.kind]}</Badge>{e.labels.map((x) => <Badge key={x} tone={x === 'stop' ? 'bad' : 'info'}>{HUMAN_LABEL[x]}</Badge>)}{!e.confirmedAt && e.kind === 'human' && <Badge>By rules</Badge>}{e.seenAt === null && <Badge tone="warn">New</Badge>}<span className="muted small">{moment(e.receivedAt, zone)}</span></div>
         <div translate="no"><strong>{e.from}</strong> <span className="muted">{e.subject}</span></div>
+        {e.wholeCompany && <Hint tone="warn">The request names the whole company, so nobody there is written to.</Hint>}
         {e.returnAt && <Hint><span>Back on</span> <span>{moment(e.returnAt, zone)}</span></Hint>}
         {e.link === 'review' && <Hint>{guess && <><span>Probably:</span> <strong translate="no">{guess}</strong>. </>}{e.basis && <span>{BASIS_LABEL[e.basis]}</span>}</Hint>}
         {words !== null && <div className="outreach-body" translate="no" data-testid="outreach-words">{words || '—'}</div>}
@@ -99,14 +128,16 @@ function Event({ e }: { e: MailEvent }) {
         <ErrorNote error={reading.error} />
         {e.link === 'linked' && <Disclosure title="Why it is linked and labelled so">{e.basis && <p>{BASIS_LABEL[e.basis]}</p>}{e.rules.map((r) => <p key={r}>{r}</p>)}<p>{e.confirmedAt ? 'You confirmed the label.' : 'The label was put by rules on this computer.'}</p></Disclosure>}
         {mode === 'label' && (
-          <FormBox testId="outreach-label" disabled={kind === 'human' && labels.length === 0} onCancel={() => setMode(null)} onSubmit={() => run('outreach.event.label', { id: e.id, input: { kind, labels, returnAt: returnAt || null, wholeCompany: whole } })}>
+          <FormBox testId="outreach-label" disabled={kind === 'human' && labels.length === 0} onCancel={() => setMode(null)} onSubmit={() => run('outreach.event.label', { id: e.id, input: { kind, labels, returnAt: returnAt || null, wholeCompany: whole, reason } })}>
             <Choice label="What it is" value={kind} onChange={setKind} options={entries(KIND_LABEL)} />
             {kind === 'human' && <fieldset className="outreach-checks"><legend>What it means</legend>{HUMAN_LABELS.map((x) => <label key={x}><input type="checkbox" checked={labels.includes(x)} onChange={(ev) => setLabels(ev.target.checked ? [...labels, x] : labels.filter((y) => y !== x))} /> <span>{HUMAN_LABEL[x]}</span></label>)}</fieldset>}
             {kind === 'human' && labels.includes('stop') && <label className="row"><input type="checkbox" checked={whole} onChange={(ev) => setWhole(ev.target.checked)} /> <span>The person asked for the whole company</span></label>}
             {kind === 'away' && <Text label="Back on" type="date" value={returnAt} onChange={setReturnAt} />}
+            <Text label="Why you correct it" value={reason} onChange={setReason} hint="Kept with the former label." />
           </FormBox>
         )}
-        {mode === 'link' && <FormBox saveLabel="Link to this company" disabled={!company} onCancel={() => setMode(null)} onSubmit={() => link(company)}><Choice label="Company" own value={company} onChange={setCompany} options={view.companies.map((c) => [c.id, c.name])} /></FormBox>}
+        {mode === 'link' && <FormBox saveLabel="Link to this company" disabled={!company} onCancel={() => setMode(null)} onSubmit={() => link(company)}><Choice label="Company" own value={company} onChange={setCompany} options={view.companies.map((c) => [c.id, c.name])} /><Text label="Why you correct it" value={reason} onChange={setReason} /></FormBox>}
+        {e.corrections.length > 0 && <Disclosure title="Corrected before" aside={String(e.corrections.length)}><ul>{e.corrections.map((c, i) => <li key={i}><span className="muted small">{moment(c.at, zone)}</span> <span translate="no">{c.from}</span>{c.reason && <> · <span translate="no">{c.reason}</span></>}</li>)}</ul></Disclosure>}
       </div>
       <div className="row">
         {view.mailbox.state === 'connected' && words === null && <Button disabled={reading.busy} onClick={() => void read()} data-testid="outreach-read">Read</Button>}
