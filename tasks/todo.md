@@ -2740,4 +2740,12 @@ Order that is held everywhere: request -> (site) -> script -> visuals -> sign-of
 - [x] Scenes are cut to another shape without a new payment; another language writes the words anew; the marked frame follows the focus.
 - [x] A visit keeps its recording when the application is closed; the times are right after a removed recording.
 - [ ] Known: an unfinished post is kept only until the application is closed; the voice sample goes to the voice service before the approval (a fixed sentence, no script).
-- [ ] Not proven: a real public site, a real sign-in, a whole paid video, a post with the video in the installed application.
+- [ ] Not proven (the public site was proven for 1.14.2): a real sign-in, a whole paid video, a post with the video in the installed application.
+
+### Review of 1.14.2 (2026-12-24): the open criteria proven by tests and free live runs
+
+- [x] Marketing assistant 120 of 140: the whole path from the first word to the result ran live with Codex and with Claude, in Russian. The run showed a story called by its internal id ("S6") in the owner's text; such a text is now handed back to the AI.
+- [x] Work with companies 176 of 188: the export left out names but kept links that named a company, and the postal address; both are fixed.
+- [x] AI video 173 of 179: a real public site (Wikipedia) was walked and recorded out of sight with both engines, 1080 x 1920; a step that cannot be done ends the visit with its reason and keeps the recording. The colours of screenshots in the finished video are right (BT.709).
+- [x] Customer research 15 of 15.
+- [ ] Left for the owner: real notifications, real Gmail, the eye and the ear on a finished video, open decisions, a whole paid video.
