@@ -62,6 +62,7 @@ function usable(doc: ReelDoc, scene: ReelScene, seconds: number): StoredTake | n
 export class ReelMaker {
   /** The videos being made now in this run of the application. */
   private readonly running = new Map<Id, AbortController>()
+  private readonly runs = new Set<Promise<void>>()
 
   constructor(
     private readonly core: Core,
@@ -122,7 +123,7 @@ export class ReelMaker {
   private launch(id: Id, work: (signal: AbortSignal) => Promise<void>): void {
     const stop = new AbortController()
     this.running.set(id, stop)
-    void work(stop.signal)
+    const run = work(stop.signal)
       .catch((error) => {
         this.core.log.error('studio', `Making a video failed: ${words(error)}`)
         this.store.editIfKept(id, (doc) => {
@@ -135,7 +136,9 @@ export class ReelMaker {
       })
       .finally(() => {
         if (this.running.get(id) === stop) this.running.delete(id)
+        this.runs.delete(run)
       })
+    this.runs.add(run)
   }
 
   /** Makes what the owner was shown and confirmed. */
@@ -563,8 +566,10 @@ export class ReelMaker {
     this.running.get(id)?.abort()
   }
 
-  stopAll(): void {
+  /** The application waits for this before it closes the database: the number of a paid order is written down. */
+  async stopAll(): Promise<void> {
     for (const stop of this.running.values()) stop.abort()
+    await Promise.all(this.runs)
   }
 
   /** What an earlier run left in the middle says so. What was ordered stays written down and is collected when the owner goes on. */

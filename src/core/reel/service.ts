@@ -514,8 +514,7 @@ export class ReelsService {
     }
   }
 
-  shutdown(): void {
-    this.visits.stopAll()
-    this.maker.stopAll()
+  async shutdown(): Promise<void> {
+    await Promise.all([this.visits.stopAll(), this.maker.stopAll()])
   }
 }

@@ -217,8 +217,23 @@ describe('a visit to a site', () => {
     expect(existsSync(old)).toBe(false)
   })
 
+  it('keeps what was captured when the application is closed in the middle of a visit', async () => {
+    await visit(refusedAtThree)
+    await until((r) => r.visit?.state === 'permission')
+    const kept: unknown[] = []
+    const stored = store()
+    const close = world.core.db.close.bind(world.core.db)
+    world.core.db.close = (() => {
+      kept.push(stored.get(id).doc)
+      return close()
+    }) as never
+    await world.core.shutdown()
+    expect(kept[0]).toMatchObject({ visit: { state: 'stopped', stop: { kind: 'interrupted', step: 3 }, recording: { seconds: 10 } } })
+    world = makeWorld({ deps: { dataDir } })
+  })
+
   it('asks for the choice again when the application was closed in the middle', async () => {
-    await visit(() => new Promise<VisitEnd>(() => undefined))
+    await visit((_request, hooks) => new Promise((resolve) => (hooks.signal.aborted ? resolve(end('owner')) : hooks.signal.addEventListener('abort', () => resolve(end('owner'))))))
     await until((r) => r.visit?.state === 'running')
     const { doc } = store().get(id)
     const { ReelVisits } = await import('./visits')
