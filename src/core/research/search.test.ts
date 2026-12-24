@@ -65,7 +65,8 @@ describe('read-only story collection (I-2)', () => {
     expect(page.fetched).toEqual([])
     expect(app.engine.calls).toEqual([])
     await app.core.router.call('research.update', { ...ref, version: 1, changes: { question: 'What did families try?' } })
-    expect((await search()).plan.phrases[0]).toBe('What did families try?')
+    // The owner's own choices outlive a new wording; only the question's phrase is the new one (BUG-072).
+    expect((await search()).plan).toEqual({ ...edits, phrases: ['What did families try?', 'cleaning'] })
     await expect(run()).rejects.toMatchObject({ code: 'invalid_state' })
   })
 
@@ -150,6 +151,20 @@ describe('read-only story collection (I-2)', () => {
     await expect(app.core.router.call('research.replies.attachManualLink', {
       ...secondRef, input: { url: deleted, channelId: null, summary: 'A family hired a cleaner.' }
     })).rejects.toThrow(/original source was removed/)
+  })
+
+  it('refuses a manual link to a found story and leaves that story as it was (BUG-071)', async () => {
+    webFinds(app.engine, [pageStory])
+    await run()
+    const before = items()
+    expect(before).toMatchObject([{ origin: 'web_search' }])
+    const attach = (url: string, summary: string) => app.core.router.call('research.replies.attachManualLink', { ...ref, input: { url, channelId: null, summary } })
+    await expect(attach('https://forum.test/party/', 'Another wording of the owner.')).rejects.toMatchObject({ code: 'invalid_state', message: expect.stringContaining('already in the study') })
+    expect(items()).toEqual(before)
+    // A link the owner added is theirs to update.
+    await attach('https://forum.test/other', 'A family cleaned up alone.')
+    await attach('https://forum.test/other', 'A family cleaned up with friends.')
+    expect(items().filter((item) => item.origin === 'owner_link')).toMatchObject([{ summary: 'A family cleaned up with friends.' }])
   })
 
   it('clears a withdrawn region on a successful community edit while keeping owner overrides', async () => {

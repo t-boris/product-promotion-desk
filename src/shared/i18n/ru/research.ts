@@ -674,6 +674,7 @@ export const RU_RESEARCH: Record<string, string> = {
   'The evidence does not suggest the state you confirmed.': 'Данные не указывают на оценку, которую вы подтвердили.',
   'AI suggestion now': 'Оценка ИИ сейчас',
   'Research drafts must not contain personal data. Remove names, contacts and exact birth dates before saving.': 'Черновики исследования не должны содержать личные данные. Удалите имена, контакты и точные даты рождения перед сохранением.',
+  'This address is already in the study as a found story. Correct or restore that story in Answers.': 'Этот адрес уже есть в исследовании как найденная история. Исправьте или восстановите её на вкладке «Ответы».',
   'This link already belongs to a grouped reply. Correct or restore that story in Answers.': 'Эта ссылка уже входит в группу ответов. Исправьте или восстановите соответствующую историю на вкладке «Ответы».',
   'Some replies need a complete source refresh before AI labelling.': 'Для некоторых ответов нужно полностью обновить источник перед присвоением меток ИИ.',
   'Ask a question about your buyers, collect their stories and record what you decide': 'Задайте вопрос о покупателях, соберите их истории и запишите своё решение',

@@ -22,6 +22,9 @@ function suggested(study: ResearchStudy): SearchPlan {
   }
 }
 
+/** The most phrases one plan holds. */
+const MAX_PHRASES = 12
+
 const reddit = (channel: Channel) => channel.platform === 'reddit' && channel.connectorId === 'reddit' && channel.reads
 
 export class ResearchSearch {
@@ -45,9 +48,25 @@ export class ResearchSearch {
     // A restart left this step unfinished. Never repeat a read automatically.
     if (!running) for (const step of results) if (step.status === 'pending') step.status = 'interrupted'
     return {
-      version: study.version, channels, running, plan: row ? JSON.parse(row.plan) : suggested(study),
+      version: study.version, channels, running, plan: row ? JSON.parse(row.plan) : this.proposed(study),
       runId: row?.run_id ?? null, results
     }
+  }
+
+  /**
+   * The plan of a question version that has none yet. What the owner chose for the earlier wording stays (the communities, links, language,
+   * period and phrases of their own); only the phrase that was the earlier question becomes the new one (BUG-072).
+   */
+  private proposed(study: ResearchStudy): SearchPlan {
+    const plan = suggested(study)
+    const earlier = this.core.db.prepare(`SELECT s.plan, q.question FROM research_searches s
+      JOIN research_questions q ON q.study_id = s.study_id AND q.version = s.question_version
+      WHERE s.study_id = ? AND s.question_version < ? ORDER BY s.question_version DESC LIMIT 1`).get(study.id, study.version) as { plan: string; question: string } | undefined
+    if (!earlier) return plan
+    const kept = JSON.parse(earlier.plan) as SearchPlan
+    const replaced = suggested({ ...study, question: earlier.question }).phrases
+    const own = kept.phrases.filter((phrase) => !replaced.includes(phrase))
+    return { ...kept, phrases: [...new Set([...plan.phrases, ...own])].slice(0, MAX_PHRASES) }
   }
 
   /** A search of this study is under way (also between two AI calls, while a community is read). */
@@ -66,7 +85,7 @@ export class ResearchSearch {
     const invalid = new ApiError('invalid_input', 'Check the phrases, communities and links in the search plan.')
     if (!isRecord(input) || typeof input.web !== 'boolean' || typeof input.language !== 'string' || typeof input.period !== 'string' ||
         !Array.isArray(input.phrases) || !Array.isArray(input.channelIds) || !Array.isArray(input.links) ||
-        input.phrases.length > 12 || input.channelIds.length > 10 || input.links.length > 10 ||
+        input.phrases.length > MAX_PHRASES || input.channelIds.length > 10 || input.links.length > 10 ||
         input.language.length > 500 || input.period.length > 500) throw invalid
     const phrases = [...new Set(input.phrases.map((phrase) => {
       if (typeof phrase !== 'string' || phrase.length > 500) throw invalid

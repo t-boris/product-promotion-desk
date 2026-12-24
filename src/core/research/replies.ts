@@ -1328,6 +1328,10 @@ export class ResearchReplies {
     if (address && this.evidence.messageAlias(ref.studyId, address)) {
       throw new ApiError('invalid_state', 'This link already belongs to a grouped reply. Correct or restore that story in Answers.')
     }
+    // The owner's words must not replace a found story without a word (BUG-071). A link the owner added earlier is updated as before.
+    if (this.evidence.list(ref).some((item) => item.origin !== 'owner_link' && canonicalAddress(item.url) === address)) {
+      throw new ApiError('invalid_state', 'This address is already in the study as a found story. Correct or restore that story in Answers.')
+    }
 
     let channelId: Id | null = null
     let channelLabel: string

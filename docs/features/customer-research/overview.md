@@ -9,6 +9,31 @@ updated: 2026-12-17
 provenance: Marketing course discussion with the product owner, 17 December 2026
 schema: 1
 ui_change: yes
+understanding:
+  Primary Workflow: known
+  Security: known
+  Data Model: known
+  Notifications: n/a
+  Dependencies: known
+  Failure Scenarios: known
+  Problem: known
+  Target Users: known
+  Permissions: known
+  Acceptance Criteria: known
+  Analytics: known
+understanding_notes:
+  Problem: Владельцу приходится вручную связывать находки, посты и ответы с решением о предложении; описано в обзоре и в решённой фиче.
+  Target Users: Владелец продукта; аудитория исследования задаётся в карточке (пример — родители в Майами для VIVAA).
+  Primary Workflow: Вопрос → поиск историй → при необходимости согласованный пост → ответы → сводка и решение; определено в REQ-018…023.
+  Permissions: Публикация только с выбранного аккаунта после явного согласования; определено в решённой фиче.
+  Failure Scenarios: Пустые выборки, отсутствие ответов, устаревшая сводка — покрыты REQ-023/DEC решённой фичи; дефекты ведутся как BUG-070…072.
+  Data Model: Исследование, допущения, вопросы с версиями, ответы, связи за/против — в решённой фиче.
+  Notifications: Обзор не вводит поведения; всё, что касается уведомлений, решается в исходной фиче.
+  Security: Без личных сообщений, сбора контактов и автопубликации; приватность закреплена в DEC-063…080.
+  Analytics: Раздельные счётчики веток, сообщений и историй, отдельная строка для неизвестных — REQ-023.
+  Dependencies: Полностью зависит от customer-research-decision-driven-buyer-research-per-product (REQ-018…023, DEC-063…080).
+  Acceptance Criteria: Каждый REQ-001…006 отсылает к своему REQ-018…023; при расхождении действует решённая фича.
+questions_left: 0
 ---
 
 # Customer Research — Исследование покупателей
