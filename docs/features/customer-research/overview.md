@@ -2,7 +2,7 @@
 type: feature
 id: customer-research
 title: Customer Research — Исследование покупателей
-status: active
+status: closed
 owner: Boris Tsekinovsky
 created: 2026-12-17
 updated: 2026-12-24
