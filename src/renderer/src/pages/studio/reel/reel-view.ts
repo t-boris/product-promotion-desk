@@ -9,6 +9,7 @@ import {
   SCENE_MIN_SECONDS,
   VISIT_WINDOW,
   cropTo,
+  shownPart,
   sameShape,
   scriptSeconds,
   type Reel,
@@ -198,10 +199,10 @@ export const startsWithSources = (visuals: readonly ReelVisual[]): boolean => {
   return drawn.length > 0 && drawn.every((visual) => visual.state === 'empty')
 }
 
-/** The part of a visual that stays in the frame of the video, or null when all of it does. */
-export function keptPart(from: Size | null, shape: ReelShape | null, focus?: { x: number; y: number }): { x: number; y: number; width: number; height: number } | null {
+/** The part of a visual that stays in the frame of the video, or null when all of it does. `way`: how the frame moves over a screenshot. */
+export function keptPart(from: Size | null, shape: ReelShape | null, way?: Pick<ReelVisual, 'move' | 'focus'>): { x: number; y: number; width: number; height: number } | null {
   if (!from || !shape || sameShape(from, REEL_SIZE[shape])) return null
-  return cropTo(from, REEL_SIZE[shape], focus)
+  return way ? shownPart(from, REEL_SIZE[shape], way.move, way.focus) : cropTo(from, REEL_SIZE[shape])
 }
 export const isCropped = (reel: Reel): { site: boolean; made: boolean } => {
   const made = reel.visuals.some((visual) => !isSiteVisual(visual)) && reel.shape !== null && madeShape(reel.shape) !== reel.shape

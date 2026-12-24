@@ -393,6 +393,9 @@ export function readSummary(input: SummaryInput): (raw: unknown) => Parsed<Summa
       ?? (/\d/.test(recommendation) && countsIn(recommendation).length ? recommendation : undefined)
       ?? (judgement && countsIn(judgement.text).some((count) => !allowed.includes(count)) ? judgement.text : undefined)
     if (counted) return { ok: false, error: `Leave counts out: "${counted.slice(0, 160)}".` }
+    // The ids are between the program and the AI: the owner sees the stories behind a point, never "S6".
+    const labelled = [...learned, ...early].map((item) => item.text).concat(reason, recommendation, judgement?.text ?? '').find((text) => (text.match(/\bS\d+\b/g) ?? []).some((id) => byId.has(id)))
+    if (labelled) return { ok: false, error: `The owner does not know the ids of the stories. Say it without them: "${labelled.slice(0, 160)}".` }
     const next = (['customers', 'more', 'decision', 'study', 'outside'] as const).find((item) => item === raw.next)
     const where = whereOf(raw.where) ?? 'none'
     if (!next) return { ok: false, error: '"next" must be from the list given.' }

@@ -31,7 +31,7 @@ export async function checkSite(probe: SiteProbe, brand: Brand, now: string): Pr
   if (!canonicalAddress(`https://${domain}`)) throw new ApiError('invalid_input', 'Enter the public address of the site first.')
   // The examples a letter may link to are opened as well: one that is gone must not be offered.
   const examples = brand.materials.filter((m) => m.kind !== 'local' && publicAddress(m.url)).map((m) => publicAddress(m.url)!)
-  const path = /^(?:https?:\/\/)?[^/]+(\/.*)$/.exec(brand.site.trim())?.[1] ?? '/'
+  const path = /^[^/]+(\/.*)$/.exec(brand.site.trim().replace(/^https?:\/\//i, ''))?.[1] ?? '/'
   const checks: SiteCheck[] = []
   for (const url of [`https://${domain}${path}`, ...(domain.split('.').length === 2 ? [`https://www.${domain}${path}`] : []), ...examples]) {
     if (checks.some((c) => c.url === url)) continue

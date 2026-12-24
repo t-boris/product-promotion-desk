@@ -132,15 +132,10 @@ export class OutreachCleanup {
     const role = copies?.role() ?? 'off'
     this.remember()
     if (copies && role === 'away') return this.finishAway(copies)
-    const rows = this.rows()
-    // A copy set aside later (another computer took over) may hold a campaign that was cleaned long ago, so every cleaned one is looked for.
-    const aside = this.cleanAside(rows.map((r) => r.campaign_id))
-    this.asideFailed = !aside
-    const open = rows.filter((r) => r.finished_at === null)
-    if (open.length === 0) return
-    let changed = false
+    const rows = this.rows(), open = rows.filter((r) => r.finished_at === null)
+    const reached: { row: Row; cloudAt: string | null; waiting: string[]; error: string | null }[] = []
     for (const row of open) {
-      let error: string | null = aside ? null : 'A set-aside copy of the database could not be opened.'
+      let error: string | null = null
       let cloudAt = row.cloud_at
       let waiting = parseJson<string[]>(row.computers_json, [])
       try {
@@ -157,13 +152,19 @@ export class OutreachCleanup {
       } catch {
         error ??= 'The cloud could not be reached.'
       }
+      reached.push({ row, cloudAt, waiting, error })
+    }
+    // The copies set aside come after the cloud (REQ-030), and are cleaned also when it could not be reached. One set aside later (another computer
+    // took over) may hold a campaign that was cleaned long ago, so every cleaned one is looked for.
+    const aside = this.cleanAside(rows.map((r) => r.campaign_id))
+    this.asideFailed = !aside
+    for (const { row, cloudAt, waiting, error } of reached) {
       const finished = aside && cloudAt !== null && waiting.length === 0
       this.core.db.prepare('UPDATE outreach_cleanups SET cloud_at = ?, computers_json = ?, error = ?, finished_at = ? WHERE campaign_id = ?')
-        .run(cloudAt, JSON.stringify(waiting), error, finished ? this.core.clock.now().toISOString() : null, row.campaign_id)
-      changed = true
+        .run(cloudAt, JSON.stringify(waiting), aside ? error : 'A set-aside copy of the database could not be opened.', finished ? this.core.clock.now().toISOString() : null, row.campaign_id)
       if (finished) this.core.log.info('outreach', 'Cleanup: every copy of the campaign was cleaned.')
     }
-    if (changed) this.core.events.changed('outreach')
+    if (reached.length > 0) this.core.events.changed('outreach')
   }
   private asideFailed = false
 

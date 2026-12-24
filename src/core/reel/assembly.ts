@@ -4,7 +4,7 @@
 
 import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cropTo, type FrameMove } from '../../shared/reel'
+import { frameWay, shownPart, type FrameMove } from '../../shared/reel'
 import type { ReelTools } from '../ports'
 
 export interface Size {
@@ -14,8 +14,6 @@ export interface Size {
 
 export const FPS = 30
 const MAX_LOG = 2 * 1024 * 1024
-/** How far a moving frame goes into a screenshot: a slow, calm movement. */
-const ZOOM = 1.25
 /** After the last word of a scene, before the next one begins. */
 export const SPEECH_TAIL = 0.3
 /** Speech may be hastened by this much to fit; more than that is heard. */
@@ -34,7 +32,9 @@ const n = (value: number): string => String(Math.round(value * 10_000) / 10_000)
 /** The bits per second a picture of this size needs to stay readable (a page of text with a moving frame). */
 export const bitrateOf = (size: Size): string => `${Math.round((size.width * size.height * FPS * 0.16) / 1000)}k`
 
-const encode = (size: Size): string[] => ['-c:v', 'h264_videotoolbox', '-allow_sw', '1', '-profile:v', 'high', '-b:v', bitrateOf(size), '-pix_fmt', 'yuv420p', '-r', String(FPS)]
+/** The colours are written as a player reads a video of this size (BT.709), and the file says so: left alone, ffmpeg writes a screenshot's in the way of an old, small video, and its greens and reds come out wrong. */
+const COLOURS = ['-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
+const encode = (size: Size): string[] => ['-c:v', 'h264_videotoolbox', '-allow_sw', '1', '-profile:v', 'high', '-b:v', bitrateOf(size), '-pix_fmt', 'yuv420p', ...COLOURS, '-r', String(FPS)]
 
 export async function runFfmpeg(tools: Pick<ReelTools, 'ffmpeg' | 'run'>, args: string[], signal?: AbortSignal, timeoutMs = 10 * 60_000): Promise<string> {
   if (!tools.ffmpeg) throw new AssemblyError('A video can be put together only on a Mac with Apple silicon.')
@@ -67,36 +67,13 @@ export async function movingClip(tools: ReelTools, source: { path: string; from?
   await runFfmpeg(tools, [...(source.from ? ['-ss', n(source.from)] : []), '-i', source.path, '-an', '-vf', filter, ...encode(size), '-t', n(seconds), out], signal)
 }
 
-/** Where the moving frame is on the picture at the start and at the end, as fractions of the picture. */
-export function frameWay(picture: Size, size: Size, move: FrameMove, focus: { x: number; y: number }): { from: { x: number; y: number; width: number }; to: { x: number; y: number; width: number } } {
-  const whole = cropTo(picture, size, focus)
-  const near = (x: number, y: number): { x: number; y: number; width: number } => {
-    const width = whole.width / ZOOM
-    const height = whole.height / ZOOM
-    const place = (at: number, part: number): number => Math.min(1 - part, Math.max(0, at - part / 2))
-    return { x: place(x, width), y: place(y, height), width }
-  }
-  const far = { x: whole.x, y: whole.y, width: whole.width }
-  // A pan crosses the picture through the point: as far as the picture goes on each side, at most half a frame.
-  const across = { x: whole.width / ZOOM / 2, y: whole.height / ZOOM / 2 }
-  if (move === 'in') return { from: far, to: near(focus.x, focus.y) }
-  if (move === 'out') return { from: near(focus.x, focus.y), to: far }
-  if (move === 'left') return { from: near(focus.x + across.x, focus.y), to: near(focus.x - across.x, focus.y) }
-  if (move === 'right') return { from: near(focus.x - across.x, focus.y), to: near(focus.x + across.x, focus.y) }
-  if (move === 'up') return { from: near(focus.x, focus.y + across.y), to: near(focus.x, focus.y - across.y) }
-  return { from: near(focus.x, focus.y - across.y), to: near(focus.x, focus.y + across.y) }
-}
-
 /** A clip of a screenshot: the picture as it is, with the frame moving slowly over it. */
 export async function stillClip(tools: ReelTools, picture: { path: string } & Size, way: { move: FrameMove; focus: { x: number; y: number } }, seconds: number, size: Size, out: string, signal?: AbortSignal): Promise<void> {
   const frames = Math.round(seconds * FPS)
   const { from, to } = frameWay(picture, size, way.move, way.focus)
   // The picture is first cut to the part the frame ever shows, in the frame's shape, and enlarged: zoompan moves by whole pixels of its input, so
   // a larger input makes the movement smooth.
-  const box = { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: 0, height: 0 }
-  const heightOf = (width: number): number => (width * picture.width * size.height) / size.width / picture.height
-  box.width = Math.max(from.x + from.width, to.x + to.width) - box.x
-  box.height = Math.max(from.y + heightOf(from.width), to.y + heightOf(to.width)) - box.y
+  const box = shownPart(picture, size, way.move, way.focus)
   const cut = { width: even(box.width * picture.width), height: even(box.height * picture.height) }
   const scale = Math.min(4, 8000 / Math.max(cut.width, cut.height))
   const big = { width: even(cut.width * scale), height: even(cut.height * scale) }

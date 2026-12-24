@@ -52,12 +52,16 @@ export function ShapeChangeSheet({ shape, onClose }: { shape: ReelShape; onClose
         <span>The material from</span> <Own>{hostOf(reel.site.url)}</Own> <span>{`was captured in ${visit.shape}. In ${shape} only the bright part stays:`}</span>
       </p>
       <div className="reel-mini">
-        {shotsOf(visit).map((step) => (
-          <div key={step.n}>
-            <ShotPicture step={step} height={190} shape={shape} />
-            <Own>{step.title}</Own>
-          </div>
-        ))}
+        {shotsOf(visit).flatMap((step) => {
+          // Every scene that shows a screenshot moves the frame over it in its own way, and that says what stays; one that is not used is cut in the middle.
+          const used = reel.visuals.filter((visual) => visual.source === 'screenshot' && visual.shotStep === step.n && visual.sceneIds.length > 0)
+          return (used.length > 0 ? used : [null]).map((visual) => (
+            <div key={visual?.id ?? step.n}>
+              <ShotPicture step={step} height={190} shape={shape} way={visual ?? undefined} />
+              <Own>{step.title}</Own>
+            </div>
+          ))
+        })}
         {recording && (
           <div>
             <ReelPicture file={{ kind: 'recording' }} stamp={`${visit.startedAt}:${recording.seconds}:${recording.cuts.length}`} size={recording} height={190} name="" kept={keptPart(recording, shape)} />

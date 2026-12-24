@@ -17,7 +17,7 @@ import type { OutreachAi } from './ai'
 import { line, long, pick, reasonOf, type OutreachBase } from './base'
 import type { OutreachLetters } from './letters'
 import type { OutreachMailbox } from './mailbox'
-import { withoutNames } from './names'
+import { linkNames, withoutNames } from './names'
 import { plainDomain, sharedHost } from './reading'
 import { checkSite, type SiteProbe } from './site'
 import { newWatch } from './store'
@@ -549,7 +549,7 @@ export class OutreachCampaigns {
   exportText(ref: CampaignRef): { name: string; text: string } {
     const v = this.view(ref), c = v.campaign, n = v.numbers, a = c.aggregate
     const decision = v.snapshots.findLast((s) => s.decision)?.decision
-    const clean = withoutNames({ companies: v.companies, people: [v.brand.founder], clients: [...v.trials.map((t) => t.project), ...v.orders.flatMap((o) => [o.payer, o.project])] })
+    const clean = withoutNames({ companies: v.companies, people: [v.brand.founder], clients: [...v.trials.map((t) => t.project), ...v.orders.flatMap((o) => [o.payer, o.project])], addresses: [v.brand.postal] })
     const domains = v.companies.flatMap((x) => [x.domain, ...x.otherDomains]).filter(Boolean)
     const day = (iso: string | null): string => (iso ? iso.slice(0, 10) : 'not known')
     const out = [`# ${clean(c.title)}`, '', `Date: ${day(v.now)}`, '', '## Question', '', clean(c.question), '', '## Figures', '']
@@ -560,7 +560,7 @@ export class OutreachCampaigns {
         `- Mail read from ${day(c.watch.checkedFrom)} to ${day(c.watch.checkedTo)}${v.mailbox.missing.length ? `; not read: ${v.mailbox.missing.join(', ')}` : ''}`,
         ...(c.criterion ? [`- Criterion: ${c.criterion.event.replaceAll('_', ' ')}, at least ${c.criterion.threshold} in ${c.criterion.windowDays} days${c.criterion.afterSending ? ' (set after the letters went out: a look back)' : ''}; now: ${v.criterionResult.state.replace('_', ' ')}`] : ['- No criterion was set']),
         '- One case shows no cause. Silence is not a refusal.')
-      const links = v.findings.filter((f) => !f.excluded && f.read !== 'unavailable' && !closedLink(f.url) && !domains.some((d) => plainDomain(f.url) === d || plainDomain(f.url).endsWith(`.${d}`)))
+      const links = v.findings.filter((f) => !f.excluded && f.read !== 'unavailable' && !closedLink(f.url) && !linkNames(f.url, clean) && !domains.some((d) => plainDomain(f.url) === d || plainDomain(f.url).endsWith(`.${d}`)))
       if (links.length) out.push('', '## Public observations', '', ...links.map((f) => `- (${f.stance}) ${clean(f.summary)} [${new URL(f.url).hostname}](${f.url})${f.read === 'partial' ? ' (read in part)' : ''}`))
       if (decision) out.push('', '## Decision', '', `${decision.kind}, ${day(decision.at)}`, '', clean(decision.grounds), '', `Next: ${clean(decision.next)}`, ...(decision.factor ? ['', `The one change: ${clean(decision.factor)}${decision.group ? `; compared with: ${clean(decision.group)}` : ''}`] : []))
     }

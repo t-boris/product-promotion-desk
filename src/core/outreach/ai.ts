@@ -244,9 +244,10 @@ export class OutreachAi {
       if (letter.body.includes(company.name) && !body.includes(company.name)) return { ok: false, error: 'The name of the company must stay.' }
       const said = Array.isArray(raw.statements) ? raw.statements.filter(isRecord) : []
       const facts = letter.facts.map((f, index) => ({ ...f, text: long(said.find((s) => s.index === index)?.text, 600) || f.text }))
-      // A statement nobody confirmed must stay visible as such: a new wording must not hide it from the check.
-      const flat = (s: string): string => s.replace(/\s+/g, ' ').toLowerCase()
-      if (facts.some((f) => !f.confirmed && !flat(body).includes(flat(f.text)))) return { ok: false, error: 'Every statement must be given exactly as it stands in the new body.' }
+      // A statement nobody confirmed must stay visible as such: a new wording must not hide it from the check. One that is confirmed (the example,
+      // the scope, a condition) must not get lost: only the tone changes.
+      const flat = (s: string): string => s.replace(/\s+/g, ' ').toLowerCase(), before = flat(letter.body)
+      if (facts.some((f, index) => (!f.confirmed || before.includes(flat(letter.facts[index]!.text))) && !flat(body).includes(flat(f.text)))) return { ok: false, error: 'Every statement must be given exactly as it stands in the new body.' }
       return { ok: true, value: { subject, body, facts } }
     })
   }
