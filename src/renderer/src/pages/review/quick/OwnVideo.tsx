@@ -115,6 +115,8 @@ export function OwnVideo(props: {
   onRemove: () => void
   cover?: VideoCover | null
   onCover?: (cover: VideoCover | null) => void
+  /** Leaves for the Studio to make a video with the AI. */
+  onCreate?: () => void
 }) {
   const { productId, video, disabled, onChoose, onRemove } = props
   const status = useQuery('media.status', {}, [])
@@ -157,6 +159,7 @@ export function OwnVideo(props: {
     pick: canPick ? { run: () => void pick(), busy: picking.busy || adding.busy } : null,
     reveal: video?.mediaId && status.data?.canReveal === true ? { run: () => void reveal(video.mediaId as string), busy: revealing.busy } : null,
     library: unused.length > 0 ? { count: unused.length, open: showLibrary, toggle: () => setShowLibrary(!showLibrary) } : null,
+    create: props.onCreate ?? null,
     remove: video
       ? () => {
           setNotices([])
@@ -169,6 +172,7 @@ export function OwnVideo(props: {
     <div className="quick-own" data-testid="quick-own-video">
       <VideoDropzone video={video} item={row} shape={shape} cover={props.cover ?? null} disabled={disabled} canPick={canPick} onFiles={onFiles} />
       {!disabled && <VideoActions {...actions} />}
+      {!disabled && !video && props.onCreate && <Hint>Making a video opens in the Studio. This post is kept, and you come back to it with the finished video.</Hint>}
       {video && props.onCover && <PostVideoCover productId={productId} video={video} bytes={row?.bytes} ratio={shape?.ratio ?? 9 / 16} cover={props.cover ?? null} onChange={props.onCover} disabled={disabled} />}
       {adding.busy && <Hint>Adding the video…</Hint>}
       {showLibrary && !disabled && unused.length > 0 && (
@@ -192,12 +196,14 @@ interface VideoActionsProps {
   pick: { run: () => void; busy: boolean } | null
   reveal: { run: () => void; busy: boolean } | null
   library: { count: number; open: boolean; toggle: () => void } | null
+  /** "Create a video with AI": shown where the post can be left for the Studio and come back to. */
+  create?: (() => void) | null
   /** "Remove from the post": shown while the post has a video. */
   remove: (() => void) | null
 }
 
 /** The buttons under the video: choose one, show its file, choose one of the library, take it out of the post. Each is shown when it can be used. */
-export function VideoActions({ pick, reveal, library, remove }: VideoActionsProps) {
+export function VideoActions({ pick, reveal, library, create = null, remove }: VideoActionsProps) {
   return (
     <div className="quick-own-actions">
       {pick && (
@@ -213,6 +219,11 @@ export function VideoActions({ pick, reveal, library, remove }: VideoActionsProp
       {library && (
         <Button onClick={library.toggle} aria-expanded={library.open} data-testid="quick-video-library">
           From the library ({library.count})
+        </Button>
+      )}
+      {create && (
+        <Button variant="secondary" icon="video" onClick={create} data-testid="quick-video-create">
+          Create a video with AI
         </Button>
       )}
       {remove && (
@@ -233,6 +244,7 @@ function LibraryVideo({ item, onUse }: { item: MediaItem; onUse: () => void }) {
         <VideoTile poster={poster} name={item.name} />
       </div>
       <div className="post-picture-name">{item.name}</div>
+      {item.origin === 'generated' && <Badge tone="info">Made with AI</Badge>}
     </button>
   )
 }

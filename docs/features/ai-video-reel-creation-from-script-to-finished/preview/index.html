@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru" data-theme="daylight">
+<head>
+<meta charset="utf-8">
+<title>Превью — Создание видео с ИИ</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 16 16"><path d="M3 13.25V8.5M8 13.25V3.25M13 13.25V6.5"/></symbol>
+  <symbol id="i-review" viewBox="0 0 16 16"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="1.75"/><path d="M2.25 6.5h11.5M5.25 1.75v3M10.75 1.75v3M5.5 10.25l1.75 1.5 3.25-3.25"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.5 4 3.75h8l1.75 5.75v2.25c0 .7-.55 1.25-1.25 1.25h-9c-.7 0-1.25-.55-1.25-1.25z"/><path d="M2.25 9.5h3.2l.8 1.75h3.5l.8-1.75h3.2"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 16 16"><path d="M3.25 3.25c5.5 0 9.5 4 9.5 9.5M3.25 7.25c3.3 0 5.5 2.2 5.5 5.5M3.75 12.75h.01"/></symbol>
+  <symbol id="i-research" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+  <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.25"/><path d="M1.75 13c.4-2.3 2.1-3.75 4.25-3.75S9.85 10.7 10.25 13M10.5 3.6a2.1 2.1 0 0 1 0 3.8M11.75 9.6c1.3.5 2.2 1.7 2.5 3.4"/></symbol>
+  <symbol id="i-studio" viewBox="0 0 16 16"><path d="M5.75 10.5C4.5 9.7 3.75 8.35 3.75 6.75a4.25 4.25 0 0 1 8.5 0c0 1.6-.75 2.95-2 3.75v1.25h-4.5zM6.5 14.25h3"/></symbol>
+  <symbol id="i-posts" viewBox="0 0 16 16"><path d="M14.25 1.75 1.75 7.1l5.1 2.05 2.05 5.1zM14.25 1.75 6.85 9.15"/></symbol>
+  <symbol id="i-channels" viewBox="0 0 16 16"><circle cx="3.75" cy="8" r="1.5"/><circle cx="12.25" cy="3.75" r="1.5"/><circle cx="12.25" cy="12.25" r="1.5"/><path d="M5.1 7.3 10.9 4.5M5.1 8.7 10.9 11.5"/></symbol>
+  <symbol id="i-accounts" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="6.6" r="2.1"/><path d="M4.3 12.3c.9-1.45 2.2-2.2 3.7-2.2s2.8.75 3.7 2.2"/></symbol>
+  <symbol id="i-setup" viewBox="0 0 16 16"><path d="M2.5 4.5h5.75M11.75 4.5h1.75M2.5 11.5h1.75M7.75 11.5h5.75"/><circle cx="10" cy="4.5" r="1.75"/><circle cx="6" cy="11.5" r="1.75"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 16 16"><path d="M6.25 4h7.5M6.25 8h7.5M6.25 12h7.5M3 4h.01M3 8h.01M3 12h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 16 16"><path d="M12.68 6.24 14.51 6.92V9.08L12.68 9.76 12.55 10.06 13.37 11.84 11.84 13.37 10.06 12.55 9.76 12.68 9.08 14.51H6.92L6.24 12.68 5.94 12.55 4.16 13.37 2.63 11.84 3.45 10.06 3.32 9.76 1.49 9.08V6.92L3.32 6.24 3.45 5.94 2.63 4.16 4.16 2.63 5.94 3.45 6.24 3.32 6.92 1.49H9.08L9.76 3.32 10.06 3.45 11.84 2.63 13.37 4.16 12.55 5.94Z"/><circle cx="8" cy="8" r="2.1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.25 8.5 3.25 3 6.25-7"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.25v9.5L12.5 8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.75 3.75v8.5M10.25 3.75v8.5"/></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 2.25l1.7 3.6 3.9.5-2.85 2.7.7 3.9L8 11.05l-3.45 1.9.7-3.9L2.4 6.35l3.9-.5z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 16 16"><rect x="1.75" y="3.75" width="8.75" height="8.5" rx="1.75"/><path d="m10.5 7 3.75-2.25v6.5L10.5 9"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 16 16"><path d="M6.5 2.75 7.6 6l3.25 1.1L7.6 8.2 6.5 11.45 5.4 8.2 2.15 7.1 5.4 6zM12.25 2v3M10.75 3.5h3M12 10.25v2.5M10.75 11.5h2.5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c2.2 2 2.8 4 2.8 6.25S10.2 12.25 8 14.25C5.8 12.25 5.2 10.25 5.2 8S5.8 3.75 8 1.75z"/></symbol>
+</svg>
+
+<!-- Reviewer navigation: not part of the application. Filled by preview.js. -->
+<header class="rv-bar">
+  <div class="rv-line"><b class="rv-name">Превью</b><nav id="rv-groups" aria-label="Части превью"></nav><button id="rv-theme" type="button">Тёмная тема</button></div>
+  <nav id="rv-states" aria-label="Состояния"></nav>
+  <p id="rv-note">Для просмотра состояний нужен JavaScript.</p>
+</header>
+
+<div class="shell">
+<aside class="sidebar">
+  <div class="sidebar-band"><span class="traffic"><i></i><i></i><i></i></span><span class="icon-btn"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></span></div>
+  <div class="brand"><span class="brand-mark"><span></span><span></span><span></span></span><span>Promotion Desk</span></div>
+  <div class="switcher"><span class="switcher-trigger">VIVAA</span></div>
+  <nav aria-label="Разделы">
+    <div class="nav-group">
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>Обзор</span></span>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-review"/></svg><span>На проверку</span></span>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>Входящие</span></span>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-feed"/></svg><span>Лента</span></span>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-research"/></svg><span>Исследования</span></span>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>Люди</span></span>
+      <a class="nav-item" data-n="studio" href="#board"><svg class="icon" aria-hidden="true"><use href="#i-studio"/></svg><span>Студия</span></a>
+      <a class="nav-item" data-n="posts" href="#post"><svg class="icon" aria-hidden="true"><use href="#i-posts"/></svg><span>Посты</span></a>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-channels"/></svg><span>Каналы</span></span>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-accounts"/></svg><span>Аккаунты</span></span>
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-setup"/></svg><span>Настройка</span></span>
+    </div>
+    <div class="nav-group nav-foot">
+      <span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-logs"/></svg><span>Журнал</span></span>
+      <a class="nav-item" data-n="settings" href="#set-none"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Настройки</span></a>
+    </div>
+  </nav>
+</aside>
+<div class="main">
+  <header class="topbar">
+    <div class="tb-lead"><span class="badge">v1.11.1</span><span class="status-group"><span class="topbar-label">ИИ-движок</span><span class="tb-value"><span class="dot good"></span>Codex</span></span></div>
+    <div class="tb-trail"><span class="status-pill"><span class="dot good"></span><span class="status-words">Автоматизация работает</span></span><span class="btn btn-toolbar"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></div>
+  </header>
+  <main class="content" id="content"></main>
+</div>
+<div id="sheet"></div>
+</div>
+<script src="preview.js"></script>
+</body>
+</html>

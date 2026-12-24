@@ -927,5 +927,26 @@ CREATE TABLE studio_suggestions (
 );
 ALTER TABLE studio_idea_posts ADD COLUMN suggestion_id TEXT REFERENCES studio_suggestions(id) ON DELETE SET NULL;
 `
+  },
+  {
+    id: 341,
+    name: 'ai video: the work on a video, from the script to the finished file',
+    sql: `
+-- One video the owner makes with the AI. doc is everything the stages hold (what to film, the visit to the site, the script, the visuals, the
+-- approval, the made scenes) as JSON (src/core/reel/store.ts reads and writes it whole). Its files are in media/reels/<id> on this computer
+-- and do not travel with the cloud copy. media_id is the finished video in the library, kept out of the library's own cleaning while it is named.
+CREATE TABLE reels (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  origin_kind TEXT NOT NULL,
+  origin_id TEXT,
+  media_id TEXT REFERENCES media(id) ON DELETE SET NULL,
+  doc TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX reels_by_product ON reels (product_id, updated_at);
+CREATE INDEX reels_by_origin ON reels (origin_kind, origin_id);
+`
   }
 ]

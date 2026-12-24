@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanUserAgent, cookieOfHosts, isAbortedNavigation, normalizeBrowserUrl, persistentPartition, siteOrigins } from './targets'
+import { cleanUserAgent, cookieOfHosts, isAbortedNavigation, normalizeBrowserUrl, persistentPartition, siteOrigins, visitPartition } from './targets'
 
 describe('browser address normalization', () => {
   it('accepts http(s) addresses and adds https to bare hosts', () => {
@@ -82,5 +82,12 @@ describe('the data of a site, for erasing it (DEC-105)', () => {
     expect(cookieOfHosts('.instagram.com', hosts)).toBe(false)
     expect(cookieOfHosts('notfacebook.com', hosts)).toBe(false)
     expect(cookieOfHosts('facebook.com.evil.test', hosts)).toBe(false)
+  })
+})
+
+describe('the session of a visit to a website', () => {
+  it('is never one of an account', () => {
+    expect(visitPartition('persist:reel-0b1c')).toBe('persist:reel-0b1c')
+    for (const other of ['persist:account-1', 'reel-1', 'persist:reel-', 'persist:reel-../x', '', 'xpersist:reel-1']) expect(() => visitPartition(other), other).toThrow('Not a session of a visit')
   })
 })

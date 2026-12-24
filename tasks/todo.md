@@ -2710,8 +2710,19 @@ Layout: the accepted preview. Everything new lives in `core/outreach`, `shared/o
 - [x] C7. Result, decision, snapshot out of date, anonymised export.
 - [x] C8. Cleanup after 90 days: live rows, a new cloud snapshot, old snapshots, `left-behind/`, other computers.
 - [x] C9. Screens by the preview, Russian texts, coverage tests.
-- [ ] C10. Live run on a copy with an imitation of the mail provider and both engines, full suite, release 1.13.0, install.
+- [x] C10. Live run on a copy with an imitation of the mail provider and both engines, full suite, release 1.13.0. Installed together with 1.14.0.
 
 ## Plan: asked by the owner on 2026-12-24, after the three open features
 - [x] D1 marketing-assistant: when the conversation shows that Promotion Desk lacks something or something does not work, the assistant may offer an improvement: a card with a Markdown file the owner downloads (what is missing or broken, where, why it matters for the product, the proposal, how to check it). It sends and changes nothing. Requirement in MarkView, then code, both engines, Russian.
 - [ ] D2 ai-video-reel-creation-from-script-to-finished (REQ-012..020, DEC-096..115 accepted, preview approved): read everything, check the facts of Google Veo, the voice service and the ffmpeg licence in the official documentation, plan by slices, build, prove, release.
+
+### D2 by slices (1.14.0)
+Order that is held everywhere: request -> (site) -> script -> visuals -> sign-off -> price -> voice -> scenes -> assembly.
+- [x] V1. Facts: Gemini Omni instead of Veo, Gemini Speech, prices, the LGPL ffmpeg built by `scripts/make-ffmpeg.sh` (22 MB, licence beside it).
+- [x] V2. Contract `shared/reel.ts`, table `reels` (migration 341), files under `media/reels/<id>`, not copied to the cloud.
+- [x] V3. Script, visuals, consent, famous people, approval by the exact material.
+- [x] V4. Price, voice first, scenes collected and never ordered twice, assembly, redo of one scene, versions.
+- [x] V5. Visit to a site: steps, screenshots, recording, questions before consequential presses, sign-in by the owner, no password in any frame.
+- [x] V6. Screens by the preview, post form, Settings, Russian.
+- [x] V7. One real video of 7 seconds (Codex, Google; one paid scene of 3 seconds); the script, its change and the check of famous people with Claude.
+- [ ] V8. A walk through the real screens on the real core, release, install.

@@ -21,6 +21,8 @@ import { RU_PRODUCTS } from './products'
 import { RU_REVIEW } from './review'
 import { RU_RESEARCH } from './research'
 import { RU_OUTREACH } from './outreach'
+import { RU_REEL } from './reel'
+import { RU_REEL_CORE } from './reel-core'
 import { RU_SETTINGS } from './settings'
 import { RU_SHARED } from './shared'
 import { RU_SHELL } from './shell'
@@ -32,8 +34,8 @@ const RU_EXTRA: Record<string, string> = {
   'Switch interface language (English / Russian)': 'Переключить язык интерфейса (English / Русский)',
   'Switches the application interface, menus, tray and account browser toolbars immediately. Your product data, posts, drafts and AI prompts are never modified.':
     'Мгновенно переключает язык интерфейса, меню, значка в строке меню и панели браузера аккаунтов. Данные о продуктах, посты, черновики и запросы ИИ не изменяются.',
-  'AI engine, language, notifications, appearance, publishing, base mailbox, local web access and version':
-    'ИИ-движок, язык, уведомления, оформление, публикация, базовый почтовый ящик, локальный веб-доступ и версия',
+  'AI engine, video generation, voice-over, language, notifications, appearance, publishing, base mailbox, local web access and version':
+    'ИИ-движок, генерация видео, озвучка, язык, уведомления, оформление, публикация, базовый почтовый ящик, локальный веб-доступ и версия',
 
   // Concise topbar action labels (prevent clipping at standard desktop widths)
   'Pause automation': 'Пауза',
@@ -391,6 +393,9 @@ function decodeHtmlEntities(key: string): string {
 }
 
 const MODULES: readonly Record<string, string>[] = [
+  // First, so that words other screens already have keep their Russian: a later module wins.
+  RU_REEL,
+  RU_REEL_CORE,
   RU_OUTREACH,
   RU_SHARED,
   RU_LOGS,

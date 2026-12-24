@@ -33,6 +33,12 @@ export function persistentPartition(partition: string): string {
   return name
 }
 
+/** The session of a visit to a website for a video: only such a name, so that a visit can neither use nor erase the session of an account. */
+export function visitPartition(partition: string): string {
+  if (!/^persist:reel-[A-Za-z0-9_-]{1,100}$/.test(partition)) throw new Error(`Not a session of a visit: ${partition}`)
+  return partition
+}
+
 /** The sub-domains a site's pages are served from besides its own name (Facebook: www, m, web): their storage is the site's too. */
 const SITE_SUBDOMAINS = ['', 'www.', 'm.', 'web.', 'mobile.']
 

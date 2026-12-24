@@ -21,6 +21,7 @@ export function IdeaCard({
   busy = false,
   knownPlatforms,
   makeHref,
+  onMakeVideo,
   developHref,
   postHrefOf,
   startEditing = false,
@@ -42,6 +43,8 @@ export function IdeaCard({
   knownPlatforms: readonly { platform: string; label: string }[]
   /** Where "Make a post" goes. */
   makeHref: string
+  /** Opens the page of an AI video about the idea; without it the card offers none. */
+  onMakeVideo?: () => void
   /** Where the idea's workbench is; without it the card offers none. */
   developHref?: string
   postHrefOf: (opportunityId: string) => string
@@ -175,6 +178,11 @@ export function IdeaCard({
               <a className="btn" href={makeHref} data-testid={`idea-make-${idea.id}`}>
                 Make a post
               </a>
+              {onMakeVideo && (
+                <Button icon="video" onClick={onMakeVideo} disabled={busy} data-testid={`idea-video-${idea.id}`}>
+                  Make a video
+                </Button>
+              )}
               {developHref && (
                 <a className="btn" href={developHref} data-testid={`idea-develop-${idea.id}`}>
                   Develop

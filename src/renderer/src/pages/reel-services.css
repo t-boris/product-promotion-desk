@@ -1,0 +1,49 @@
+/* The services of an AI video in the Settings: the key on the left, the steps to get one on the right. */
+.reel-key-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  margin-top: var(--space-2);
+}
+.reel-key-pair .field,
+.reel-key-pair p {
+  margin: 0;
+}
+.reel-key-entry {
+  display: flex;
+  gap: var(--space-2);
+}
+.reel-key-entry > .input {
+  flex: 1;
+  min-width: 0;
+}
+.reel-key-entry > .input.invalid {
+  border-color: var(--error);
+}
+.reel-how {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.reel-how summary {
+  cursor: pointer;
+}
+.reel-how ol {
+  margin: var(--space-2) 0 var(--space-3);
+  padding-left: 20px;
+}
+.reel-how li + li {
+  margin-top: var(--space-1);
+}
+@container (max-width: 680px) {
+  .reel-key-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card .rows > .engine:has(.reel-key-pair) {
+    flex-wrap: wrap;
+  }
+  .engine-body:has(.reel-key-pair) {
+    flex-basis: 100%;
+  }
+}

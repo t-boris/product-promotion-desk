@@ -13,6 +13,7 @@ import {
   type AiEngine,
   type AiRunOptions,
   type AiTask,
+  type BrowserPage,
   type BrowserService,
   type Clock,
   type Connector,
@@ -23,7 +24,9 @@ import {
   type PageStep,
   type PageStepResult,
   type SignInForm,
-  type SignInStatus
+  type SignInStatus,
+  type VisitFrame,
+  type VisitPage
 } from '../ports'
 
 /**
@@ -458,4 +461,50 @@ export function sizedMp4Bytes(width: number, height: number, options: { turned?:
   const hdlr = mp4Box('hdlr', Buffer.alloc(8), Buffer.from('vide', 'latin1'), Buffer.alloc(12))
   const moov = mp4Box('moov', mp4Box('mvhd', Buffer.alloc(100)), mp4Box('trak', mp4Tkhd(width, height, options.turned ? QUARTER_TURN : UPRIGHT), mp4Box('mdia', hdlr)))
   return Buffer.concat([mp4Box('ftyp', Buffer.from('isom\0\0\0\0isom', 'latin1')), mp4Box('free', Buffer.from(options.tag ?? '', 'utf8')), moov])
+}
+
+/** The page of a visit to a website for a video: its camera counts what it was told, and `now` is the length of the recording (tests move it on). */
+export class FakeVisitPage implements VisitPage {
+  readonly log: string[] = []
+  readonly page = new FakePage()
+  now = 0
+  password = false
+  recordedFrames: VisitFrame[] = []
+  closed = 0
+
+  async withPage<T>(work: (page: BrowserPage) => Promise<T>): Promise<T> {
+    if (this.closed > 0) throw new Error('The page of the site was closed.')
+    return work(this.page as unknown as BrowserPage)
+  }
+  async screenshot(path: string): Promise<{ width: number; height: number } | null> {
+    this.log.push(`screenshot ${path.split('/').at(-1)}`)
+    return this.password ? null : { width: 1080, height: 1920 }
+  }
+  async record(): Promise<void> {
+    this.log.push('record')
+  }
+  async pause(): Promise<void> {
+    this.log.push('pause')
+  }
+  async resume(): Promise<void> {
+    this.log.push('resume')
+  }
+  recordedMs(): number {
+    return this.now
+  }
+  frames(): VisitFrame[] {
+    return this.recordedFrames
+  }
+  async passwordShown(): Promise<boolean> {
+    return this.password
+  }
+  show(focus: boolean): void {
+    this.log.push(`show ${focus}`)
+  }
+  async picture(): Promise<string | null> {
+    return this.password ? null : 'data:image/jpeg;base64,'
+  }
+  async close(): Promise<void> {
+    this.closed += 1
+  }
 }

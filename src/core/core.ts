@@ -19,6 +19,7 @@ import {
   type MailPort,
   type MediaTools,
   type SecretClipboard,
+  type ReelTools,
   type SecretStore,
   type TicketVerifier,
   type TranscriptionTools
@@ -70,6 +71,8 @@ export interface CoreDeps {
   siteProbe?: SiteProbe
   /** The program that turns speech into text on the computer and what it needs (Studio, DEC-103); without it transcription says it is unavailable. */
   transcription?: TranscriptionTools
+  /** The program and the drawing that put an AI video together; without it a video says it cannot be made here. */
+  reel?: ReelTools
   /** The files of the speech model, when they are not the published ones: a test points them at a server of its own. */
   speechModelFiles?: { speech: ModelFile; vad: ModelFile }
   /** Waits for a page to react between steps; tests supply one that does not wait. */
@@ -106,6 +109,7 @@ export class Core {
   readonly outreachMail: OutreachMailPort | null
   readonly siteProbe: SiteProbe | null
   readonly transcriptionTools: TranscriptionTools | null
+  readonly reelTools: ReelTools | null
   readonly speechModelFiles: { speech: ModelFile; vad: ModelFile } | null
   readonly sleep: (ms: number) => Promise<void>
   /** One switch for every writer of a channel's next check (the scheduler and the monitor), so they never disagree. */
@@ -149,6 +153,7 @@ export class Core {
     this.outreachMail = deps.outreachMail ?? null
     this.siteProbe = deps.siteProbe ?? null
     this.transcriptionTools = deps.transcription ?? null
+    this.reelTools = deps.reel ?? null
     this.speechModelFiles = deps.speechModelFiles ?? null
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
     this.scheduleJitter = deps.scheduleJitter ?? false

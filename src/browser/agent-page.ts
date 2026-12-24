@@ -18,6 +18,8 @@ export interface AgentSurface {
   dispose(): void
   /** Shows the window the page lives in, so the owner watches the AI work in it (DEC-018); `focus` also puts it in front of the owner's windows; `title` says what it is for. */
   reveal?(focus: boolean, title?: string): void
+  /** How many units of the window's input one pixel of the page is, for a place and for a wheel turn; 1 when left out. */
+  input?(): { place: number; wheel: number }
 }
 
 export class ElectronRawPage extends ScriptedPage {
@@ -107,6 +109,8 @@ export class ElectronRawPage extends ScriptedPage {
   }
 
   private driver(contents: WebContents): StepDriver {
+    const units = (): { place: number; wheel: number } => this.surface?.input?.() ?? { place: 1, wheel: 1 }
+    const at = (x: number, y: number): { x: number; y: number } => ({ x: Math.round(x * units().place), y: Math.round(y * units().place) })
     return {
       currentUrl: () => contents.getURL(),
       read: (script) => this.read(script),
@@ -121,14 +125,14 @@ export class ElectronRawPage extends ScriptedPage {
         if (spec.char) contents.sendInputEvent({ type: 'char', keyCode: spec.char })
         contents.sendInputEvent({ type: 'keyUp', keyCode: spec.keyCode })
       },
-      mouseMove: async (x, y) => void contents.sendInputEvent({ type: 'mouseMove', x, y }),
+      mouseMove: async (x, y) => void contents.sendInputEvent({ type: 'mouseMove', ...at(x, y) }),
       mouseClick: async (x, y) => {
-        contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+        contents.sendInputEvent({ type: 'mouseDown', ...at(x, y), button: 'left', clickCount: 1 })
         await pacing.sleep(holdMs())
-        contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+        contents.sendInputEvent({ type: 'mouseUp', ...at(x, y), button: 'left', clickCount: 1 })
       },
       // Chromium counts a wheel turn up as positive; the step runner says positive is down.
-      wheel: async (x, y, dy) => void contents.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: 0, deltaY: -dy, canScroll: true }),
+      wheel: async (x, y, dy) => void contents.sendInputEvent({ type: 'mouseWheel', ...at(x, y), deltaX: 0, deltaY: -dy * units().wheel, canScroll: true }),
       insertText: (text) => contents.insertText(text).then(() => undefined),
       typeKeys: (text) => this.typeWithDebugger(contents, text),
       attachFile: (expression, paths, what) => this.attach(contents, expression, paths, what)

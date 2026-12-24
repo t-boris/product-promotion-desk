@@ -118,12 +118,13 @@ export class MediaStore {
     return this.db.prepare(live).get(byFile, byFile) !== undefined
   }
 
-  /** Whether a session of the Studio holds the file as material, or it is a frame of a video that is (or the video of such frames). */
+  /** Whether a session of the Studio holds the file as material, it is a frame of a video that is (or the video of such frames), or an AI video was made as it or is made with it. */
   usedByStudio(item: MediaItem): boolean {
     return (
       this.db
         .prepare(
           `SELECT 1 WHERE EXISTS (SELECT 1 FROM studio_materials WHERE media_id = @id)
+             OR EXISTS (SELECT 1 FROM reels WHERE media_id = @id OR instr(doc, @id) > 0)
              OR EXISTS (SELECT 1 FROM media_frames f JOIN studio_materials m ON m.media_id = f.media_id WHERE f.frame_media_id = @id)`
         )
         .get({ id: item.id }) !== undefined

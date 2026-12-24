@@ -462,6 +462,53 @@ export interface BrowserService {
    * `tabs` is set when more than one page is showing and the browser cannot tell which one the owner is on: the core then refuses to guess.
    */
   ownerPage?(account: Account): Promise<OwnerPage | null>
+  /**
+   * Optional (REQ-012): a page for the AI's visit to a website for a video, on a session of its own (`persist:reel-<id>`), never an account's. The page is laid
+   * out in `window.width` x `window.height` of its own pixels and captured at `window.scale` device pixels each, whatever the screen of the Mac is.
+   */
+  openVisit?(options: { partition: string; window: VisitWindow; title: string }): Promise<VisitPage>
+  /** Optional: closes the visits of the session and erases it (cookies and storage). Refuses any session that is not a visit's. */
+  forgetVisit?(partition: string): Promise<void>
+}
+
+/** The window of a visit in the page's own pixels, and how many captured pixels each of them gives. */
+export interface VisitWindow {
+  width: number
+  height: number
+  scale: number
+}
+
+/** A frame of a visit's recording: its file, and where it begins in the recording, in milliseconds (the pauses are left out). */
+export interface VisitFrame {
+  path: string
+  atMs: number
+}
+
+/**
+ * The page of a visit and its camera. The entry of a password never reaches a file: a frame, a screenshot and a picture are kept only when no password
+ * field was on the page both before and after they were taken (every frame of the page, open shadow roots, a field whose password is being shown), and
+ * this holds all the time, since the owner may type in the window at any moment. The time a password field is on the page is not in the recording.
+ */
+export interface VisitPage {
+  /** One turn on the page; turns are taken one after another. Nothing that needs a SendTicket can be done here. */
+  withPage<T>(work: (page: BrowserPage) => Promise<T>): Promise<T>
+  /** Writes what the window shows as a PNG at the captured scale; null when a password field is on the page. */
+  screenshot(path: string): Promise<{ width: number; height: number } | null>
+  /** Starts the recording into a folder (made when it is missing); resolves when the first frame is in it, or after a moment when a password field keeps it away. */
+  record(dir: string): Promise<void>
+  /** Stops the clock of the recording; `resume` goes on without a gap. */
+  pause(): Promise<void>
+  resume(): Promise<void>
+  /** The length of the recording so far, without the pauses. */
+  recordedMs(): number
+  frames(): VisitFrame[]
+  passwordShown(): Promise<boolean>
+  /** Shows the window to the owner; `focus` also brings it in front. */
+  show(focus: boolean): void
+  /** The page now as a data address whose longest side is `side` pixels; null when a password field is on the page. */
+  picture(side: number): Promise<string | null>
+  /** Ends the recording and closes the page and its window. Safe to call twice. */
+  close(): Promise<void>
 }
 
 /** Optional capability of a browser service (DEC-016): what an account's page shows and did, when the owner asks. */
@@ -994,6 +1041,17 @@ export interface TranscriptionTools {
   binary: string | null
   run: ProcessRunner
   decoder?: SoundDecoder
+}
+
+/** Draws one subtitle as a transparent PNG of the video's own size, its words at the bottom inside the frame. */
+export type SubtitleDrawer = (text: string, size: { width: number; height: number }) => Promise<Buffer>
+
+/** What making an AI video needs from outside the core: the program that puts a video together (null where there is none) and the drawing of subtitles. */
+export interface ReelTools {
+  /** The absolute path of `ffmpeg`, or null on a computer it was not built for. */
+  ffmpeg: string | null
+  run: ProcessRunner
+  subtitle: SubtitleDrawer
 }
 
 /**

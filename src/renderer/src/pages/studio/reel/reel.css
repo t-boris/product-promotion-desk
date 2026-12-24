@@ -1,0 +1,738 @@
+/* The page of an AI video (feature ai-video-reel): the head with its stages, the stages themselves, and the list of the videos on the Studio's board.
+   Colours, sizes and radii come from the shared tokens in styles.css. The page stylesheets are bundled before styles.css, so a rule here that sets what
+   a shared rule sets too (`.rows`, `.note`, `.kv`, `.modal`, `.field`) is written one step more specific. */
+
+.reel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.reel p,
+.reel h2,
+.reel h3,
+.reel-sheet p {
+  margin: 0;
+}
+.reel p,
+.reel-sheet p {
+  line-height: var(--lh-prose);
+}
+.row.reel-between {
+  justify-content: space-between;
+}
+.row.reel-end {
+  justify-content: flex-end;
+}
+.reel-tight {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.reel-grow {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reel-break {
+  overflow-wrap: anywhere;
+}
+.check.reel-check {
+  min-height: var(--control-h);
+  margin: 0;
+}
+.card.reel-sel {
+  border-color: var(--accent);
+}
+.input.reel-invalid {
+  border-color: var(--error);
+}
+/* A link that opens something on this page. */
+.reel-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent-on-tint);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.reel-working {
+  margin: 0;
+}
+
+/* ───────────── The head and the stages ───────────── */
+
+.reel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+.reel-head-what {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reel-head > .badge {
+  margin-top: 3px;
+}
+.reel-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.reel-steps li {
+  display: flex;
+  align-items: center;
+  color: var(--text-2);
+}
+.reel-steps li + li::before {
+  content: '';
+  width: 24px;
+  height: 1.5px;
+  margin: 0 var(--space-1);
+  background: var(--line-strong);
+}
+.reel-steps li.done + li::before {
+  background: var(--success);
+}
+.reel-steps li > button,
+.reel-steps li > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+.reel-steps li > button {
+  cursor: pointer;
+}
+.reel-steps li > button:hover:not(:disabled) {
+  background: var(--hover-fill);
+}
+.reel-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  font-size: var(--fs-11, 11px);
+  line-height: 1;
+}
+.reel-steps .skipped .reel-mark {
+  border-style: dashed;
+}
+.reel-steps .done {
+  color: var(--text-1);
+}
+.reel-steps .done .reel-mark {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--surface-1);
+}
+.reel-steps .current {
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+}
+.reel-steps .current .reel-mark {
+  border-color: var(--accent-on-tint);
+  background: var(--accent-tint);
+  box-shadow: 0 0 0 3px var(--accent-tint);
+}
+
+/* ───────────── What the stages share ───────────── */
+
+/* Over .note.good, which puts its words side by side. */
+div.reel-note.reel-note {
+  display: block;
+  margin: 0;
+}
+.reel-note > p {
+  margin-top: 2px;
+}
+.reel-note > .row {
+  margin-top: var(--space-2);
+}
+.reel-with-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--space-4);
+  align-items: start;
+}
+.reel-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--content-bottom));
+  z-index: var(--layer-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.reel-foot > .hint {
+  flex: 1 1 240px;
+}
+.kv.reel-kv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.reel-kv-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.reel-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+/* A voice is told by its name, its gender and its tone: the list keeps the width for them, and the sample goes below in a narrow column. */
+.reel-key-row > .input {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+/* ───────────── The request and the site ───────────── */
+
+.card.reel-start {
+  width: min(100%, 760px);
+}
+.reel-shape-mark {
+  display: block;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.reel .segmented-option {
+  gap: 6px;
+}
+.reel-site {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.reel-site.open {
+  padding-bottom: var(--space-3);
+  border-color: var(--accent);
+}
+.reel-site-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.reel-browser {
+  align-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.reel-browser-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+}
+.reel-browser-bar > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reel-browser .reel-frame {
+  border-radius: 0;
+  box-shadow: none;
+}
+.reel-rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.reel-rec-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--error);
+  animation: reel-blink 1.4s ease-in-out infinite;
+}
+@keyframes reel-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+.reel-shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+.reel-shots > * {
+  max-width: 230px;
+}
+.reel-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.reel-pick button {
+  padding: 3px;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  cursor: pointer;
+}
+.reel-pick button:hover {
+  background: var(--hover-fill);
+}
+.reel-pick button.on {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+/* ───────────── The screen recording ───────────── */
+
+.reel-track {
+  position: relative;
+  height: 26px;
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+.reel-track > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--segment-track);
+  color: var(--text-2);
+  font-style: normal;
+  font-size: var(--fs-11, 11px);
+  white-space: nowrap;
+}
+.reel-track > .reel-cut {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 4px;
+  margin-left: -2px;
+  background: var(--error);
+}
+.reel-track > .reel-range {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  border: 2px solid var(--accent);
+  border-radius: 5px;
+  background: var(--accent-tint);
+}
+.reel-track > .reel-range.drop {
+  border-color: var(--error);
+  background: color-mix(in srgb, var(--error) 22%, transparent);
+}
+.reel-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.reel-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  max-width: 260px;
+}
+.reel-times .field,
+.reel-start .field,
+.reel-scene .field {
+  margin: 0;
+}
+.reel-rec-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 240px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* ───────────── The script ───────────── */
+
+.reel-length {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+.reel-length > i {
+  display: block;
+  min-width: 0;
+  border-radius: 3px;
+  background: var(--segment-track);
+}
+.reel-length > i.on {
+  background: var(--accent);
+}
+.reel-length.over > i {
+  background: var(--error);
+}
+.card > .reel-length {
+  margin-bottom: var(--space-3);
+}
+.card .rows > .reel-scene {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: var(--space-3);
+}
+.reel-scene-no {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.reel-scene-no .input {
+  width: 64px;
+}
+.btn.reel-scene-remove {
+  margin-left: calc(-1 * var(--space-2));
+}
+.reel-scene textarea.input {
+  min-height: 88px;
+}
+.card .rows > .reel-scene-read {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+}
+.reel-said {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line-strong);
+}
+
+/* ───────────── Pictures: the frame has the shape of what is in it ───────────── */
+
+.reel-frame {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-thumb);
+}
+.reel-art,
+.reel-frame > video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.reel-over {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  text-align: center;
+  color: var(--text-2);
+}
+/* What stays in the frame of the video; the shadow is the veil over the rest. */
+.reel-keep {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 999px rgb(0 0 0 / 58%);
+}
+.reel-visuals {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+.card.reel-visual {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.card.reel-visual > p {
+  margin: 0;
+}
+.reel-pic {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100px;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.reel-pic .reel-frame {
+  background: var(--surface-1);
+}
+.reel-origin {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.reel-origin > * {
+  min-width: 0;
+}
+.reel-origin > .reel-frame,
+.reel-origin > .reel-own {
+  flex: none;
+}
+.reel-own {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-thumb);
+}
+.reel-own img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.card .rows > .reel-plan-row {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+}
+.reel-focus {
+  position: relative;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: crosshair;
+}
+.reel-focus-dot {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%);
+  pointer-events: none;
+}
+.reel-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.reel-mini > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  max-width: 150px;
+  overflow-wrap: anywhere;
+}
+.modal .reel-mini > div {
+  max-width: 340px;
+}
+
+/* ───────────── The video ───────────── */
+
+.reel-video-pair {
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.reel-player {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+.reel-screen {
+  border-radius: var(--radius-md);
+  background: #000;
+}
+.reel-player-note {
+  position: absolute;
+  inset: auto 8px 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 72%);
+  color: #fff;
+  text-align: center;
+}
+.reel-player-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 420px;
+  white-space: nowrap;
+}
+.reel-player-bar > .reel-length {
+  flex: 1;
+  min-width: 24px;
+}
+.reel-player-bar .reel-length > i {
+  background: var(--line-strong);
+}
+.reel-player-bar .reel-length > i.on {
+  background: var(--accent);
+}
+.reel-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.reel-line > .reel-frame,
+.reel-line > .badge,
+.reel-line > .btn {
+  flex: none;
+}
+.reel-line-sel {
+  margin-inline: calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--accent-tint);
+}
+.reel-redo {
+  padding-top: var(--space-3);
+}
+.reel-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.reel-versions > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 190px;
+  max-width: 100%;
+}
+
+/* ───────────── A sheet, and the cost in it: one block per service ───────────── */
+
+.modal.reel-sheet {
+  width: min(540px, 100%);
+}
+.modal.reel-sheet.wide {
+  width: min(700px, 100%);
+}
+.reel-bill {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.reel-bill h3 {
+  margin: 0;
+}
+.reel-bill > .row {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+.reel-bill-total {
+  padding: 0 var(--space-3);
+}
+
+/* ───────────── The videos on the board ───────────── */
+
+.card .rows > .reel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.reel-row > .reel-grow {
+  flex: 1 1 200px;
+}
+.reel-row-thumb {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-3);
+  box-shadow: var(--shadow-thumb);
+}
+.reel-row-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@container (max-width: 900px) {
+  .reel-with-side,
+  .reel-video-pair,
+  .reel-site-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card .rows > .reel-scene {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+  .reel-scene > :nth-child(n + 2) {
+    grid-column: 2;
+  }
+  /* The number, the seconds and the kind stand beside all three texts, so they do not stretch the first of them. */
+  .reel-scene-no {
+    grid-row: 1 / span 3;
+  }
+  .reel-scene textarea.input {
+    min-height: 52px;
+  }
+}
+@container (max-width: 680px) {
+  .card .rows > .reel-plan-row,
+  .reel-rec-choice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reel-rec-dot {
+    animation: none;
+  }
+}

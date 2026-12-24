@@ -190,6 +190,15 @@ export function studioHref(place: Partial<StudioPlace> = {}): string {
   return `${STUDIO_HREF}${text ? `?${text}` : ''}`
 }
 
+/** Link to the page of an AI video in the Studio. */
+export const reelHref = (reelId: string): string => `${STUDIO_HREF}?${new URLSearchParams({ video: reelId }).toString()}`
+
+/** The AI video a link to the Studio asks for, or null. It fills the page: neither the ideas nor a workbench are shown beside it. */
+export function studioVideoOf(hash: string): string | null {
+  const route = resolveRoute(hash)
+  return route.page === 'studio' ? splitHash(route.hash).query.get('video')?.trim() || null : null
+}
+
 /** The workbench a link to the Studio asks for. An idea wins over a session: the session of an idea is found by the idea. */
 export function studioPlaceOf(hash: string): StudioPlace {
   const route = resolveRoute(hash)
@@ -225,6 +234,29 @@ export function postFromIdeaHref(ideaId: string, productId: string): string {
 export function postsIdeaOf(hash: string): string | null {
   const route = resolveRoute(hash)
   return route.page === 'posts' ? splitHash(route.hash).query.get('idea')?.trim() || null : null
+}
+
+/** What a link from an AI video asks the new-post form for: the form left open (`formKey`), a finished video to put in, or both. */
+export interface PostsVideoAsk {
+  formKey: string | null
+  mediaId: string | null
+}
+
+/** Link back to the post form an AI video was started from, with the finished video when there is one; without a form it starts a new post. */
+export function postsVideoHref(ask: Partial<PostsVideoAsk>): string {
+  const query = new URLSearchParams()
+  if (ask.formKey) query.set('form', ask.formKey)
+  if (ask.mediaId) query.set('video', ask.mediaId)
+  return `#/posts?${query.toString()}`
+}
+
+export function postsVideoOf(hash: string): PostsVideoAsk | null {
+  const route = resolveRoute(hash)
+  if (route.page !== 'posts') return null
+  const query = splitHash(route.hash).query
+  const formKey = query.get('form')?.trim() || null
+  const mediaId = query.get('video')?.trim() || null
+  return formKey || mediaId ? { formKey, mediaId } : null
 }
 
 /** Link to Posts with one post shown: `opportunityId` is the post, or one version of a post for several channels. */
