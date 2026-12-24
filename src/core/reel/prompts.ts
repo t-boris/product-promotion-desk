@@ -119,6 +119,10 @@ export function changePrompt(input: ScriptInput, scenes: readonly SceneDraft[], 
   ].join('\n')
 }
 
+/** What is asked for when the owner chooses another language for a script that is there. */
+export const languageRemark = (language: string): string =>
+  `Say the words of every scene in ${channelLanguage([language])}. Change nothing else: the same scenes, pictures and lengths; only make the words fit into their scenes.`
+
 export interface SceneDraft extends Omit<ReelScene, 'id'> {
   id?: string
   step?: number | null

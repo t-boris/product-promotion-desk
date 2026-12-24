@@ -677,3 +677,7 @@
 ## Every commit of a feature carries "Feature: <slug>" (2026-12-24)
 - What happened: the commits of 1.12.0 had no `Feature: marketing-assistant` line, so MarkView found no delivered work and the feature stayed "active" after the release. The owner asked why nothing had changed.
 - Rule: attach the session, then write `Feature: <slug>` on a line of its own in every commit message of a feature (a bug: its id at the start). Right after a release ask for the status and tick the proven criteria, before starting the next feature.
+
+## The criteria are checked against the code before the release, not after (2026-12-24)
+- What happened: 1.14.0 went out with 9040 green tests, and a strict reading of every acceptance criterion right after it found a paid order that the shown price did not contain, and five more defects.
+- Rule: before a release give every criterion to a reader who did not write the code, with the question "which test proves it, and what breaks it"; money first: what is ordered must be exactly what was confirmed.

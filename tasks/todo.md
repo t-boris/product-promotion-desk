@@ -2733,3 +2733,11 @@ Order that is held everywhere: request -> (site) -> script -> visuals -> sign-of
 - The check of the three delivered features found 12 defects in the work with companies and 13 gaps in the assistant and the research; they are fixed with tests that failed before.
 - Under a heavy load of the Mac `post-material.test.ts` may exceed its time; alone it passes in 7 seconds.
 - [ ] Install with the owner at the Mac (Keychain asks after every install).
+
+### Review of 1.14.1 (2026-12-24): what the check of the AI video's criteria found
+
+- [x] A scene whose price was not shown is never ordered; the voice key is needed for every video; a famous person in a scene or a remark is refused.
+- [x] Scenes are cut to another shape without a new payment; another language writes the words anew; the marked frame follows the focus.
+- [x] A visit keeps its recording when the application is closed; the times are right after a removed recording.
+- [ ] Known: an unfinished post is kept only until the application is closed; the voice sample goes to the voice service before the approval (a fixed sentence, no script).
+- [ ] Not proven: a real public site, a real sign-in, a whole paid video, a post with the video in the installed application.

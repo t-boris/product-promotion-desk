@@ -32,7 +32,7 @@ import { MEDIA_FOLDER } from '../media/store'
 import { loadKnowledge } from '../pipeline/context'
 import { VOICES, VOICE_LANGUAGES } from './google'
 import type { ReelMaker } from './maker'
-import { SHOWN_MAX, TITLE_MAX, WORDS_MAX, changePrompt, cleanWords, readScript, scriptPrompt, type SceneDraft, type ScriptInput } from './prompts'
+import { SHOWN_MAX, TITLE_MAX, WORDS_MAX, changePrompt, languageRemark, cleanWords, readScript, scriptPrompt, type SceneDraft, type ScriptInput } from './prompts'
 import type { ReelServices } from './services'
 import { REELS_FOLDER, approvalHash, busy, hostOf, type ReelDoc, type ReelStore, type StoredReel } from './store'
 import { CLOSED, type ReelVisuals } from './visuals'
@@ -51,6 +51,12 @@ const SAMPLE: Record<string, string> = {
   pt: 'Olá! É assim que vai soar a voz do seu vídeo.',
   pl: 'Dzień dobry! Tak będzie brzmiał głos w Twoim filmie.',
   he: 'שלום! כך יישמע הקול בסרטון שלך.'
+}
+
+/** The words stayed in the language they were in: so does the language of the video. */
+function languageBack(doc: ReelDoc): void {
+  if (doc.own.languageBefore !== undefined) doc.language = doc.own.languageBefore
+  delete doc.own.languageBefore
 }
 
 export class ReelsService {
@@ -136,7 +142,8 @@ export class ReelsService {
 
   update(args: { id: Id; title?: string; brief?: string; useOrigin?: boolean; site?: { on?: boolean; url?: string; plan?: string }; language?: string; voice?: string | null }): Reel {
     const id = this.id(args?.id)
-    return this.view(this.store.edit(id, (doc) => {
+    let rewrite = false
+    const reel = this.store.edit(id, (doc) => {
       const site = args.site
       if (doc.making?.state === 'running' && (args.language !== undefined || args.voice !== undefined)) throw new ApiError('invalid_state', 'The video is being made now. Wait until it is finished.')
       if (args.title !== undefined) doc.title = oneLine(String(args.title), TITLE_MAX)
@@ -147,13 +154,25 @@ export class ReelsService {
       if (site?.url !== undefined) doc.site.url = String(site.url).trim().slice(0, 500)
       if (args.language !== undefined) {
         if (!VOICE_LANGUAGES.includes(args.language)) throw new ApiError('invalid_input', 'The voice service does not speak that language here.')
+        // The words are spoken and shown in the chosen language, so a script that is there is written in it anew.
+        if (args.language !== doc.language && doc.script) {
+          this.ready(doc)
+          this.core.engines.require()
+          doc.own.languageBefore = doc.language
+          doc.stage = 'script'
+          doc.scriptWork = 'changing'
+          doc.scriptProblem = null
+          rewrite = true
+        }
         doc.language = args.language
       }
       if (args.voice !== undefined) {
         if (!VOICES.some((voice) => voice.id === args.voice)) throw new ApiError('invalid_input', 'The voice service has no such voice.')
         doc.voice = args.voice
       }
-    }))
+    })
+    if (rewrite) void this.script(id, languageRemark(reel.doc.language))
+    return this.view(reel)
   }
 
   shape(args: { id: Id; shape: ReelShape }): Reel {
@@ -267,7 +286,9 @@ export class ReelsService {
     const id = this.id(args?.id)
     this.scripting.get(id)?.abort()
     return this.view(this.store.edit(id, (doc) => {
-      if (this.scripting.has(id)) doc.scriptWork = null
+      if (!this.scripting.has(id)) return
+      doc.scriptWork = null
+      languageBack(doc)
     }))
   }
 
@@ -336,6 +357,7 @@ export class ReelsService {
         doc.script = { scenes, acceptedAt: null, basis: !input.site ? 'brief' : doc.visit?.carriedOn === 'captured' ? 'site_partial' : 'site' }
         doc.scriptWork = null
         doc.scriptProblem = null
+        delete doc.own.languageBefore
         doc.stage = 'script'
         this.visuals.siteVisuals(doc, scenes, made.scenes)
       })
@@ -345,6 +367,7 @@ export class ReelsService {
       this.store.editIfKept(id, (doc) => {
         doc.scriptWork = null
         doc.scriptProblem = words(error)
+        languageBack(doc)
       })
     } finally {
       if (this.scripting.get(id) === stop) this.scripting.delete(id)
@@ -504,6 +527,7 @@ export class ReelsService {
         if (doc.scriptWork !== null) {
           doc.scriptWork = null
           doc.scriptProblem = CLOSED
+          languageBack(doc)
         }
         for (const visual of doc.visuals) {
           if (visual.state !== 'drawing' && visual.state !== 'queued') continue

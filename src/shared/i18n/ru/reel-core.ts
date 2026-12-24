@@ -7,6 +7,7 @@ export const RU_REEL_CORE: Record<string, string> = {
   'Writing the script of a video': 'Пишем сценарий видео',
   'Changing the script of a video': 'Меняем сценарий видео',
   'Naming the pictures the video needs': 'Определяем, какие изображения нужны видео',
+  'Checking that nobody famous is shown': 'Проверяем, что в сценах нет известных людей',
   'Checking that nobody famous is drawn': 'Проверяем, что в описаниях нет известных людей',
   'Preparing the scenes for the video service': 'Готовим сцены для видеосервиса',
 
@@ -123,6 +124,7 @@ export const RU_REEL_CORE: Record<string, string> = {
   'Nothing of the recording would be left.': 'От записи ничего не останется.',
   'A recording can be cut only on a Mac with Apple silicon.': 'Вырезать фрагмент записи можно только на Mac с процессором Apple.',
   'Choose where the fragment begins and ends inside the recording.': 'Укажите начало и конец фрагмента в пределах записи.',
+  'The new words last longer than this scene. Make the video again: you will see the price of a longer scene first.': 'Новые слова звучат дольше этой сцены. Создайте видео ещё раз: сначала вы увидите цену более длинной сцены.',
   'The recording changed meanwhile. Try again.': 'Запись за это время изменилась. Попробуйте ещё раз.'
 }
 
