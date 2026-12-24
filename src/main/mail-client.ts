@@ -29,7 +29,7 @@ function envelopeAddresses(entries: { address?: string }[] | undefined): string[
   return entries.map((e) => e.address?.trim().toLowerCase() ?? '').filter((a) => a !== '')
 }
 
-function htmlToPlain(html: string): string {
+export function htmlToPlain(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')

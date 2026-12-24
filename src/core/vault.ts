@@ -15,6 +15,9 @@ export const mailboxPasswordKey = (mailboxId: string): string => `mailbox:${mail
 /** The vault entry of a base mailbox's optional webmail login password (for assisted sign-in in the mailbox's browser). Never in SQLite or logs. */
 export const mailboxWebPasswordKey = (mailboxId: string): string => `mailbox-login:${mailboxId}`
 
+/** The app password of a product's working mailbox for work with companies (REQ-030). Kept only in the encrypted vault, never in SQLite or logs. */
+export const outreachMailboxKey = (productId: string): string => `outreach-mailbox:${productId}`
+
 /** Used when nothing was supplied (web mode in a test, a system without a keychain): says so and stores nothing. */
 export class UnavailableSecretStore implements SecretStore {
   async available(): Promise<boolean> {

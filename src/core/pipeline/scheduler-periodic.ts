@@ -50,6 +50,7 @@ export class PeriodicTasks {
   private mixScanAtMs = 0
   private weeklyScanAtMs = 0
   private keysScanAtMs = 0
+  private outreachScanAtMs = 0
   private halted = false
   /** Whether automation was paused at the last tick. */
   private pausedAtTick = false
@@ -146,6 +147,13 @@ export class PeriodicTasks {
     if (keys && (nowMs >= this.keysScanAtMs || this.keysScanAtMs - nowMs > this.options.keysEveryMs)) {
       this.keysScanAtMs = nowMs + this.options.keysEveryMs
       this.launch('api-keys', async () => void (await keys.renewDue()))
+    }
+    // What a closed campaign has to delete is deleted whether automation runs or not, and goes on until every copy was reached (REQ-030).
+    const { outreach } = this.core.services
+    if (outreach && (nowMs >= this.outreachScanAtMs || this.outreachScanAtMs - nowMs > this.options.scanEveryMs)) {
+      this.outreachScanAtMs = nowMs + this.options.scanEveryMs
+      this.launch('outreach-cleanup', () => outreach.cleanUp())
+      if (!paused) this.launch('outreach-mail', async () => void (await outreach.checkDue(() => this.halted || this.pausedAtTick)))
     }
     if (!paused) {
       const { sending, metrics } = this.core.services

@@ -24,6 +24,8 @@ import { installLifecycle } from './lifecycle'
 import { McpGateway } from './mcp-gateway'
 import { ElectronImageShrinker, fitPictureForAi } from './image-shrinker'
 import { ImapMailClient } from './mail-client'
+import { GmailOutreachMail } from './outreach-mail'
+import { NetSiteProbe } from './site-probe'
 import { ElectronMediaTools } from './media-tools'
 import { followTheme } from './native-theme'
 import { WindowSoundDecoder } from './sound-decoder'
@@ -117,6 +119,9 @@ async function start(): Promise<void> {
     imageShrinker: new ElectronImageShrinker(),
     mediaTools: new ElectronMediaTools(),
     mail: new ImapMailClient(),
+    // The working mailbox of the work with companies: a connection of its own, the channel above stays read-only (REQ-030).
+    outreachMail: new GmailOutreachMail(),
+    siteProbe: new NetSiteProbe(),
     // Speech to text on the computer (Studio, DEC-103): the program shipped with the application, where there is one for this computer.
     transcription: { binary: whisperBinary({ platform: process.platform, arch: process.arch, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }), run: runProcess, decoder: new WindowSoundDecoder(join(import.meta.dirname, '../preload/sound.cjs')) },
     secrets: vault,
