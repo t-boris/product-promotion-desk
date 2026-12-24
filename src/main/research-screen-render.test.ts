@@ -153,7 +153,7 @@ const count = (markup: string, part: string): number => markup.split(part).lengt
 const NOW = '2026-12-17T10:00:00.000Z'
 const study: StudyDetail = {
   id: 's', productId: 'p', question: 'What was difficult?', version: 1,
-  audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: '', pendingDecision: '',
+  audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: '', pendingDecision: '', changeCondition: '',
   stage: 'summary', paused: false, newReplies: 1, summaryVersion: null, summaryStale: false,
   createdAt: NOW, updatedAt: NOW, history: [{ version: 1, question: 'What was difficult?', createdAt: NOW }], scheduledPosts: []
 }
@@ -393,7 +393,7 @@ describe('the Research screen from answered queries', () => {
     const form = screen()
     expect(form).toContain('VIVAA · Ask a question about your buyers, collect their stories and record what you decide')
     const purposes = [...form.matchAll(/<span class="field-label">([^<]+)<\/span>(?:<input|<textarea)[^>]*>(?:[^<]*<\/textarea>)?<span class="hint">([^<]+)<\/span>/g)].map((match) => [match[1], match[2]])
-    expect(purposes.map(([label]) => label)).toEqual(['Audience', 'Geography', 'Language', 'Period', 'Hypothesis', 'Decision this should inform'])
+    expect(purposes.map(([label]) => label)).toEqual(['Audience', 'Geography', 'Language', 'Period', 'Hypothesis', 'What would change your mind', 'Decision this should inform'])
     for (const [label, purpose] of purposes) expect(translateText(purpose!.replace(/&#x27;/g, "'"), 'ru'), label).not.toBe(purpose)
     expect(translateText('VIVAA · Ask a question about your buyers, collect their stories and record what you decide', 'ru')).toBe('VIVAA · Задайте вопрос о покупателях, соберите их истории и запишите своё решение')
   })

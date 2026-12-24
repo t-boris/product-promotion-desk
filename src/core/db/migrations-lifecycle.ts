@@ -1070,5 +1070,25 @@ CREATE INDEX research_expansions_by_study ON research_expansions(study_id, quest
 -- read before that rule have none: the next reading of the stories works their region out once from what was saved.
 ALTER TABLE research_evidence ADD COLUMN region_checked_at TEXT;
 `
+  },
+  {
+    id: 432,
+    name: 'research: the condition that would change the owner\'s mind, and the answers customers gave in person',
+    sql: `
+ALTER TABLE research_studies ADD COLUMN change_condition TEXT NOT NULL DEFAULT '';
+-- What a customer told the owner in person, entered by the owner. Never counted with the public stories (research_evidence).
+CREATE TABLE research_customer_answers (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL REFERENCES research_studies(id) ON DELETE CASCADE,
+  who TEXT NOT NULL CHECK (length(who) BETWEEN 1 AND 160),
+  answered_on TEXT NOT NULL,
+  answer TEXT NOT NULL CHECK (length(answer) BETWEEN 1 AND 1500),
+  assumption_id TEXT,
+  assumption TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX research_customer_answers_by_study ON research_customer_answers(study_id, answered_on);
+`
   }
 ]

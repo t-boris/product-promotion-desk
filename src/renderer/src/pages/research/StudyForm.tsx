@@ -16,6 +16,7 @@ const CONTEXT_FIELDS: [keyof StudyContext, string, string][] = [
   ['language', 'Language', 'The language of the sources to search. It fills the search plan, where you can change it.'],
   ['period', 'Period', 'How far back to look, for example 2025 or 2025-06-01. It fills the search plan, where you can change it.'],
   ['hypothesis', 'Hypothesis', 'What you expect to be true, one assumption per line. Each story is marked for, against or unclear on every assumption.'],
+  ['changeCondition', 'What would change your mind', 'Optional. For example: three or more families say that cleaning did not bother them. When a search ends, the assistant says whether this is met and on what basis. Empty means no such judgement.'],
   ['pendingDecision', 'Decision this should inform', 'The decision this study should help you make. It is shown in the study header as the goal; the AI does not read it.']
 ]
 

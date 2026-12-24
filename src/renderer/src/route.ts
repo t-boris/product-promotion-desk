@@ -416,6 +416,26 @@ export function parseResearchHash(hash: string): ResearchRoute {
   }
 }
 
+/** Link to the customer answers of a study: the Answers tab, scrolled to them. */
+export function customersHref(studyId: string): string {
+  return `${researchHref(studyId, 'answers')}?customers=1`
+}
+
+/** Whether the address asks for the customer answers of the study. */
+export function customersAsked(hash: string): boolean {
+  return splitHash(hash).query.get('customers') === '1'
+}
+
+/** Link to one story of a study: the Answers tab with that story selected. */
+export function storyHref(studyId: string, evidenceId: string): string {
+  return `${researchHref(studyId, 'answers')}?${new URLSearchParams({ story: evidenceId }).toString()}`
+}
+
+/** The story the address asks to show, or null. */
+export function storyAsked(hash: string): string | null {
+  return splitHash(hash).query.get('story')?.trim() || null
+}
+
 /** The hash a `navigate` event from the main process asks the window to show (the "Settings…" menu item), or null for any other event or a malformed hash. */
 export function navigateHashOf(event: ApiEvent): string | null {
   return event.type === 'navigate' && /^#\/\S*$/.test(event.hash) ? event.hash : null

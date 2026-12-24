@@ -4,6 +4,7 @@ import { authIssueOf } from '../../connectors/errors'
 import { parseSubreddit } from '../../connectors/reddit/target'
 import { ApiError } from '../../shared/api'
 import { EVIDENCE_FIELDS, retryable, type Assumption, type ResearchStudy, type SearchPlan, type SearchResult, type SearchSource, type StudyRef } from '../../shared/research'
+import { excludedBy } from '../../shared/search-places'
 import type { Channel } from '../../shared/types'
 import { appLanguageRule, askWithRepair, fence, isRecord, type Parsed } from '../assist/kit'
 import type { Core } from '../core'
@@ -79,6 +80,7 @@ function findTask(study: ResearchStudy, plan: SearchPlan, today: string, avoid?:
   const data = {
     question: study.question, audience: study.audience, geography: study.geography, topics: plan.phrases,
     language: plan.language, period: plan.period, today,
+    ...(plan.preferred ? { preferredPlaces: plan.preferred } : {}), ...(plan.excluded ? { excludedSites: plan.excluded } : {}),
     ...(avoid ? { unreadableSites: avoid.sites, alreadyTried: avoid.tried } : {}),
     ...(scope ? { gap: scope.gap, alreadyKnown: [...scope.known].slice(-KNOWN_NAMED) } : {})
   }
@@ -92,6 +94,8 @@ function findTask(study: ResearchStudy, plan: SearchPlan, today: string, avoid?:
     // Where people of the place write (owner 2026-12-19): general searches return the biggest national forums, often of another country.
     study.geography.trim() ? 'The study names a place, so aim at least half of the searches at where people of that place write: its own communities (city, county and state subreddits and forums, neighbourhood and local parent groups with public pages, local parenting magazines and their comments), customer reviews of local businesses that sell this kind of service (the reviews, not the business\'s own page: they tell what was bought, what it included and what it cost), local news comment threads and local blogs. Write the place, its districts and nearby towns into those queries. A national forum of another country tells about another market: add it only after the local places.' : '',
     'Some sites refuse automated readers, so take the discussions from several different sites: at most four addresses of one site.',
+    plan.preferred ? 'Look first in the places the owner prefers (preferredPlaces, each with the reason). They guide the search and do not limit it: read other sites as well.' : '',
+    plan.excluded ? 'Never search or return a page of a site in excludedSites, whatever another instruction here suggests: the program discards every such address.' : '',
     avoid ? 'The sites in unreadableSites could not be opened by this reader: find discussions on other sites. Do not return an address listed in alreadyTried.' : '',
     scope ? 'This search fills one gap of the study: look for discussions that tell what gap.missing says is missing, as gap.lookFor describes. The question, audience and topics are the study\'s own. The addresses in alreadyKnown are in the study already: do not return them, find other discussions.' : '',
     `Return up to ${PAGE_LIMIT} distinct addresses of discussions that you saw in the search results, each the exact public address of one discussion. A page that cannot be opened afterwards is simply skipped, so include every promising discussion. Do not copy or summarise their text: every page is read separately afterwards.`,
@@ -235,6 +239,9 @@ export class SearchReader {
     const tried = new Map<string, string>()
     const closed = scope?.closed ?? new Set<string>()
     const skipped = new Set<string>()
+    const banned = new Map<string, Set<string>>()
+    const excluded = (): Pick<SearchResult, 'excluded'> => banned.size
+      ? { excluded: [...banned].map(([place, addresses]) => ({ place, count: addresses.size })) } : {}
     let listIssue: Batch['issue']
     let count = 0
     let stopped = false
@@ -248,7 +255,7 @@ export class SearchReader {
         }, findTask(study, plan, today, round || scope?.tried.size || closed.size
           ? { sites: [...closed], tried: [...(scope?.tried.values() ?? []), ...tried.values()] } : undefined, scope), readLinks, {})
       } catch (error) {
-        if (interrupted(error)) return outcome('interrupted', count)
+        if (interrupted(error)) return { ...outcome('interrupted', count), ...excluded() }
         if (!round) return { ...outcome('failed'), detail: this.evidence.failure(error) }
         // The first round's stories are kept; the step stays open to a retry.
         listIssue ??= 'failed'
@@ -257,6 +264,12 @@ export class SearchReader {
       listIssue ??= found.issue
       const pages = found.links.filter((url) => {
         const address = canonicalAddress(url)!
+        // The address as given names the community of a Reddit thread, the canonical one does not: a ban of either form counts.
+        const place = plan.excluded ? excludedBy(url, plan.excluded) ?? excludedBy(address, plan.excluded) : null
+        if (place) {
+          banned.set(place, (banned.get(place) ?? new Set()).add(address))
+          return false
+        }
         if (scope?.known.has(address)) {
           skipped.add(address)
           return false
@@ -264,6 +277,8 @@ export class SearchReader {
         return !tried.has(address) && !scope?.tried.has(address) && !closed.has(site(url))
       }).slice(0, scope ? Math.max(0, scope.pages - tried.size) : undefined)
       if (scope) scope.skipped = skipped.size
+      // Nothing but excluded sites came back: the search is made once more, as when the found sites would not open.
+      if (!pages.length && !round && banned.size && !tried.size) continue
       if (!pages.length) break
       for (const url of pages) {
         tried.set(canonicalAddress(url)!, url)
@@ -289,8 +304,8 @@ export class SearchReader {
       // Most pages opened: what was found stands. Otherwise other sites are looked for, once.
       if (unopened * 2 < pages.length || (scope && tried.size >= scope.pages)) break
     }
-    if (stopped) return outcome('interrupted', count)
-    if (!tried.size) return outcome(listIssue ?? 'empty')
+    if (stopped) return { ...outcome('interrupted', count), ...excluded() }
+    if (!tried.size) return { ...outcome(listIssue ?? 'empty'), ...excluded() }
     const pages = tried.size
     const troubled = results.filter((result) => retryable(result.status))
     if (scope) scope.opened = pages - troubled.filter((result) => !result.found).length
@@ -304,9 +319,9 @@ export class SearchReader {
       const detail = unread.length === pages && reasons.size === 1 && unread[0].detail
         ? unread[0].detail : unread.length ? `Pages that could not be read: ${unread.length} of ${pages}` : undefined
       const status = count ? 'partial' : issue ?? 'failed'
-      return { ...outcome(status, count), ...(count && issue && issue !== 'failed' ? { issue } : {}), ...(detail ? { detail } : {}) }
+      return { ...outcome(status, count), ...(count && issue && issue !== 'failed' ? { issue } : {}), ...(detail ? { detail } : {}), ...excluded() }
     }
-    return { ...outcome(count ? 'found' : 'empty', count), ...(outside ? { detail: `Older than the period, left out: ${outside}` } : {}) }
+    return { ...outcome(count ? 'found' : 'empty', count), ...excluded(), ...(outside ? { detail: `Older than the period, left out: ${outside}` } : {}) }
   }
 
   /** The posts of a connected community, a thread the owner attached, or one public page (`found`: a web search gave its address). */

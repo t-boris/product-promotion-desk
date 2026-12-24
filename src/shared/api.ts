@@ -4,7 +4,7 @@
 
 import type { PositioningAnswers } from './positioning'
 import type {
-  AnalysisView, AssumptionState, ExpansionView, DecisionStatus, Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, LabelReviewInput, ManualReplyLinkInput, NewStudy,
+  AnalysisView, AssumptionState, ExpansionView, DecisionStatus, CustomerAnswer, CustomerAnswerInput, Evidence, EvidenceCorrections, EvidenceRef, EvidenceView, LabelReviewInput, ManualReplyLinkInput, NewStudy,
   ResearchDraftInput, ResearchQuestionsView, ResearchRepliesView, ResearchStudy, ResearchTranslation, SearchPlan, SearchView,
   StudyChanges, StudyDetail, StudyRef
 } from './research'
@@ -993,6 +993,10 @@ export interface ApiMethods {
   'research.evidence.setIncluded': [EvidenceRef & { included: boolean }, Evidence]
   'research.evidence.translate': [EvidenceRef, ResearchTranslation]
   'research.evidence.correct': [EvidenceRef & { changes: EvidenceCorrections }, Evidence]
+  /** What customers told the owner in person: entered by the owner, counted apart from the public stories. */
+  'research.customerAnswers': [StudyRef, CustomerAnswer[]]
+  'research.customerAnswers.save': [StudyRef & { input: CustomerAnswerInput }, CustomerAnswer[]]
+  'research.customerAnswers.remove': [StudyRef & { id: Id }, CustomerAnswer[]]
   'research.analysis': [StudyRef, AnalysisView]
   'research.analysis.review': [EvidenceRef & { input: LabelReviewInput }, AnalysisView]
   /** Confirms every AI label of one story that the owner has not reviewed: the story was looked at and found right. */
