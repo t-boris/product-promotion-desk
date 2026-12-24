@@ -302,6 +302,9 @@ export class OutreachLetters {
         if (!asWritten && !(over !== undefined && sameLetter(old.text, over)) && !(!mine && before.replaces && bareId(old.messageId) === bareId(before.replaces) && before.state === 'unknown')) return void set({ state: 'conflict', detail: '' })
       }
     }
+    // Reading the mailbox takes time: a ban, a pause or a correction made meanwhile holds for this write as well.
+    const still = this.store.mailbox(ref.productId)
+    if (this.store.campaign(ref).state !== 'active' || !still.drafts || still.connected !== session.account || this.stands(ref, this.context(ref), this.store.letter(ref.campaignId, letterId)) || this.store.letter(ref.campaignId, letterId).versions.at(-1)!.n !== last.n) return
     const send = letter.replyTo ? this.store.sends(ref.campaignId).find((s) => s.id === letter.replyTo) : undefined
     const messageId = `<${randomUUID()}@${session.account.split('@')[1]}>`
     // Written down before the mailbox is touched: after a break the next attempt looks for this very message first.

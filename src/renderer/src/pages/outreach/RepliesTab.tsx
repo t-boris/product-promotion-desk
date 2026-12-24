@@ -101,6 +101,18 @@ function Advice({ companyId, list, ended }: { companyId: Id; list: MailEvent[]; 
   )
 }
 
+/** The decision a correction replaced, in the words of the screen. */
+function Former({ from }: { from: string }) {
+  const { view } = useDesk()
+  const was = JSON.parse(from) as Pick<MailEvent, 'link' | 'companyId' | 'kind' | 'labels'>
+  return (
+    <>
+      {was.link === 'linked' ? <span translate="no">{nameOf(view.companies, was.companyId)}</span> : <span>{was.link === 'review' ? 'Needs your decision' : 'Does not belong to the campaign'}</span>}
+      {' · '}<span>{KIND_LABEL[was.kind]}</span>{was.labels.map((l) => <span key={l}> · <span>{HUMAN_LABEL[l]}</span></span>)}
+    </>
+  )
+}
+
 function Event({ e }: { e: MailEvent }) {
   const { view, campaign, run, busy, locked } = useDesk()
   const zone = view.campaign.watch.timezone
@@ -137,7 +149,7 @@ function Event({ e }: { e: MailEvent }) {
           </FormBox>
         )}
         {mode === 'link' && <FormBox saveLabel="Link to this company" disabled={!company} onCancel={() => setMode(null)} onSubmit={() => link(company)}><Choice label="Company" own value={company} onChange={setCompany} options={view.companies.map((c) => [c.id, c.name])} /><Text label="Why you correct it" value={reason} onChange={setReason} /></FormBox>}
-        {e.corrections.length > 0 && <Disclosure title="Corrected before" aside={String(e.corrections.length)}><ul>{e.corrections.map((c, i) => <li key={i}><span className="muted small">{moment(c.at, zone)}</span> <span translate="no">{c.from}</span>{c.reason && <> · <span translate="no">{c.reason}</span></>}</li>)}</ul></Disclosure>}
+        {e.corrections.length > 0 && <Disclosure title="Corrected before" aside={String(e.corrections.length)}><ul>{e.corrections.map((c, i) => <li key={i}><span className="muted small">{moment(c.at, zone)}</span> <Former from={c.from} />{c.reason && <> · <span translate="no">{c.reason}</span></>}</li>)}</ul></Disclosure>}
       </div>
       <div className="row">
         {view.mailbox.state === 'connected' && words === null && <Button disabled={reading.busy} onClick={() => void read()} data-testid="outreach-read">Read</Button>}

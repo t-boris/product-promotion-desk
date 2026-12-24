@@ -13,15 +13,18 @@ export interface Names {
   people: string[]
   /** End clients and their projects from the trials and the orders. */
   clients: string[]
+  /** Postal addresses. */
+  addresses?: string[]
 }
 
 const whole = (words: string, flags: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, flags)
 const longestFirst = <T extends readonly [string, string]>(list: T[]): T[] => list.sort((a, b) => b[0].length - a[0].length)
 
 /** Companies become numbers; people, their addresses, links, ids of mail and end clients become a word for what stood there. */
-export function withoutNames({ companies, people, clients }: Names): (raw: string) => string {
+export function withoutNames({ companies, people, clients, addresses = [] }: Names): (raw: string) => string {
   const long = (list: (string | undefined)[], least: number): string[] => [...new Set(list.map((t) => (t ?? '').trim()).filter((t) => t.length >= least))]
   const swaps = longestFirst([
+    ...long(addresses, 3).map((t) => [t, '[address]'] as const),
     // The name inside the domain is how a company is often called: "acme" for acme.com.
     ...companies.flatMap((c, i) => long([c.name, c.domain, ...c.otherDomains, ...(c.domain ? [c.domain.split('.')[0]] : [])], 3).map((t) => [t, `Company ${i + 1}`] as const)),
     ...long([...companies.flatMap((c) => [c.client, c.project]), ...clients], 3).map((t) => [t, '[client]'] as const),
@@ -36,4 +39,11 @@ export function withoutNames({ companies, people, clients }: Names): (raw: strin
     for (const found of parts) text = text.replace(found, '[person]')
     return text.replace(/\s+/g, ' ').trim()
   }
+}
+
+/** Whether a link itself names a company, a person or an end client: "/profile/acme-studio" tells who it is as the name does. */
+export function linkNames(url: string, clean: (raw: string) => string): boolean {
+  let words = url.replace(/^https?:\/\//i, '')
+  try { words = decodeURIComponent(words) } catch { /* A stray percent sign: the link is read as it stands. */ }
+  return [words, words.replace(/[^\p{L}\p{N}@.]+/gu, ' ')].some((w) => /\[(?:person|client|address|removed)\]|\bCompany \d+\b/.test(clean(w)))
 }
