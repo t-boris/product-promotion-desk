@@ -8,6 +8,10 @@ import type {
   ResearchDraftInput, ResearchQuestionsView, ResearchRepliesView, ResearchStudy, ResearchTranslation, SearchPlan, SearchView,
   StudyChanges, StudyDetail, StudyRef
 } from './research'
+import type {
+  Brand, BrandInput, CampaignBrief, CampaignRef, CampaignView, CompanyInput, Criterion, DraftPlanRow, Finding, Group, HumanLabel, ImportChoice, ImportSearch, InboxEvent, MailKind, MailboxView, OfferTerms, OutreachDecision, OutreachHome,
+  OwnerRecordKind, SentCandidate, Watch
+} from './outreach'
 import type { PlaceStatus } from './post-location'
 import type { ProductStrategyView, StrategyApplyResult, StrategyId } from './promotion-strategies'
 import type { SendWays } from './post-format'
@@ -1012,12 +1016,79 @@ export interface ApiMethods {
   'assistant.stop': [{ productId: Id }, AssistantView]
   'assistant.seen': [{ productId: Id }, AssistantView]
   'assistant.card.create': [{ productId: Id; cardId: Id; start: boolean }, { studyId: Id }]
+  /** Saves the proposal of a message to improve Promotion Desk as a Markdown file where the owner chooses; null when they chose nothing. */
+  'assistant.improvement.save': [{ productId: Id; messageId: Id }, { path: string | null }]
   'assistant.memory.save': [{ productId: Id; id: Id; text: string }, AssistantView]
   'assistant.memory.forget': [{ productId: Id; id: Id }, AssistantView]
   /** The owner corrects what the assistant thinks they know; `null` takes the term off the list. */
   'assistant.term': [{ productId: Id; key: string; state: TermState | null }, AssistantView]
   /** Passes over a knowledge check: nothing changes in what the owner knows. */
   'assistant.skipCheck': [{ productId: Id; messageId: Id }, AssistantView]
+  // ───────────── work with companies ─────────────
+  'outreach.home': [{ productId: Id }, OutreachHome]
+  'outreach.get': [CampaignRef, CampaignView]
+  'outreach.create': [{ productId: Id; input: Partial<CampaignBrief> & { studyId?: Id; criterion?: Partial<Criterion> | null } }, CampaignView]
+  'outreach.update': [CampaignRef & { input: Partial<CampaignBrief> }, CampaignView]
+  'outreach.pause': [CampaignRef & { paused: boolean }, CampaignView]
+  'outreach.close': [CampaignRef, CampaignView]
+  'outreach.reopen': [CampaignRef, CampaignView]
+  /** The cleanup before its day, or once more for the copies that were not reached. */
+  'outreach.clean': [CampaignRef, CampaignView]
+  'outreach.delete': [CampaignRef, void]
+  'outreach.stop': [CampaignRef, CampaignView]
+  'outreach.forgetComputer': [CampaignRef & { computerId: string }, CampaignView]
+  'outreach.research': [CampaignRef & { choice: 'accept' | 'keep' }, CampaignView]
+  'outreach.plan': [CampaignRef, CampaignView]
+  'outreach.search': [CampaignRef & { queryIds?: Id[] }, CampaignView]
+  'outreach.link': [CampaignRef & { input: { url: string; direction: string } }, CampaignView]
+  'outreach.finding': [CampaignRef & { id: Id; input: Partial<Finding> }, CampaignView]
+  'outreach.options': [CampaignRef, CampaignView]
+  'outreach.choose': [CampaignRef & { id: Id; reason: string }, CampaignView]
+  'outreach.offer': [CampaignRef & { input: Partial<OfferTerms> }, CampaignView]
+  'outreach.criterion': [CampaignRef & { input: Partial<Criterion> }, CampaignView]
+  'outreach.brand': [{ productId: Id; input: BrandInput }, Brand]
+  'outreach.site': [{ productId: Id }, Brand]
+  'outreach.companies.find': [CampaignRef, CampaignView]
+  'outreach.company.save': [CampaignRef & { id: Id | null; input: CompanyInput }, CampaignView]
+  'outreach.company.decide': [CampaignRef & { id: Id; group: Group; reason: string }, CampaignView]
+  'outreach.company.remove': [CampaignRef & { id: Id }, CampaignView]
+  'outreach.contact.save': [CampaignRef & { companyId: Id; input: { id?: Id; name: string; role: string; email: string; kind: 'personal' | 'shared'; source: string } }, CampaignView]
+  'outreach.contact': [CampaignRef & { companyId: Id; contactId: Id; action: 'confirm' | 'choose' | 'remove' }, CampaignView]
+  'outreach.block': [CampaignRef & { address: string }, CampaignView]
+  'outreach.unblock': [CampaignRef & { id: Id }, CampaignView]
+  'outreach.mailbox.connect': [{ productId: Id; input: { expected: string; account: string; password: string; alias: boolean } }, MailboxView]
+  'outreach.mailbox.drafts': [{ productId: Id; enabled: boolean }, MailboxView]
+  'outreach.mailbox.disconnect': [{ productId: Id }, MailboxView]
+  'outreach.sent.find': [CampaignRef & { input: ImportSearch }, SentCandidate[]]
+  'outreach.sent.link': [CampaignRef & { choices: ImportChoice[] }, { linked: number }]
+  'outreach.sent.owner': [CampaignRef & { input: { companyId: Id; at: string; basis: string } }, CampaignView]
+  'outreach.sent.unlink': [CampaignRef & { id: Id }, CampaignView]
+  'outreach.letters.write': [CampaignRef & { companyIds: Id[] }, CampaignView]
+  'outreach.letters.reply': [CampaignRef & { companyId: Id; task: string }, CampaignView]
+  'outreach.letters.rewrite': [CampaignRef & { letterIds: Id[]; how: 'formal' | 'another' }, CampaignView]
+  'outreach.letters.edit': [CampaignRef & { id: Id; input: { subject: string; body: string } }, CampaignView]
+  'outreach.letters.approve': [CampaignRef & { letterIds: Id[] }, CampaignView]
+  'outreach.letters.restore': [CampaignRef & { id: Id; version: number }, CampaignView]
+  'outreach.letters.complete': [CampaignRef & { letterIds: Id[] }, CampaignView]
+  'outreach.letters.fact': [CampaignRef & { id: Id; index: number; source: string }, CampaignView]
+  'outreach.letters.remove': [CampaignRef & { id: Id }, CampaignView]
+  'outreach.drafts.plan': [CampaignRef & { letterIds: Id[] }, DraftPlanRow[]]
+  'outreach.drafts.save': [CampaignRef & { letterIds: Id[] }, CampaignView]
+  'outreach.drafts.check': [CampaignRef, CampaignView]
+  'outreach.drafts.compare': [CampaignRef & { id: Id }, { found: boolean; subject: string; lines: { kind: 'same' | 'mine' | 'other'; text: string }[] }]
+  'outreach.drafts.resolve': [CampaignRef & { id: Id; decision: 'gmail' | 'mine' | 'gone' }, CampaignView]
+  'outreach.watch': [CampaignRef & { input: Partial<Pick<Watch, 'enabled' | 'external' | 'intervalHours' | 'timezone' | 'remind' | 'remindDays' | 'daysOff'>> }, CampaignView]
+  'outreach.check': [CampaignRef, CampaignView]
+  'outreach.event.link': [CampaignRef & { id: Id; companyId: Id | null }, CampaignView]
+  'outreach.event.label': [CampaignRef & { id: Id; input: { kind: MailKind; labels: HumanLabel[]; returnAt: string | null; wholeCompany?: boolean } }, CampaignView]
+  'outreach.event.seen': [CampaignRef & { id: Id }, CampaignView]
+  /** The words of a message, read from the mailbox now and kept nowhere. */
+  'outreach.event.words': [CampaignRef & { id: Id }, { text: string }]
+  'outreach.record.save': [CampaignRef & { kind: OwnerRecordKind; id: Id | null; companyId: Id | null; input: Record<string, unknown> }, CampaignView]
+  'outreach.record.remove': [CampaignRef & { kind: OwnerRecordKind; id: Id }, CampaignView]
+  'outreach.snapshot': [CampaignRef & { decision?: Pick<OutreachDecision, 'kind' | 'grounds' | 'next' | 'factor'> }, CampaignView]
+  'outreach.export': [CampaignRef, { path: string | null }]
+  'outreach.inbox': [{ productId: Id }, InboxEvent[]]
   'research.analysis.review': [EvidenceRef & { input: LabelReviewInput }, AnalysisView]
   /** Confirms every AI label of one story that the owner has not reviewed: the story was looked at and found right. */
   'research.analysis.confirmStory': [EvidenceRef, AnalysisView]
@@ -1095,6 +1166,8 @@ export type ChangeScope =
   | 'ai'
   | 'media'
   | 'people'
+  /** The work with companies: campaigns, letters, answers. */
+  | 'outreach'
   | 'research'
   | 'assistant'
   | 'studio'

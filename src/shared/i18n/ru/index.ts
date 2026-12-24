@@ -20,6 +20,7 @@ import { RU_POSTS } from './posts'
 import { RU_PRODUCTS } from './products'
 import { RU_REVIEW } from './review'
 import { RU_RESEARCH } from './research'
+import { RU_OUTREACH } from './outreach'
 import { RU_SETTINGS } from './settings'
 import { RU_SHARED } from './shared'
 import { RU_SHELL } from './shell'
@@ -390,6 +391,7 @@ function decodeHtmlEntities(key: string): string {
 }
 
 const MODULES: readonly Record<string, string>[] = [
+  RU_OUTREACH,
   RU_SHARED,
   RU_LOGS,
   RU_OVERVIEW,

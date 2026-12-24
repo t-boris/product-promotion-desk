@@ -6,6 +6,7 @@ import { register as registerAssist } from './assist'
 import { register as registerPipeline } from './pipeline'
 import { register as registerResearch } from './research'
 import { register as registerAssistant } from './assistant'
+import { register as registerOutreach } from './outreach'
 import { register as registerMedia } from './media'
 import { register as registerFiles } from './files'
 import { register as registerTranscription } from './transcribe'
@@ -23,6 +24,7 @@ export function registerModules(core: Core): void {
   registerPipeline(core) // I-4..I-8: monitoring, drafting, sending, scheduler, lifecycle, results
   registerResearch(core)
   registerAssistant(core) // the marketing assistant: reads every module above, writes only its own conversation
+  registerOutreach(core) // work with companies; before the cloud copy: an overdue cleanup deletes here before anything is saved there
   // The cloud copy (one active computer). Its save on quit is a shutdown hook registered here, before automation's (hooks run in reverse),
   // so it runs after automation stopped and before the database closes.
   registerCloud(core)

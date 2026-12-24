@@ -24,6 +24,7 @@ import type { MediaSuggestion, MediaSuggestionKind } from '../shared/studio'
 import type { IdeaLinks } from './studio/ideas'
 import type { StudioMaterials } from './studio/session-material'
 import type { TranscriptionService } from './transcribe/service'
+import type { OutreachHome } from '../shared/outreach'
 
 /** Implemented by the passports module (I-1); consumed by drafting and sending (I-5, I-6). */
 /** How a search of a study ended: its own key (an end is told once), the stories it added and what a failed step said. */
@@ -177,11 +178,37 @@ export interface DeskGate {
   isActiveComputer(): boolean
   /** True when new work may start: the active computer, and not handing the work over to another one. Asked before anything starts. */
   acceptsNewWork(): boolean
+  /** The copies of the database the cloud keeps, for work that has to reach every copy (the cleanup of a campaign, REQ-030). */
+  copies?: DeskCopies
+}
+
+export interface DeskCopies {
+  /** `off`: not signed in here; `holder`: this computer holds the work; `away`: another computer does. */
+  role(): 'off' | 'holder' | 'away'
+  computer(): { id: Id; name: string }
+  /** Saves the work as it is now and, once that is safe, deletes every older copy. False when it could not be saved; then nothing is deleted. */
+  replace(): Promise<boolean>
+  /** A small note the computers of one owner leave each other beside the copies: ids only, never anything of the work. */
+  note(name: string): Promise<unknown>
+  leaveNote(name: string, value: unknown): Promise<void>
+}
+
+/** Work with companies: its cleanup reaches every copy, its mail check and reminders run on the scheduler. */
+export interface OutreachService {
+  /** Deletes what is overdue here and goes on with the copies that were not reached yet. */
+  cleanUp(): Promise<void>
+  checkDue(stop?: () => boolean): Promise<number>
+  /** Before a product is deleted: refuses while a campaign still holds data of companies, and forgets the password of its mailbox. */
+  releaseProduct(productId: Id): void
+  /** The campaigns of a product with their counts, without any company in them. */
+  home(productId: Id): OutreachHome
+  notifyThrough(sink: NotificationSink): void
 }
 
 export interface CoreServices {
   /** The cloud copy's one active computer; absent means this computer is the active one. */
   desk?: DeskGate
+  outreach?: OutreachService
   /** The picture library (DEC-030); the draft input adds the pictures of a draft to it and reads them from it. */
   media?: MediaService
   agent?: AgentQuestions

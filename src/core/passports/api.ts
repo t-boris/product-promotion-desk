@@ -140,6 +140,8 @@ export function registerHandlers(core: Core, mod: PassportModule): void {
         const one = dependents.channels === 1
         throw new ApiError('conflict', `"${product.name}" still has ${dependents.channels} connected ${one ? 'channel. Remove it' : 'channels. Remove them'} first.`)
       }
+      // The data of companies leaves only through the cleanup, which reaches every copy of the database (REQ-030).
+      core.services.outreach?.releaseProduct(id)
       await analysis.stop(id)
       store.remove(id)
       core.log.info('passports', `Product deleted: ${product.name}`)

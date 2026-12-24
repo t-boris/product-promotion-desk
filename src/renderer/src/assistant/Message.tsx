@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react'
-import { ASSISTANT_SCREENS, CARD_LIMITS, termKey, type AssistantCard, type AssistantMessage, type AssistantWhere, type SearchEnd, type SearchSummary, type SummaryPoint, type TaughtTerm } from '../../../shared/assistant'
+import { ASSISTANT_SCREENS, CARD_LIMITS, termKey, type AssistantCard, type AssistantImprovement, type AssistantMessage, type AssistantWhere, type SearchEnd, type SearchSummary, type SummaryPoint, type TaughtTerm } from '../../../shared/assistant'
 import type { AssumptionState } from '../../../shared/research'
 import type { Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
@@ -46,6 +46,7 @@ export function Message({ product, message, actions, current, last, marked }: {
       {message.checked && <p className="muted small" data-testid="assistant-checked"><span>{message.checked.remembered ? 'Noted: you remember this' : 'Noted: worth repeating'}</span>: <span translate="no">{message.checked.term}</span></p>}
       {message.check && <Check productId={productId} message={message} actions={actions} live={live && last} />}
       {live && message.card && <StudyCard productId={productId} card={message.card} actions={actions} />}
+      {live && message.improvement && <Improvement productId={productId} messageId={message.id} item={message.improvement} />}
       {live && message.kind === 'text' && message.where && message.where !== 'research' && <WhereButton where={message.where} />}
       {picks && <div className="assist-picks">{message.picks.map((pick) => <Button key={pick} disabled={actions.busy} onClick={() => actions.say(pick)} data-testid="assistant-pick"><span translate="no">{pick}</span></Button>)}</div>}
       {current && last && live && !message.setAside && <div><Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.notNow', { productId: productId, proposalId: message.id }))} data-testid="assistant-not-now">Not now</Button></div>}
@@ -69,6 +70,34 @@ function Term({ productId, item, actions, live }: { productId: string; item: Tau
         <Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.term', { productId, key: termKey(item.term), state: 'remembered' }))} data-testid="assistant-lesson-known">I know this</Button>
       </div>}
     </section>
+  )
+}
+
+/** A proposal to improve Promotion Desk itself. Download is its only action. */
+function Improvement({ productId, messageId, item }: { productId: string; messageId: string; item: AssistantImprovement }) {
+  const [saved, setSaved] = useState<string | null>(null)
+  const [save, saving] = useAction(async () => {
+    const { path } = await call('assistant.improvement.save', { productId, messageId })
+    if (path) setSaved(path)
+  })
+  const screen = ASSISTANT_SCREENS.find((entry) => entry.id === item.where)
+  return (
+    <article className="assist-card" data-testid="assistant-improvement">
+      <h3>Improve Promotion Desk</h3>
+      <div className="row assist-gap"><Badge tone={item.kind === 'broken' ? 'bad' : 'info'}>{item.kind === 'broken' ? 'Something does not work' : 'Something is missing'}</Badge>{screen && <span className="muted">{screen.label}</span>}</div>
+      <p><strong translate="no">{item.title}</strong></p>
+      <dl>
+        <dt>What is wrong now</dt><dd translate="no">{item.problem}</dd>
+        <dt>Why it matters</dt><dd translate="no">{item.why}</dd>
+        <dt>What to change</dt><dd translate="no">{item.proposal}</dd>
+        <dt>How to check that it is done</dt><dd><ul translate="no">{item.check.map((line) => <li key={line}>{line}</li>)}</ul></dd>
+      </dl>
+      {item.basis === 'assistant' && <Hint>I concluded this from what the screens are for. Check that it is really missing.</Hint>}
+      <div className="row"><Button disabled={saving.busy} onClick={() => void save()} data-testid="assistant-improvement-save">Download as Markdown</Button></div>
+      {saved && <p className="muted small" role="status" data-testid="assistant-improvement-saved"><span>Saved</span>: <span translate="no">{saved}</span></p>}
+      <ErrorNote error={saving.error} />
+      <p className="hint">This is only a file for you: nothing is sent, and the application does not change by itself.</p>
+    </article>
   )
 }
 

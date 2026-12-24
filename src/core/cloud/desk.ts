@@ -7,13 +7,13 @@
 // (downloaded, the application starts again) → holder; elsewhere → (Take over now) → taking; holder → (a request seen, or Leave this
 // computer) → elsewhere; holder → (another computer took it over) → lost.
 
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ApiError } from '../../shared/api'
 import type { CloudHandover, CloudProgress, CloudView, DeskRole } from '../../shared/cloud'
 import type { Core } from '../core'
 import { getAutomation } from '../pipeline/lifecycle'
-import type { DeskGate } from '../services'
+import type { DeskCopies, DeskGate } from '../services'
 import { CloudError, type Desk } from './client'
 import { filesSignature } from './files'
 import { LEFT_BEHIND_FOLDER, type CloudLocalState } from './local'
@@ -87,6 +87,38 @@ export class DeskService implements DeskGate {
 
   acceptsNewWork(): boolean {
     return this.isActiveComputer() && this.handover === null
+  }
+
+  /** What a cleanup of a campaign needs to reach the copies in the cloud and the owner's other computers (REQ-030). */
+  readonly copies: DeskCopies = {
+    role: () => { const role = this.role(); return role === 'off' ? 'off' : role === 'holder' ? 'holder' : 'away' },
+    computer: () => ({ id: this.setup.identity.id, name: this.setup.identity.name }),
+    replace: () =>
+      this.exclusive(async () => {
+        // The new copy first: there is never a moment without one. A copy the last save left behind on this disk goes as well.
+        if (!(await this.saveInner({ force: true })) || this.role() !== 'holder') return false
+        const current = this.state().snapshotKey?.replace(/\.json$/, '.')
+        if (!current) return false
+        try {
+          const { client, folder } = this.setup
+          const older = (await client.list('snapshots/')).map((item) => item.key).filter((key) => !key.startsWith(current))
+          if (older.length > 0) for (const url of await client.sign('DELETE', older)) await client.remove(url)
+          rmSync(folder.work(), { recursive: true, force: true })
+          return true
+        } catch {
+          return false
+        }
+      }),
+    note: async (name) => {
+      const key = `notes/${name}.json`
+      if (!(await this.setup.client.list('notes/')).some((item) => item.key === key)) return null
+      const [url] = await this.setup.client.sign('GET', [key])
+      return JSON.parse((await this.setup.client.bytes(url as string)).toString('utf8')) as unknown
+    },
+    leaveNote: async (name, value) => {
+      const [url] = await this.setup.client.sign('PUT', [`notes/${name}.json`])
+      await this.setup.client.put(url as string, Buffer.from(JSON.stringify(value)))
+    }
   }
 
   // ───────────────────────────── what the screens see ─────────────────────────────
@@ -244,6 +276,8 @@ export class DeskService implements DeskGate {
     } else if (role === 'taking') {
       void this.exclusive(() => this.finishTaking())
     }
+    // A computer that was off cleans its own copies of campaigns cleaned elsewhere as soon as it starts, whoever holds the work now.
+    void this.core.services.outreach?.cleanUp().catch(() => undefined)
     this.arm()
   }
 

@@ -33,6 +33,8 @@ import type { CoreServices } from './services'
 import { SettingsStore } from './settings'
 import { TicketAuthority } from './tickets'
 import { registerModules } from './modules'
+import type { OutreachMailPort } from './outreach/mail-port'
+import type { SiteProbe } from './outreach/site'
 import type { ModelFile } from './transcribe/models'
 import type { CloudSetup } from './cloud/setup'
 
@@ -62,6 +64,10 @@ export interface CoreDeps {
   mediaTools?: MediaTools
   /** Read-only IMAP mail client (REQ-013, DEC-100); absent means IMAP sync/reading is unavailable in this environment. */
   mail?: MailPort
+  /** The working mailbox of the work with companies, apart from the read-only channel (REQ-030); absent means it cannot be connected here. */
+  outreachMail?: OutreachMailPort
+  /** Opens a site and asks its domain's records, to check what a letter names (REQ-028). */
+  siteProbe?: SiteProbe
   /** The program that turns speech into text on the computer and what it needs (Studio, DEC-103); without it transcription says it is unavailable. */
   transcription?: TranscriptionTools
   /** The files of the speech model, when they are not the published ones: a test points them at a server of its own. */
@@ -97,6 +103,8 @@ export class Core {
   readonly signInListener: SignInListener
   readonly mediaTools: MediaTools | null
   readonly mail: MailPort | null
+  readonly outreachMail: OutreachMailPort | null
+  readonly siteProbe: SiteProbe | null
   readonly transcriptionTools: TranscriptionTools | null
   readonly speechModelFiles: { speech: ModelFile; vad: ModelFile } | null
   readonly sleep: (ms: number) => Promise<void>
@@ -138,6 +146,8 @@ export class Core {
     this.signInListener = deps.signInListener ?? createSignInListener()
     this.mediaTools = deps.mediaTools ?? null
     this.mail = deps.mail ?? null
+    this.outreachMail = deps.outreachMail ?? null
+    this.siteProbe = deps.siteProbe ?? null
     this.transcriptionTools = deps.transcription ?? null
     this.speechModelFiles = deps.speechModelFiles ?? null
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))

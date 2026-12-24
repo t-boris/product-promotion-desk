@@ -5,6 +5,7 @@ import { ChannelsPage } from './Channels'
 import { FeedPage } from './Feed'
 import { InboxPage } from './Inbox'
 import { LogsPage } from './Logs'
+import { OutreachPage } from './Outreach'
 import { OverviewPage } from './Overview'
 import { PostsPage } from './Posts'
 import { ResearchPage } from './Research'
@@ -26,6 +27,7 @@ const SCREENS: Record<PageId, { label: string; component: ComponentType }> = {
   inbox: { label: 'Inbox', component: InboxPage },
   feed: { label: 'Feed', component: FeedPage },
   research: { label: 'Research', component: ResearchPage },
+  outreach: { label: 'Work with companies', component: OutreachPage },
   people: { label: 'People', component: PeoplePage },
   studio: { label: 'Studio', component: StudioPage },
   posts: { label: 'Posts', component: PostsPage },

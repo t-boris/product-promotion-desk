@@ -673,3 +673,7 @@
 - Rule: before building an addition and again before a release, look at `git status` and `git diff` of the feature's folder, and read
   every change that is not mine. The accepted decision and the preview win over my reading of a chat message.
 - Rule: a wish like "sometimes" is never left to the model: it then never happens. The program keeps the rhythm, the model the words.
+
+## Every commit of a feature carries "Feature: <slug>" (2026-12-24)
+- What happened: the commits of 1.12.0 had no `Feature: marketing-assistant` line, so MarkView found no delivered work and the feature stayed "active" after the release. The owner asked why nothing had changed.
+- Rule: attach the session, then write `Feature: <slug>` on a line of its own in every commit message of a feature (a bug: its id at the start). Right after a release ask for the status and tick the proven criteria, before starting the next feature.

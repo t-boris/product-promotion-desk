@@ -5,6 +5,7 @@ import { useCurrentProduct } from '../product-context'
 import { FEED_HREF } from '../route'
 import { EmptyState, ErrorNote, Loading, OpenFormsScope, Page, SegmentedControl } from '../ui'
 import { fixItemsFor, displayOrder, effectiveSelection, groupOf, inboxSections, moveSelection, needsDecision, newestFirst, rememberSeen, selectionAfterAction, selectionAfterDismiss, waitingElsewhere, type Seen } from './inbox/inbox-groups'
+import { CompaniesList } from './inbox/CompaniesList'
 import { FixList } from './inbox/FixList'
 import { GettingStarted } from './inbox/GettingStarted'
 import { InboxDetail } from './inbox/InboxDetail'
@@ -14,7 +15,7 @@ import { useLaunchCounts } from './products/LaunchPath'
 import { productLabels } from './products/product-labels'
 import './inbox/inbox.css'
 
-type Segment = 'decide' | 'fix'
+type Segment = 'decide' | 'fix' | 'companies'
 
 const NOTHING = 'New comments, drafts to approve and connection problems appear here.'
 
@@ -43,6 +44,7 @@ function InboxScreen() {
   const attention = useQuery('attention.list', undefined, ['attention', 'opportunities', 'channels', 'accounts'])
   const channels = useQuery('channels.list', undefined, ['channels'])
   const accounts = useQuery('accounts.list', undefined, ['accounts'])
+  const companies = useQuery('outreach.inbox', { productId: current?.id ?? '' }, ['outreach'], { skip: !current })
   const { state: automation, setPaused } = useAutomation()
   const { countsOf, loaded: countsLoaded } = useLaunchCounts()
   const [chosenSegment, setSegment] = useState<Segment | null>(null)
@@ -134,7 +136,9 @@ function InboxScreen() {
           onChange={setSegment}
           options={[
             { value: 'decide', label: rows.length > 0 ? `Decide (${waiting.size})` : 'Decide' },
-            { value: 'fix', label: problems.length > 0 ? `Fix (${problems.length})` : 'Fix' }
+            { value: 'fix', label: problems.length > 0 ? `Fix (${problems.length})` : 'Fix' },
+            // Shown when something came, so the Inbox of a product without letters to companies stays as it was.
+            ...(companies.data?.length || segment === 'companies' ? [{ value: 'companies' as const, label: companies.data?.length ? `Companies (${companies.data.length})` : 'Companies' }] : [])
           ]}
         />
       }
@@ -192,6 +196,13 @@ function InboxScreen() {
             </div>
           )}
         </>
+      )}
+
+      {!loading && segment === 'companies' && current && (
+        <div className="inbox-scroll">
+          <ErrorNote error={companies.error} />
+          <CompaniesList productId={current.id} items={companies.data ?? []} />
+        </div>
       )}
 
       {!loading && segment === 'fix' && (

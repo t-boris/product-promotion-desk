@@ -17,6 +17,7 @@ import { AiError, type AiTask } from '../ports'
 import type { SearchEnded } from '../services'
 import { factsKey, productFacts, type Fact } from './facts'
 import { chatTask, openSteps, plain, proposalTask, readChat, readProposal, readSummary, summaryTask, type SummaryInput } from './prompts'
+import { improvementFile } from './improvement'
 import { AssistantStore, type MessageData } from './store'
 
 /** Written by the program for a product nobody has described: there is nothing for the AI to think about yet (REQ-002). */
@@ -256,7 +257,7 @@ export class Assistant {
         read: readChat(new Set(memory.map((entry) => entry.id)), this.store.terms(productId), pending?.term ?? null)
       }
     }, (value) => {
-      this.store.settle(productId, answerId, { status: 'done', body: value.reply, data: { question: value.question, picks: value.picks, where: value.where, terms: value.terms,
+      this.store.settle(productId, answerId, { status: 'done', body: value.reply, data: { question: value.question, picks: value.picks, where: value.where, terms: value.terms, improvement: value.improvement,
         check: value.check ? { term: value.check, skipped: false } : null, checked: value.checked ? { term: pending!.term, remembered: value.checked === 'remembered' } : null } })
       this.store.taught(value.terms, value.check)
       for (const key of value.knows) this.store.setTerm(key, 'remembered')
@@ -320,6 +321,19 @@ export class Assistant {
         .catch((error: unknown) => this.core.log.warn('assistant', `The search of a new study ended early: ${error instanceof Error ? error.message : String(error)}`))
     }
     return { studyId }
+  }
+
+  // ───────────── improving the application ─────────────
+
+  /** Writes the proposal of a message to a file the owner chooses. */
+  async saveImprovement(raw: Id, messageId: Id): Promise<{ path: string | null }> {
+    const productId = this.product(raw)
+    const row = this.store.row(productId, messageId)
+    const { improvement } = parseJson<MessageData>(row?.data, {})
+    if (!row || row.forgotten || !improvement) throw new ApiError('not_found', 'This proposal is no longer in the conversation.')
+    if (!this.core.mediaTools) throw new ApiError('unavailable', 'A file cannot be saved from here.')
+    const { name, text } = improvementFile(improvement, { version: this.core.appVersion, day: localDayKey(new Date(row.createdAt)), language: this.core.settings.app().language })
+    return { path: await this.core.mediaTools.save({ bytes: Buffer.from(text, 'utf8') }, name) }
   }
 
   // ───────────── after a search ─────────────

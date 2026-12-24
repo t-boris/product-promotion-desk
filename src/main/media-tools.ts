@@ -51,10 +51,11 @@ export class ElectronMediaTools implements MediaTools {
   /** The Save dialog, in the Downloads folder with the proposed name; the file (or the bytes) is written only after the owner pressed Save. */
   async save(source: { path: string } | { bytes: Buffer }, suggestedName: string): Promise<string | null> {
     const extension = extname(suggestedName).slice(1)
+    const text = extension === 'md'
     const options = {
-      title: 'Save the picture',
+      title: text ? 'Save the text' : 'Save the picture',
       defaultPath: join(app.getPath('downloads'), suggestedName),
-      filters: extension ? [{ name: 'Picture', extensions: [extension] }] : undefined
+      filters: extension ? [{ name: text ? 'Markdown' : 'Picture', extensions: [extension] }] : undefined
     }
     const window = BrowserWindow.getFocusedWindow()
     const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)

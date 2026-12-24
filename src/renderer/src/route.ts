@@ -2,9 +2,10 @@
 // goes, which product a link names) live in one place and are tested without the interface (DEC-037).
 
 import type { ApiEvent } from '../../shared/api'
+import { OUTREACH_TABS, type OutreachTab } from '../../shared/outreach'
 
 /** The screens of the main menu in the order of the sidebar; Log and Settings are pinned to its bottom. */
-export const PAGE_IDS = ['overview', 'review', 'inbox', 'feed', 'research', 'people', 'studio', 'posts', 'channels', 'accounts', 'setup', 'logs', 'settings'] as const
+export const PAGE_IDS = ['overview', 'review', 'inbox', 'feed', 'research', 'outreach', 'people', 'studio', 'posts', 'channels', 'accounts', 'setup', 'logs', 'settings'] as const
 export type PageId = (typeof PAGE_IDS)[number]
 
 export function isPageId(value: string | undefined): value is PageId {
@@ -453,4 +454,41 @@ export function storyAsked(hash: string): string | null {
 /** The hash a `navigate` event from the main process asks the window to show (the "Settings…" menu item), or null for any other event or a malformed hash. */
 export function navigateHashOf(event: ApiEvent): string | null {
   return event.type === 'navigate' && /^#\/\S*$/.test(event.hash) ? event.hash : null
+}
+
+/** Link to the work with companies: the list, one campaign, or one of its tabs. */
+export function outreachHref(campaignId?: string | null, tab?: OutreachTab | 'import', companyId?: string): string {
+  if (!campaignId) return '#/outreach'
+  return `#/outreach/${encodeURIComponent(campaignId)}${tab ? `/${tab}` : ''}${companyId ? `?${new URLSearchParams({ company: companyId }).toString()}` : ''}`
+}
+
+/** Link to the new campaign: from a study's conclusion, or on the way to linking letters that were sent before. */
+export function outreachNewHref(from: { studyId?: string; linking?: boolean } = {}): string {
+  const query = new URLSearchParams()
+  if (from.studyId) query.set('study', from.studyId)
+  if (from.linking) query.set('then', 'import')
+  const text = query.toString()
+  return `#/outreach/new${text ? `?${text}` : ''}`
+}
+
+export interface OutreachRoute {
+  creating: boolean
+  studyId: string | null
+  /** The letters are linked right after the campaign is made. */
+  linking: boolean
+  campaignId: string | null
+  /** The tab named by the address; null lets the campaign choose the one with the next step. */
+  tab: OutreachTab | null
+  importing: boolean
+  companyId: string | null
+}
+
+export function parseOutreachHash(hash: string): OutreachRoute {
+  const none: OutreachRoute = { creating: false, studyId: null, linking: false, campaignId: null, tab: null, importing: false, companyId: null }
+  const route = resolveRoute(hash)
+  if (route.page !== 'outreach') return none
+  const { segments, query } = splitHash(route.hash)
+  const [, second, third] = segments
+  if (second === 'new') return { ...none, creating: true, studyId: query.get('study')?.trim() || null, linking: query.get('then') === 'import' }
+  return { ...none, campaignId: idOf(second), tab: OUTREACH_TABS.find((tab) => tab === third) ?? null, importing: third === 'import', companyId: query.get('company')?.trim() || null }
 }

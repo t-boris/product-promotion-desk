@@ -70,6 +70,39 @@ describe('the marketing assistant', () => {
     expect((await call('assistant.seen', { productId })).unseen).toBe(false)
   })
 
+  it('leads to the work with companies, and is told only the counts of a campaign', async () => {
+    const made = await call('outreach.create', { productId, input: { title: 'Prototype', question: 'Will an agency give a task?', decision: 'Go on?', criterion: null } } as ApiMethods['outreach.create'][0])
+    await call('outreach.company.save', { productId, campaignId: made.campaign.id, id: null, input: { name: 'Alpha Studio', domain: 'alpha.test' } } as ApiMethods['outreach.company.save'][0])
+    app.engine.on('assistant.first', JSON.stringify(step('Write to agencies', { step: 'offer', where: 'outreach' })))
+    expect((await open()).proposal).toMatchObject({ proposal: { where: 'outreach' } })
+    const { prompt } = asked('assistant.first')[0]!
+    expect(prompt).toContain('Will an agency give a task?; state: active; companies: 1')
+    expect(prompt).not.toMatch(/Alpha Studio|alpha\.test/)
+  })
+
+  it('offers a proposal to improve the application as a file, saves it on a press only, and keeps a failure to the owner\'s word', async () => {
+    const saved: { name: string; text: string }[] = []
+    let where: string | null = '/tmp/proposal.md'
+    Object.assign(app.core, { mediaTools: { save: async (source: { bytes: Buffer }, name: string) => { if (where) saved.push({ name, text: source.bytes.toString('utf8') }); return where } } })
+    app.core.settings.updateApp({ language: 'ru' })
+    expect((await say('Привет')).messages.at(-1)!.improvement).toBeNull()
+    const improvement = { kind: 'broken', title: 'Список цен: сравнение', where: 'outreach', problem: 'Цены негде сравнить.', why: 'Без этого не выбрать предложение.', proposal: 'Показать цены рядом.', check: ['Открыть экран', 'Увидеть цены'], basis: 'assistant' }
+    const message = (await say('Как сравнить цены?', { improvement })).messages.at(-1)!
+    // The assistant cannot have seen a failure by itself.
+    expect(message.improvement).toMatchObject({ kind: 'missing', basis: 'assistant', where: 'outreach' })
+    expect(saved).toHaveLength(0)
+    expect(await call('assistant.improvement.save', { productId, messageId: message.id })).toEqual({ path: where })
+    expect(saved[0]!.name).toBe('promotion-desk-список-цен-сравнение.md')
+    expect(saved[0]!.text).toContain('# Список цен: сравнение\n')
+    expect(saved[0]!.text).toContain('- [ ] Увидеть цены')
+    expect(saved[0]!.text).not.toMatch(/What is wrong|Something is|Work with companies/)
+    where = null
+    expect(await call('assistant.improvement.save', { productId, messageId: message.id })).toEqual({ path: null })
+    expect((await say('Это не работает', { improvement: { ...improvement, basis: 'owner' } })).messages.at(-1)!.improvement).toMatchObject({ kind: 'broken' })
+    expect(asked('assistant.chat').at(-1)!.prompt).toContain('Offered a proposal to improve Promotion Desk: "Список цен')
+    await expect(call('assistant.improvement.save', { productId, messageId: 'none' })).rejects.toThrow('no longer in the conversation')
+  })
+
   it('does not repeat a failed first word by itself and offers Retry', async () => {
     app.engine.scripts.delete('assistant.first')
     expect(await open()).toMatchObject({ proposalState: 'failed', proposal: null, proposalError: 'No scripted answer for assistant.first' })

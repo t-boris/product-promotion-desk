@@ -342,3 +342,10 @@ describe('the account line after the work moved to this computer', () => {
     )
   })
 })
+
+describe('suggestions of the Overview', () => {
+  it('counts the drafts that wait in Russian', () => {
+    expect(translateText('Decide on 7 drafts that wait for you', 'ru')).toBe('Ждут вашего решения: 7 черновиков')
+    expect(translateText('Decide on 1 draft that waits for you', 'ru')).toBe('Ждут вашего решения: 1 черновик')
+  })
+})

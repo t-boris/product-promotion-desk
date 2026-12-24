@@ -45,6 +45,13 @@ const GLYPHS = {
       <path d="M1.75 13c.4-2.3 2.1-3.75 4.25-3.75S9.85 10.7 10.25 13M10.5 3.6a2.1 2.1 0 0 1 0 3.8M11.75 9.6c1.3.5 2.2 1.7 2.5 3.4" />
     </>
   ),
+  // Work with companies: a briefcase.
+  outreach: (
+    <>
+      <rect x="1.75" y="4.75" width="12.5" height="8.5" rx="1.5" />
+      <path d="M5.75 4.75v-1.5a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v1.5M1.75 8.5h12.5M8 7.75v1.5" />
+    </>
+  ),
   // The Studio: a light bulb, where ideas for posts are kept.
   studio: (
     <>

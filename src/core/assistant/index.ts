@@ -16,6 +16,7 @@ export function register(core: Core): void {
     'assistant.stop': ({ productId }) => assistant.stop(productId),
     'assistant.seen': ({ productId }) => assistant.seen(productId),
     'assistant.card.create': ({ productId, cardId, start }) => assistant.create(productId, cardId, start === true),
+    'assistant.improvement.save': ({ productId, messageId }) => assistant.saveImprovement(productId, messageId),
     'assistant.memory.save': ({ productId, id, text }) => assistant.saveMemory(productId, id, text),
     'assistant.memory.forget': ({ productId, id }) => assistant.forget(productId, id),
     'assistant.term': ({ productId, key, state }) => assistant.term(productId, key, state),

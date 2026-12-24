@@ -1,0 +1,156 @@
+import { useState } from 'react'
+import type { CampaignBrief, Cleanup, CriterionEvent, OutreachHome } from '../../../shared/outreach'
+import type { Id, Product } from '../../../shared/types'
+import { call, useAction, useQuery } from '../hooks'
+import { usePaging } from '../list-paging'
+import { outreachHref, outreachNewHref, parseOutreachHash } from '../route'
+import { Badge, Button, Card, Disclosure, EmptyState, ErrorNote, Hint, Loading, formatTime, useMainVariant } from '../ui'
+import { useHash } from '../use-hash'
+import { ProductScreen } from './ProductScreen'
+import { ShowMore } from './ShowMore'
+import { EVENT_LABEL, NEXT_LABEL, STATE_LABEL, STATE_TONE } from './outreach/labels'
+import { Choice, Note, Table, Text, entries } from './outreach/parts'
+import { Workspace } from './outreach/Workspace'
+import './outreach.css'
+
+export function OutreachPage() {
+  return (
+    <ProductScreen title="Work with companies" subtitle="From a question about a buyer to a repeat order" nextStage={false}>
+      {(product) => <Campaigns product={product} />}
+    </ProductScreen>
+  )
+}
+
+function Campaigns({ product }: { product: Product }) {
+  const route = parseOutreachHash(useHash())
+  if (route.creating) return <NewCampaign key={route.studyId ?? 'own'} productId={product.id} studyId={route.studyId} linking={route.linking} />
+  if (route.campaignId) return <Workspace key={route.campaignId} productId={product.id} campaignId={route.campaignId} route={route} />
+  return <CampaignList productId={product.id} />
+}
+
+export function cleanupLine(cleanup: Cleanup | null): string {
+  if (!cleanup) return ''
+  if (cleanup.finishedAt) return 'Only the figures are left'
+  if (cleanup.computers.length > 0) return 'The cleanup waits for another computer'
+  return 'The cleanup is not finished'
+}
+
+function CampaignList({ productId }: { productId: Id }) {
+  const home = useQuery('outreach.home', { productId }, ['outreach'])
+  if (home.error) return <ErrorNote error={home.error} />
+  if (!home.data) return <Loading what="Loading campaigns" />
+  if (home.data.campaigns.length === 0) {
+    return (
+      <EmptyState
+        title="No campaigns yet"
+        art="list"
+        action={
+          <>
+            <Button variant="primary" onClick={() => (window.location.hash = outreachNewHref())} data-testid="outreach-new">Start with a question</Button>
+            <Button onClick={() => (window.location.hash = outreachNewHref({ linking: true }))} data-testid="outreach-link-first">Link sent letters</Button>
+            <a className="btn" href="#/research">Take a conclusion from Research</a>
+          </>
+        }
+      >
+        Start with a question, or link the letters you have already sent yourself. Neither a study nor a list of companies is needed for that.
+      </EmptyState>
+    )
+  }
+  return <CampaignTable home={home.data} />
+}
+
+function CampaignTable({ home }: { home: OutreachHome }) {
+  const variant = useMainVariant()
+  const paged = usePaging(home.campaigns, '')
+  return (
+    <div className="stack">
+      <Card
+        title="Campaigns"
+        actions={
+          <>
+            <Button onClick={() => (window.location.hash = outreachNewHref({ linking: true }))} data-testid="outreach-link-first">Link sent letters</Button>
+            <Button variant={variant} icon="plus" onClick={() => (window.location.hash = outreachNewHref())} data-testid="outreach-new">New campaign</Button>
+          </>
+        }
+      >
+        <Table label="Campaigns" head={['Campaign and question', 'State', 'Companies', 'Answered', 'Next step']} testId="outreach-list">
+          {paged.visible.map((c) => (
+            <tr key={c.id}>
+              <td>
+                <a href={outreachHref(c.id)} translate="no" className="outreach-name">{c.title}</a>
+                <div className="muted small" translate="no">{c.question}</div>
+              </td>
+              <td><Badge tone={c.cleanup && !c.cleanup.finishedAt ? 'warn' : STATE_TONE[c.state]}>{STATE_LABEL[c.state]}</Badge></td>
+              <td className="outreach-number">{c.companies}</td>
+              <td className="outreach-number">{c.replied}</td>
+              <td>
+                {c.state === 'cleaned' ? cleanupLine(c.cleanup) : c.state === 'closed' ? <><span>The data of companies is deleted on</span> <span>{formatTime(c.cleanupAt)}</span></> : (
+                  <>
+                    <div>{NEXT_LABEL[c.next]}</div>
+                    {c.nextCheckAt && <div className="muted small"><span>Next mail check</span> <span>{formatTime(c.nextCheckAt)}</span></div>}
+                    {c.windowEndsAt && <div className="muted small"><span>The period ends</span> <span>{formatTime(c.windowEndsAt)}</span></div>}
+                  </>
+                )}
+              </td>
+            </tr>
+          ))}
+        </Table>
+        <ShowMore hidden={paged.hidden} total={paged.total} onMore={paged.more} testId="outreach-list-more" />
+      </Card>
+      <Hint>Campaigns belong to this product only. A mailbox shared with another product never opens its campaigns here.</Hint>
+    </div>
+  )
+}
+
+const DETAILS = [
+  ['geography', 'Geography'], ['researchLanguage', 'Language of the study'], ['letterLanguage', 'Language of the letters'], ['companyType', 'Type of company'], ['buyerRole', 'Role of the buyer'], ['trigger', 'Reason to write now']
+] as const
+
+function NewCampaign({ productId, studyId, linking }: { productId: Id; studyId: Id | null; linking: boolean }) {
+  const study = useQuery('research.get', { productId, studyId: studyId ?? '' }, [], { skip: !studyId })
+  const analysis = useQuery('research.analysis', { productId, studyId: studyId ?? '' }, [], { skip: !studyId })
+  if (studyId && (study.error || analysis.error)) return <ErrorNote error={study.error ?? analysis.error} />
+  if (studyId && (!study.data || !analysis.data)) return <Loading what="Loading study" />
+  const decision = analysis.data?.decisions[0]
+  const from = study.data && { question: study.data.question, decision: decision?.nextTest || decision?.decision || study.data.pendingDecision, geography: study.data.geography, researchLanguage: study.data.language, version: study.data.version }
+  return <NewCampaignForm productId={productId} studyId={studyId} linking={linking} from={from ?? null} />
+}
+
+function NewCampaignForm({ productId, studyId, linking, from }: { productId: Id; studyId: Id | null; linking: boolean; from: { question: string; decision: string; geography: string; researchLanguage: string; version: number } | null }) {
+  const [brief, setBrief] = useState<Partial<CampaignBrief>>({ title: '', question: from?.question ?? '', decision: from?.decision ?? '', geography: from?.geography ?? '', researchLanguage: from?.researchLanguage ?? '' })
+  const [event, setEvent] = useState<CriterionEvent | ''>('')
+  const [threshold, setThreshold] = useState('1')
+  const [days, setDays] = useState('14')
+  const [save, saving] = useAction(async () => {
+    const view = await call('outreach.create', { productId, input: { ...brief, ...(studyId ? { studyId } : {}), criterion: event ? { event, threshold: Number(threshold), windowDays: Number(days) } : null } })
+    window.location.hash = outreachHref(view.campaign.id, linking ? 'import' : undefined)
+  })
+  const set = (key: keyof CampaignBrief) => (value: string) => setBrief((now) => ({ ...now, [key]: value }))
+  const missing = !brief.question?.trim() ? 'Write the question. Without it the result cannot be judged.' : !brief.title?.trim() || !brief.decision?.trim() ? 'The campaign needs a name and the decision you want to make.' : null
+  return (
+    <Card title="New campaign" className="outreach-narrow">
+      <form className="outreach-form" onSubmit={(e) => { e.preventDefault(); if (!missing && !saving.busy) void save() }} data-testid="outreach-new-form">
+        {from && <Note>The question, the assumptions and the conclusion of the study come along. If the study changes later, you are asked which version to keep. People from its discussions never become recipients.</Note>}
+        <Text label="Name" value={brief.title ?? ''} onChange={set('title')} testId="outreach-title" />
+        <Text label="Question" value={brief.question ?? ''} onChange={set('question')} rows={3} hint="What you want to learn about the buyer." testId="outreach-question" />
+        <Text label="Decision you want to make" value={brief.decision ?? ''} onChange={set('decision')} rows={2} testId="outreach-decision" />
+        <Disclosure title="Details, can wait">
+          <div className="outreach-fields">
+            {DETAILS.map(([key, label]) => <Text key={key} label={label} value={brief[key] ?? ''} onChange={set(key)} />)}
+          </div>
+          <div className="outreach-fields">
+            <Choice label="What must happen to go on" value={event} onChange={setEvent} options={[['', 'Decide later'], ...entries(EVENT_LABEL)]} />
+            {event && <Text label="In how many companies" type="number" value={threshold} onChange={setThreshold} />}
+            {event && <Text label="In how many days" type="number" value={days} onChange={setDays} />}
+          </div>
+        </Disclosure>
+        <ErrorNote error={saving.error} />
+        <div className="row outreach-form-actions">
+          {missing && <Hint>{missing}</Hint>}
+          <Button onClick={() => (window.location.hash = outreachHref())}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={!!missing || saving.busy} data-testid="outreach-create">Create campaign</Button>
+        </div>
+      </form>
+    </Card>
+  )
+}

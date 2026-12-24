@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Превью — Работа с компаниями</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+
+<!-- Glyphs of the product (icons.tsx) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 16 16"><path d="M3 13.25V8.5M8 13.25V3.25M13 13.25V6.5"/></symbol>
+  <symbol id="i-review" viewBox="0 0 16 16"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="1.75"/><path d="M2.25 6.5h11.5M5.25 1.75v3M10.75 1.75v3M5.5 10.25l1.75 1.5 3.25-3.25"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.5 4 3.75h8l1.75 5.75v2.25c0 .7-.55 1.25-1.25 1.25h-9c-.7 0-1.25-.55-1.25-1.25z"/><path d="M2.25 9.5h3.2l.8 1.75h3.5l.8-1.75h3.2"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 16 16"><path d="M3.25 3.25c5.5 0 9.5 4 9.5 9.5M3.25 7.25c3.3 0 5.5 2.2 5.5 5.5M3.75 12.75h.01"/></symbol>
+  <symbol id="i-research" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+  <symbol id="i-company" viewBox="0 0 16 16"><path d="M2.5 13.75V3.5c0-.7.5-1.25 1.25-1.25h4.5c.7 0 1.25.55 1.25 1.25v10.25M9.5 6.5h2.75c.7 0 1.25.55 1.25 1.25v6M1.5 13.75h13M5 5.25h2M5 8h2M5 10.75h2M11.5 9.25h.01M11.5 11.5h.01"/></symbol>
+  <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.25"/><path d="M1.75 13c.4-2.3 2.1-3.75 4.25-3.75S9.85 10.7 10.25 13M10.5 3.6a2.1 2.1 0 0 1 0 3.8M11.75 9.6c1.3.5 2.2 1.7 2.5 3.4"/></symbol>
+  <symbol id="i-studio" viewBox="0 0 16 16"><path d="M5.75 10.5C4.5 9.7 3.75 8.35 3.75 6.75a4.25 4.25 0 0 1 8.5 0c0 1.6-.75 2.95-2 3.75v1.25h-4.5zM6.5 14.25h3"/></symbol>
+  <symbol id="i-posts" viewBox="0 0 16 16"><path d="M14.25 1.75 1.75 7.1l5.1 2.05 2.05 5.1zM14.25 1.75 6.85 9.15"/></symbol>
+  <symbol id="i-channels" viewBox="0 0 16 16"><circle cx="3.75" cy="8" r="1.5"/><circle cx="12.25" cy="3.75" r="1.5"/><circle cx="12.25" cy="12.25" r="1.5"/><path d="M5.1 7.3 10.9 4.5M5.1 8.7 10.9 11.5"/></symbol>
+  <symbol id="i-accounts" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="6.6" r="2.1"/><path d="M4.3 12.3c.9-1.45 2.2-2.2 3.7-2.2s2.8.75 3.7 2.2"/></symbol>
+  <symbol id="i-setup" viewBox="0 0 16 16"><path d="M2.5 4.5h5.75M11.75 4.5h1.75M2.5 11.5h1.75M7.75 11.5h5.75"/><circle cx="10" cy="4.5" r="1.75"/><circle cx="6" cy="11.5" r="1.75"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 16 16"><path d="M6.25 4h7.5M6.25 8h7.5M6.25 12h7.5M3 4h.01M3 8h.01M3 12h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 16 16"><path d="M12.68 6.24 14.51 6.92V9.08L12.68 9.76 12.55 10.06 13.37 11.84 11.84 13.37 10.06 12.55 9.76 12.68 9.08 14.51H6.92L6.24 12.68 5.94 12.55 4.16 13.37 2.63 11.84 3.45 10.06 3.32 9.76 1.49 9.08V6.92L3.32 6.24 3.45 5.94 2.63 4.16 4.16 2.63 5.94 3.45 6.24 3.32 6.92 1.49H9.08L9.76 3.32 10.06 3.45 11.84 2.63 13.37 4.16 12.55 5.94Z"/><circle cx="8" cy="8" r="2.1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.75 3.75v8.5M10.25 3.75v8.5"/></symbol>
+  <symbol id="i-updown" viewBox="0 0 16 16"><path d="M5.5 6.25 8 3.75l2.5 2.5M5.5 9.75 8 12.25l2.5-2.5"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 16 16"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75"/><path d="m2.25 4.5 5.75 4.25 5.75-4.25"/></symbol>
+</svg>
+
+<!-- Reviewer navigation: not part of the application. Filled by preview.js -->
+<header class="pv-bar">
+  <div class="pv-line"><b class="pv-name">Превью</b><nav id="pv-screens" aria-label="Экраны"></nav><button id="pv-theme" type="button">Тема</button></div>
+  <div class="pv-line"><nav id="pv-states" aria-label="Состояния экрана"></nav></div>
+  <p id="pv-note">Для переключения экранов нужен JavaScript.</p>
+</header>
+
+<div class="shell">
+<aside class="sidebar">
+  <div class="sidebar-band"><span class="traffic"><i></i><i></i><i></i></span><span class="icon-btn"><svg class="icon"><use href="#i-sidebar"/></svg></span></div>
+  <div class="brand"><span class="brand-mark"><span></span><span></span><span></span></span><span>Promotion Desk</span></div>
+  <div class="switcher">
+    <button class="switcher-trigger" id="switcher" type="button" aria-expanded="false"><span class="switcher-name"><span data-s="!list-empty !market-empty !companies-empty">FairBuild</span><span data-s="list-empty market-empty companies-empty">Новый продукт</span></span><svg class="icon icon-sm"><use href="#i-updown"/></svg></button>
+    <div class="switcher-pop" id="switcher-pop" hidden><a class="switcher-item" href="#list">FairBuild</a><a class="switcher-item" href="#list-empty">Новый продукт</a></div>
+  </div>
+  <nav aria-label="Разделы">
+    <div class="nav-group">
+      <span class="nav-item"><svg class="icon"><use href="#i-overview"/></svg><span>Обзор</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-review"/></svg><span>На проверку</span></span>
+      <a class="nav-item" data-n="inbox" href="#inbox"><svg class="icon"><use href="#i-inbox"/></svg><span>Входящие</span><span class="count" data-s="inbox* replies-events replies-review replies-stop">3</span></a>
+      <span class="nav-item"><svg class="icon"><use href="#i-feed"/></svg><span>Лента</span></span>
+      <a class="nav-item" data-n="research" href="#research"><svg class="icon"><use href="#i-research"/></svg><span>Исследования</span></a>
+      <a class="nav-item" data-n="companies" href="#list"><svg class="icon"><use href="#i-company"/></svg><span>Работа с компаниями</span></a>
+      <span class="nav-item"><svg class="icon"><use href="#i-people"/></svg><span>Люди</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-studio"/></svg><span>Студия</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-posts"/></svg><span>Посты</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-channels"/></svg><span>Каналы</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-accounts"/></svg><span>Аккаунты</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-setup"/></svg><span>Настройка</span></span>
+    </div>
+    <div class="nav-group nav-foot">
+      <span class="nav-item"><svg class="icon"><use href="#i-logs"/></svg><span>Журнал</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-settings"/></svg><span>Настройки</span></span>
+    </div>
+  </nav>
+</aside>
+
+<div class="main">
+<header class="topbar">
+  <div class="tb-lead"><span class="badge">v1.11.0</span><span class="status-group"><span class="topbar-label">ИИ-движок</span><span class="tb-value"><span class="dot good"></span>Claude Code</span></span></div>
+  <div class="tb-trail"><span class="status-pill"><span class="dot good" data-s="!cleanup-restore"></span><span class="dot warn" data-s="cleanup-restore"></span><span class="status-words"><span data-s="!cleanup-restore">Автоматизация работает</span><span data-s="cleanup-restore">Проверка почты ждёт очистки</span></span></span><button class="btn btn-toolbar" type="button"><svg class="icon"><use href="#i-pause"/></svg>Пауза</button><span class="segmented lang-switch"><span class="segmented-option">EN</span><span class="segmented-option on">RU</span></span></div>
+</header>
+
+<main class="content"><div class="page">
+
+<!-- ═════════ СПИСОК КАМПАНИЙ ═════════ -->
+<div class="page-head" data-s="list*">
+  <div><h1>Работа с компаниями</h1><p class="muted">От вопроса о покупателе до повторного заказа</p></div>
+  <div class="row" data-s="list"><a class="btn" href="#import-params">Связать отправленные письма</a><a class="btn btn-primary" href="#new"><svg class="icon"><use href="#i-plus"/></svg>Новая кампания</a></div>
+</div>
+<section data-s="list" class="card">
+  <div class="card-head"><h2>Кампании FairBuild</h2></div>
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Кампания и вопрос</th><th>Состояние</th><th class="num">Компании</th><th class="num">Ответили</th><th>Следующее действие</th></tr></thead>
+    <tbody>
+      <tr><td><a href="#replies"><b>Прототип для встречи агентства</b></a><div class="muted">Даст ли агентство задачу для ближайшей встречи?</div></td><td><span class="badge badge-info">Ждём ответов</span></td><td class="num">8</td><td class="num">0</td><td>Проверка в 13:58<div class="muted">окно до 7 января</div></td></tr>
+      <tr><td><a href="#market"><b>Интеграции с CRM</b></a><div class="muted">Кто передаёт интеграции подрядчику?</div></td><td><span class="badge badge-warn">Пауза</span></td><td class="num">0</td><td class="num">—</td><td>Возобновить исследование</td></tr>
+      <tr><td><a href="#closed"><b>Пробная закрытая кампания</b></a><div class="muted">Пример состояния</div></td><td><span class="badge">Закрыта</span></td><td class="num">8</td><td class="num">1</td><td>Очистка начнётся 15 апреля 2027</td></tr>
+      <tr><td><a href="#cleanup-mac"><b>Пробная кампания в очистке</b></a><div class="muted">Пример состояния</div></td><td><span class="badge badge-warn">Очистка не завершена</span></td><td class="num">8</td><td class="num">1</td><td>Запустить приложение на Mac Studio</td></tr>
+      <tr><td><a href="#cleaned"><b>Пробная очищенная кампания</b></a><div class="muted">Пример состояния</div></td><td><span class="badge">Данные удалены</span></td><td class="num">8</td><td class="num">1</td><td class="muted">Только сводные показатели</td></tr>
+    </tbody>
+  </table></div>
+</section>
+<p class="hint" data-s="list">Здесь только кампании продукта FairBuild. Общий почтовый ящик не открывает кампании другого продукта.</p>
+
+<section data-s="list-empty" class="empty fill">
+  <svg class="icon empty-art"><use href="#i-company"/></svg><strong>Кампаний пока нет</strong>
+  <p>Начните с вопроса или свяжите письма, которые уже отправили сами. Исследование и список компаний для этого не нужны.</p>
+  <div class="empty-action"><a class="btn btn-primary" href="#import-connect">Связать отправленные письма</a><a class="btn" href="#new">Начать с вопроса</a><a class="btn" href="#research">Взять вывод из «Исследований»</a></div>
+</section>
+<section data-s="list-loading" class="card" aria-busy="true"><div class="row muted"><span class="ai-ring"></span>Загружаем кампании…</div><div class="skel"></div><div class="skel w70"></div><div class="skel w50"></div></section>
+<section data-s="list-foreign" class="empty fill"><svg class="icon empty-art"><use href="#i-company"/></svg><strong>Кампания недоступна в этом продукте</strong><p>Ссылка ведёт к кампании, которая не принадлежит FairBuild. Её данные не показаны.</p><div class="empty-action"><a class="btn" href="#list">К кампаниям FairBuild</a></div></section>
+
+<!-- ═════════ ВХОД ИЗ ИССЛЕДОВАНИЙ ═════════ -->
+<section data-s="research" class="stack gap4">
+  <div class="page-head"><div><h1>Исследования</h1><p class="muted">Вопросы о покупателях, их истории и ваши решения</p></div></div>
+  <div class="card"><h2>В какой момент агентству нужна внешняя разработка?</h2><p class="muted">FairBuild · США, английский · обновлено 23 декабря</p>
+    <div class="tabs"><span class="tab">Допущения</span><span class="tab">Вопросы</span><span class="tab">Ответы</span><span class="tab">Статистика</span><span class="tab active">Выводы</span></div></div>
+  <div class="card"><div class="card-head"><h2>Вывод · версия 2</h2><span class="badge badge-good">Решение владельца</span></div>
+    <p>Проверить бесплатный прототип одной функции для конкретной встречи агентства.</p>
+    <p class="muted">Подборка помогает выбрать эксперимент. Размер рынка и вероятность покупки она не показывает.</p>
+    <div class="row"><a class="btn btn-primary" href="#new-research">Создать кампанию из вывода</a><span class="hint">Перейдут вопрос, допущения и вывод версии 2. Участники обсуждений не станут адресатами.</span></div></div>
+</section>
+
+<!-- ═════════ НОВАЯ КАМПАНИЯ ═════════ -->
+<section data-s="new*" class="narrow stack gap4">
+  <div><a href="#list">‹ Работа с компаниями</a><h1>Новая кампания · FairBuild</h1></div>
+  <div class="note" data-s="new-research">Связано с исследованием «В какой момент агентству нужна внешняя разработка?», версия 2 от 23 декабря. Если вывод изменится, приложение предложит сравнить версии.</div>
+  <div class="card">
+    <label class="field"><span class="field-label">Название</span><input class="input" value="Прототип для встречи агентства"></label>
+    <label class="field"><span class="field-label">Вопрос</span><textarea class="input" data-s="!new-error">Даст ли агентство задачу для ближайшей встречи, если предложить одну бесплатную функцию под его брендом?</textarea><textarea class="input invalid" data-s="new-error" aria-label="Вопрос" placeholder="Что вы хотите узнать о покупателе?"></textarea><span class="hint bad" data-s="new-error">Напишите вопрос. Без него нельзя оценить результат.</span></label>
+    <label class="field"><span class="field-label">Какое решение вы примете</span><input class="input" value="Предлагать ли следующую бесплатную пробу"></label>
+  </div>
+  <details class="disclosure" open><summary>Уточнения <span class="disclosure-aside">можно заполнить позже</span></summary><div class="disclosure-body"><div class="form-row">
+    <label class="field"><span class="field-label">География</span><input class="input" value="США"></label>
+    <label class="field"><span class="field-label">Язык исследования и писем</span><select class="input"><option>Английский</option></select></label>
+    <label class="field"><span class="field-label">Тип компании</span><input class="input" value="Маркетинговое или веб-агентство"></label>
+    <label class="field"><span class="field-label">Роль покупателя</span><input class="input" value="Отвечает за презентацию проекта"></label>
+    <label class="field"><span class="field-label">Повод для обращения</span><input class="input" value="Готовится встреча с клиентом"></label>
+    <label class="field"><span class="field-label">Период наблюдения</span><input class="input" value="14 дней"></label>
+  </div><label class="field"><span class="field-label">Критерий продолжения</span><input class="input" value="Хотя бы одно агентство даёт задачу и дату встречи"></label></div></details>
+  <div class="row end"><a class="btn" href="#list">Отмена</a><a class="btn btn-primary" href="#market" data-s="!new-error">Создать кампанию</a><button class="btn btn-primary" disabled data-s="new-error">Создать кампанию</button></div>
+</section>
+
+<!-- ═════════ ИМПОРТ ═════════ -->
+<section data-s="import*" class="stack gap4">
+  <div><a href="#list">‹ Работа с компаниями</a><h1>Связать отправленные письма</h1><p class="muted">Приложение только читает почту. Новые письма и черновики не создаются.</p></div>
+  <ol class="steps"><li data-step="1">Ящик</li><li data-step="2">Где искать</li><li data-step="3">Сверка</li><li data-step="4">Готово</li></ol>
+
+  <div class="card narrow" data-s="import-connect"><h2>Подключите рабочий Gmail</h2>
+    <label class="field"><span class="field-label">Ожидаемый адрес отправителя</span><input class="input" value="boris@fairbuildstudio.com"></label>
+    <p>Сейчас нужно только чтение переписки кампании. Черновики можно включить позже отдельной кнопкой.</p>
+    <p class="muted">Этот ящик подключается отдельно. Действующий почтовый канал не изменится.</p>
+    <div class="note warn"><b>Облачная копия включена.</b> Переписка кампании попадёт в неё вместе с остальной работой и покинет этот компьютер. Через 90 дней после закрытия кампании начнётся удаление и из облака.</div>
+    <div class="row end"><a class="btn" href="#mail-wrong">Показать другой аккаунт</a><a class="btn btn-primary" href="#import-params">Подключить чтение</a></div></div>
+
+  <div class="card narrow" data-s="import-params import-search import-none"><div class="card-head"><h2>Где искать</h2><span class="badge badge-good">boris@fairbuildstudio.com · чтение</span></div>
+    <div class="form-row"><label class="field"><span class="field-label">С</span><input class="input" value="24.12.2026"></label><label class="field"><span class="field-label">По</span><input class="input" value="24.12.2026"></label></div>
+    <label class="field"><span class="field-label">Домены адресатов</span><textarea class="input">echosurgemarketing.com, stifel-marcin.com, revelmarketing.com, suncitymarketing.org, creoa.net, webologyworx.com, fuze.agency, mattdeocreative.com</textarea></label>
+    <label class="field"><span class="field-label">Слова в теме</span><input class="input" value="Complimentary prototype"></label>
+    <div class="row end" data-s="import-params"><a class="btn btn-primary" href="#import-matches">Найти письма</a></div>
+    <div class="row between" data-s="import-search"><span class="row"><span class="ai-ring"></span>Ищем в «Отправленных»… найдено 5</span><a class="btn" href="#import-params">Остановить</a></div>
+    <div class="note warn" data-s="import-none"><b>Подходящих писем не найдено.</b><br>«Отправленные» за 24 декабря прочитаны полностью. Проверьте период, домены и ящик. Компанию можно добавить вручную, но без подтверждения отправки.<div class="row mt"><a class="btn" href="#import-params">Изменить условия</a><a class="btn" href="#companies-add">Добавить компанию</a></div></div></div>
+
+  <div data-s="import-matches import-ambiguous" class="stack gap4">
+    <div class="note warn" data-s="import-ambiguous"><b>Одно совпадение нужно решить.</b> Адресат письма WebologyWORX отличается от адреса на карточке. Пока вы не решите, отправка не будет засчитана.<div class="row mt"><button class="btn">Связать с WebologyWORX</button><button class="btn">Не связывать</button><a class="btn btn-quiet accent" href="#import-ambiguous">Открыть оригинал</a></div></div>
+    <div class="card"><div class="card-head"><h2>Найдено 8 писем</h2><label class="check"><input type="checkbox" checked>Выбрать все</label></div>
+    <div class="scroll-x"><table class="table"><thead><tr><th></th><th>Компания</th><th>Адресат</th><th>Группа</th><th>Отправлено, Чикаго</th><th>Предложение</th><th>Совпадение</th></tr></thead><tbody>
+      <tr><td><input type="checkbox" checked aria-label="EchoSurge"></td><td><b>EchoSurge</b></td><td>Jay Weeks</td><td>Первая</td><td>24 дек, 11:32</td><td>Версия 3</td><td><span class="badge badge-good">Точное</span></td></tr>
+      <tr><td><input type="checkbox" checked aria-label="Stifel Marcin"></td><td><b>Stifel Marcin</b></td><td>Andrew Stifel</td><td>Первая</td><td>24 дек, 11:32</td><td>Версия 3</td><td><span class="badge badge-good">Точное</span></td></tr>
+      <tr><td><input type="checkbox" checked aria-label="Revel"></td><td><b>Revel</b></td><td>Andy Maciejewski</td><td>Первая</td><td>24 дек, 11:32</td><td>Версия 3</td><td><span class="badge badge-good">Точное</span></td></tr>
+      <tr><td><input type="checkbox" checked aria-label="Sun City Marketing"></td><td><b>Sun City Marketing</b></td><td>Dan, через команду</td><td>Резерв</td><td>24 дек, 11:32</td><td>Версия 3</td><td><span class="badge badge-good">Точное</span></td></tr>
+      <tr><td><input type="checkbox" checked aria-label="Creoa"></td><td><b>Creoa</b></td><td>Logan Bilodeau</td><td>Резерв</td><td>24 дек, 11:32</td><td>Версия 3</td><td><span class="badge badge-good">Точное</span></td></tr>
+      <tr><td><input type="checkbox" checked aria-label="WebologyWORX"></td><td><b>WebologyWORX</b></td><td>Karl Mueller</td><td>Резерв</td><td>24 дек, 11:32</td><td>Версия 3</td><td><span class="badge badge-good" data-s="import-matches">Точное</span><span class="badge badge-warn" data-s="import-ambiguous">Другой адресат</span></td></tr>
+      <tr><td><input type="checkbox" checked aria-label="FUZE"></td><td><b>FUZE</b></td><td>Цифровая команда</td><td>Резерв</td><td>24 дек, 11:32</td><td><select class="input" aria-label="Версия предложения"><option>Версия 3</option><option>Редакция неизвестна</option></select></td><td><span class="badge badge-good">Точное</span></td></tr>
+      <tr><td><input type="checkbox" checked aria-label="Matt Deo Creative"></td><td><b>Matt Deo Creative</b></td><td>Matt</td><td>Резерв</td><td>24 дек, 11:32</td><td>Версия 3</td><td><span class="badge badge-good">Точное</span></td></tr>
+    </tbody></table></div>
+    <details class="more"><summary>Что сохранится у отправки EchoSurge</summary><dl class="kv"><dt>From</dt><dd>boris@fairbuildstudio.com</dd><dt>To</dt><dd>рабочий адрес (скрыт в макете)</dd><dt>Тема</dt><dd>Complimentary prototype for EchoSurge’s next client presentation</dd><dt>Message-ID</dt><dd>есть</dd><dt>Цепочка</dt><dd>есть · <a href="#import-matches">открыть в Gmail</a></dd><dt>Срок</dt><dd>Удаление начнётся через 90 дней после закрытия кампании</dd></dl></details>
+    <p class="hint">Для уже отправленных писем почтовый адрес и формулировка отказа не требуются.</p></div>
+    <div class="row end"><span class="hint grow">3 компании из первой группы + 5 из резерва</span><a class="btn btn-primary" href="#import-done" data-s="import-matches">Связать 8 писем</a><button class="btn btn-primary" disabled data-s="import-ambiguous">Сначала решите 1 совпадение</button></div>
+  </div>
+
+  <div class="card narrow" data-s="import-done"><h2>8 писем связаны с 8 компаниями</h2><p>Исходное деление сохранено: 3 в первой группе, 5 в резерве. Доставка неизвестна.</p>
+    <h3>Как проверять ответы дальше</h3>
+    <label class="check"><input type="radio" name="watch" checked>Promotion Desk, каждые 2 часа по Чикаго</label><label class="check"><input type="radio" name="watch">Оставить внешнюю проверку</label>
+    <div class="note warn">Внешняя проверка каждые два часа уже настроена. Приложение не может её выключить. Пока работают обе, уведомления могут повторяться.</div>
+    <div class="row end"><a class="btn btn-primary" href="#replies-checking">Проверить ответы с 24 декабря, 11:32</a></div></div>
+  <div class="card narrow" data-s="import-repeat"><h2>Новых отправок нет</h2><p>Найдены те же 8 писем. В кампании по-прежнему 8 компаний и 8 отправок.</p><div class="row end"><a class="btn btn-primary" href="#replies">Открыть кампанию</a></div></div>
+</section>
+
+<!-- ═════════ ШАПКА КАМПАНИИ ═════════ -->
+<section class="card camp-head" data-s="market* offer* compan* letters* mailed replies* result* mail-* close*">
+  <div class="row between top">
+    <div class="grow"><a href="#list">‹ Работа с компаниями</a><h1>Прототип для встречи агентства</h1><p>Даст ли агентство задачу для ближайшей встречи, покажет ли результат клиенту и вернётся ли с платной работой?</p></div>
+    <div class="row">
+      <a class="btn btn-quiet" href="#replies-paused" data-s="!replies-paused !closed !close-early">Пауза</a><a class="btn btn-quiet" href="#close" data-s="!closed !close-early">Закрыть…</a>
+      <span class="badge" data-s="closed close-early">Закрыта</span>
+      <a class="btn btn-primary" href="#replies-checking" data-s="companies company-card mailed replies replies-events result result-interest result-gap">Проверить сейчас</a>
+      <a class="btn btn-primary" href="#replies" data-s="replies-paused">Возобновить</a>
+      <a class="btn btn-primary" href="#mail-off" data-s="replies-access">Восстановить доступ</a>
+      <a class="btn btn-primary" href="#letters-confirm" data-s="letters letters-confirm">Сохранить 8 черновиков…</a>
+      <a class="btn btn-primary" href="#letters-confirm-skip" data-s="letters-missing letters-confirm-skip">Сохранить черновики…</a>
+      <button class="btn btn-primary" disabled data-s="letters-address">Сохранить черновики…</button>
+    </div>
+  </div>
+  <dl class="head-meta">
+    <div><dt>Продукт</dt><dd>FairBuild</dd></div>
+    <div><dt>Предложение</dt><dd><a href="#offer-version">Версия 3 · бесплатный прототип</a></dd></div>
+    <div><dt>Рабочий ящик</dt><dd><a href="#mail-read" data-s="!mail-off !mail-wrong !mail-disconnected !market-empty !companies-empty">boris@fairbuildstudio.com</a><a href="#mail-off" data-s="mail-off mail-wrong mail-disconnected market-empty companies-empty">Не подключён</a></dd></div>
+    <div><dt>Последняя успешная проверка</dt><dd><span data-s="!replies-events !replies-review !replies-stop !result-* !close* !letters* !mail-off !mail-wrong !market-empty !companies-empty">24 дек, 11:58 · Чикаго</span><span data-s="result-export">24 дек, 11:58 · Чикаго</span><span data-s="replies-events replies-review replies-stop result-interest result-decision">28 дек, 14:00 · Чикаго</span><span data-s="result-met result-stale result-gap">7 янв, 12:00 · Чикаго</span><span data-s="result-trial result-moved result-money">12 янв, 18:00 · Чикаго</span><span data-s="close*">15 янв, 10:00 · Чикаго</span><span class="muted" data-s="letters* mail-off mail-wrong market-empty companies-empty">Ещё не было</span></dd></div>
+  </dl>
+  <div class="metrics" data-s="!letters* !replies-events !replies-review !replies-stop !result-* !mail-off !mail-wrong !close* !market-empty !companies-empty"><div><b>8</b><span>компаний</span></div><div><b>8</b><span>отправок</span></div><div><b>0</b><span>найденных ответов</span></div><div><b>0</b><span>найденных возвратов</span></div><div><b class="words">Неизвестна</b><span>доставка</span></div></div>
+  <div class="metrics" data-s="result-export"><div><b>8</b><span>компаний</span></div><div><b>8</b><span>отправок</span></div><div><b>0</b><span>найденных ответов</span></div><div><b>0</b><span>найденных возвратов</span></div><div><b class="words">Неизвестна</b><span>доставка</span></div></div>
+  <div class="metrics" data-s="letters*"><div><b>8</b><span>выбранных компаний</span></div><div><b data-s="!letters-stopped">8</b><b data-s="letters-stopped">7</b><span>писем</span></div><div><b>0</b><span>отправок</span></div></div>
+  <div class="metrics" data-s="replies-events replies-review result-interest result-decision close*"><div><b>1 из 8</b><span>ответившая компания</span></div><div><b>2</b><span>сообщения человека</span></div><div><b>1</b><span>автоответ</span></div><div><b>1</b><span>окончательный возврат</span></div><div><b>0</b><span>конкретных задач</span></div></div>
+  <div class="metrics" data-s="replies-stop"><div><b>2 из 8</b><span>ответившие компании</span></div><div><b>3</b><span>сообщения человека</span></div><div><b>1</b><span>автоответ</span></div><div><b>1</b><span>окончательный возврат</span></div><div><b>0</b><span>конкретных задач</span></div></div>
+  <div class="metrics" data-s="result-met result-trial result-moved result-stale result-money"><div><b>8</b><span>отправок</span></div><div><b>2 из 8</b><span>ответившие компании</span></div><div><b>1</b><span>задача с датой встречи</span></div><div data-s="!result-money"><b>0</b><span>подтверждённых показов</span></div><div data-s="result-money"><b>1</b><span>подтверждённый показ</span></div></div>
+  <div class="metrics" data-s="result-gap"><div><b>8</b><span>отправок</span></div><div><b class="words">Нет данных</b><span>ответы: проверка неполная</span></div><div><b>1</b><span>окончательный возврат</span></div></div>
+  <p class="hint" data-s="replies companies* company-card market offer* mailed result !companies-empty">Источник: рабочий Gmail. Срез охватывает 26 минут после отправки и ничего не говорит о спросе.</p>
+  <p class="hint warn" data-s="replies-offline replies-access">Показаны последние подтверждённые значения. Новая проверка не завершена.</p>
+  <nav class="tabs" aria-label="Разделы кампании"><a class="tab" data-t="market" href="#market">Рынок</a><a class="tab" data-t="offer" href="#offer">Предложение</a><a class="tab" data-t="companies" href="#companies">Компании</a><a class="tab" data-t="letters" href="#letters">Письма</a><a class="tab" data-t="replies" href="#replies">Ответы</a><a class="tab" data-t="result" href="#result">Результат</a></nav>
+</section>
+
+<!-- ═════════ ПОЧТА ═════════ -->
+<section data-s="mail-*" class="stack gap4">
+  <div class="error-note" data-s="mail-wrong"><b>Открыт другой ящик.</b> Ожидался boris@fairbuildstudio.com, Gmail вернул personal@example.com. Переписка не прочитана, черновики не записаны.<div class="row mt"><a class="btn btn-primary" href="#mail-read">Выбрать другой аккаунт</a></div></div>
+  <div class="note" data-s="mail-disconnected">Ящик отключён. Проверки и запись остановлены, локальный ключ удалён. Письма в Gmail остались на месте. <a href="#mail-disconnected">Управлять разрешениями Google</a></div>
+  <div class="note warn" data-s="mail-off mail-disconnected"><b>Облачная копия включена.</b> После подключения переписка кампании попадёт в неё вместе с остальной работой и покинет этот компьютер.</div>
+  <div class="card"><div class="card-head"><h2>Рабочий ящик кампании</h2><span class="badge" data-s="mail-off mail-disconnected">Не подключён</span><span class="badge badge-bad" data-s="mail-wrong">Не тот аккаунт</span><span class="badge badge-good" data-s="mail-read mail-drafts mail-full">Подключён</span></div>
+    <dl class="kv"><dt>Продукт</dt><dd>FairBuild</dd><dt>Ожидается</dt><dd>boris@fairbuildstudio.com</dd><dt>Подключён</dt><dd><span data-s="mail-off mail-disconnected">—</span><span data-s="mail-wrong">personal@example.com</span><span data-s="mail-read mail-drafts mail-full">boris@fairbuildstudio.com · подтверждено Gmail</span></dd><dt>Псевдоним</dt><dd>Не используется</dd></dl>
+    <div class="rows sep-top">
+      <div class="group-row"><div><b>1. Читать переписку кампании</b><div class="muted">Отправленные, ответы и уведомления о недоставке</div></div><a class="btn btn-primary" href="#mail-read" data-s="mail-off mail-disconnected">Подключить чтение</a><span class="badge" data-s="mail-wrong">Остановлено</span><span class="badge badge-good" data-s="mail-read mail-drafts mail-full">Включено</span></div>
+      <div class="group-row"><div><b>2. Создавать и обновлять свои черновики</b><div class="muted">Включается отдельно. Для импорта и проверки ответов не требуется.</div></div><button class="btn" disabled data-s="mail-off mail-wrong mail-disconnected">Сначала чтение</button><a class="btn" href="#mail-drafts" data-s="mail-read mail-drafts">Включить…</a><span class="row" data-s="mail-full"><span class="badge badge-good">Включено</span><a class="btn btn-quiet" href="#mail-read">Выключить</a></span></div>
+      <div class="group-row"><div><b>Отправлять письма</b><div class="muted">Такой команды в приложении нет. Письма отправляете вы в Gmail.</div></div><span class="badge">Недоступно</span></div>
+    </div>
+    <div class="row end" data-s="mail-read mail-drafts mail-full"><a class="btn btn-danger" href="#mail-disconnected">Отключить ящик</a></div></div>
+  <p class="hint">Действующий почтовый канал продукта работает отдельно и остаётся только для чтения.</p>
+</section>
+
+<!-- ═════════ РЫНОК ═════════ -->
+<section data-s="market*" class="stack gap4">
+  <div class="empty fill" data-s="market-empty"><svg class="icon empty-art"><use href="#i-research"/></svg><strong>Рынок ещё не изучен</strong><p>Приложение предложит запросы и покажет план до поиска. Если письма уже отправлены, этот шаг можно пропустить.</p><div class="empty-action"><a class="btn btn-primary" href="#market-running">Составить план поиска</a><a class="btn" href="#import-params">Связать отправленные письма</a></div></div>
+  <div class="card" data-s="market-running"><div class="row between"><h2 class="row"><span class="ai-ring"></span>Ищем свидетельства · 3 из 5 запросов</h2><a class="btn" href="#market-partial">Остановить</a></div><ul class="plain-list"><li>agency website maintenance overflow contractor — готово</li><li>site:reddit.com/r/agency outsourcing CRM integrations — готово</li><li>turn down web development projects technical partner — готово</li><li class="muted">interactive prototype agency pitch before signing — читаем</li><li class="muted">agency no spec work — ожидает</li></ul><p class="hint">Поиск ничего не публикует и не отправляет.</p></div>
+  <div class="note warn" data-s="market-partial"><b>Результат неполный.</b> Одна страница недоступна, одна прочитана частично. Они отмечены в источниках и не считаются отрицательным ответом. <a href="#market-running">Повторить для двух страниц</a></div>
+  <div class="note warn" data-s="market-stale"><b>Исследование изменилось: версия 3.</b> Кампания по-прежнему опирается на версию 2. Отправленные письма сохраняют исходный контекст.<div class="row mt"><button class="btn">Сравнить версии</button><button class="btn btn-quiet">Оставить версию 2</button></div></div>
+  <div data-s="!market-empty" class="stack gap4">
+    <div class="card"><div class="card-head"><h2>Где есть основания для проверки</h2><a href="#offer">Сравнить предложения</a></div><div class="cols3">
+      <div><h3>Правки готового сайта</h3><p class="pro">За: у студии бывает очередь мелких работ</p><p class="con">Против: нужен доступ к чужому коду</p><p class="unk">Неизвестно: бюджет субподряда</p></div>
+      <div><h3>Интеграции</h3><p class="pro">За: часть агентств привлекает специалистов</p><p class="con">Против: вопрос на форуме не означает найм</p><p class="unk">Неизвестно: кто принимает работу</p></div>
+      <div class="chosen"><h3>Прототип для показа <span class="badge badge-good">Выбор владельца</span></h3><p class="pro">За: функцию можно показать без доступа к коду</p><p class="con">Против: агентство может сделать её само</p><p class="unk">Неизвестно: заплатит ли за следующую работу</p></div>
+    </div></div>
+    <div class="card"><div class="card-head"><h2>Источники</h2><div class="row"><button class="btn">Добавить ссылку</button><a class="btn" href="#market-running">Повторить поиск</a></div></div>
+      <div class="scroll-x"><table class="table"><thead><tr><th>Источник</th><th>Кто и что говорит</th><th>Что можно вывести</th><th>Отношение</th></tr></thead><tbody>
+        <tr><td><b>Avengr</b><div class="muted">2 страницы, 1 компания</div></td><td>Услуга от $350 в месяц и вакансия с очередью правок</td><td>Есть предложение и поиск исполнителя. Оплата не подтверждена.</td><td><span class="badge badge-good">За правки</span></td></tr>
+        <tr><td><b>ANA и 4A’s, 2023</b><div class="muted">120 сотрудников агентств</div></td><td>63% сообщили о бесплатной передаче идей, стратегий или креатива</td><td>Не показывает долю покупателей рабочих прототипов.</td><td><span class="badge">Неясно</span></td></tr>
+        <tr><td><b>r/agency</b><div class="muted">обсуждение</div></td><td>Участники спорят о пользе макета до разговора</td><td>Есть возражения к холодному предложению.</td><td><span class="badge badge-warn">Против показа</span></td></tr>
+        <tr><td><b>Демо для Airbnb</b><div class="muted">портфолио</div></td><td>Демо сопровождало проигранный конкурс</td><td>Показ состоялся. Влияние на итог неизвестно.</td><td><span class="badge">Неясно</span></td></tr>
+        <tr data-s="market-partial"><td><b>HubSpot Community</b><div class="muted">прочитано частично</div></td><td>Вопрос об отраслевой интеграции</td><td>Вывод не сделан</td><td><span class="badge badge-warn">Неполно</span></td></tr>
+        <tr data-s="market-partial"><td><b>Clutch</b><div class="muted">страница недоступна</div></td><td>—</td><td>—</td><td><span class="badge badge-bad">Не прочитано</span></td></tr>
+      </tbody></table></div><p class="hint">Отношение предложил ИИ. <a href="#market">Исправить разметку</a></p></div>
+  </div>
+</section>
+
+<!-- ═════════ ПРЕДЛОЖЕНИЕ ═════════ -->
+<section data-s="offer*" class="stack gap4">
+  <nav class="tabs" aria-label="Предложение"><a class="tab" data-x="offer" href="#offer">Сравнение</a><a class="tab" data-x="offer-version" href="#offer-version">Версия и критерий</a><a class="tab" data-x="offer-site" href="#offer-site">Сайт и бренд</a></nav>
+  <div class="card" data-s="offer"><h2>Сравнение по одинаковым признакам</h2><div class="scroll-x"><table class="table"><thead><tr><th></th><th>Изменение сайта</th><th>Интеграция</th><th class="col-on">Прототип для показа</th></tr></thead><tbody>
+    <tr><th>Заказчик</th><td>Студия с очередью правок</td><td>SEO- или PPC-агентство</td><td class="col-on">Агентство перед встречей</td></tr>
+    <tr><th>Повод</th><td>Мелкая правка</td><td>Оценка проекта</td><td class="col-on">Нужно согласовать спорное правило</td></tr>
+    <tr><th>Чем обходятся сейчас</th><td>Сотрудник или GoWP</td><td>Специалист</td><td class="col-on">Своя команда, Bolt</td></tr>
+    <tr><th>Нужный доступ</th><td>Код, сборка, публикация</td><td>CRM и данные</td><td class="col-on">Не нужен</td></tr>
+    <tr><th>Частота</th><td class="muted">Неизвестно</td><td class="muted">Неизвестно</td><td class="col-on muted">Неизвестно</td></tr>
+    <tr><th>Подтверждённые затраты</th><td class="muted">Нет данных</td><td class="muted">Нет данных</td><td class="col-on muted">Нет данных</td></tr>
+    <tr><th>Когда вернуться</th><td>Появится платная правка</td><td>Передадут конкретное правило</td><td class="col-on">Проверяем сейчас</td></tr>
+  </tbody></table></div><p><b>Почему выбран прототип.</b> Агентству не нужно открывать код или рассказывать о внутренней работе до того, как оно получит пользу.</p></div>
+  <div class="cols2" data-s="offer-version"><div class="card"><div class="card-head"><h2>Версия 3</h2><button class="btn">Создать версию 4</button></div><dl class="kv"><dt>Обещаем</dt><dd>Одну работающую функцию для показа клиенту</dd><dt>Входит</dt><dd>Вымышленные данные, бренд агентства</dd><dt>Не входит</dt><dd>Рабочий код, реальные данные, готовая платформа</dd><dt>Цена</dt><dd>Бесплатно, без обязательств</dd><dt>Роль ИИ</dt><dd>Помогает в разработке. Для Revel нужно согласие.</dd><dt>Просим взамен</dt><dd>Отзыв после встречи</dd><dt>Одно действие</dt><dd>Предложить ближайшую встречу</dd></dl><p class="hint">Отправленные письма остаются с версией 3, даже если условия изменятся.</p></div>
+    <div class="card"><div class="card-head"><h2>Критерий успеха</h2><span class="badge badge-warn">Задан после отправки</span></div><p><b>За 14 дней хотя бы одно агентство даёт конкретную задачу и дату встречи.</b></p><p>Окно: 24 декабря – 7 января. Считаем компании.</p><ul class="plain-list"><li>Задача без даты: недостаточно</li><li>Дата без задачи: недостаточно</li><li>«Пришлите пример»: интерес, но ещё не задача</li></ul><p class="hint">Для этих восьми писем оценка ретроспективная. Перед расширением нужен подтверждённый показ. Оплата оценивается отдельно.</p></div></div>
+  <div class="stack gap4" data-s="offer-site offer-address">
+    <div class="card" data-s="offer-address"><div class="card-head"><h2>Почтовый адрес для писем</h2><span class="badge badge-bad">Не выбран</span></div>
+      <div class="error-note"><b>Запись черновиков в Gmail заблокирована.</b> В каждом письме должен быть почтовый адрес. Тексты можно готовить и без него.</div>
+      <label class="field"><span class="field-label">Почтовый адрес для публикации</span><textarea class="input" placeholder="Улица, дом, город, штат, индекс, страна"></textarea></label>
+      <div class="note warn">Этот адрес увидят все получатели писем. Приложение не подставляет его само.</div>
+      <div class="row end"><a class="btn btn-primary" href="#offer-site">Использовать в письмах</a></div></div>
+    <div class="card" data-s="offer-site"><div class="card-head"><h2>Обязательно в каждом письме</h2><a class="btn" href="#offer-address">Изменить адрес…</a></div><div class="rows">
+      <div class="group-row"><div><b>Почтовый адрес</b><div class="muted">100 Example Street, Example City · образец для макета, виден получателям</div></div><span class="badge badge-good">Выбран</span></div>
+      <div class="group-row"><div><b>Формулировка отказа</b><div class="muted" lang="en">If you would prefer not to hear from me again, please reply and let me know.</div></div><span class="badge">Образец текста</span></div></div>
+      <p class="hint">Правило одинаково для всех стран и кампаний, отключить его нельзя. Приложение проверяет только наличие, а не соответствие закону.</p></div>
+    <div class="note warn" data-s="offer-site"><b>Адреса сайта показали разный результат.</b> Одна проверка www.fairbuildstudio.com вернула страницу Coming Soon. Повторите её перед записью писем со ссылкой.<div class="row mt"><button class="btn">Проверить ещё раз</button></div></div>
+    <div class="card"><h2>Сайт и канал ответа</h2><div class="scroll-x"><table class="table"><thead><tr><th>Что проверено</th><th>Результат</th><th>Когда</th></tr></thead><tbody><tr><td>fairbuildstudio.com</td><td><span class="badge badge-good">HTTPS, нужный текст</span></td><td>24 дек, 10:50</td></tr><tr><td>www.fairbuildstudio.com</td><td><span class="badge badge-warn">200, но Coming Soon</span></td><td>24 дек, 10:50</td></tr><tr><td>Адрес в форме</td><td><span class="badge badge-good">Совпадает</span> получение не проверено</td><td>24 дек, 10:52</td></tr><tr><td>MX, SPF, DKIM, DMARC</td><td><span class="badge">Неизвестно</span></td><td>—</td></tr></tbody></table></div></div>
+    <div class="cols2"><div class="card"><h2>Домен</h2><div class="rows"><div class="group-row"><div><b>fairbuildstudio.com</b><div class="muted">Итоговый выбор владельца</div></div><span class="badge badge-good">Подключён</span></div><div class="group-row"><div><b>fairbuild.dev</b><div class="muted">Риск путаницы с одноимённым сервисом</div></div><span class="badge">Не выбран</span></div></div></div><div class="card"><h2>Примеры</h2><div class="rows"><div class="group-row"><div><b>Software mill</b><div class="muted">Показывает процесс, работающей функции нет</div></div><span class="badge badge-warn">Симуляция</span></div><div class="group-row"><div><b>Подборщик товаров</b><div class="muted">Локальный архив, ссылку вставить нельзя</div></div><span class="badge">Локально</span></div></div></div></div>
+    <details class="disclosure"><summary>Бриф для сайта</summary><div class="disclosure-body"><p>Аудитория: агентства перед встречей с клиентом. Первый экран показывает одно действие, рядом объяснены бесплатная проба, её границы и способ связаться.</p></div></details></div>
+</section>
+
+<!-- ═════════ КОМПАНИИ ═════════ -->
+<section data-s="companies*" class="stack gap4">
+  <div class="empty fill" data-s="companies-empty"><svg class="icon empty-art"><use href="#i-company"/></svg><strong>Компаний пока нет</strong><p>Найдите их по открытым страницам услуг и кейсов или добавьте известную компанию вручную.</p><div class="empty-action"><button class="btn btn-primary">Найти компании</button><a class="btn" href="#companies-add">Добавить вручную</a></div></div>
+  <div class="error-note" data-s="companies-blocked"><b>Creoa: контакт с Logan Bilodeau запрещён.</b> Адресат просил больше не писать. Запрет действует на его адрес во всех кампаниях FairBuild и сохраняется при повторном импорте.</div>
+  <div class="card" data-s="!companies-empty"><div class="card-head"><div class="segmented" id="group-filter"><button class="segmented-option on" data-f="all">Все 8</button><button class="segmented-option" data-f="1">Первая группа 3</button><button class="segmented-option" data-f="2">Резерв 5</button></div><div class="row"><button class="btn">Найти ещё</button><a class="btn" href="#companies-add">Добавить</a></div></div>
+    <div class="scroll-x"><table class="table"><thead><tr><th>Компания</th><th>Почему может пригодиться</th><th>Что неизвестно</th><th>Решение</th><th>Состояние</th></tr></thead><tbody id="company-rows">
+      <tr data-g="1"><td><a href="#company-card"><b>EchoSurge</b></a><div class="muted">Jay Weeks</div></td><td>MILLHOG предлагает основной и запасной инструмент</td><td>Передадут ли пример внешнему исполнителю</td><td>Первая группа</td><td><span class="badge badge-info">Отправлено</span></td></tr>
+      <tr data-g="1"><td><b>Stifel Marcin</b><div class="muted">Andrew Stifel</div></td><td>Приложение для производителя провода</td><td>Готовится ли похожая встреча</td><td>Первая группа</td><td><span class="badge badge-info">Отправлено</span></td></tr>
+      <tr data-g="1"><td><b>Revel</b><div class="muted">Andy Maciejewski</div></td><td>eDiscover и опубликованная политика ИИ</td><td>Согласны ли на применение ИИ</td><td>Первая группа</td><td><span class="badge badge-info">Отправлено</span></td></tr>
+      <tr data-g="2"><td><b>Sun City Marketing</b><div class="muted">Dan, через команду</div></td><td>Быстрый показ сайта подрядчику</td><td>Успеет ли партнёр к встрече</td><td>Резерв</td><td><span class="badge badge-info">Отправлено</span></td></tr>
+      <tr data-g="2"><td><b>Creoa</b><div class="muted">Logan Bilodeau</div></td><td>Home Value Tool</td><td>Нужна ли логика сверх макета</td><td>Резерв</td><td><span class="badge badge-info" data-s="!companies-blocked">Отправлено</span><span class="badge badge-bad" data-s="companies-blocked">Не писать</span></td></tr>
+      <tr data-g="2"><td><b>WebologyWORX</b><div class="muted">Karl Mueller</div></td><td>Отраслевое решение MenuWORX</td><td>Какие правила порций важны</td><td>Резерв</td><td><span class="badge badge-info">Отправлено</span></td></tr>
+      <tr data-g="2"><td><b>FUZE</b><div class="muted">Цифровая команда</div></td><td>Публично описывает подход к конкурсам</td><td>Подойдёт ли показ до оценки работ</td><td>Резерв</td><td><span class="badge badge-info">Отправлено</span></td></tr>
+      <tr data-g="2"><td><b>Matt Deo Creative</b><div class="muted">Matt</div></td><td>Walnut Ridge Venue и интерактивные показы</td><td>Применим ли опыт дизайнера к агентствам</td><td>Резерв</td><td><span class="badge badge-info">Отправлено</span></td></tr>
+      <tr data-s="companies-blocked"><td><b>EchoSurge</b><div class="muted">второй адрес</div></td><td>Найден ещё один источник</td><td>—</td><td>Исключена</td><td><span class="badge badge-warn">Повтор компании</span></td></tr>
+      <tr data-s="companies-blocked"><td><b>Пример Studio</b><div class="muted">вымышленная компания</div></td><td>Подходящий кейс</td><td>Рабочий адрес</td><td>Отложена</td><td><span class="badge badge-warn">Адрес не подтверждён</span></td></tr>
+    </tbody></table></div><p class="hint">Группа показывает исходный план. Письма отправлены всем восьми.</p></div>
+</section>
+<section data-s="company-card" class="stack gap4"><div class="row between"><h2>EchoSurge</h2><a href="#companies">Все компании</a></div><div class="co-grid">
+  <div class="card"><h3>Почему выбрали</h3><dl class="dl"><dt>Публичный кейс</dt><dd>MILLHOG для Esco: основной и запасной инструмент</dd><dt>Адресат</dt><dd>Jay Weeks · роль сверена на странице команды</dd><dt>Адрес</dt><dd>Личный деловой · 24 дек</dd><dt>Домен</dt><dd>echosurgemarketing.com</dd><dt>Свидетельства</dt><dd>2 источника, 1 компания</dd></dl><div class="note warn">Риск: команда может делать прототипы сама.</div><label class="field"><span class="field-label">Решение</span><select class="input"><option>Первая группа</option><option>Резерв</option><option>Отложить</option><option>Исключить с причиной</option></select></label></div>
+  <div class="card"><h3>Предложение и история</h3><p>Изменить две характеристики и сравнить подходящие товары из вымышленного каталога.</p><p class="muted">Версия 3 · бесплатно · под брендом EchoSurge</p><ol class="timeline"><li><b>23 дек</b> Компания выбрана владельцем</li><li><b>24 дек, 11:32</b> Письмо отправлено <a href="#mailed">Открыть</a></li><li><b>24 дек, 11:58</b> Ответов и возвратов не найдено</li><li class="muted">Показ и заказы: нет подтверждённых событий</li></ol></div>
+  <div class="card next"><h3>Что дальше</h3><p><b>Ждать ответа</b></p><p>Напоминание владельцу — не раньше 31 декабря, если проверки будут полными.</p><p class="muted">Основание: проверка рабочего Gmail 24 декабря, 11:58.</p><p>Если попросят пример, следующим шагом станет «Уточнить, какое правило показать».</p></div>
+</div><p class="hint">Удаление карточки и всей её истории начнётся через 90 дней после закрытия кампании.</p></section>
+
+<!-- ═════════ ПИСЬМА ═════════ -->
+<section data-s="letters* mailed" class="stack gap4">
+  <div class="note" data-s="mailed"><b>Все 8 писем отправлены 24 декабря в 11:32.</b> Тексты сохранены как отправлены. Восстановить их черновиками нельзя. Правило о почтовом адресе и формулировке отказа действует для новых черновиков.</div>
+  <div class="note warn" data-s="letters-noaccess"><b>Запись черновиков выключена.</b> Тексты можно готовить здесь. Чтение ответов продолжает работать.<div class="row mt"><a class="btn btn-primary" href="#mail-drafts">Включить черновики…</a></div></div>
+  <div class="note warn" data-s="letters-tone"><b>Тон изменён у 8 писем.</b> Примеры, адресаты, условия, почтовый адрес и формулировка отказа остались прежними. Каждое письмо нужно снова согласовать.<div class="row mt"><a class="btn btn-primary" href="#letters">Согласовать все</a><a class="btn" href="#letters">Вернуть прежние</a></div></div>
+  <div class="error-note" data-s="letters-blocked"><b>Письмо Revel нельзя записать.</b> Исправьте три места в тексте. Остальные семь писем не затронуты.</div>
+  <div class="error-note" data-s="letters-missing"><b>Письмо EchoSurge нельзя записать: нет формулировки отказа.</b> Она пропала после ручной правки. Почтовый адрес на месте. Остальные семь писем не затронуты.<div class="row mt"><a class="btn btn-primary" href="#letters">Вернуть формулировку</a></div></div>
+  <div class="error-note" data-s="letters-address"><b>Ни один черновик нельзя записать: не выбран почтовый адрес.</b> Он обязателен в каждом письме, и его увидят получатели. Тексты можно готовить дальше.<div class="row mt"><a class="btn btn-primary" href="#offer-address">Выбрать почтовый адрес</a></div></div>
+  <div class="error-note" data-s="letters-stopped"><b>Письмо для Creoa не составлено.</b> Logan Bilodeau просил больше не писать. Запрет действует на его адрес во всех кампаниях FairBuild.</div>
+  <div class="note warn" data-s="letters-conflict"><b>EchoSurge: текст изменили в Gmail.</b> Перезапись остановлена. Остальные семь черновиков совпадают.</div>
+  <div class="letter-grid" data-s="!letters-partial !letters-writing">
+    <div class="card letter-list"><div class="card-head"><h2><span data-s="!letters-stopped">8 писем</span><span data-s="letters-stopped">7 писем из 8</span></h2></div><div id="letter-list"></div><a class="btn" href="#letters-tone" data-s="letters letters-noaccess">Сделать формальнее</a></div>
+    <div class="card"><dl class="kv mailhead" data-s="!letters-stopped"><dt>От</dt><dd>boris@fairbuildstudio.com</dd><dt>Кому</dt><dd><span id="l-to">Jay Weeks, EchoSurge</span> <span class="muted">· адрес скрыт в макете</span></dd><dt>Тема</dt><dd id="l-subj">Complimentary prototype for EchoSurge’s next client presentation</dd></dl>
+      <article class="letter" lang="en" data-s="!letters-blocked !letters-conflict !letters-stopped">
+        <p><del data-s="letters-tone">Hi <span class="l-name">Jay</span>,</del> <span id="l-hi">Dear Mr. Weeks,</span></p><p id="l-hook"></p>
+        <p><del data-s="letters-tone">I can build you a working prototype for free, with your brand on it.</del> <span class="l-new">I would be pleased to build a working prototype for <span class="l-co">EchoSurge</span> at no charge, under your agency’s brand.</span> <span id="l-ex"></span></p>
+        <p>I founded FairBuild after more than 25 years in software development. We are developing a platform that uses AI to automate parts of the development process and reduce the cost of custom software.</p>
+        <p>There is no obligation to proceed beyond the prototype. In return, I would appreciate your candid feedback after the meeting.</p><p>Would you be interested in exploring this for an upcoming client presentation?</p><p>Sincerely,<br>Boris Tsekinovsky<br>Founder, FairBuild<br>www.fairbuildstudio.com</p>
+        <div class="letter-foot" data-s="!mailed"><p data-s="!letters-address">FairBuild, 100 Example Street, Example City</p><p data-s="letters-address"><mark lang="ru">Почтовый адрес не выбран</mark></p><p data-s="!letters-missing">If you would prefer not to hear from me again, please reply and let me know.</p><p data-s="letters-missing"><mark lang="ru">Нет формулировки отказа</mark></p></div></article>
+      <article class="letter" lang="en" data-s="letters-blocked"><p>Dear <mark>{{first_name}}</mark>,</p><p>Your eDiscover case shows how one rule can shape an entire project.</p><p>I would be pleased to build a working prototype <mark>within 48 hours</mark>. You can try the finished demo <mark>here</mark>.</p><div class="letter-foot"><p>FairBuild, 100 Example Street, Example City</p><p>If you would prefer not to hear from me again, please reply and let me know.</p></div></article>
+      <ul class="plain-list" data-s="letters-blocked"><li><b>{{first_name}}</b>: в тексте осталась переменная</li><li><b>within 48 hours</b>: срок не подтверждён</li><li><b>here</b>: ссылка ведёт на недоступное демо</li></ul>
+      <div class="empty" data-s="letters-stopped"><svg class="icon empty-art"><use href="#i-mail"/></svg><strong>Письма нет</strong><p>Можно выбрать другого сотрудника Creoa, если его адрес подтверждён и сам не под запретом.</p><div class="empty-action"><a class="btn" href="#companies-blocked">Открыть компании</a></div></div>
+      <div class="cols2" data-s="letters-conflict" lang="en"><div class="version"><h3 lang="ru">В Promotion Desk</h3><p>In return, I would appreciate your candid feedback after the meeting.</p></div><div class="version changed"><h3 lang="ru">Сейчас в Gmail</h3><p>In return, I would appreciate <ins>a short call</ins> after the meeting.</p></div></div>
+      <div class="row end mt" data-s="letters-conflict"><button class="btn">Оставить текст Gmail</button><button class="btn btn-danger">Заменить моей версией</button></div>
+      <div class="row end" data-s="letters letters-noaccess letters-blocked letters-missing letters-address"><button class="btn btn-quiet">История версий</button><button class="btn">Другой вариант</button><a class="btn" href="#letters-missing">Править</a></div></div>
+    <div class="card"><div data-s="!mailed !letters-stopped"><h3>Обязательно в письме</h3><div class="rows checks"><div class="row between"><span>Почтовый адрес</span><span class="badge badge-good" data-s="!letters-address">Есть</span><span class="badge badge-bad" data-s="letters-address">Нет</span></div><div class="row between"><span>Формулировка отказа</span><span class="badge badge-good" data-s="!letters-missing">Есть</span><span class="badge badge-bad" data-s="letters-missing">Нет</span></div></div><p class="hint checks-hint">Проверено только наличие, а не соответствие закону.</p></div>
+      <h3>Обоснование для вас</h3><p id="l-why"></p><dl class="dl"><dt>Что можем сейчас</dt><dd>Собрать одну функцию на вымышленных данных</dd><dt>Чего не обещаем</dt><dd>Срок, цену следующей работы, готовую платформу</dd><dt>Просим</dt><dd>Назвать ближайшую встречу</dd></dl><p class="hint">Эта колонка не попадёт в письмо.</p></div>
+  </div>
+  <div class="card" data-s="letters-writing"><div class="row between"><h2 class="row"><span class="ai-ring"></span>Сохраняем черновики · 5 из 8</h2><a class="btn" href="#letters-partial">Остановить</a></div><p>Каждый черновик записывается, читается снова и сверяется. Письма не отправляются.</p><div class="bar"><span></span></div></div>
+  <div class="card" data-s="letters-partial"><h2>Связь прервалась во время записи</h2><p>Подтверждены 6 черновиков. Судьба одного неизвестна, один не записан.</p><div class="scroll-x"><table class="table"><thead><tr><th>Письма</th><th>Результат</th><th>Что произойдёт</th></tr></thead><tbody><tr><td>EchoSurge, Stifel Marcin, Revel, Sun City Marketing, Creoa, WebologyWORX</td><td><span class="badge badge-good">Подтверждено · 6</span></td><td>Ничего не меняем</td></tr><tr><td>FUZE</td><td><span class="badge badge-warn">Неизвестно · 1</span></td><td>Сначала поищем черновик в Gmail</td></tr><tr><td>Matt Deo Creative</td><td><span class="badge badge-bad">Не записано · 1</span></td><td>Можно повторить</td></tr></tbody></table></div><div class="row end"><a class="btn" href="#letters-conflict">Сверить вручную</a><a class="btn btn-primary" href="#letters-writing">Проверить и продолжить</a></div></div>
+</section>
+
+<!-- ═════════ ОТВЕТЫ ═════════ -->
+<section data-s="replies*" class="stack gap4">
+  <div class="error-note" data-s="replies-offline"><b>Проверка не завершена: нет сети.</b> Есть ли новые ответы, неизвестно. После восстановления проверим всё с 24 декабря, 11:58, с небольшим перекрытием.<div class="row mt"><a class="btn btn-primary" href="#replies-checking">Повторить</a></div></div>
+  <div class="error-note" data-s="replies-access"><b>Gmail больше не даёт читать ящик.</b> Проверки остановлены с 24 декабря, 13:58. Войдите в boris@fairbuildstudio.com, чтобы продолжить с последней успешной границы.</div>
+  <div class="note warn" data-s="replies-paused"><b>Кампания на паузе.</b> Поиск, генерация, запись и проверки остановлены. После возобновления пропущенный период проверится один раз.</div>
+  <div class="note warn" data-s="replies-stop"><b>Logan Bilodeau из Creoa просит больше не писать.</b> Его адрес заблокирован во всех кампаниях FairBuild. Уже подготовленный черновик не будет записан.</div>
+  <div class="card"><div class="card-head"><h2>Наблюдение за почтой</h2><span class="badge badge-good" data-s="replies replies-events replies-review replies-stop">Работает</span><span class="badge badge-info" data-s="replies-checking">Проверяем</span><span class="badge badge-bad" data-s="replies-offline replies-access">Прервано</span><span class="badge badge-warn" data-s="replies-paused">Пауза</span><span class="badge" data-s="replies-off">Выключено</span></div>
+    <div class="row between" data-s="replies-off"><p>Ответы не проверяются. Письма связаны, охват начнётся с 24 декабря, 11:32.</p><a class="btn btn-primary" href="#replies">Включить проверку каждые 2 часа</a></div>
+    <div class="row between" data-s="replies-checking"><span class="row"><span class="ai-ring"></span>Прочитано 2 из 4 областей: известные цепочки и письма от адресатов</span><button class="btn">Остановить</button></div>
+    <dl class="head-meta" data-s="!replies-off"><div><dt>Расписание</dt><dd>Каждые 2 часа · Чикаго</dd></div><div><dt>Последняя попытка</dt><dd><span data-s="replies replies-paused">24 дек, 11:58</span><span data-s="replies-offline replies-access">24 дек, 13:58 · ошибка</span><span data-s="replies-checking">Сейчас</span><span data-s="replies-events replies-review replies-stop">28 дек, 14:00</span></dd></div><div><dt>Проверенный период</dt><dd>с 24 дек, 11:32</dd></div><div><dt>Следующая</dt><dd><span data-s="replies">24 дек, 13:58</span><span data-s="replies-events replies-review replies-stop">28 дек, 16:00</span><span data-s="replies-offline">После восстановления сети</span><span data-s="replies-access">После входа</span><span data-s="replies-paused">Не назначена</span><span data-s="replies-checking">Через 2 часа</span></dd></div></dl>
+    <details class="more"><summary>Что входит в проверку</summary><p>Прочитанные и непрочитанные письма, архив, спам, ответы коллег и уведомления почтовых серверов. Проверка работает, пока приложение открыто и Mac не спит. После пробуждения она продолжит с последней границы.</p></details></div>
+  <div class="empty" data-s="replies replies-paused"><svg class="icon empty-art"><use href="#i-mail"/></svg><strong>В проверенном периоде ответов не найдено</strong><p>Проверка завершена 24 декабря в 11:58, через 26 минут после отправки. Доставка и прочтение неизвестны.</p></div>
+  <div class="card" data-s="replies-review"><div class="card-head"><h2>Нужна проверка · 1</h2><span class="badge badge-warn">Не входит в счётчик</span></div><p><b>Письмо от коллеги с другого адреса</b></p><p>Предположительно Stifel Marcin. Совпал домен, но это новая цепочка без ссылки на исходное письмо.</p><div class="row"><button class="btn btn-primary">Связать со Stifel Marcin</button><button class="btn">Другая компания…</button><button class="btn btn-quiet">Не относится</button><a href="#replies-review">Открыть в Gmail</a></div></div>
+  <div class="card" data-s="replies-events replies-review"><h2>События</h2><div class="rows">
+    <div class="event"><span class="dot good"></span><div class="grow"><b>EchoSurge · 2 сообщения одного сотрудника</b><p>Интерес, просьба о примере. Конкретной задачи пока нет.</p><details class="more"><summary>Почему связано и как размечено</summary><p>In-Reply-To указывает на письмо от 24 декабря. Метки предложены локальными правилами, смысл подтвердил владелец. Модель письмо не читала.</p><div class="row"><button class="btn">Исправить метку</button><button class="btn btn-quiet">Отвязать</button></div></details></div><div class="event-next"><b>Уточнить, какое правило показать</b><div class="muted">28 дек, 09:20</div><a href="#result-trial">Карточка пробы</a></div></div>
+    <div class="event"><span class="dot"></span><div class="grow"><b>FUZE · автоответ</b><p>Нет на месте до 4 января.</p></div><div class="event-next"><b>Вернуться 4 января</b><div class="muted">24 дек, 11:59</div></div></div>
+    <div class="event"><span class="dot bad"></span><div class="grow"><b>WebologyWORX · не доставлено</b><p>Сначала была задержка, затем окончательный возврат. В счётчике одно недоставленное письмо.</p></div><div class="event-next"><b>Проверить адрес</b><div class="muted">27 дек, 18:05</div></div></div>
+  </div></div>
+  <div class="card" data-s="replies-stop"><h2>Creoa · Logan Bilodeau</h2><dl class="kv"><dt>Метка</dt><dd><span class="badge badge-bad">Просьба прекратить контакт</span></dd><dt>Что запрещено</dt><dd>Писать на адрес Logan Bilodeau</dd><dt>Где действует</dt><dd>Все текущие и будущие кампании FairBuild</dd><dt>Не затронуты</dt><dd>Другие адреса Creoa. Другие продукты о запрете не узнают.</dd><dt>Сохранится</dt><dd>После закрытия, очистки и повторного импорта</dd></dl></div>
+  <div class="card" data-s="replies replies-events"><div class="group-row"><div><b>Напомнить мне после 4 рабочих дней тишины</b><div class="muted">Напоминание видно только вам. Письмо не готовится и не отправляется.</div></div><label class="switch"><input type="checkbox" checked aria-label="Напоминание"><span class="switch-track"></span></label></div></div>
+</section>
+
+<!-- ═════════ РЕЗУЛЬТАТ ═════════ -->
+<section data-s="result*" class="stack gap4">
+  <nav class="tabs" aria-label="Результат"><a class="tab" data-x="result" href="#result">Вывод</a><a class="tab" data-x="result-trial" href="#result-trial">Проба</a><a class="tab" data-x="result-money" href="#result-money">Заказы и затраты</a></nav>
+  <div class="note warn" data-s="result-stale"><b>Вывод устарел.</b> 8 января пришёл поздний ответ. Ответивших компаний было 2, стало 3. Прежнее решение сохранено.<div class="row mt"><button class="btn btn-primary">Сравнить и пересчитать</button></div></div>
+  <div class="cols2" data-s="result result-interest result-met result-gap result-stale result-decision result-export">
+    <div class="card"><div class="card-head"><h2>Ответ на вопрос</h2><span class="badge" data-s="result result-export">Рано судить</span><span class="badge badge-warn" data-s="result-interest result-decision">Есть интерес, нет задачи</span><span class="badge badge-good" data-s="result-met result-stale">Критерий выполнен</span><span class="badge badge-warn" data-s="result-gap">Недостаточно данных</span></div>
+      <p class="lead" data-s="result result-export">Отправлено 8 писем. За первые 26 минут ответов и возвратов не найдено. Спрос и готовность платить не определены.</p>
+      <p class="lead" data-s="result-interest result-decision">Одна компания попросила пример. Конкретной задачи и даты встречи пока нет.</p>
+      <p class="lead" data-s="result-met result-stale">Одно агентство дало задачу и дату встречи. Показ ещё не подтверждён, поэтому расширять группу рано.</p>
+      <p class="lead" data-s="result-gap">С 2 по 4 января почта не проверялась. Отсутствие задачи в этом окне нельзя считать неудачей.</p>
+      <div class="rows"><div class="group-row"><div>Задача и дата за 14 дней</div><span class="badge" data-s="result result-interest result-decision result-export">Пока нет · до 7 января</span><span class="badge badge-good" data-s="result-met result-stale">Да</span><span class="badge badge-warn" data-s="result-gap">Не определено</span></div><div class="group-row"><div>Показ состоялся</div><span class="badge">Не подтверждён</span></div><div class="group-row"><div>Оплата и повтор</div><span class="badge">Оцениваются отдельно</span></div></div></div>
+    <div class="card"><div class="card-head"><h2>Что проверить дальше</h2><span class="badge badge-info">Предложение ИИ</span></div>
+      <p data-s="result result-export">Подождать рабочих дней для ответа и завершить следующую проверку почты.</p><p data-s="result-interest result-decision">Спросить, какое правило клиент должен испытать на встрече.</p><p data-s="result-met result-stale">После встречи подтвердить показ и узнать, что изменилось в задаче.</p><p data-s="result-gap">Закрыть пропуск в проверке, затем вернуться к выводу.</p>
+      <h3>Другие объяснения</h3><ul class="plain-list"><li>Письмо пришло перед праздниками</li><li>Доставка могла не состояться</li><li>Команда может делать прототипы сама</li></ul></div>
+  </div>
+  <div class="card" data-s="result result-interest result-met result-gap result-stale result-export"><div class="card-head"><h2>Решение владельца</h2><div class="row"><a class="btn" href="#result-export">Экспорт…</a><a class="btn" href="#result-decision">Записать решение…</a></div></div><p class="muted" data-s="!result-stale">Решение ещё не записано.</p><p data-s="result-stale"><b>Продолжить</b> · 7 января · дождаться показа, затем решать о второй группе.</p><p class="hint">Основание: рабочий Gmail, карточки компаний и версия предложения 3. Вывод можно перепроверить, пока данные кампании не удалены: удаление начнётся через 90 дней после закрытия, останутся только сводные показатели и запись о запрете контакта.</p></div>
+
+  <div class="note warn" data-s="result-moved"><b>Встречу перенесли на 19 января.</b> Показ остаётся неподтверждённым, поэтому расширять группу рано. Критерий 14 дней уже выполнен и не пересматривается.</div>
+  <div class="cols2" data-s="result-trial result-moved"><div class="card"><div class="card-head"><h2>Проба EchoSurge</h2><span class="badge">Вымышленный пример</span></div><dl class="kv"><dt>Проект</dt><dd>Производитель инструмента, имя скрыто</dd><dt>Действие</dt><dd>Изменить твёрдость материала и увидеть основной и запасной вариант</dd><dt>Результат</dt><dd>Список обновляется без перезагрузки</dd><dt>Данные</dt><dd>Вымышленный каталог</dd><dt>Исполнитель</dt><dd>FairBuild</dd><dt>Встреча</dt><dd><span data-s="result-trial">12 января 2027</span><span data-s="result-moved">19 января 2027 <span class="muted">· была 12 января</span></span></dd><dt data-s="result-moved">Причина</dt><dd data-s="result-moved">Клиент агентства попросил другую дату</dd><dt>Подтверждение</dt><dd><span class="badge badge-good">Заказчик согласовал</span></dd></dl></div>
+    <div class="card"><h2>Что произошло</h2><ol class="timeline"><li><b>28 дек</b> Попросили пример</li><li><b>5 янв</b> Дали задачу и дату встречи</li><li><b>6 янв</b> Согласовали объём</li><li><b>9 янв</b> Прототип пер��дан</li><li class="muted" data-s="result-trial"><b>12 янв</b> Показ не подтверждён</li><li data-s="result-moved"><b>12 янв</b> Встреча перенесена</li><li class="muted" data-s="result-moved"><b>19 янв</b> Ожидается показ</li></ol><div class="row"><a class="btn btn-primary" href="#result-money">Подтвердить показ</a><a class="btn" href="#result-moved">Перенести встречу…</a></div><p class="hint">Передача ссылки не считается показом.</p></div></div>
+
+  <div class="stack gap4" data-s="result-money"><div class="card"><div class="card-head"><h2>Путь компаний</h2><span class="badge">Вымышленный пример</span></div><div class="scroll-x"><table class="table"><thead><tr><th>Этап</th><th class="num">Компании</th><th>Записи</th></tr></thead><tbody><tr><td>Подтверждена отправка</td><td class="num">8</td><td>8 писем</td></tr><tr><td>Ответили</td><td class="num">2</td><td>3 сообщения человека</td></tr><tr><td>Дали задачу и дату</td><td class="num">1</td><td>1 задача</td></tr><tr><td>Показали клиенту</td><td class="num">1</td><td>1 подтверждённый показ</td></tr><tr><td>Оплатили</td><td class="num">1</td><td><details class="more"><summary>2 заказа, 3 платежа</summary><p>Заказ 1 оплачен двумя частями. Заказ 2 относится к другому проекту того же плательщика.</p></details></td></tr><tr><td>Вернулись с новым заказом</td><td class="num">1</td><td>1 повтор</td></tr></tbody></table></div><p class="hint">Доля повторов за 30 дней: нет данных, полных окон ещё нет.</p><p class="hint">Удаление записей по компаниям, заказов и платежей начнётся через 90 дней после закрытия кампании. Останутся только общие числа.</p></div>
+    <div class="card"><div class="card-head"><h2>Затраты на одну задачу</h2><span class="badge">Учебный расчёт</span></div><div class="scroll-x"><table class="table"><thead><tr><th></th><th class="num">Платный заказ</th><th class="num">Бесплатная проба</th></tr></thead><tbody><tr><td>Выручка</td><td class="num">$6,00</td><td class="num">$0,00</td></tr><tr><td>Машинные расходы</td><td class="num">−$2,00</td><td class="num">−$2,00</td></tr><tr><td><b>До оценки личного времени</b></td><td class="num"><b>$4,00</b></td><td class="num"><b>−$2,00</b></td></tr><tr><td>10 минут по $100 в час</td><td class="num">−$16,67</td><td class="num muted">Неизвестно</td></tr><tr><td><b>После оценки времени</b></td><td class="num neg"><b>−$12,67</b></td><td class="num muted">Неизвестно</td></tr></tbody></table></div><p class="hint">Отчёт не выставляет счета.</p></div></div>
+</section>
+
+<!-- ═════════ ЗАКРЫТИЕ И ОЧИСТКА ═════════ -->
+<section class="card" data-s="close closed close-early"><h2>Данные кампании</h2><p data-s="close" class="muted">Кампания активна. Автоматическая очистка не назначена.</p><div data-s="closed close-early"><p><b>Кампания закрыта 15 января 2027.</b> 15 апреля 2027 начнётся удаление всего, что относится к отдельным компаниям: карточек, проб, заказов, оплат, затрат, подробных выводов, контактов, писем и почтовых ссылок.</p><p>Очистка охватит рабочую базу, облачную копию и отложенные копии на ваших компьютерах. Останутся сводные показатели кампании и минимальная запись о запрете контакта.</p><div class="row"><a class="btn" href="#replies-events">Открыть снова</a><a class="btn btn-danger" href="#close-early">Очистить сейчас…</a></div><p class="hint">До 15 апреля все данные доступны. Если открыть кампанию снова, очистка отменится. Если в этот день приложение не запущено, очистка начнётся при следующем запуске.</p></div></section>
+
+<section data-s="cleanup cleanup-cloud cleanup-failed cleanup-mac" class="stack gap4">
+  <div class="page-head"><div><a href="#list">‹ Работа с компаниями</a><h1>Пробная кампания в очистке</h1><p class="muted">FairBuild · закрыта 15 января 2027 · очистка начата 15 апреля 2027</p></div><span class="badge badge-warn">Очистка не завершена</span></div>
+  <div class="note" data-s="cleanup"><b>Удаляем данные компаний.</b> Приложением можно пользоваться. Если связь прервётся, очистка продолжится с незавершённого шага.</div>
+  <div class="note warn" data-s="cleanup-cloud"><b>Облако недоступно.</b> В старых облачных копиях ещё есть контакты и письма кампании. Очистка продолжится, когда появится связь.<div class="row mt"><a class="btn btn-primary" href="#cleanup">Повторить сейчас</a></div></div>
+  <div class="error-note" data-s="cleanup-failed"><b>Не все старые облачные копии удалены.</b> Удалены 2 из 4. Приложение повторит только незавершённые шаги.<div class="row mt"><a class="btn btn-primary" href="#cleanup">Повторить сейчас</a></div></div>
+  <div class="note warn" data-s="cleanup-mac"><b>Запустите Promotion Desk на Mac Studio.</b> Там осталась отложенная копия базы с данными кампании. Она будет обработана при запуске приложения, даже если это случится позже срока.</div>
+  <div class="card"><h2>Где удаляются данные</h2><div class="rows">
+    <div class="group-row"><div><b>1. Рабочая база</b><div class="muted">Карточки, заказы, письма и подробные выводы</div></div><span class="badge badge-good">Удалено</span></div>
+    <div class="group-row"><div><b>2. Новая облачная копия без этих данных</b><div class="muted">Сохраняется до удаления старых, чтобы облако не осталось без копии</div></div><span class="badge badge-info" data-s="cleanup"><span class="ai-ring ring-gap"></span>Сохраняем</span><span class="badge badge-bad" data-s="cleanup-cloud">Нет связи</span><span class="badge badge-good" data-s="cleanup-failed cleanup-mac">Сохранена</span></div>
+    <div class="group-row"><div><b>3. Старые облачные копии</b><div class="muted">4 копии с данными кампании</div></div><span class="badge" data-s="cleanup cleanup-cloud">Ждут шага 2</span><span class="badge badge-bad" data-s="cleanup-failed">Удалены 2 из 4</span><span class="badge badge-good" data-s="cleanup-mac">Удалены</span></div>
+    <div class="group-row"><div><b>4. Отложенные копии на этом Mac</b><div class="muted">Папка left-behind</div></div><span class="badge" data-s="cleanup cleanup-cloud cleanup-failed">Ждут</span><span class="badge badge-good" data-s="cleanup-mac">Обработаны</span></div>
+    <div class="group-row"><div><b>5. Отложенные копии на Mac Studio</b><div class="muted">Папка left-behind</div></div><span class="badge" data-s="cleanup cleanup-cloud cleanup-failed">Ждут</span><span class="badge badge-warn" data-s="cleanup-mac">Компьютер выключен</span></div>
+  </div></div>
+  <div class="card"><div class="card-head"><h2>Сводные показатели кампании</h2><span class="badge">Сохраняются</span></div><div class="metrics"><div><b>8</b><span>компаний</span></div><div><b>8</b><span>отправок</span></div><div><b>1</b><span>ответившая компания</span></div><div><b>1</b><span>окончательный возврат</span></div><div><b>0</b><span>конкретных задач</span></div></div><p class="hint">Запись о запрете контакта тоже сохраняется и продолжает действовать. Почта в Gmail не меняется.</p></div>
+</section>
+<section data-s="cleanup-restore" class="empty fill" aria-busy="true"><span class="ai-ring ring-big"></span><strong>Сначала удаляем просроченные данные</strong><p>База восстановлена из копии от 10 апреля 2027. В ней остались данные кампании, которую пора очистить. Кампании откроются, а проверка почты начнётся после удаления.</p></section>
+<section data-s="cleaned*" class="stack gap4">
+  <div class="page-head"><div><a href="#list">‹ Работа с компаниями</a><h1>Пробная очищенная кампания</h1><p class="muted">FairBuild · закрыта 15 января 2027</p></div><a class="btn" href="#cleaned-export">Экспорт…</a></div>
+  <div class="note"><b>Данные компаний удалены 15 апреля 2027 из рабочей базы, облака и отложенных копий.</b> История заказов и оплат по компаниям удалена безвозвратно, выводы больше нельзя перепроверить. Прежних точек восстановления всей базы тоже нет. Письма и черновики в Gmail не изменились.</div>
+  <div class="card"><div class="card-head"><h2>Сводные показатели кампании</h2><span class="badge">Без разбивки по компаниям</span></div><div class="metrics"><div><b>8</b><span>компаний</span></div><div><b>8</b><span>отправок</span></div><div><b>1</b><span>ответившая компания</span></div><div><b>1</b><span>окончательный возврат</span></div><div><b>0</b><span>конкретных задач</span></div><div><b>0</b><span>подтверждённых показов</span></div><div><b>0</b><span>платных заказов</span></div></div><p class="hint">Эти числа больше не меняются. Поздний заказ или оплату нельзя связать с этой кампанией.</p></div>
+  <div class="card"><h2>Запрет контакта</h2><p>Сохранена 1 минимальная запись: адрес и продукт. Она остановит новое письмо на этот адрес в любой кампании FairBuild.</p></div>
+</section>
+
+<!-- ═════════ ВХОДЯЩИЕ ═════════ -->
+<section data-s="inbox*" class="stack gap4"><div class="page-head"><div><h1>Входящие</h1><p class="muted">FairBuild · Ответы, черновики и проблемы, которые ждут вас</p></div><div class="segmented"><a class="segmented-option" data-x="inbox" href="#inbox">Решить (3)</a><a class="segmented-option" data-x="inbox-fix" href="#inbox-fix">Исправить (1)</a></div></div>
+  <div class="inbox-split" data-s="inbox inbox-notice"><div class="inbox-list"><p class="inbox-group-title">Работа с компаниями 3</p><a class="inbox-row selected" href="#inbox"><span class="row nowrap"><span class="dot good"></span><b class="grow">EchoSurge</b><span class="muted">09:20</span></span><span class="muted">Просят показать пример</span></a><a class="inbox-row" href="#replies-events"><span class="row nowrap"><span class="dot bad"></span><b class="grow">WebologyWORX</b><span class="muted">вчера</span></span><span class="muted">Письмо не доставлено</span></a><a class="inbox-row" href="#replies-review"><span class="row nowrap"><span class="dot warn"></span><b class="grow">Нужна проверка</b><span class="muted">12:40</span></span><span class="muted">Возможно, Stifel Marcin</span></a></div>
+    <div class="card"><span class="badge badge-good">Ответ человека</span><h2 class="mt">EchoSurge просит пример</h2><p class="muted">Прототип для встречи агентства · 28 декабря, 09:20 · Чикаго</p><p>Есть интерес. Задача и дата встречи пока не названы.</p><div class="note"><b>Следующий шаг:</b> уточнить, какое правило показать, и выбрать подходящий публичный пример.</div><div class="row end"><a class="btn" href="#replies-events">Исходная ветка</a><a class="btn btn-primary" href="#company-card">Открыть карточку</a></div></div></div>
+  <div class="card" data-s="inbox-fix"><div class="group-row"><div><b>Восстановить доступ к рабочему Gmail</b><div class="muted">Проверка кампании остановлена 24 декабря в 13:58. Предупреждение не повторится, пока состояние не изменится.</div></div><a class="btn btn-primary" href="#replies-access">Исправить</a></div></div></section>
+
+</div></main></div>
+
+<!-- ═════════ ОКНА ПОВЕРХ ЭКРАНА ═════════ -->
+<div class="modal-backdrop" data-s="companies-add"><div class="modal" role="dialog" aria-label="Добавить компанию"><h2>Добавить компанию</h2><label class="field"><span class="field-label">Название</span><input class="input" placeholder="Название компании"></label><label class="field"><span class="field-label">Домен</span><input class="input" placeholder="example.com"></label><label class="field"><span class="field-label">Адресат и роль</span><input class="input" placeholder="Если имя неизвестно, напишите «Команда»"></label><label class="field"><span class="field-label">Откуда рабочий адрес</span><input class="input" placeholder="Ссылка на открытую страницу"></label><p class="hint">Перед записью проверим повторы и запрет контакта. Адрес по шаблону не подбирается.</p><div class="row end"><a class="btn" href="#companies">Отмена</a><button class="btn btn-primary" disabled>Добавить</button></div></div></div>
+<div class="modal-backdrop" data-s="mail-drafts"><div class="modal" role="dialog" aria-label="Включить черновики"><h2>Включить свои черновики?</h2><p>Приложение сможет создавать черновики этой кампании и обновлять только их.</p><div class="note warn">Разрешение Google может быть шире: оно может допускать и отправку. В Promotion Desk команды отправки нет. Точный список прав появится от Google перед согласием.</div><p>Чтение продолжит работать, если вы откажетесь.</p><div class="row end"><a class="btn" href="#mail-read">Не сейчас</a><a class="btn btn-primary" href="#mail-full">Включить черновики</a></div></div></div>
+<div class="modal-backdrop" data-s="letters-confirm"><div class="modal" role="dialog" aria-label="Сохранить черновики"><h2>Сохранить 8 черновиков в Gmail?</h2><dl class="kv"><dt>Ящик</dt><dd>boris@fairbuildstudio.com</dd><dt>Новые</dt><dd>8</dd><dt>Изменяются</dt><dd>0</dd><dt>Исключены</dt><dd>0</dd><dt>Адресаты</dt><dd>EchoSurge, Stifel Marcin, Revel, Sun City Marketing, Creoa, WebologyWORX, FUZE, Matt Deo Creative</dd><dt>Почтовый адрес</dt><dd>Есть во всех 8 письмах</dd><dt>Отказ от писем</dt><dd>Формулировка есть во всех 8 письмах</dd></dl><p class="hint">По одному получателю в письме, без копий. Отправите их вы в Gmail.</p><div class="row end"><a class="btn" href="#letters">Отмена</a><a class="btn btn-primary" href="#letters-writing">Сохранить черновики</a></div></div></div>
+<div class="modal-backdrop" data-s="letters-confirm-skip"><div class="modal" role="dialog" aria-label="Сохранить черновики с пропусками"><h2>Сохранить 6 черновиков в Gmail?</h2><dl class="kv"><dt>Ящик</dt><dd>boris@fairbuildstudio.com</dd><dt>Новые</dt><dd>6</dd><dt>Изменяются</dt><dd>0</dd><dt>Исключены</dt><dd>2</dd><dt>Адресаты</dt><dd>Stifel Marcin, Revel, Sun City Marketing, WebologyWORX, FUZE, Matt Deo Creative</dd></dl><div class="note warn"><b>Эти письма не будут записаны:</b><ul class="plain-list"><li>EchoSurge: нет формулировки отказа</li><li>Creoa: адресат просил больше не писать</li></ul></div><p class="hint">По одному получателю в письме, без копий. Отправите их вы в Gmail.</p><div class="row end"><a class="btn" href="#letters-missing">Отмена</a><button class="btn btn-primary">Сохранить 6 черновиков</button></div></div></div>
+<div class="modal-backdrop" data-s="result-decision"><div class="modal" role="dialog" aria-label="Решение владельца"><h2>Ваше решение</h2><div class="choice"><label class="check"><input type="radio" name="dec">Продолжить</label><label class="check"><input type="radio" name="dec" checked>Изменить</label><label class="check"><input type="radio" name="dec">Остановить</label><label class="check"><input type="radio" name="dec">Недостаточно данных</label></div><label class="field"><span class="field-label">Основание</span><textarea class="input">Попросили пример, но не назвали задачу.</textarea></label><label class="field"><span class="field-label">Что меняем в следующей проверке</span><select class="input"><option>Текст последнего вопроса</option><option>Предложение</option><option>Момент обращения</option></select></label><label class="field"><span class="field-label">Следующее действие</span><input class="input" value="Уточнить правило для показа у EchoSurge"></label><p class="hint">Меняем один фактор и сравниваем похожую группу.</p><div class="row end"><a class="btn" href="#result-interest">Отмена</a><a class="btn btn-primary" href="#result-interest">Записать решение</a></div></div></div>
+<div class="modal-backdrop" data-s="result-export"><div class="modal" role="dialog" aria-label="Экспорт"><h2>Обезличенный экспорт</h2><pre class="export"># Прототип для встречи агентства
+Срез: 24.12.2026, 11:58, Чикаго
+Отправок: 8 · Ответов: 0 · Возвратов: 0
+Доставка: неизвестна
+Ограничение: прошло 26 минут
+Решение: не записано</pre><div class="note good">Адресов, текстов писем, закрытых ссылок и секретов не найдено.</div><label class="field"><span class="field-label">Файл</span><input class="input" placeholder="Выберите, куда сохранить"></label><div class="row end"><a class="btn" href="#result">Отмена</a><button class="btn btn-primary">Выбрать файл…</button></div></div></div>
+<div class="modal-backdrop" data-s="cleaned-export"><div class="modal" role="dialog" aria-label="Экспорт после очистки"><h2>Экспорт сводных показателей</h2><pre class="export"># Пробная очищенная кампания
+Данные компаний удалены: 15.04.2027
+Компаний: 8 · Отправок: 8
+Ответивших компаний: 1 · Возвратов: 1
+Задач: 0 · Показов: 0 · Платных заказов: 0
+Ограничение: выводы нельзя перепроверить</pre><p class="hint">В файл попадёт только то, что осталось в кампании. Подробные выводы и история компаний недоступны.</p><label class="field"><span class="field-label">Файл</span><input class="input" placeholder="Выберите, куда сохранить"></label><div class="row end"><a class="btn" href="#cleaned">Отмена</a><button class="btn btn-primary">Выбрать файл…</button></div></div></div>
+<div class="modal-backdrop" data-s="close close-early"><div class="modal modal-wide" role="dialog" aria-label="Закрытие и очистка"><h2 data-s="close">Закрыть кампанию?</h2><h2 data-s="close-early">Очистить данные сейчас?</h2><p data-s="close">Проверки ответов остановятся. Если закрыть сегодня, 15 января, удаление данных компаний начнётся <b>15 апреля 2027</b>. До этого дня кампанию можно открыть снова.</p><p data-s="close-early">Удаление начнётся сразу, а не 15 апреля. Восстановить данные будет нельзя.</p><div class="cols3"><div><h3>Удалим</h3><ul class="plain-list"><li>Карточки компаний и контакты</li><li>Пробы, заказы, оплаты и затраты</li><li>Подробные снимки выводов</li><li>Локальные тексты писем</li><li>Ссылки и метаданные почты</li></ul></div><div><h3>Откуда</h3><ul class="plain-list"><li>Рабочая база</li><li>Все облачные копии с этими данными</li><li>Отложенные копии в left-behind на ваших компьютерах</li></ul></div><div><h3>Оставим</h3><ul class="plain-list"><li>Сводные показатели кампании</li><li>Минимальную запись о запрете контакта</li></ul><p class="muted">Письма и черновики в Gmail не изменятся.</p></div></div><div class="note warn mt"><b>После очистки:</b><ul class="plain-list"><li>история заказов и оплат по компаниям потеряна безвозвратно;</li><li>выводы нельзя перепроверить;</li><li>поздний повторный заказ нельзя связать с кампанией;</li><li>прежние точки восстановления всей базы потеряны, в том числе для другой работы.</li></ul></div><p class="hint">Копия на выключенном компьютере очистится при следующем запуске приложения на нём. Поэтому удаление может завершиться позже.</p><div class="row end"><a class="btn" href="#replies-events" data-s="close">Отмена</a><a class="btn btn-primary" href="#closed" data-s="close">Закрыть кампанию</a><a class="btn" href="#closed" data-s="close-early">Отмена</a><a class="btn btn-danger" href="#cleanup" data-s="close-early">Удалить данные</a></div></div></div>
+<a class="toast" data-s="inbox-notice" href="#inbox"><span class="brand-mark"><span></span><span></span><span></span></span><span><b>Promotion Desk</b><br>Новый ответ в кампании FairBuild<br><span class="muted">Откройте приложение, чтобы посмотреть</span></span></a>
+</div>
+
+<script src="preview.js"></script>
+</body>
+</html>

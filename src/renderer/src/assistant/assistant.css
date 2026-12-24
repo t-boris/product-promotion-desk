@@ -238,3 +238,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.assist-gap {
+  margin: var(--space-1) 0 var(--space-2);
+}

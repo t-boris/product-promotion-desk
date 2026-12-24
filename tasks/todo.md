@@ -2687,17 +2687,31 @@ Order: `customer-research` (three bugs) -> `marketing-assistant` -> `b2b-agency-
 - [x] BUG-071: a manual link to a found story is refused; the story stays as it was.
 - [x] BUG-072: a new wording keeps the owner's search plan.
 - [x] Pushed to main with tag v1.11.1.
-- [ ] CI green on 23eb6bb, then the three bugs move to resolved and closed with evidence.
+- [x] CI green on 23eb6bb (run 51650609411); the three bugs are resolved in MarkView.
 - [ ] Tell the owner which steps are theirs: the status "draft" of two features, the approval of REQ-001..006.
 
 ## B. marketing-assistant, 1.12.0
-- [ ] B1. Study data: the condition that would change our mind, preferred and excluded places in the plan, exclusion enforced by the program (REQ-003).
-- [ ] B2. Customer answers as separate study records with their own count (REQ-004, DEC-007).
-- [ ] B3. Assistant core: conversation per product, first word, Not now, card, creation once, summary after a search, memory and Forget (REQ-002..006).
-- [ ] B4. Two optional models per engine (DEC-004).
-- [ ] B5. Panel, top bar button with a dot, Overview card, Research and Settings screens, Russian texts (REQ-001).
-- [ ] B6. Tests, a live run with Claude Code and Codex on a copy with a question in Russian, a look at every screen at the narrow width.
-- [ ] B7. Release, criteria ticked only where proven.
+- [x] B1. Study data: the condition that would change our mind, preferred and excluded places in the plan, exclusion enforced by the program (REQ-003).
+- [x] B2. Customer answers as separate study records with their own count (REQ-004, DEC-007).
+- [x] B3. Assistant core: conversation per product, first word, Not now, card, creation once, summary after a search, memory and Forget (REQ-002..006).
+- [x] B4. Two optional models per engine (DEC-004).
+- [x] B5. Panel, top bar button with a dot, Overview card, Research and Settings screens, Russian texts (REQ-001).
+- [x] B6. Tests, a live run with Claude Code and Codex on a copy with a question in Russian, a look at every screen at the narrow width.
+- [x] B7. Release, criteria ticked only where proven.
 
 ## C. b2b-agency-outreach, 1.13.0
-- [ ] Detailed plan after B is released.
+Layout: the accepted preview. Everything new lives in `core/outreach`, `shared/outreach*.ts`, `pages/outreach`; the existing mail channel is not touched.
+- [x] C1. Data: campaigns, companies, records, letters, sends, events, do-not-contact, cleanups, computers (migration 435).
+- [x] C2. Pure rules with tests: matching a reply to a sent letter, kinds and labels, required parts of a letter, funnel, criterion, repeats, costs.
+- [x] C3. A second mail port (imapflow, app password): reading, own drafts only; sign-in address must equal the expected sender.
+- [x] C4. Import of sent letters, scheduled check with a boundary, do-not-contact, notifications, Inbox segment, reminder.
+- [x] C5. AI work: search plan, evidence, offers, companies, letters, tone. Never mail, never addresses.
+- [x] C6. Drafts: write, read back, conflict, resume after a break, no duplicates.
+- [x] C7. Result, decision, snapshot out of date, anonymised export.
+- [x] C8. Cleanup after 90 days: live rows, a new cloud snapshot, old snapshots, `left-behind/`, other computers.
+- [x] C9. Screens by the preview, Russian texts, coverage tests.
+- [ ] C10. Live run on a copy with an imitation of the mail provider and both engines, full suite, release 1.13.0, install.
+
+## Plan: asked by the owner on 2026-12-24, after the three open features
+- [x] D1 marketing-assistant: when the conversation shows that Promotion Desk lacks something or something does not work, the assistant may offer an improvement: a card with a Markdown file the owner downloads (what is missing or broken, where, why it matters for the product, the proposal, how to check it). It sends and changes nothing. Requirement in MarkView, then code, both engines, Russian.
+- [ ] D2 ai-video-reel-creation-from-script-to-finished (REQ-012..020, DEC-096..115 accepted, preview approved): read everything, check the facts of Google Veo, the voice service and the ffmpeg licence in the official documentation, plan by slices, build, prove, release.
