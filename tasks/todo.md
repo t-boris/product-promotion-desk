@@ -2677,3 +2677,27 @@ repeat automatically up to the limits); spending is limited in AI requests (the 
   being read ended the run at once ("stopped", 4 requests), no AI task left running, the study usable. The AI's own reading
   named only questions by then, so two gaps were turned into searches in the copies to exercise the searches.
 - Unproven: how often review sites open for Codex's reader; the Stop button by eye in the installed window.
+
+# Plan: close the three open features (goal of 2026-12-24)
+
+Order: `customer-research` (three bugs) -> `marketing-assistant` -> `b2b-agency-outreach`. One release per feature.
+
+## A. customer-research, 1.11.1
+- [x] BUG-070: already fixed in 1.8.0, covered by a test.
+- [x] BUG-071: a manual link to a found story is refused; the story stays as it was.
+- [x] BUG-072: a new wording keeps the owner's search plan.
+- [x] Pushed to main with tag v1.11.1.
+- [ ] CI green on 23eb6bb, then the three bugs move to resolved and closed with evidence.
+- [ ] Tell the owner which steps are theirs: the status "draft" of two features, the approval of REQ-001..006.
+
+## B. marketing-assistant, 1.12.0
+- [ ] B1. Study data: the condition that would change our mind, preferred and excluded places in the plan, exclusion enforced by the program (REQ-003).
+- [ ] B2. Customer answers as separate study records with their own count (REQ-004, DEC-007).
+- [ ] B3. Assistant core: conversation per product, first word, Not now, card, creation once, summary after a search, memory and Forget (REQ-002..006).
+- [ ] B4. Two optional models per engine (DEC-004).
+- [ ] B5. Panel, top bar button with a dot, Overview card, Research and Settings screens, Russian texts (REQ-001).
+- [ ] B6. Tests, a live run with Claude Code and Codex on a copy with a question in Russian, a look at every screen at the narrow width.
+- [ ] B7. Release, criteria ticked only where proven.
+
+## C. b2b-agency-outreach, 1.13.0
+- [ ] Detailed plan after B is released.

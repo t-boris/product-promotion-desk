@@ -74,6 +74,8 @@ export interface ResolvedRoute {
   hash: string
   /** The product the address names (an old address, or `?product=`), or null: the current product stays as it is. */
   productId: string | null
+  /** The address came from a notification of the assistant (`?assistant=1`): its panel is opened. */
+  assistant: boolean
   /** `hash` differs from what was asked, so the shell replaces the address (no history entry). */
   moved: boolean
 }
@@ -98,7 +100,7 @@ export interface ResolvedRoute {
 export function resolveRoute(hash: string): ResolvedRoute {
   const { segments, query } = splitHash(hash)
   const [first = '', second, third] = segments
-  if (first === 'accounts') return { page: 'accounts', hash, productId: null, moved: false }
+  if (first === 'accounts') return { page: 'accounts', hash, productId: null, assistant: false, moved: false }
 
   let page: string = first
   let rest = segments.slice(1)
@@ -139,14 +141,16 @@ export function resolveRoute(hash: string): ResolvedRoute {
       break
     default:
   }
-  if (!isPageId(page)) return { page: null, hash, productId: null, moved: false }
+  if (!isPageId(page)) return { page: null, hash, productId: null, assistant: false, moved: false }
 
   const rewritten = keepQuery ?? new URLSearchParams(query)
   const asked = rewritten.get('product')?.trim() || null
   rewritten.delete('product')
+  const assistant = rewritten.get('assistant') === '1'
+  rewritten.delete('assistant')
   const text = rewritten.toString()
   const canonical = `#/${[page, ...rest].join('/')}${text ? `?${text}` : ''}`
-  return { page, hash: canonical, productId: asked ?? legacyProduct, moved: canonical !== hash }
+  return { page, hash: canonical, productId: asked ?? legacyProduct, assistant, moved: canonical !== hash }
 }
 
 /**
@@ -414,6 +418,36 @@ export function parseResearchHash(hash: string): ResearchRoute {
     tab: isResearchTab(third) ? third : DEFAULT_RESEARCH_TAB,
     creating
   }
+}
+
+/** Link to the customer answers of a study: the Answers tab, scrolled to them. */
+export function customersHref(studyId: string): string {
+  return `${researchHref(studyId, 'answers')}?customers=1`
+}
+
+/** Link to the open search plan of a study. */
+export function searchPlanHref(studyId: string): string {
+  return `${researchHref(studyId, 'answers')}?plan=1`
+}
+
+/** Whether the address asks for the open search plan. */
+export function searchPlanAsked(hash: string): boolean {
+  return splitHash(hash).query.get('plan') === '1'
+}
+
+/** Whether the address asks for the customer answers of the study. */
+export function customersAsked(hash: string): boolean {
+  return splitHash(hash).query.get('customers') === '1'
+}
+
+/** Link to one story of a study: the Answers tab with that story selected. */
+export function storyHref(studyId: string, evidenceId: string): string {
+  return `${researchHref(studyId, 'answers')}?${new URLSearchParams({ story: evidenceId }).toString()}`
+}
+
+/** The story the address asks to show, or null. */
+export function storyAsked(hash: string): string | null {
+  return splitHash(hash).query.get('story')?.trim() || null
 }
 
 /** The hash a `navigate` event from the main process asks the window to show (the "Settings…" menu item), or null for any other event or a malformed hash. */

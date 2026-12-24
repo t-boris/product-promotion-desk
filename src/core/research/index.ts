@@ -1,6 +1,7 @@
 import { ApiError } from '../../shared/api'
 import type { Core } from '../core'
 import { ResearchAnalysis } from './analysis'
+import { ResearchCustomerAnswers } from './customer-answers'
 import { canonicalAddress } from './intake'
 import { ResearchEvidence } from './evidence'
 import { ResearchExpansion } from './expansion'
@@ -15,6 +16,7 @@ export function register(core: Core): void {
   const studies = new ResearchStudies(core)
   const evidence = new ResearchEvidence(core, studies)
   const search = new ResearchSearch(core, studies, evidence)
+  const customers = new ResearchCustomerAnswers(core, studies)
   const questions = new ResearchQuestions(core, studies, evidence)
   const replies = new ResearchReplies(core, studies, evidence)
   // The reading of the stories is told which gaps the last continued research searched for in vain. The run is made after the reading
@@ -29,6 +31,7 @@ export function register(core: Core): void {
   core.services.researchQuestions = questions
   core.services.researchReplies = replies
   core.services.researchSearch = search
+  core.services.researchCustomers = customers
   core.services.research = studies
   core.services.researchEvidence = evidence
   evidence.minimizeAfterUpgrade()
@@ -76,6 +79,9 @@ export function register(core: Core): void {
     'research.evidence.setIncluded': (ref) => evidence.setIncluded(ref, ref.included),
     'research.evidence.translate': (ref) => translateEvidence(core, studies, evidence, ref),
     'research.evidence.correct': (ref) => evidence.correct(ref, ref.changes),
+    'research.customerAnswers': (ref) => customers.list(ref),
+    'research.customerAnswers.save': (ref) => customers.save(ref, ref.input),
+    'research.customerAnswers.remove': (ref) => customers.remove(ref, ref.id),
     'research.analysis': (ref) => analysis.view(ref),
     'research.analysis.review': (ref) => analysis.review(ref, ref.input),
     'research.analysis.confirmStory': (ref) => analysis.confirmStory(ref),

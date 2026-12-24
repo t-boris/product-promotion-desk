@@ -1,3 +1,4 @@
+import type { PreferredPlace } from './search-places'
 import type { Id, IsoTime, OpportunityState, ProfileKind } from './types'
 
 export const RESEARCH_STAGES = ['question', 'search', 'own_question', 'replies', 'summary', 'decision', 'ended'] as const
@@ -15,6 +16,8 @@ export interface StudyContext {
   period: string
   hypothesis: string
   pendingDecision: string
+  /** What found in the stories would change the owner's mind. Optional: empty means that nothing is judged when a search ends. */
+  changeCondition: string
 }
 
 export type NewStudy = { productId: Id; question: string } & Partial<StudyContext>
@@ -136,6 +139,10 @@ export interface SearchPlan {
   period: string
   channelIds: Id[]
   links: { url: string; channelId: Id | null }[]
+  /** Where to look first and why: guidance for the AI, which may read other sites too. Absent when none is named. */
+  preferred?: PreferredPlace[]
+  /** Sites never searched, as addresses (`reddit.com`): the program discards every found page of theirs. Absent when none is named. */
+  excluded?: string[]
 }
 
 export type SearchSource = { kind: 'web' } | { kind: 'community'; channelId: Id } | { kind: 'link'; url: string; channelId: Id | null }
@@ -145,6 +152,8 @@ export interface SearchResult {
   issue?: 'login' | 'unreachable'
   found: number
   detail?: string
+  /** Found addresses the program discarded because they belong to an excluded place, by place. Absent when none was. */
+  excluded?: { place: string; count: number }[]
 }
 
 export interface SearchView {
@@ -351,6 +360,34 @@ export interface ResearchRepliesView {
   manualLinks: Evidence[]
   clarificationSuggestion: string
 }
+
+// ───────────── customer answers (DEC-007 of marketing-assistant) ─────────────
+
+/**
+ * What a customer told the owner in person. It cannot be checked by a link, so it is a record of its own with its own count and is never
+ * part of the public stories.
+ */
+export interface CustomerAnswer {
+  id: Id
+  studyId: Id
+  /** Who answered, without personal data ("a mother, a party for 20 children"). */
+  who: string
+  /** YYYY-MM-DD */
+  answeredOn: string
+  text: string
+  /** The assumption it relates to, in the words it had then; null when it relates to none. */
+  assumption: Assumption | null
+  createdAt: IsoTime
+  updatedAt: IsoTime
+}
+export interface CustomerAnswerInput {
+  id?: Id
+  who: string
+  answeredOn: string
+  text: string
+  assumptionId: Id | null
+}
+export const CUSTOMER_ANSWER_LIMITS = { who: 160, text: 1500 } as const
 
 // Analysis over the canonical evidence records. Each count carries its exact membership.
 export const PAYMENT_STATES = ['paid', 'willing', 'free', 'no_data'] as const

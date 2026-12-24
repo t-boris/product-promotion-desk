@@ -459,6 +459,12 @@ select.input.research-state-select {
   gap: var(--space-3);
   align-items: start;
 }
+/* The title here is the summary of a story, a whole sentence: it wraps instead of pushing the page aside. */
+.research-answers-split .card-head h2 {
+  flex: 1 1 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 960px) {
   .research-answers-split {
     grid-template-columns: minmax(0, 1fr);
@@ -591,4 +597,33 @@ select.input.research-state-select {
   flex-direction: column;
   align-items: flex-start;
   padding-inline-end: var(--space-2);
+}
+
+/* The places of the search plan: a place with its reason, or one excluded site, and its Remove button on one line. */
+.search-places {
+  margin-top: var(--space-3);
+}
+.search-place {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+.search-place.search-place-one {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+@container (max-width: 560px) {
+  .search-place {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .search-place > .btn {
+    justify-self: end;
+  }
+}
+
+/* An assumption is a sentence: its badge wraps instead of pushing the page aside. */
+.research-chip-row .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

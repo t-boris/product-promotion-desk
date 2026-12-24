@@ -8,7 +8,7 @@ import { RequestMeter } from './requests'
 
 const STUDIES = `
   SELECT s.id, s.product_id AS productId, q.question, q.version, s.audience, s.geography,
-    s.language, s.period, s.hypothesis, s.pending_decision AS pendingDecision, s.stage,
+    s.language, s.period, s.hypothesis, s.pending_decision AS pendingDecision, s.change_condition AS changeCondition, s.stage,
     s.paused, s.new_replies AS newReplies, s.summary_version AS summaryVersion,
     s.summary_stale AS summaryStale, s.created_at AS createdAt, s.updated_at AS updatedAt
   FROM research_studies s JOIN research_questions q ON q.study_id = s.id
@@ -51,7 +51,7 @@ function context(input: Partial<StudyContext>, previous?: StudyContext): StudyCo
   }
   return {
     audience: field('audience'), geography: field('geography'), language: field('language'),
-    period: field('period'), hypothesis, pendingDecision: field('pendingDecision')
+    period: field('period'), hypothesis, pendingDecision: field('pendingDecision'), changeCondition: field('changeCondition')
   }
 }
 
@@ -149,8 +149,8 @@ export class ResearchStudies {
     const now = this.core.clock.now().toISOString()
     tx(this.core.db, () => {
       this.core.db.prepare(`
-        INSERT INTO research_studies (id, product_id, audience, geography, language, period, hypothesis, pending_decision, created_at, updated_at)
-        VALUES (@id, @productId, @audience, @geography, @language, @period, @hypothesis, @pendingDecision, @now, @now)
+        INSERT INTO research_studies (id, product_id, audience, geography, language, period, hypothesis, pending_decision, change_condition, created_at, updated_at)
+        VALUES (@id, @productId, @audience, @geography, @language, @period, @hypothesis, @pendingDecision, @changeCondition, @now, @now)
       `).run({ id, productId, ...fields, now })
       this.appendQuestion(id, 1, question, now)
       this.saveQuestionContext(id, 1, fields.hypothesis)
@@ -183,7 +183,7 @@ export class ResearchStudies {
       this.saveQuestionContext(study.id, edited ? version + 1 : version, fields.hypothesis)
       this.core.db.prepare(`
         UPDATE research_studies SET audience = @audience, geography = @geography, language = @language, period = @period,
-          hypothesis = @hypothesis, pending_decision = @pendingDecision, stage = @stage, updated_at = @now,
+          hypothesis = @hypothesis, pending_decision = @pendingDecision, change_condition = @changeCondition, stage = @stage, updated_at = @now,
           summary_stale = CASE WHEN @edited AND summary_version IS NOT NULL THEN 1 ELSE summary_stale END
         WHERE id = @id AND product_id = @productId
       `).run({ ...fields, stage, now, edited: Number(edited || fields.hypothesis !== study.hypothesis), id: study.id, productId: study.productId })

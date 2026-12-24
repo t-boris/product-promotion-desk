@@ -287,6 +287,12 @@ export class ResearchExpansion {
       this.core.db.prepare(`UPDATE research_expansions SET used = ?, rounds_json = ?, state = 'ended', outcome = ?, detail = ?, finished_at = ?
         WHERE id = ?`).run(meter.used, JSON.stringify(rounds), outcome, detail, this.core.clock.now().toISOString(), id)
       this.core.events.changed('research')
+      // A run that searched has something to tell; one that found nothing to search for ended before any search.
+      const searched = rounds.some((round) => round.steps.some((step) => step.action === 'search' && !['waiting', 'skipped', 'stopped'].includes(step.status)))
+      if (searched || outcome === 'failed') {
+        const end = outcome === 'requests' ? 'limit' : outcome === 'stopped' ? 'stopped' : added ? 'read' : outcome === 'failed' ? 'failed' : 'empty'
+        this.core.services.assistant?.searchEnded(ref, { key: id, end, added, detail })
+      }
     }
     return this.view(ref)
   }

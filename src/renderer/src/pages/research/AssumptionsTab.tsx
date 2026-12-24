@@ -9,7 +9,7 @@ import {
 import { hasActiveFilters, hasNarrowingFilters, type ResearchDrilldownOptions, type ResearchFilters } from '../../../../shared/research-filters'
 import type { Id } from '../../../../shared/types'
 import { useT } from '../../i18n'
-import { call, useAction } from '../../hooks'
+import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, Hint, formatTime } from '../../ui'
 import { ASSUMPTION_STATE_LABELS, ASSUMPTION_STATE_TONE } from './labels'
 
@@ -32,6 +32,7 @@ export function AssumptionsTab({
 }) {
   const t = useT()
   const ref = { productId: study.productId, studyId: study.id }
+  const customers = useQuery('research.customerAnswers', ref, ['research']).data ?? []
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState('')
 
@@ -181,6 +182,11 @@ export function AssumptionsTab({
                   {decisive > 0 && decisive < MIN_DECISIVE_STORIES && <> <span>One or two stories show that this happens, not how common it is.</span></>}
                   {assumption.counter.evidenceIds.length > 0 && <> <span>Check the stories counted against: doing it oneself is not a refusal to pay.</span></>}
                 </p>
+                {customers.some((answer) => answer.assumption?.id === assumption.id) && (
+                  <p className="muted small research-assumption-foot" data-testid="research-assumption-customers">
+                    <span>Customer answers</span>: {customers.filter((answer) => answer.assumption?.id === assumption.id).length}. <span>Entered by you and not part of the stories.</span>
+                  </p>
+                )}
                 {outdated && (
                   <Hint tone="warn" data-testid="research-assumption-outdated">
                     <span>{assumption.evidenceChangedSinceConfirmation

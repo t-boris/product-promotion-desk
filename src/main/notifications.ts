@@ -7,9 +7,10 @@ const MAX_LIVE = 50
 /**
  * Delivers the core's notifications (attention items and the daily digest) as macOS notifications. What to
  * notify about, when, and whether the settings allow it is decided in the core (attention-notify.ts); this
- * only renders. Clicking a notification brings the application window forward.
+ * only renders. Clicking a notification brings the application window forward, at the
+ * address the notification names.
  */
-export function createNotificationSink(onClick: () => void): NotificationSink {
+export function createNotificationSink(onClick: (hash?: string) => void): NotificationSink {
   const live = new Set<Notification>()
   return {
     notify: (n) => {
@@ -20,7 +21,7 @@ export function createNotificationSink(onClick: () => void): NotificationSink {
       const release = (): void => void live.delete(notification)
       notification.on('click', () => {
         release()
-        onClick()
+        onClick(n.hash)
       })
       notification.on('close', release)
       notification.show()

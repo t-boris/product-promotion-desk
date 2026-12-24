@@ -88,8 +88,10 @@ describe('traceable research analysis (I-6)', () => {
     expect(cleanup.support.evidenceIds).toHaveLength(1)
     expect(cleanup.counter.evidenceIds).toHaveLength(1)
     expect(first.current.collectionIssues).toEqual([{ questionVersion: 1, source: 'web', status: 'partial: login' }])
-    expect(app.engine.calls.at(-1)?.prompt).toContain('Parents pay to avoid cleanup')
-    expect(app.engine.calls.at(-1)?.prompt).toContain('Never infer a price')
+    // The assistant's message after the search comes later and is not a label request.
+    const labelled = () => app.engine.calls.filter((task) => task.label.startsWith('research.')).at(-1)
+    expect(labelled()?.prompt).toContain('Parents pay to avoid cleanup')
+    expect(labelled()?.prompt).toContain('Never infer a price')
     const excluded = sample.payment.free.evidenceIds[0]!
     await app.core.router.call('research.evidence.setIncluded', { ...ref, evidenceId: excluded, included: false })
     expect((await view()).current.sample.stories.evidenceIds).toHaveLength(2)

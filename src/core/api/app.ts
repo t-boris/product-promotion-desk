@@ -1,7 +1,7 @@
 import { ApiError } from '../../shared/api'
-import { AiError } from '../ports'
+import { AiError, type AiEngine } from '../ports'
 import { APP_NAME } from '../../shared/app-name'
-import type { AppSettings } from '../../shared/types'
+import type { AppSettings, EngineId } from '../../shared/types'
 import { parseModelName } from '../../shared/engine-model'
 import { isUiLanguage } from '../../shared/language'
 import { MAX_SCHEDULE_GRACE_HOURS, MIN_SCHEDULE_GRACE_HOURS, isScheduleGraceHours } from '../../shared/schedule'
@@ -43,11 +43,27 @@ function checkedPatch(patch: Partial<AppSettings>): Partial<AppSettings> {
     patch = { ...patch, postLocation: place }
   }
   // A model is kept only when it is one the engine offers: it goes through `engines.setModel`, never through the settings as a whole.
-  if (patch.models !== undefined) throw new ApiError('invalid_input', 'Choose the model in the engine\'s own card, from the list the engine offers.')
+  if (patch.models !== undefined || patch.assistantModels !== undefined) throw new ApiError('invalid_input', 'Choose the model in the engine\'s own card, from the list the engine offers.')
   if (patch.webMode?.port === undefined) return patch
   const port = parseWebPort(String(patch.webMode.port))
   if (!port.ok) throw new ApiError('invalid_input', port.message)
   return { ...patch, webMode: { ...patch.webMode, port: port.port } }
+}
+
+/**
+ * The engine and the model name as given, checked: only a model the engine itself offers, which the owner picks from its list, is ever handed
+ * to the engine's command line. Empty means "no model of its own".
+ */
+async function offeredModel(core: Core, id: EngineId, model: string): Promise<{ engine: AiEngine; name: string }> {
+  const engine = core.engines.get(id)
+  if (!engine) throw new ApiError('not_found', `Unknown AI engine: ${id}`)
+  const name = parseModelName(model)
+  if (name === null) throw new ApiError('invalid_input', 'That is not the name of a model.')
+  if (name !== '') {
+    const offered = await core.router.call('engines.models', { id })
+    if (!offered.some((m) => m.id === name)) throw new ApiError('invalid_model', `${engine.label} does not offer the model "${name}". Choose one from its list.`)
+  }
+  return { engine, name }
 }
 
 /** Application-level handlers: info, settings, AI engines, logs (I-2). */
@@ -103,17 +119,18 @@ export function register(core: Core): void {
       }
     },
     'engines.setModel': async ({ id, model }) => {
-      const engine = core.engines.get(id)
-      if (!engine) throw new ApiError('not_found', `Unknown AI engine: ${id}`)
-      const name = parseModelName(model)
-      if (name === null) throw new ApiError('invalid_input', 'That is not the name of a model.')
-      if (name !== '') {
-        // Only a model the engine itself offers: the owner picks it from that list, and nothing else is ever handed to the engine's command line.
-        const offered = await core.router.call('engines.models', { id })
-        if (!offered.some((m) => m.id === name)) throw new ApiError('invalid_model', `${engine.label} does not offer the model "${name}". Choose one from its list.`)
-      }
+      const { engine, name } = await offeredModel(core, id, model)
       const next = core.settings.updateApp({ models: { ...core.settings.app().models, [id]: name } })
       core.log.info('engines', name ? `${engine.label} will use the model ${name}` : `${engine.label} will use its own default model`)
+      core.events.changed('settings')
+      return next
+    },
+    'engines.setAssistantModel': async ({ id, use, model }) => {
+      if (use !== 'chat' && use !== 'background') throw new ApiError('invalid_input', 'Choose what the model is for.')
+      const { engine, name } = await offeredModel(core, id, model)
+      const models = core.settings.app().assistantModels
+      const next = core.settings.updateApp({ assistantModels: { ...models, [id]: { ...models[id], [use]: name } } })
+      core.log.info('engines', `${engine.label}: the model of ${use === 'chat' ? 'the assistant\'s conversation' : 'the background work'} is ${name || 'the general one'}`)
       core.events.changed('settings')
       return next
     },

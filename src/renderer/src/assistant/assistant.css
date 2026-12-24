@@ -1,0 +1,240 @@
+/* The marketing assistant: a third column of the window, beside every screen. */
+.shell.with-assistant {
+  position: relative;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--assist-w);
+  --assist-w: 372px;
+}
+.shell.with-assistant.menu-closed {
+  grid-template-columns: minmax(0, 1fr) var(--assist-w);
+}
+.assist {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface-1);
+  border-left: 1px solid var(--line);
+}
+.assist-head {
+  flex: none;
+  height: var(--toolbar-h);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag;
+}
+.assist-head button {
+  -webkit-app-region: no-drag;
+}
+.assist-head h2 {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+}
+.assist-sees {
+  flex: none;
+  padding: var(--space-2) var(--space-4);
+  color: var(--text-2);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.assist-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.assist-log > * {
+  flex: none;
+}
+.assist-log p {
+  margin: 0;
+}
+.assist-log ul,
+.assist-log ol {
+  margin: 0;
+  padding-left: 18px;
+}
+.assist-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.assist-message.from-owner {
+  align-self: flex-end;
+  max-width: 85%;
+}
+.assist-mine {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--accent-tint);
+  white-space: pre-wrap;
+}
+.assist-message.marked {
+  outline: 2px solid var(--accent);
+  outline-offset: var(--space-1);
+  border-radius: var(--radius-lg);
+}
+/* Left out after Forget: the text stays readable, the mark says that the AI no longer gets it. */
+.assist-message.forgotten {
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--field-border);
+  border-radius: var(--radius-lg);
+  color: var(--text-2);
+}
+.assist-say {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.assist-card,
+.assist-done,
+.assist-judge {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+}
+.assist-card {
+  border: 1px solid var(--line-strong);
+}
+.assist-done {
+  display: grid;
+  gap: var(--space-1);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.assist-lesson {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-tint);
+}
+.assist-lesson h3 {
+  margin: 0;
+}
+.assist-known p {
+  margin: var(--space-1) 0 0;
+}
+.assist-know-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.assist-know-head .input {
+  width: 160px;
+}
+.assist-judge {
+  display: grid;
+  gap: var(--space-2);
+  background: var(--surface-2);
+}
+.assist-card dl,
+.assist-done dl {
+  margin: 0 0 var(--space-3);
+}
+.assist-card dt,
+.assist-done dt {
+  color: var(--text-2);
+  margin-top: var(--space-2);
+}
+.assist-card dd,
+.assist-done dd {
+  margin: var(--space-half) 0 0;
+}
+.assist-card .row,
+.assist-judge .row {
+  flex-wrap: wrap;
+}
+.assist-card > .hint {
+  margin-top: var(--space-2);
+}
+.assist-stories a {
+  margin-right: var(--space-1);
+  white-space: nowrap;
+}
+.assist-picks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.assist-picks .btn {
+  justify-content: flex-start;
+  height: auto;
+  min-height: var(--control-h);
+  padding: 6px var(--space-3);
+  white-space: normal;
+  text-align: left;
+  line-height: 1.35;
+}
+.assist-foot {
+  flex: none;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.assist-foot textarea {
+  width: 100%;
+  resize: none;
+}
+.assist-foot-row {
+  justify-content: space-between;
+  margin-top: var(--space-2);
+}
+.assist-entry {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.assist-memory > .hint {
+  margin-top: var(--space-3);
+}
+.assist-note {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.assist-dot {
+  background: var(--accent);
+}
+.card.assist-lead {
+  border-color: var(--accent);
+}
+.card.assist-lead p {
+  max-width: 68ch;
+  margin: 0 0 var(--space-1);
+}
+
+/* No room for three columns: the panel lies over the page. */
+@media (max-width: 1300px) {
+  .shell.with-assistant {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  }
+  .shell.with-assistant.menu-closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell.with-assistant .assist {
+    position: absolute;
+    z-index: var(--layer-pop);
+    top: 0;
+    right: 0;
+    bottom: 0;
+    height: auto;
+    width: min(var(--assist-w), 100%);
+    box-shadow: var(--shadow-pop);
+  }
+}
+@media (max-width: 760px) {
+  .shell.with-assistant {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

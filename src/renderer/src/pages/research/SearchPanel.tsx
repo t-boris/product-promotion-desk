@@ -6,6 +6,7 @@ import { call, useAction, useQuery } from '../../hooks'
 import { AiProgressPanel } from '../../AiProgress'
 import { Badge, Button, Card, ErrorNote, Field, Hint, Loading, useMainVariant } from '../../ui'
 
+import { PlacesFields, placesProblem } from './PlacesFields'
 import { STATUS_LABELS, studyStoppedReason } from './labels'
 
 export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onContinue: () => Promise<void> }) {
@@ -42,7 +43,7 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
   const hasSource = searchSources(plan).length > 0
   // One sentence per disabled button, from the same condition that disables it.
   const incompleteReason = plan.links.some((link) => !link.url.trim()) ? 'Enter each attached thread link.' :
-    plan.web && !plan.phrases.some((line) => line.trim()) ? 'Add a phrase or turn off web search.' : null
+    plan.web && !plan.phrases.some((line) => line.trim()) ? 'Add a phrase or turn off web search.' : placesProblem(plan)
   const blocked = stopped ?? (!hasSource ? 'Choose at least one source to search.' : incompleteReason)
   const saveReason = !draft ? 'No changes to save.' : incompleteReason
   const retryReason = stopped ?? (draft ? 'Save or discard the plan edits before retrying a step.' : null)
@@ -101,6 +102,7 @@ export function SearchPanel({ study, onContinue }: { study: ResearchStudy; onCon
             </div>
           )
         })}
+        <PlacesFields plan={plan} onChange={change} />
       </fieldset>
       <ErrorNote error={action.error} />
       <div className="row study-form-actions">
@@ -131,7 +133,7 @@ export function SearchResults({ view, disabled, retryReason = null, onRetry, onC
   return (
     <div className="search-results" aria-live="polite" data-testid="research-results">
       <strong>{view.running ? 'Search progress' : partial ? 'Partial results' : 'Last search'}</strong>
-      {view.results.map(({ status, found, issue, detail }, index) => {
+      {view.results.map(({ status, found, issue, detail, excluded }, index) => {
         const source = sources[index]
         const channel = source.kind === 'community' ? view.channels.find((item) => item.id === source.channelId) : null
         return (
@@ -142,6 +144,11 @@ export function SearchResults({ view, disabled, retryReason = null, onRetry, onC
             {issue && <span>{STATUS_LABELS[issue]}</span>}
             {detail && <span>{detail}</span>}
             {!!found && <span>{found}</span>}
+            {!!excluded?.length && (
+              <span className="muted small" data-testid="research-excluded-found">
+                <span>Addresses discarded from excluded places</span>: <span translate="no">{excluded.map(({ place, count }) => `${place} ${count}`).join(', ')}</span>
+              </span>
+            )}
             {retryable(status) && <Button variant="quiet" disabled={disabled} onClick={() => onRetry(index)} data-testid="research-retry">Retry this step</Button>}
           </div>
         )

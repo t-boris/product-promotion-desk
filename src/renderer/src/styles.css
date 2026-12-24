@@ -849,7 +849,7 @@ html[lang='ru'] .tb-lead,
 html[lang='ru'] .tb-trail {
   gap: var(--space-2);
 }
-@container (max-width: 1020px) {
+@container (max-width: 1140px) {
   html[lang='ru'] .status-pill .status-words {
     position: absolute;
     width: 1px;
@@ -859,7 +859,7 @@ html[lang='ru'] .tb-trail {
     white-space: nowrap;
   }
 }
-@container (max-width: 840px) {
+@container (max-width: 960px) {
   .status-pill .status-words {
     position: absolute;
     width: 1px;
@@ -869,7 +869,7 @@ html[lang='ru'] .tb-trail {
     white-space: nowrap;
   }
 }
-@container (max-width: 840px) {
+@container (max-width: 960px) {
   /* The AI capsule keeps its ring (working) or a coloured dot (done, failed, stopped); its words stay in the page and are its tooltip. */
   .ai-pill-label {
     position: absolute;
@@ -883,7 +883,7 @@ html[lang='ru'] .tb-trail {
     display: inline-block;
   }
 }
-@container (max-width: 720px) {
+@container (max-width: 860px) {
   .topbar-label {
     position: absolute;
     width: 1px;
@@ -1861,7 +1861,8 @@ input[type='radio'] {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
 }
 
 /* A removal asks in the place of its button (BUG-059, `ConfirmAction`): the question, the confirming button and Cancel. The wrapper

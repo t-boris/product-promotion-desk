@@ -131,7 +131,7 @@ beforeEach(() => { presses.clear(); invoke.mockClear(); queryAnswers = undefined
 
 const studyFixture: StudyDetail = {
   id: 's', productId: 'p', question: 'What was difficult?', version: 1,
-  audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: '', pendingDecision: '',
+  audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: '', pendingDecision: '', changeCondition: '',
   stage: 'summary', paused: false, newReplies: 1, summaryVersion: null, summaryStale: false,
   createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z',
   history: [{ version: 1, question: 'What was difficult?', createdAt: '2026-12-17T10:00:00.000Z' }],
@@ -508,7 +508,7 @@ describe('the sources of a study', () => {
     const { LinkedThreadCard, ManualLinkCard } = await import('../renderer/src/pages/research/RepliesPanel')
     const study = {
       id: 's', productId: 'p', question: 'What did parents pay for?', version: 1, audience: '', geography: '',
-      language: 'en', period: '', hypothesis: '', pendingDecision: '', stage: 'replies' as const,
+      language: 'en', period: '', hypothesis: '', pendingDecision: '', changeCondition: '', stage: 'replies' as const,
       paused: false, newReplies: 2, summaryVersion: null, summaryStale: false,
       createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z'
     }
@@ -589,7 +589,7 @@ describe('the sources of a study', () => {
     const study = {
       id: 's1', productId: 'p1', question: 'What should VIVAA offer Miami parents first?', version: 2,
       audience: 'Parents of 3–8 y.o.', geography: 'Miami', language: 'English', period: 'Last 24 months',
-      hypothesis: 'Parents pay for cleanup\nFinding a venue is hardest', pendingDecision: 'Pick first paid offer',
+      hypothesis: 'Parents pay for cleanup\nFinding a venue is hardest', pendingDecision: 'Pick first paid offer', changeCondition: '',
       stage: 'summary' as const, paused: false, newReplies: 2, summaryVersion: 1, summaryStale: true,
       createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-18T10:00:00.000Z',
       history: [
@@ -841,7 +841,7 @@ describe('the sources of a study', () => {
 describe('what the study tabs show after the third review', () => {
   const study: StudyDetail = {
     id: 's', productId: 'p', question: 'What was difficult?', version: 1,
-    audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: 'Cleanup matters', pendingDecision: '',
+    audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: 'Cleanup matters', pendingDecision: '', changeCondition: '',
     stage: 'summary', paused: false, newReplies: 0, summaryVersion: null, summaryStale: false,
     createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z',
     history: [{ version: 1, question: 'What was difficult?', createdAt: '2026-12-17T10:00:00.000Z' }],

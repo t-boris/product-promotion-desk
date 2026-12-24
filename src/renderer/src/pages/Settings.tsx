@@ -114,7 +114,7 @@ export function SettingsPage() {
                   {!engine.ready && detail.summary && <div className="hint">{detail.summary}</div>}
                   {detail.writing && <div className={`hint${detail.limits ? ' warn' : ''}`}>{detail.writing}</div>}
                   {detail.missions && <div className="hint">{detail.missions}</div>}
-                  <EngineModelField key={engine.checkedAt} engine={engine.id} label={engine.label} saved={current?.models?.[engine.id] ?? ''} installed={engine.installed} />
+                  <EngineModelField key={engine.checkedAt} engine={engine.id} label={engine.label} saved={current?.models?.[engine.id] ?? ''} assistant={current?.assistantModels?.[engine.id] ?? { chat: '', background: '' }} installed={engine.installed} />
                   {engine.path && (
                     <More label="Details">
                       <div className="mono engine-location" data-testid={`engine-path-${engine.id}`}>
@@ -149,6 +149,7 @@ export function SettingsPage() {
             label="Show macOS notifications for items that need you"
             testId="notifications-switch"
           />
+          <Hint>This includes the results of searches and the new proposals of the assistant. While notifications are off, only the dot on the “Assistant” button tells about something new.</Hint>
         </div>
       </Card>
 

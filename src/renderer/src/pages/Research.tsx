@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ResearchStage, ResearchStudy, StudyDetail, StudyPost } from '../../../shared/research'
 import {
   DEFAULT_RESEARCH_FILTERS,
@@ -20,6 +20,8 @@ import {
   RESEARCH_TABS,
   parseResearchHash,
   researchHref,
+  searchPlanAsked,
+  storyAsked,
   type ResearchTab
 } from '../route'
 import { tabAfterKey } from '../tab-keys'
@@ -43,6 +45,7 @@ import { STATE_LABEL, STATE_TONE } from './review/labels'
 import { AnswersTab } from './research/AnswersTab'
 import { AssumptionsTab } from './research/AssumptionsTab'
 import { ConclusionsTab } from './research/ConclusionsTab'
+import { CustomerAnswers } from './research/CustomerAnswers'
 import { studyStoppedReason } from './research/labels'
 import { QuestionsTab } from './research/QuestionsTab'
 import { SharedFilterBar } from './research/SharedFilterBar'
@@ -190,6 +193,17 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
   const [drilldown, setDrilldown] = useState<ResearchDrilldown | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [saved, setSaved] = useState(false)
+
+  // A link to one story (the assistant names its basis with such links) selects exactly that story.
+  const hash = useHash()
+  const story = storyAsked(hash)
+  const planAsked = searchPlanAsked(hash)
+  useEffect(() => {
+    if (planAsked) setSearchOpen(true)
+  }, [planAsked])
+  useEffect(() => {
+    if (story) setDrilldown({ label: 'Story the assistant refers to', evidenceIds: [story] })
+  }, [story])
 
   const reloadAll = (): void => {
     detail.reload()
@@ -385,6 +399,10 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
             <dt className="muted small">Audience</dt>
             <dd>{audienceLine ? <span translate="no">{audienceLine}</span> : <span className="muted">Not stated</span>}</dd>
           </div>
+          <div data-testid="research-header-condition">
+            <dt className="muted small">What would change your mind</dt>
+            <dd>{study.changeCondition ? <span translate="no">{study.changeCondition}</span> : <span className="muted">Not stated</span>}</dd>
+          </div>
           <div>
             <dt className="muted small">Status</dt>
             <dd><StudyStatus study={study} /></dd>
@@ -573,6 +591,7 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
               />
             )}
             {tab === 'answers' && (
+              <>
               <AnswersTab
                 study={study}
                 allStories={allStories}
@@ -590,6 +609,8 @@ function StudyWorkspace({ product, studyId, tab }: { product: Product; studyId: 
                 onContinueToConclusions={handleContinueToConclusions}
                 onReload={reloadAll}
               />
+              {!drilldown && <CustomerAnswers study={study} assumptions={analysisView.current.assumptions} />}
+              </>
             )}
             {tab === 'statistics' && (
               <StatisticsTab

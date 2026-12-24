@@ -85,9 +85,14 @@ function researchFailure(error: unknown): string {
   return 'The research AI task failed. Try again.'
 }
 
+const ASSISTANT_CHAT = /^assistant\.chat\b/
+/** The other conversations of the owner with the AI: the Studio, and the questions about a post of the Feed. */
+const CONVERSATION = /^(?:studio|finding\.assist)\b/
+
 /**
- * An engine that is asked for the model the owner chose for it in Settings, unless the task names one (a model is tried that way before it is kept). With no
- * model chosen the task goes through as it is, and the engine uses its own default.
+ * An engine that is asked for the model the owner chose for it in Settings, unless the task names one (a model is tried that way before it is kept): the
+ * assistant's conversation has a model of its own, other conversations use the general one, and all work without a conversation the background one
+ * (DEC-011). An empty choice means the general model; with none chosen the task goes through as it is, and the engine uses its own default.
  */
 class ModelledEngine implements AiEngine {
   constructor(
@@ -123,7 +128,9 @@ class ModelledEngine implements AiEngine {
   }
 
   run(task: AiTask, options?: AiRunOptions): Promise<string> {
-    const chosen = this.settings.app().models[this.inner.id]
+    const { models, assistantModels } = this.settings.app()
+    const own = assistantModels[this.inner.id]
+    const chosen = (ASSISTANT_CHAT.test(task.label) ? own.chat : CONVERSATION.test(task.label) ? '' : own.background) || models[this.inner.id]
     return this.inner.run(task.model === undefined && chosen ? { ...task, model: chosen } : task, options)
   }
 }

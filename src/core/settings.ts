@@ -9,6 +9,7 @@ import { parseJson, toJson, type Db } from './db/database'
 export const DEFAULT_SETTINGS: AppSettings = {
   engineId: null,
   models: { claude: '', codex: '' },
+  assistantModels: { claude: { chat: '', background: '' }, codex: { chat: '', background: '' } },
   notifications: true,
   webMode: { enabled: false, port: DEFAULT_WEB_PORT },
   publishWith: 'connector',
@@ -45,6 +46,10 @@ export class SettingsStore {
       ...stored,
       webMode: { ...DEFAULT_SETTINGS.webMode, ...(stored.webMode ?? {}) },
       models: { ...DEFAULT_SETTINGS.models, ...(stored.models ?? {}) },
+      assistantModels: {
+        claude: { ...DEFAULT_SETTINGS.assistantModels.claude, ...(stored.assistantModels?.claude ?? {}) },
+        codex: { ...DEFAULT_SETTINGS.assistantModels.codex, ...(stored.assistantModels?.codex ?? {}) }
+      },
       // An older database has neither, and a stored value that is not a known choice reads as the default, so a bad value can never blank the page.
       ...appearanceOf(stored),
       language: languageFromSettings(stored)
@@ -56,7 +61,8 @@ export class SettingsStore {
       ...this.app(),
       ...patch,
       webMode: { ...this.app().webMode, ...(patch.webMode ?? {}) },
-      models: { ...this.app().models, ...(patch.models ?? {}) }
+      models: { ...this.app().models, ...(patch.models ?? {}) },
+      assistantModels: { ...this.app().assistantModels, ...(patch.assistantModels ?? {}) }
     }
     // What is stored is always a theme the application has, a known language and a real on/off (the API refuses anything else before it gets here).
     const next: AppSettings = { ...merged, ...appearanceOf(merged), language: languageFromSettings(merged) }

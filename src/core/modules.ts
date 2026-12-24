@@ -5,6 +5,7 @@ import { register as registerChannels } from './channels'
 import { register as registerAssist } from './assist'
 import { register as registerPipeline } from './pipeline'
 import { register as registerResearch } from './research'
+import { register as registerAssistant } from './assistant'
 import { register as registerMedia } from './media'
 import { register as registerFiles } from './files'
 import { register as registerTranscription } from './transcribe'
@@ -21,6 +22,7 @@ export function registerModules(core: Core): void {
   registerTranscription(core, core.speechModelFiles ? { files: core.speechModelFiles } : {}) // speech to text on the computer (DEC-103); before the pipeline: the Studio queues recordings with it
   registerPipeline(core) // I-4..I-8: monitoring, drafting, sending, scheduler, lifecycle, results
   registerResearch(core)
+  registerAssistant(core) // the marketing assistant: reads every module above, writes only its own conversation
   // The cloud copy (one active computer). Its save on quit is a shutdown hook registered here, before automation's (hooks run in reverse),
   // so it runs after automation stopped and before the database closes.
   registerCloud(core)

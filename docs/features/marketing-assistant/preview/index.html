@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Превью — Маркетинговый ассистент</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 16 16"><path d="M3 13.25V8.5M8 13.25V3.25M13 13.25V6.5"/></symbol>
+  <symbol id="i-review" viewBox="0 0 16 16"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="1.75"/><path d="M2.25 6.5h11.5M5.25 1.75v3M10.75 1.75v3M5.5 10.25l1.75 1.5 3.25-3.25"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.5 4 3.75h8l1.75 5.75v2.25c0 .7-.55 1.25-1.25 1.25h-9c-.7 0-1.25-.55-1.25-1.25z"/><path d="M2.25 9.5h3.2l.8 1.75h3.5l.8-1.75h3.2"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 16 16"><path d="M3.25 3.25c5.5 0 9.5 4 9.5 9.5M3.25 7.25c3.3 0 5.5 2.2 5.5 5.5M3.75 12.75h.01"/></symbol>
+  <symbol id="i-research" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+  <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.25"/><path d="M1.75 13c.4-2.3 2.1-3.75 4.25-3.75S9.85 10.7 10.25 13M10.5 3.6a2.1 2.1 0 0 1 0 3.8M11.75 9.6c1.3.5 2.2 1.7 2.5 3.4"/></symbol>
+  <symbol id="i-studio" viewBox="0 0 16 16"><path d="M5.75 10.5C4.5 9.7 3.75 8.35 3.75 6.75a4.25 4.25 0 0 1 8.5 0c0 1.6-.75 2.95-2 3.75v1.25h-4.5zM6.5 14.25h3"/></symbol>
+  <symbol id="i-posts" viewBox="0 0 16 16"><path d="M14.25 1.75 1.75 7.1l5.1 2.05 2.05 5.1zM14.25 1.75 6.85 9.15"/></symbol>
+  <symbol id="i-channels" viewBox="0 0 16 16"><circle cx="3.75" cy="8" r="1.5"/><circle cx="12.25" cy="3.75" r="1.5"/><circle cx="12.25" cy="12.25" r="1.5"/><path d="M5.1 7.3 10.9 4.5M5.1 8.7 10.9 11.5"/></symbol>
+  <symbol id="i-accounts" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="6.6" r="2.1"/><path d="M4.3 12.3c.9-1.45 2.2-2.2 3.7-2.2s2.8.75 3.7 2.2"/></symbol>
+  <symbol id="i-setup" viewBox="0 0 16 16"><path d="M2.5 4.5h5.75M11.75 4.5h1.75M2.5 11.5h1.75M7.75 11.5h5.75"/><circle cx="10" cy="4.5" r="1.75"/><circle cx="6" cy="11.5" r="1.75"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 16 16"><path d="M6.25 4h7.5M6.25 8h7.5M6.25 12h7.5M3 4h.01M3 8h.01M3 12h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 16 16"><path d="M12.68 6.24 14.51 6.92V9.08L12.68 9.76 12.55 10.06 13.37 11.84 11.84 13.37 10.06 12.55 9.76 12.68 9.08 14.51H6.92L6.24 12.68 5.94 12.55 4.16 13.37 2.63 11.84 3.45 10.06 3.32 9.76 1.49 9.08V6.92L3.32 6.24 3.45 5.94 2.63 4.16 4.16 2.63 5.94 3.45 6.24 3.32 6.92 1.49H9.08L9.76 3.32 10.06 3.45 11.84 2.63 13.37 4.16 12.55 5.94Z"/><circle cx="8" cy="8" r="2.1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.25 8.5 3 3 6.5-7"/></symbol>
+  <symbol id="i-assist" viewBox="0 0 16 16"><path d="M2.25 3.75c0-.7.55-1.25 1.25-1.25h9c.7 0 1.25.55 1.25 1.25v6c0 .7-.55 1.25-1.25 1.25H7.5L4.5 13.75V11h-1c-.7 0-1.25-.55-1.25-1.25zM5.25 5.5h5.5M5.25 8h3.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+</svg>
+
+<!-- Reviewer navigation: not part of the application. Filled by preview.js.
+     data-p = shown on that screen; data-s = shown in those states ("!" = in all but those); data-tab = shown on that study tab. -->
+<header class="pv-bar">
+  <div class="pv-line"><b class="pv-name">Превью</b><nav id="pv-groups" aria-label="Части превью"></nav><button id="pv-theme" type="button">Тема</button></div>
+  <nav id="pv-states" aria-label="Состояния"></nav>
+  <p id="pv-note">Для переключения состояний нужен JavaScript.</p>
+</header>
+
+<!-- The macOS desktop above the application window, with the system notification -->
+<div class="desk" data-s="nprop nsearch nstop nbg noff">
+  <span class="desk-label">Рабочий стол macOS</span>
+  <a class="mac-note" data-s="nprop" href="#open"><span class="mac-icon" aria-hidden="true"><i></i><i></i><i></i></span><span class="mac-text"><b>VIVAA: новое предложение</b><span>Узнать, за что родители платят: за декор или за спокойный день.</span></span><span class="mac-time">сейчас</span></a>
+  <a class="mac-note" data-s="nsearch" href="#result"><span class="mac-icon" aria-hidden="true"><i></i><i></i><i></i></span><span class="mac-text"><b>VIVAA: поиск закончен</b><span>8 публичных историй и итог: «За что родители платят».</span></span><span class="mac-time">сейчас</span></a>
+  <a class="mac-note" data-s="nstop" href="#failed"><span class="mac-icon" aria-hidden="true"><i></i><i></i><i></i></span><span class="mac-text"><b>VIVAA: поиск остановился и ждёт вас</b><span>Claude Code не ответил вовремя. 3 найденные истории сохранены.</span></span><span class="mac-time">сейчас</span></a>
+  <a class="mac-note" data-s="nbg" href="#bgerror"><span class="mac-icon" aria-hidden="true"><i></i><i></i><i></i></span><span class="mac-text"><b>VIVAA: предложение не готово, нужны вы</b><span>Модель для фоновой работы больше недоступна. Выберите другую.</span></span><span class="mac-time">сейчас</span></a>
+  <span class="desk-empty" data-s="noff">Уведомления нет: они выключены в настройках</span>
+</div>
+
+<div class="shell">
+<aside class="sidebar">
+  <div class="sidebar-band"><span class="traffic"><i></i><i></i><i></i></span><span class="icon-btn"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></span></div>
+  <div class="brand"><span class="brand-mark"><span></span><span></span><span></span></span><span>Promotion Desk</span></div>
+  <div class="switcher"><a class="switcher-trigger" data-s="!new" href="#new" title="Перейти к новому продукту">VIVAA</a><a class="switcher-trigger" data-s="new" href="#open" title="Вернуться к VIVAA">Новый продукт</a></div>
+  <nav aria-label="Разделы"><div class="nav-group">
+<a class="nav-item" data-n="overview" href="#open"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>Обзор</span></a>
+<span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-review"/></svg><span>На проверку</span></span>
+<span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>Входящие</span></span>
+<span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-feed"/></svg><span>Лента</span></span>
+<a class="nav-item" data-n="research" href="#result"><svg class="icon" aria-hidden="true"><use href="#i-research"/></svg><span>Исследования</span></a>
+<span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>Люди</span></span>
+<span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-studio"/></svg><span>Студия</span></span>
+<a class="nav-item" data-n="posts" href="#argue"><svg class="icon" aria-hidden="true"><use href="#i-posts"/></svg><span>Посты</span></a>
+<span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-channels"/></svg><span>Каналы</span></span>
+<span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-accounts"/></svg><span>Аккаунты</span></span>
+<a class="nav-item" data-n="setup" href="#outside"><svg class="icon" aria-hidden="true"><use href="#i-setup"/></svg><span>Настройка</span></a>
+  </div><div class="nav-group nav-foot"><span class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-logs"/></svg><span>Журнал</span></span><a class="nav-item" data-n="settings" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Настройки</span></a></div></nav>
+</aside>
+<div class="main">
+<header class="topbar">
+  <div class="tb-lead"><span class="badge">v1.11.0</span><span class="status-group"><span class="topbar-label">ИИ-движок</span><span class="tb-value"><span class="dot good" data-s="!error failed laterfail nstop"></span><span class="dot warn" data-s="error failed laterfail nstop"></span>Claude Code</span></span></div>
+  <div class="tb-trail"><span class="status-pill"><span class="dot good"></span><span class="status-words">Автоматизация работает</span></span><button class="btn btn-toolbar" id="toggle" type="button"><svg class="icon" aria-hidden="true"><use href="#i-assist"/></svg>Ассистент<span class="dot" data-s="closed nprop nsearch nstop nbg noff" title="Есть новое"></span></button></div>
+</header>
+<main class="content"><div class="page">
+
+<!-- Overview: the same proposal as in the panel stands first -->
+<div class="page-head" data-p="overview"><div><h1>Обзор</h1><p class="muted"><span data-s="!new">VIVAA · организация праздников</span><span data-s="new">Новый продукт</span></p></div></div>
+<section class="card lead-card" data-p="overview" data-s="!new preparing later laterfail next noscreen check checkok checkno checkskip">
+  <div class="card-head"><h2>Сейчас важнее всего</h2><span class="badge">Предложение ассистента</span></div>
+  <p><b>Узнать, за что родители платят: за декор или за то, чтобы не заниматься организацией.</b></p>
+  <p class="muted">От этого зависит, что обещать в постах. Сейчас в описании VIVAA сказано и то и другое, а подтверждённых историй нет.</p>
+  <div class="row"><a class="btn btn-primary" href="#open">Обсудить</a><a class="btn" href="#later">Не сейчас</a></div>
+</section>
+<section class="card" data-s="preparing">
+  <h2>Сейчас важнее всего</h2>
+  <p class="row muted"><span class="ai-ring"></span>Ассистент готовит предложение…</p>
+</section>
+<section class="card" data-s="later">
+  <h2>Сейчас важнее всего</h2>
+  <p class="row muted"><span class="ai-ring"></span>Ассистент готовит следующее предложение…</p>
+  <p class="hint">Отложено: «Узнать, за что родители платят».</p>
+</section>
+<section class="card" data-s="laterfail">
+  <h2>Сейчас важнее всего</h2>
+  <div class="error-note"><p><b>Не удалось подготовить следующее предложение.</b></p><p>Claude Code не ответил вовремя. «Узнать, за что родители платят» остаётся отложенным.</p><div class="row"><a class="btn" href="#later">Повторить</a></div></div>
+</section>
+<section class="card lead-card" data-s="next check checkok checkno checkskip">
+  <div class="card-head"><h2>Сейчас важнее всего</h2><span class="badge">Предложение ассистента</span></div>
+  <p><b>Проверить позиционирование и одобрить его.</b></p>
+  <p class="muted">Позиционирование — это почему выбирают вас, а не другой вариант. Пять ответов ИИ ждут вас с 19 декабря. Пока они не одобрены, посты предлагаются без вашего ракурса.</p>
+  <div class="row"><a class="btn btn-primary" href="#outside">Открыть «Позиционирование»</a><a class="btn" href="#next">Обсудить</a><a class="btn" href="#noscreen">Не сейчас</a></div>
+</section>
+<section class="card lead-card" data-s="noscreen">
+  <div class="card-head"><h2>Сейчас важнее всего</h2><span class="badge">Предложение ассистента</span></div>
+  <p><b>Договориться с двумя площадками, чтобы они советовали вас родителям.</b></p>
+  <p class="muted">В описании продукта сказано, что половина заказов приходит через площадки, а в планах каналов их нет.</p>
+  <p class="muted">Подходящего экрана в приложении нет: этот шаг делается вне его.</p>
+  <div class="row"><a class="btn btn-primary" href="#noscreen">Обсудить</a><a class="btn" href="#later">Не сейчас</a></div>
+</section>
+<section class="card lead-card" data-s="new">
+  <div class="card-head"><h2>Сейчас важнее всего</h2><span class="badge">Предложение ассистента</span></div>
+  <p><b>Рассказать, что это за продукт и для кого.</b></p>
+  <p class="muted">Пока это неизвестно, любые советы о постах и каналах будут догадками.</p>
+  <div class="row"><a class="btn btn-primary" href="#new">Обсудить</a><button class="btn" type="button">Не сейчас</button></div>
+</section>
+<section class="card" data-p="overview" data-s="!new"><h2>Каналы</h2>
+  <div class="scroll-x"><table class="table"><thead><tr><th>Канал</th><th>Последний пост</th><th>Ждёт вас</th></tr></thead><tbody><tr><td>Instagram</td><td>22 декабря</td><td>1 черновик</td></tr><tr><td>Facebook</td><td>21 декабря</td><td>Ничего</td></tr><tr><td>Threads</td><td>18 декабря</td><td>2 черновика</td></tr></tbody></table></div>
+</section>
+
+<!-- Setup: an existing screen, opened by the button of a step outside research -->
+<div class="page" data-p="setup">
+  <div class="page-head"><h1>VIVAA</h1><div class="row"><button class="btn" type="button">Редактировать данные</button><button class="btn btn-danger" type="button">Удалить</button></div></div>
+  <ol class="setup-steps" aria-label="Шаги настройки">
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><b>Источники</b><span class="muted">2 источника</span></div></li>
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><b>Паспорт продукта</b><span class="muted">Одобрен</span></div></li>
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><b>Анализ</b><span class="muted">Завершён</span></div></li>
+    <li class="setup-step"><div class="setup-step-head" aria-current="step"><span class="setup-step-mark"></span><b>Позиционирование</b><span class="warn-text">Предложение на проверку</span></div>
+      <div class="setup-step-body"><section class="card">
+        <div class="card-head"><h2>Позиционирование</h2><button class="btn" type="button">Предложить с ИИ ещё раз</button></div>
+        <p class="muted">Пять коротких ответов о положении продукта. ИИ берёт из них ракурс для предлагаемых постов. Это ваша оценка, а не факты.</p>
+        <p><span class="badge badge-warn">Вас ждёт предложение ИИ</span></p>
+        <div class="field"><label for="q-1">Вместо него</label><textarea class="input" id="q-1">Родители всё делают сами или нанимают отдельно декоратора и помощницу.</textarea></div>
+        <div class="field"><label for="q-2">Только здесь</label><textarea class="input" id="q-2">Декор и помощь на месте у одной команды.</textarea></div>
+        <div class="field"><label for="q-3">Что это даёт</label><textarea class="input" id="q-3">Красивый праздник и спокойный день для родителей.</textarea></div>
+        <div class="field"><label for="q-4">Кому это важнее всего</label><textarea class="input" id="q-4">Родителям в Майами, которые устраивают праздник дома.</textarea></div>
+        <div class="field"><label for="q-5">Что это за продукт</label><textarea class="input" id="q-5">Организация детских праздников.</textarea></div>
+        <div class="row"><button class="btn btn-primary" type="button">Одобрить эти ответы</button><button class="btn" type="button">Отклонить предложение</button></div>
+      </section></div></li>
+    <li class="setup-step"><div class="setup-step-head"><span class="setup-step-mark"></span><b>Стратегия</b><span class="muted">Пока не выбрана</span></div></li>
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><b>Цель</b><span class="muted">1 цель</span></div></li>
+    <li class="setup-step"><div class="setup-step-head"><span class="setup-step-mark"></span><b>Слова аудитории</b><span class="muted">Пока ничего не собрано</span></div></li>
+  </ol>
+</div>
+
+<!-- Research: the study -->
+<div class="page" data-p="research" data-s="!studyedit">
+  <section class="card study-head">
+    <p class="muted">Исследования · VIVAA</p>
+    <h1>За что родители в Майами платят на детском празднике, а что делают сами?</h1>
+    <div class="row"><button class="btn" type="button" data-go="answers">Найти истории</button><button class="btn" type="button">Задать вопрос</button><button class="btn" type="button">Пауза</button><a class="btn" href="#studyedit">Изменить исследование</a><button class="btn btn-quiet btn-danger" type="button">Удалить исследование</button></div>
+    <dl class="meta">
+      <div><dt>Цель (решение)</dt><dd>Что обещать первым: декор или спокойный день для родителей</dd></div>
+      <div><dt>Аудитория</dt><dd>Родители · Майами · праздник за последний год</dd></div>
+      <div class="meta-new"><dt>Что заставит передумать</dt><dd><span data-s="!nocond">Три и больше семьи скажут, что уборка их не волновала.</span><span class="muted" data-s="nocond">Не указано</span> <a href="#studyedit">Изменить</a></dd></div>
+    </dl>
+  </section>
+
+  <div class="tabs" role="tablist" aria-label="Разделы исследования">
+    <button class="tab" type="button" role="tab" data-go="assumptions">Предположения <span class="count">3</span></button>
+    <span class="tab off" title="Этот раздел не меняется">Вопросы</span>
+    <button class="tab" type="button" role="tab" data-go="answers">Ответы <span class="count" data-num="stories"></span></button>
+    <span class="tab off" title="Этот раздел не меняется">Статистика</span>
+    <span class="tab off" title="Этот раздел не меняется">Выводы</span>
+  </div>
+
+  <!-- tab: assumptions -->
+  <section class="card" data-tab="assumptions"><h2>Предположения</h2>
+    <div class="scroll-x"><table class="table"><thead><tr><th>Предположение</th><th>Истории за</th><th>Истории против</th><th>Состояние</th><th>Ответы клиентов</th></tr></thead><tbody id="assume-rows"></tbody></table></div>
+    <p class="hint">Публичных историй: <span data-num="stories"></span>. Ответов клиентов: <span data-num="customers"></span>, они внесены вами и в число историй не входят.</p>
+    <p class="hint">Статус, отличный от «Недостаточно данных», предлагается только при трёх историях, занимающих сторону.</p>
+  </section>
+
+  <!-- tab: answers -->
+  <section class="card" data-tab="answers" data-s="search"><h2>Ход поиска</h2><p class="row"><span class="ai-ring"></span>Читаю страницу 5 из 14. Историй: 2</p><p class="hint">Отброшено адресов с исключённых мест: 3 (reddit.com)</p><div class="row gap-top"><a class="btn" href="#stopped">Остановить</a></div></section>
+  <section class="card" data-tab="answers" data-s="none result met tooearly nocond again resoutside resnoscreen"><div class="card-head"><h2>Последний поиск</h2><span class="badge">Закончен</span></div><p>Прочитано страниц: 14 из 14. Историй: <span data-num="stories"></span></p><p class="hint">Отброшено адресов с исключённых мест: 3 (reddit.com)</p></section>
+  <section class="card" data-tab="answers" data-s="stopped"><div class="card-head"><h2>Последний поиск</h2><span class="badge badge-warn">Остановлен</span></div><p>Прочитано страниц: 5 из 14. Историй: 2</p><a class="btn" href="#search">Продолжить</a></section>
+  <section class="card" data-tab="answers" data-s="failed"><div class="card-head"><h2>Последний поиск</h2><span class="badge badge-bad">Поиск не удался</span></div><p>Прочитано страниц: 9 из 14. Историй: 3</p><p class="hint bad">ИИ не ответил вовремя. Повторите этот шаг.</p></section>
+
+  <details class="card plan" id="plan" data-tab="answers" data-s="!ask askform asked">
+    <summary><h2>План поиска</h2><span class="muted" data-s="created">Поиск ещё не запускался</span><span class="badge badge-warn" data-s="plan">Несохранённые изменения</span></summary>
+    <p class="hint">Только чтение. Публикаций и отправок не будет.</p>
+    <fieldset id="plan-fields">
+      <div class="field"><label for="p-phrases">Поисковые фразы</label><textarea class="input" id="p-phrases">miami kids birthday party planner review&#10;party cleanup exhausted parents miami</textarea><p class="hint">По одной фразе на строку, до 12 фраз.</p></div>
+      <div class="pair"><div class="field"><label for="p-lang">Язык</label><input class="input" id="p-lang" placeholder="Любой язык"></div><div class="field"><label for="p-period">Период</label><input class="input" id="p-period" value="2025"></div></div>
+      <label class="row check"><input type="checkbox" checked>Веб-поиск</label>
+
+      <div class="places">
+        <h3>Где искать в первую очередь</h3>
+        <p class="hint">Это подсказка для ИИ. Он может читать и другие сайты.</p>
+        <div class="place"><input class="input" aria-label="Место 1" value="Отзывы на организаторов и площадки"><input class="input" aria-label="Почему место 1" value="там пишут те, кто уже заплатил"><button class="btn btn-quiet" type="button">Убрать</button></div>
+        <div class="place"><input class="input" aria-label="Место 2" value="Местные форумы и блоги родителей"><input class="input" aria-label="Почему место 2" value="там пишут и те, кто никого не нанимал"><button class="btn btn-quiet" type="button">Убрать</button></div>
+        <button class="btn btn-quiet accent" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Добавить место</button>
+      </div>
+      <div class="places">
+        <h3>Где не искать</h3>
+        <p class="hint">Запрет. Адреса с этих сайтов программа отбрасывает сама, даже если ИИ их вернёт.</p>
+        <div class="place one"><input class="input" aria-label="Исключённый сайт 1" value="reddit.com"><button class="btn btn-quiet" type="button">Убрать</button></div>
+        <div data-s="plan"><div class="place one"><input class="input invalid" aria-label="Исключённый сайт 2" aria-describedby="bad-place" value="форумы для мам"><button class="btn btn-quiet" type="button">Убрать</button></div><p class="hint warn" id="bad-place">Укажите адрес сайта, например reddit.com. По словам программа не сможет отличить запрещённые страницы.</p></div>
+        <button class="btn btn-quiet accent" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Исключить сайт</button>
+      </div>
+    </fieldset>
+    <div class="row end"><a class="btn btn-quiet" data-s="plan" href="#created">Отменить правки</a><button class="btn" type="button" disabled>Сохранить план</button><a class="btn btn-primary" data-s="!plan search" href="#search">Найти истории</a><button class="btn btn-primary" data-s="plan search" type="button" disabled>Найти истории</button></div>
+    <p class="hint right"><span data-s="plan">Исправьте адрес, чтобы сохранить план.</span><span data-s="search">Поиск уже идёт.</span><span data-s="!plan search">Нет изменений для сохранения.</span></p>
+    <p class="hint right" data-s="created"><a href="#plan">Показать правку мест с ошибкой</a></p>
+  </details>
+
+  <section class="card" data-tab="answers"><div class="card-head"><h2>Публичные истории</h2><span class="badge"><span data-num="stories"></span>&nbsp;· есть ссылка</span></div>
+    <div id="story-rows"></div>
+    <p class="hint" id="story-more"></p>
+  </section>
+
+  <section class="card" id="customers" data-tab="answers"><div class="card-head"><h2>Ответы клиентов</h2><span class="badge"><span data-num="customers"></span>&nbsp;· внесены вами</span></div>
+    <p class="muted">То, что ваши клиенты сказали вам лично. Ссылкой это не проверить, поэтому такие ответы считаются отдельно и в число историй не входят.</p>
+    <p data-s="!asked again askform resoutside resnoscreen">Ответов пока нет.</p>
+    <div data-s="asked again resoutside resnoscreen">
+      <div class="record"><p><b>«Декор был красивый, но запомнилось, что после праздника я просто уехала домой».</b></p><p class="muted">Мама, праздник на 20 детей · 23 декабря 2026</p><p class="muted">К предположению: больше всего родителей утомляет день праздника и уборка</p><div class="row"><span class="badge">Внесено вами</span><a class="btn btn-quiet accent" href="#askform">Изменить</a><button class="btn btn-quiet btn-danger" type="button">Удалить</button></div></div>
+      <div class="record"><p><b>«За помощницу на месте доплатила бы, если бы предложили сразу».</b></p><p class="muted">Мама двоих детей, праздник дома · 24 декабря 2026</p><p class="muted">К предположению: за помощь на месте готовы платить отдельно</p><div class="row"><span class="badge">Внесено вами</span><a class="btn btn-quiet accent" href="#askform">Изменить</a><button class="btn btn-quiet btn-danger" type="button">Удалить</button></div></div>
+    </div>
+    <a class="btn" data-s="!askform" href="#askform"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Записать ответ клиента</a>
+    <div class="record" data-s="askform">
+      <div class="pair"><div class="field"><label for="a-who">Кто ответил</label><input class="input" id="a-who" value="Мама, праздник на 20 детей"><p class="hint">Без имени, телефона и адреса.</p></div><div class="field"><label for="a-when">Когда</label><input class="input" id="a-when" type="date" value="2026-12-23"></div></div>
+      <div class="field"><label for="a-what">Что сказал клиент</label><textarea class="input" id="a-what">Декор был красивый, но запомнилось, что после праздника я просто уехала домой.</textarea></div>
+      <div class="field"><label for="a-as">К какому предположению относится</label><select class="input" id="a-as"><option>Больше всего родителей утомляет день праздника и уборка</option><option>За помощь на месте готовы платить отдельно</option><option>Декор выбирают первым и по фотографиям</option></select></div>
+      <div class="row end"><a class="btn" href="#ask">Отмена</a><a class="btn btn-primary" href="#asked">Сохранить ответ</a></div>
+    </div>
+  </section>
+</div>
+
+<!-- Research: edit study -->
+<section class="card study-form" data-s="studyedit">
+  <h2>Изменить исследование</h2>
+  <div class="field"><label for="s-q">Ваш вопрос простыми словами</label><textarea class="input" id="s-q">За что родители в Майами платят на детском празднике, а что делают сами?</textarea></div>
+  <div class="pair"><div class="field"><label for="s-a">Аудитория</label><input class="input" id="s-a" value="Родители, праздник за последний год"></div><div class="field"><label for="s-g">География</label><input class="input" id="s-g" value="Майами"></div></div>
+  <div class="field"><label for="s-h">Предположения</label><textarea class="input" id="s-h" rows="4">Больше всего родителей утомляет день праздника и уборка&#10;За помощь на месте готовы платить отдельно&#10;Декор выбирают первым и по фотографиям</textarea><p class="hint">По одному предположению на строку.</p></div>
+  <div class="field field-new"><label for="s-c">Что заставит передумать <span class="muted">· необязательно</span></label><textarea class="input" id="s-c">Три и больше семьи скажут, что уборка их не волновала.</textarea><p class="hint">Когда поиск закончится, ассистент скажет, выполнено ли это условие, и на чём основан ответ. Если поле пустое, такой оценки не будет.</p></div>
+  <div class="field"><label for="s-d">Какое решение предстоит принять</label><input class="input" id="s-d" value="Что обещать первым: декор или спокойный день для родителей"></div>
+  <div class="row end"><a class="btn" href="#created">Отмена</a><a class="btn btn-primary" href="#created">Сохранить</a></div>
+</section>
+
+<!-- Posts -->
+<div class="page-head" data-p="posts"><div><h1>Посты</h1><p class="muted">VIVAA</p></div><div class="row"><button class="btn btn-primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Новый пост</button></div></div>
+<section class="card" data-p="posts"><div class="card-head"><h2>Черновик для Instagram</h2><span class="badge badge-warn">Ждёт вашего решения</span></div>
+  <p>Stunning décor packages for your child’s big day. Balloons, backdrops, tables. Book now!</p>
+  <div class="row"><button class="btn btn-primary" type="button">Одобрить</button><button class="btn" type="button">Изменить</button></div>
+</section>
+
+<!-- Settings -->
+<div class="page-head" data-p="settings"><div><h1>Настройки</h1><p class="muted">ИИ-движок, язык, уведомления, оформление, публикация, базовый почтовый ящик, локальный веб-доступ и версия</p></div></div>
+<section class="card" data-p="settings" data-s="noff"><h2>Уведомления</h2><label class="row"><input type="checkbox">Показывать уведомления macOS о задачах, требующих вашего внимания</label><p class="hint">Сюда входят итоги поисков и новые предложения ассистента. Пока уведомления выключены, о новом говорит только точка на кнопке «Ассистент».</p></section>
+<section class="card" data-p="settings">
+  <div class="card-head"><h2>ИИ-движок</h2><button class="btn" type="button">Проверить снова</button></div>
+  <p class="hint">Данные продвижения хранятся в этом приложении, а не в движке. Вы можете переключить движок в любой момент: продукты, утверждения и история останутся на месте.</p>
+  <details class="more"><summary>Без движка</summary><p class="hint">Без движка вы всё равно можете вводить данные о продукте вручную.</p></details>
+  <div class="rows">
+    <div class="engine">
+      <div class="engine-body">
+        <div class="engine-name"><strong>Claude Code</strong><span class="muted">2.1.325</span><span class="badge">Выбран</span><span class="badge badge-good">Готово</span></div>
+        <div class="models">
+          <label for="cc-main">Модель</label>
+          <div><select class="input" id="cc-main"><option>По умолчанию (выбирает движок)</option><option selected>Sonnet (sonnet)</option><option>Opus (opus)</option><option>Haiku (haiku)</option></select><p class="hint">Общая: «Студия», другие разговоры с ИИ и всё, для чего ниже не выбрана своя модель.</p></div>
+        </div>
+        <fieldset class="models models-assist">
+          <legend>Отдельные модели <span class="muted">· необязательно</span></legend>
+          <label for="cc-chat">Разговор с ассистентом</label>
+          <div><select class="input" id="cc-chat"><option>Как общая модель</option><option>Sonnet (sonnet)</option><option selected>Opus (opus)</option><option>Haiku (haiku)</option></select><p class="hint">Отвечает вам в панели, объясняет и готовит карточки.</p></div>
+          <label for="cc-back">Вся фоновая работа</label>
+          <div data-s="!setgone"><select class="input" id="cc-back"><option>Как общая модель</option><option>Sonnet (sonnet)</option><option>Opus (opus)</option><option selected>Haiku (haiku)</option></select><p class="hint">Всё, что ИИ делает без разговора с вами: предложения и итоги ассистента, поиск и исследования, остальные фоновые задачи, даже если вы запустили их кнопкой. Действует и на уже созданные исследования.</p></div>
+          <div data-s="setgone"><select class="input invalid" aria-label="Модель для фоновой работы" aria-describedby="gone-note"><option>Как общая модель</option><option>Sonnet (sonnet)</option><option>Opus (opus)</option><option selected>haiku (движок больше не предлагает эту модель)</option></select><p class="hint warn" id="gone-note">Выберите другую модель или «Как общая модель». Сама модель не заменится.</p></div>
+        </fieldset>
+        <details class="more"><summary>Подробности</summary><p class="mono muted">/opt/homebrew/bin/claude</p></details>
+      </div>
+      <span class="engine-in-use"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Используется</span>
+    </div>
+    <div class="engine">
+      <div class="engine-body">
+        <div class="engine-name"><strong>Codex</strong><span class="badge badge-good">Готово</span></div>
+        <div class="models">
+          <label for="cx-main">Модель</label>
+          <div><select class="input" id="cx-main"><option selected>По умолчанию (выбирает движок)</option><option>Модель Codex 1</option><option>Модель Codex 2</option></select><p class="hint">Модель не указана, поэтому движок использует выбранную по умолчанию.</p></div>
+        </div>
+        <fieldset class="models models-assist">
+          <legend>Отдельные модели <span class="muted">· необязательно</span></legend>
+          <label for="cx-chat">Разговор с ассистентом</label>
+          <div><select class="input" id="cx-chat"><option selected>Как общая модель</option><option>Модель Codex 1</option><option>Модель Codex 2</option></select></div>
+          <label for="cx-back">Вся фоновая работа</label>
+          <div><select class="input" id="cx-back"><option selected>Как общая модель</option><option>Модель Codex 1</option><option>Модель Codex 2</option></select></div>
+        </fieldset>
+      </div>
+      <button class="btn" type="button">Выбрать этот движок</button>
+    </div>
+  </div>
+</section>
+<section class="card" data-p="settings" data-s="!noff"><h2>Уведомления</h2><label class="row"><input type="checkbox" checked>Показывать уведомления macOS о задачах, требующих вашего внимания</label><p class="hint">Сюда входят итоги поисков и новые предложения ассистента.</p></section>
+</div></main>
+</div>
+
+<aside class="assist" aria-label="Ассистент">
+  <header class="assist-head"><h2><span data-s="!memory memedit forgotten know knowempty">Ассистент</span><span data-s="memory memedit forgotten know knowempty">Что я помню</span></h2>
+    <a class="btn btn-quiet" data-s="!memory memedit forgotten know knowempty new" href="#memory">Что я помню</a><a class="btn btn-quiet" data-s="memory memedit forgotten know knowempty" href="#open">Назад</a>
+    <button class="btn btn-quiet" type="button" id="close" aria-label="Закрыть ассистента"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+  <div class="assist-sees" data-s="!memory memedit forgotten know knowempty">Вижу: <span data-p="overview">Обзор</span><span data-p="research">исследование «За что родители платят»</span><span data-p="posts">черновик для Instagram</span><span data-p="settings">Настройки</span><span data-p="setup">Настройка, шаг «Позиционирование»</span></div>
+
+  <div class="assist-log">
+    <!-- first word -->
+    <p class="row muted" data-s="preparing"><span class="ai-ring"></span>Смотрю, что изменилось в продукте…</p>
+    <div class="say" data-s="open narrow settings thinking card changed early later laterfail">
+      <p>Мы не знаем, за что родители вам платят: за декор или за то, чтобы самим не заниматься праздником. От этого зависит, что обещать в постах. Предлагаю выяснить это первым.</p>
+      <div class="teach"><b>Что такое обещание</b><p>Одна фраза о том, что человек получит за свои деньги. У VIVAA их может быть два: «красиво украсим праздник» или «вы празднуете с ребёнком, уборка на нас». Это разные обещания, и придут на них разные родители.</p></div>
+      <p><b>Вы уже говорили об этом с кем-то из клиентов?</b></p>
+    </div>
+    <div class="picks" data-s="open narrow settings"><a class="btn" href="#thinking">Да, расскажу</a><button class="btn" type="button">Ещё нет</button><a class="btn" href="#early">Сейчас важнее другое</a></div>
+
+    <!-- teacher: a knowledge check in place of the assistant's one question -->
+    <div class="say" data-s="check checkok checkno checkskip">
+      <p>Сейчас важнее всего <b>проверить позиционирование</b>, то есть почему выбирают вас, а не другой вариант. Пять ответов ИИ ждут вас с 19 декабря, и пока они не одобрены, посты предлагаются без вашего ракурса.</p>
+      <p>В ответе «Что это даёт» нужно оставить одно обещание из двух.</p>
+    </div>
+    <div class="teach" data-s="check"><b>Проверим, помните ли вы</b><p>Мы уже говорили об обещании. Что это такое, своими словами?</p><div class="row"><a class="btn" href="#checkno">Не помню</a><a class="btn btn-quiet" href="#checkskip">Пропустить</a></div></div>
+    <div class="mine" data-s="checkok">Это то, что человек получит за свои деньги.</div>
+    <div class="say" data-s="checkok"><p><b>Верно.</b> Поэтому обещание лучше одно: два сразу родители не запомнят. Для «Что это даёт» выберите то, за что вам платят.</p><p class="muted">Отметил: «обещание» вы помните. Дальше буду говорить о нём коротко. <a href="#know">Ваши знания</a></p></div>
+    <div class="mine" data-s="checkno">Не помню.</div>
+    <div class="say" data-s="checkno"><p>Ничего страшного, объясню ещё раз, на другом примере.</p><div class="teach"><b>Что такое обещание</b><p>Представьте маму, которая выбирает между вами и декоратором. Она спрашивает: «Что я получу?» Ваш ответ одной фразой и есть обещание.</p><p>«У нас шары и фотозоны» — это список услуг. «После праздника вы просто едете домой» — это обещание: понятно, что изменится для неё.</p></div><p class="muted">Отметил: «обещание» стоит повторить. <a href="#know">Ваши знания</a></p></div>
+    <div class="prop done" data-s="checkskip"><b>Проверка пропущена</b><br><span class="muted">На работу это не влияет, в ваших знаниях ничего не изменилось.</span></div>
+    <div class="picks" data-s="check checkok checkno checkskip"><a class="btn btn-primary" href="#outside">Открыть «Позиционирование»</a></div>
+
+    <!-- not now: waiting, failed, the next proposal -->
+    <div class="prop done" data-s="later laterfail next noscreen"><b>Вы отложили</b><br><span class="muted">«Узнать, за что родители платят»</span><span class="muted" data-s="noscreen"><br>«Проверить позиционирование и одобрить его»</span><p class="hint">Вернусь к этому, только если изменятся данные, на которых это основано.</p></div>
+    <p class="row muted" data-s="later"><span class="ai-ring"></span>Готовлю следующее предложение…</p>
+    <div class="error-note" data-s="laterfail"><p><b>Не удалось подготовить следующее предложение.</b></p><p>Claude Code не ответил вовремя. Отложенное остаётся отложенным. Сам я запрос не повторяю.</p><div class="row"><a class="btn" href="#later">Повторить</a><a class="btn btn-quiet accent" href="#settings">Открыть настройки ИИ</a></div></div>
+    <div class="say" data-s="next">
+      <p>Тогда следующее по важности: <b>проверить позиционирование</b>. Пять ответов ИИ ждут вас с 19 декабря, и пока они не одобрены, посты предлагаются без вашего ракурса.</p>
+      <div class="teach"><b>Что такое позиционирование</b><p>Короткий ответ, почему выбирают вас, а не другой вариант. Для родителей другой вариант — сделать праздник самим или нанять декоратора отдельно. У VIVAA и декор, и помощь на месте у одной команды.</p></div>
+      <p>Это шаг вне исследований, поэтому карточку я не готовлю. Проверить и одобрить ответы можно на экране «Настройка».</p>
+      <p><b>Ответ «Что это даёт» обещает и красоту, и спокойный день. Что из этого вы назвали бы первым?</b></p>
+    </div>
+    <div class="picks" data-s="next"><a class="btn btn-primary" href="#outside">Открыть «Позиционирование»</a></div>
+    <div class="say" data-s="noscreen">
+      <p>Тогда следующее: <b>договориться с двумя площадками, чтобы они советовали вас родителям</b>. В описании продукта сказано, что половина заказов приходит через площадки, а в планах каналов их нет.</p>
+      <p><b>Подходящего экрана в приложении нет</b>, поэтому кнопки не будет. Этот шаг вы делаете сами, а мне можно рассказать, что получилось.</p>
+      <p><b>С какой площадкой вы работали чаще всего?</b></p>
+    </div>
+
+    <!-- a step outside research, opened on its own screen -->
+    <div class="prop done" data-s="outside"><b>Вы открыли «Позиционирование»</b><br><span class="muted">Я ничего не создал и не изменил.</span></div>
+    <div class="say" data-s="outside"><p>Проверьте пять ответов и одобрите их сами. Внимательнее всего посмотрите на «Что это даёт»: там два обещания сразу.</p></div>
+
+    <!-- premature step -->
+    <div class="mine" data-s="early">Хочу сразу писать посты.</div>
+    <div class="say" data-s="early">
+      <p><b>Я бы не спешил с постами.</b></p>
+      <p>Подтверждённых историй пока ноль, поэтому обещание в посте будет догадкой. Сначала стоит понять, за что платят, потом решать, что говорить.</p>
+      <p><b>Проверим это перед постами?</b></p>
+    </div>
+    <div class="picks" data-s="early"><a class="btn" href="#card">Да, сначала проверим</a><button class="btn" type="button">Нет, всё равно перейти к постам</button></div>
+
+    <!-- study card -->
+    <div class="mine" data-s="thinking card changed">С двумя. Обе жаловались на уборку после праздника.</div>
+    <p class="row muted" data-s="thinking"><span class="ai-ring"></span>Готовлю исследование…</p>
+    <div class="say" data-s="card changed"><p>Это хорошая зацепка: обе говорят об усталости, а не о декоре. Запомнил с ваших слов, но в исследовании это не считается ни историей, ни ответом клиента. Вот как я бы это проверил.</p><div class="teach"><b>Что такое предположение</b><p>Догадка, которую можно проверить. «Родителей утомляет уборка» пока догадка: так сказали двое. Если то же расскажут другие семьи, на неё можно опереться в посте.</p></div></div>
+    <details class="prop done" data-s="changed"><summary class="muted">Первый вариант исследования заменён</summary><p class="hint">Искали также на Reddit, в сообществах родителей. Исключённых мест не было.</p></details>
+    <div class="mine" data-s="changed">Только не Reddit. И добавь тех, кто решил всё сделать сам.</div>
+    <div class="say" data-s="changed"><p>Согласен: те, кто справился сам, скорее всех покажут, что я неправ. Reddit теперь под запретом: программа отбросит любые его страницы.</p></div>
+    <article class="prop" data-s="card changed">
+      <h3>Исследование</h3>
+      <dl>
+        <dt>Вопрос</dt><dd>За что родители в Майами платят на детском празднике, а что делают сами?</dd>
+        <dt>Предположения</dt><dd><ol><li>Больше всего родителей утомляет день праздника и уборка.</li><li>За помощь на месте готовы платить отдельно.</li><li>Декор выбирают первым и по фотографиям.</li></ol></dd>
+        <dt>Где искать в первую очередь и почему</dt><dd><ul><li>Отзывы на организаторов и площадки: там пишут те, кто уже заплатил.</li><li data-s="card">Reddit, сообщества родителей: там рассказывают, что пошло не так.</li><li data-s="changed">Местные форумы и блоги родителей: там пишут и те, кто никого не нанимал.</li></ul><span class="muted">ИИ может читать и другие сайты.</span></dd>
+        <dt>Где не искать</dt><dd><span class="muted" data-s="card">Исключённых мест нет</span><span data-s="changed"><span class="badge badge-bad">reddit.com</span></span></dd>
+        <dt>Что заставит передумать</dt><dd>Три и больше семьи скажут, что уборка их не волновала.</dd>
+      </dl>
+      <div class="row"><a class="btn btn-primary" href="#search">Создать и начать поиск</a><a class="btn" href="#created">Только создать</a></div>
+      <p class="hint">Поиск потратит до 80 запросов к ИИ. Ничего не публикуется.</p>
+    </article>
+
+    <!-- after the press -->
+    <div class="prop done" data-p="research" data-s="!nocond"><b>Исследование создано</b><br><span class="muted">«За что родители платят»</span></div>
+    <div class="say" data-s="created plan studyedit"><p>Поиск не начат. Вопрос, предположения, места поиска и условие уже в исследовании, всё можно поправить. Поиск потратит до 80 запросов к ИИ.</p></div>
+    <div class="picks" data-s="created"><a class="btn btn-primary" href="#search">Начать поиск</a></div>
+    <div class="say" data-s="search"><p>Ищу истории. Можно закрыть панель или заняться другим. Если найду новое или остановлюсь и понадобитесь вы, придёт уведомление, а на кнопке «Ассистент» появится точка.</p></div>
+
+    <!-- result: not met, and the same without a condition -->
+    <div class="say" data-s="result nocond ask askform asked">
+      <p><b>Поиск закончен: 8 публичных историй.</b></p>
+      <p><b>Что узнали.</b> Родителей утомляет сам день праздника и уборка: за это 5 историй, против одна.</p>
+      <p><b>Чему верить рано.</b> Что за помощь платят отдельно. Об этом 2 истории, этого мало.</p>
+    </div>
+    <div class="judge" data-s="result ask askform asked">
+      <div class="row between"><b>Что заставит передумать</b><span class="badge">Не выполнено</span></div>
+      <p class="muted">«Три и больше семьи скажут, что уборка их не волновала».</p>
+      <p>Основание: так сказала одна семья из нужных трёх, <button class="link" type="button" data-story="3">история 3</button>.</p>
+    </div>
+    <div class="say" data-s="result nocond ask askform asked"><p><b>Что я бы сделал.</b> Не искать дальше, а спросить тех, кто уже покупал у вас. Они знают, за что заплатили.</p></div>
+    <div class="picks" data-s="result nocond"><a class="btn btn-primary" href="#ask">Спросить клиентов</a><a class="btn" href="#search">Искать ещё истории об оплате</a><button class="btn" type="button">Записать решение и закончить</button></div>
+
+    <!-- result: met -->
+    <div class="say" data-s="met">
+      <p><b>Поиск закончен: 7 публичных историй.</b></p>
+      <p><b>Что узнали.</b> Уборка тревожит родителей меньше, чем мы думали: за это 1 история, против 4.</p>
+      <p><b>Чему верить рано.</b> Что вместо уборки важен декор. Об этом 2 истории, и они расходятся.</p>
+    </div>
+    <div class="judge judge-met" data-s="met">
+      <div class="row between"><b>Что заставит передумать</b><span class="badge badge-warn">Выполнено</span></div>
+      <p class="muted">«Три и больше семьи скажут, что уборка их не волновала».</p>
+      <p>Основание: так сказали четыре семьи, истории <button class="link" type="button" data-story="1">1</button>, <button class="link" type="button" data-story="2">2</button>, <button class="link" type="button" data-story="3">3</button> и <button class="link" type="button" data-story="4">4</button>.</p>
+    </div>
+    <div class="say" data-s="met"><p><b>Что я бы сделал.</b> Не обещал бы «уборка на нас» первым и спросил бы клиентов, за что они заплатили. Проверьте эти четыре истории: я мог понять их неверно.</p></div>
+    <div class="picks" data-s="met"><a class="btn btn-primary" href="#ask">Спросить клиентов</a><button class="btn" type="button">Записать решение и закончить</button></div>
+
+    <!-- result: too early -->
+    <div class="say" data-s="tooearly">
+      <p><b>Поиск закончен: 4 публичные истории.</b></p>
+      <p><b>Что узнали.</b> Две семьи устали от уборки. Это показывает, что так бывает, но не насколько часто.</p>
+      <p><b>Чему верить рано.</b> Всем трём предположениям: ни по одному нет трёх историй.</p>
+    </div>
+    <div class="judge" data-s="tooearly">
+      <div class="row between"><b>Что заставит передумать</b><span class="badge">Судить рано</span></div>
+      <p class="muted">«Три и больше семьи скажут, что уборка их не волновала».</p>
+      <p>Основание: об уборке говорят только две семьи, истории <button class="link" type="button" data-story="1">1</button> и <button class="link" type="button" data-story="2">2</button>.</p>
+    </div>
+    <div class="say" data-s="tooearly"><p><b>Что я бы сделал.</b> Поискал бы ещё, с другими фразами.</p></div>
+    <div class="picks" data-s="tooearly"><a class="btn btn-primary" href="#search">Искать ещё</a><a class="btn" href="#ask">Спросить клиентов</a></div>
+
+    <!-- customer answers -->
+    <div class="prop done" data-s="ask askform asked"><b>Вы выбрали: спросить клиентов</b><br><span class="muted">Открыты «Ответы клиентов» в этом исследовании. Сам я ничего туда не записываю: внесите каждый ответ отдельно, без имён и контактов.</span></div>
+
+    <!-- a later search, with customer answers in the study; three different next steps -->
+    <div class="say" data-s="again resoutside resnoscreen">
+      <p><b>Новый поиск закончен: 9 публичных историй, одна новая.</b></p>
+      <p><b>Отдельно: 2 ответа клиентов.</b> Их внесли вы, ссылкой они не проверены, к историям я их не прибавляю.</p>
+      <p><b>Что узнали.</b> За помощь на месте платят отдельно: за это 3 истории, против ни одной. Один ваш клиент говорит о том же.</p>
+      <p><b>Чему верить рано.</b> Что декор выбирают первым: одна история за, одна против.</p>
+    </div>
+    <div class="judge" data-s="again resoutside resnoscreen">
+      <div class="row between"><b>Что заставит передумать</b><span class="badge">Не выполнено</span></div>
+      <p class="muted">«Три и больше семьи скажут, что уборка их не волновала».</p>
+      <p>Основание: по-прежнему одна семья, <button class="link" type="button" data-story="3">история 3</button>.</p>
+    </div>
+    <div class="say" data-s="again"><p><b>Что я бы сделал.</b> Записал бы решение: первым обещать спокойный день для родителей.</p></div>
+    <div class="picks" data-s="again"><button class="btn btn-primary" type="button">Записать решение и закончить</button><a class="btn" href="#asked">Записать ещё ответы клиентов</a></div>
+    <div class="say" data-s="resoutside"><p><b>Что я бы сделал.</b> Поправил бы позиционирование. Там обещаны и красота, и спокойный день, а истории говорят о спокойном дне.</p><p>Это шаг вне исследований: карточку я не готовлю, ответы вы меняете сами на экране «Настройка».</p></div>
+    <div class="picks" data-s="resoutside"><a class="btn btn-primary" href="#outside">Открыть «Позиционирование»</a><button class="btn" type="button">Записать решение и закончить</button><a class="btn" href="#asked">Записать ещё ответы клиентов</a></div>
+    <div class="say" data-s="resnoscreen"><p><b>Что я бы сделал.</b> Посчитал бы, сколько вам стоит помощница на четыре часа, и назначил цену. Истории говорят, что за помощь платят отдельно, а цены на неё в паспорте продукта нет.</p><p><b>Экрана для такого расчёта в приложении нет</b>, поэтому кнопки не будет. Расскажите мне, что получилось.</p></div>
+    <div class="picks" data-s="resnoscreen"><button class="btn" type="button">Записать решение и закончить</button><a class="btn" href="#asked">Записать ещё ответы клиентов</a></div>
+
+    <!-- nothing found, stopped, failed -->
+    <div class="say" data-s="none">
+      <p><b>Поиск закончен, историй нет.</b></p>
+      <p>Я прочитал 14 страниц: на них реклама и советы, а рассказов самих родителей нет. Это не значит, что предположения неверны: мы просто ничего не узнали.</p>
+    </div>
+    <div class="say" data-s="stopped">
+      <p><b>Вы остановили поиск на странице 5 из 14.</b></p>
+      <p>Найдено 2 истории, обе об усталости и уборке. Для вывода этого мало. Найденное сохранено.</p>
+    </div>
+    <div class="error-note" data-s="failed"><p><b>Поиск прервался на странице 9 из 14.</b></p><p>Claude Code не ответил вовремя. 3 найденные истории сохранены, для вывода их мало. Сам я поиск не повторяю.</p><div class="row"><a class="btn" href="#search">Повторить</a><a class="btn btn-quiet accent" href="#settings">Открыть настройки ИИ</a></div></div>
+    <div class="judge" data-s="none stopped failed">
+      <div class="row between"><b>Что заставит передумать</b><span class="badge">Судить рано</span></div>
+      <p class="muted">«Три и больше семьи скажут, что уборка их не волновала».</p>
+      <p>Основание: <span data-s="none">историй нет, опираться не на что.</span><span data-s="stopped failed">поиск не дошёл до конца, об уборке говорят только две семьи, истории <button class="link" type="button" data-story="1">1</button> и <button class="link" type="button" data-story="2">2</button>.</span></p>
+    </div>
+    <div class="say" data-s="none"><p><b>Что я бы сделал.</b> Спросил бы двух-трёх ваших клиентов напрямую.</p></div>
+    <div class="picks" data-s="none"><a class="btn btn-primary" href="#ask">Спросить клиентов</a><a class="btn" href="#created">Поискать в других местах</a></div>
+    <div class="picks" data-s="stopped"><a class="btn btn-primary" href="#search">Продолжить поиск</a><a class="btn" href="#created">Изменить, где искать</a></div>
+
+    <!-- argue -->
+    <div class="say" data-s="argue">
+      <p><b>Я бы пока не одобрял этот пост.</b></p>
+      <p>Он продаёт декор. А 5 из 8 историй говорят, что родителей утомляет сам день и уборка. О декоре как о причине покупки говорит одна.</p>
+      <p>Предлагаю ту же картинку, но с другим обещанием: «Вы празднуете с ребёнком, уборка на нас».</p>
+      <p><b>VIVAA правда берёт уборку на себя?</b> Если нет, обещать этого нельзя.</p>
+    </div>
+    <div class="picks" data-s="argue"><button class="btn" type="button">Да, уборка входит</button><button class="btn" type="button">Нет, не входит</button><button class="btn" type="button">Оставить пост как есть</button></div>
+
+    <!-- failures -->
+    <div class="mine" data-s="error">С двумя. Обе жаловались на уборку после праздника.</div>
+    <div class="error-note" data-s="error"><p><b>Не удалось получить ответ.</b></p><p>Claude Code не ответил за отведённое время. Ваше сообщение сохранено.</p><div class="row"><a class="btn" href="#thinking">Повторить</a><a class="btn btn-quiet accent" href="#settings">Открыть настройки ИИ</a></div></div>
+    <div class="error-note" data-s="bgerror setgone"><p><b>Не удалось подготовить новое предложение.</b></p><p>Claude Code больше не предлагает модель haiku, выбранную для фоновой работы. Другой моделью я её не заменял и сам запрос не повторяю. На «Обзоре» осталось прежнее предложение.</p><div class="row"><a class="btn" href="#preparing">Повторить</a><a class="btn btn-quiet accent" data-s="bgerror" href="#setgone">Выбрать модель</a></div></div>
+
+    <!-- new product -->
+    <div class="say" data-s="new"><p>Я ещё ничего не знаю об этом продукте. Начнём с двух вещей: что это и кто за это платит.</p><p><b>Есть сайт?</b> Я прочитаю его и предложу описание, а вы поправите.</p></div>
+    <div class="picks" data-s="new"><button class="btn" type="button">Да, вот адрес</button><button class="btn" type="button">Сайта нет, расскажу сам</button><button class="btn" type="button">Открыть «Настройку» и заполнить самому</button></div>
+
+    <!-- the conversation an entry was taken from; then the same messages after Forget -->
+    <p class="row between" data-s="source"><span class="muted">Из этого сообщения взята запись</span><a href="#memory">К записям</a></p>
+    <p class="day" data-s="source">19 декабря</p>
+    <div class="mine" data-s="source" data-msg="m3">Рекламу пока не покупаем.</div>
+    <p class="day" data-s="source forgottenchat">Сегодня</p>
+    <div class="mine" data-s="source forgottenchat" data-msg="m1">С двумя. Обе жаловались на уборку после праздника.</div>
+    <div class="say" data-s="source forgottenchat"><p>Это хорошая зацепка: обе говорят об усталости, а не о декоре. Вот как я бы это проверил.</p></div>
+    <div class="mine" data-s="source" data-msg="m2">Только не Reddit. И добавь тех, кто решил всё сделать сам.</div>
+    <div class="say" data-s="source"><p>Согласен: те, кто справился сам, скорее всех покажут, что я неправ. Reddit теперь под запретом: программа отбросит любые его страницы.</p></div>
+    <div class="forgot forgot-mine" data-s="forgottenchat"><p>Только не Reddit. И добавь тех, кто решил всё сделать сам.</p><span class="badge">Забыто · ИИ не получает</span></div>
+    <div class="forgot" data-s="forgottenchat"><p>Согласен: те, кто справился сам, скорее всех покажут, что я неправ. Reddit теперь под запретом: программа отбросит любые его страницы.</p><span class="badge">Забыто · ИИ не получает</span></div>
+    <p class="muted" data-s="forgottenchat">Сообщения исключены целиком. Просьбу добавить тех, кто решил всё сделать сам, ИИ тоже больше не видит. Если она нужна, напишите её снова.</p>
+
+    <!-- memory of the product and, apart from it, the owner's knowledge -->
+    <nav class="tabs" aria-label="Что помнит ассистент" data-s="memory memedit forgotten know knowempty">
+      <a class="tab active" data-s="memory memedit forgotten" href="#memory" aria-current="true">О VIVAA</a><a class="tab" data-s="know knowempty" href="#memory">О VIVAA</a>
+      <a class="tab" data-s="memory memedit forgotten" href="#know">Ваши знания</a><a class="tab active" data-s="know knowempty" href="#know" aria-current="true">Ваши знания</a>
+    </nav>
+    <div class="mem" data-s="know">
+      <p class="muted">По этому списку я решаю, что объяснять подробно, а что коротко. Он ваш и общий для всех продуктов. Если я ошибся, исправьте.</p>
+      <div><div class="know-head"><b>Позиционирование</b><select class="input" aria-label="Позиционирование: что вы знаете"><option>Объяснено</option><option selected>Помню</option><option>Стоит повторить</option></select></div><p>Почему выбирают вас, а не другой вариант.</p><p class="muted">Объяснил 19 декабря, вы вспомнили 22 декабря</p></div>
+      <div><div class="know-head"><b>Обещание</b><select class="input" aria-label="Обещание: что вы знаете"><option>Объяснено</option><option>Помню</option><option selected>Стоит повторить</option></select></div><p>Что человек получит за свои деньги.</p><p class="muted">Объяснил 20 декабря, сегодня вы не вспомнили</p></div>
+      <div><div class="know-head"><b>Предположение</b><select class="input" aria-label="Предположение: что вы знаете"><option selected>Объяснено</option><option>Помню</option><option>Стоит повторить</option></select></div><p>Догадка, которую можно проверить.</p><p class="muted">Объяснил сегодня, ещё не проверял</p></div>
+      <p class="muted">«Помню»: говорю коротко. «Стоит повторить»: объясню снова подробно, когда понятие понадобится.</p>
+    </div>
+    <div class="say" data-s="knowempty"><p><b>Пока здесь пусто.</b></p><p>Я начинаю с самого простого и объясняю каждый термин на примере вашего продукта. Всё, что объясню, появится в этом списке, и вы сможете его исправить.</p><p class="muted">Список общий для всех ваших продуктов.</p></div>
+    <div class="mem" data-s="memory memedit forgotten">
+      <div class="forget-note" id="forget-note" role="status" data-s="forgotten"><p><b>Запись удалена.</b></p><p>Сообщение, из которого она взята, и мои ответы с тем же фактом ИИ больше не получает. Текст остался в разговоре с пометкой «Забыто».</p><a href="#forgottenchat" data-s="forgotten">Показать в разговоре</a></div>
+      <div data-entry data-s="memory forgotten"><p>Две клиентки жаловались на уборку после праздника.</p><p class="muted">Вы сказали сегодня · <a href="#source" data-mark="m1">Показать сообщение</a></p><p><span class="badge">С ваших слов</span></p><p class="muted">В исследовании не считается ни историей, ни ответом клиента.</p><div class="row"><a class="btn btn-quiet accent" href="#memedit">Изменить</a><button class="btn btn-quiet btn-danger" type="button" data-forget>Забыть</button></div></div>
+      <div data-s="memedit"><textarea class="input" aria-label="Запись">Две клиентки жаловались на уборку после праздника.</textarea><div class="row"><a class="btn btn-primary" href="#memory">Сохранить</a><a class="btn" href="#memory">Отмена</a></div></div>
+      <div data-entry data-s="memory memedit"><p>Искать без Reddit.</p><p class="muted">Вы решили сегодня · <a href="#source" data-mark="m2">Показать сообщение</a></p><div class="row"><button class="btn btn-quiet accent" type="button">Изменить</button><a class="btn btn-quiet btn-danger" href="#forgotten">Забыть</a></div></div>
+      <div data-entry><p>Рекламу пока не покупаем.</p><p class="muted">Вы решили 19 декабря · <a href="#source" data-mark="m3">Показать сообщение</a></p><div class="row"><button class="btn btn-quiet accent" type="button">Изменить</button><button class="btn btn-quiet btn-danger" type="button" data-forget>Забыть</button></div></div>
+      <p class="muted">«Забыть» удаляет запись, и ИИ больше не получает сообщения с этим фактом. Из разговора текст не стирается: полностью удалить сообщение пока нельзя.</p>
+      <p class="muted">Здесь только то, что вы сказали мне. Ответы клиентов, записанные в исследовании, хранятся <a href="#asked">на его экране</a>.</p>
+    </div>
+  </div>
+
+  <footer class="assist-foot" data-s="!memory memedit forgotten know knowempty"><textarea class="input" aria-label="Сообщение ассистенту" placeholder="Ответьте или спросите о продвижении"></textarea><div class="row between"><span class="muted">Публикуете только вы</span><button class="btn btn-primary" type="button" data-send>Отправить</button></div></footer>
+</aside>
+</div>
+<script src="preview.js"></script>
+</body>
+</html>

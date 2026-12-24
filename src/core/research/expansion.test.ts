@@ -41,6 +41,8 @@ describe('continuing a study (DEC-079)', () => {
   const view = () => app.core.router.call('research.expansion', ref)
   const run = (limits = { iterations: 2, requests: 80 }) => app.core.router.call('research.expansion.run', { ...ref, version: 1, limits })
 
+  /** The AI requests of the research itself: the assistant's own message after a search is not one of them. */
+  const requests = (): number => app.engine.calls.filter((task) => task.label.startsWith('research.')).length
   beforeEach(async () => {
     app = makeTestCore({ connectors: [new RedditConnector({ pacingMs: 0 })] })
     const seeded = seedChannel(app)
@@ -86,7 +88,7 @@ describe('continuing a study (DEC-079)', () => {
   it('searches for a gap without reading an address the study has, proposes a question, and stops when a round finds nothing new', async () => {
     finds = [['https://example.test/one', 'https://example.test/three'], ['https://example.test/three', 'https://example.test/two']]
     pages.set('https://example.test/three', story('https://example.test/three', 'A Miami family booked a full package with cleanup.'))
-    const callsBefore = app.engine.calls.length
+    const callsBefore = requests()
     const readsBefore = asked(WEB_PAGE).length
 
     const result = await run()
@@ -109,7 +111,7 @@ describe('continuing a study (DEC-079)', () => {
     expect(findData.gap).toEqual({ missing: 'No stories from Miami', lookFor: 'Find local parent communities' })
     expect(findData.alreadyKnown).toEqual(expect.arrayContaining(['https://example.test/one', 'https://example.test/two']))
     // Every AI request of the run was counted.
-    expect(last.used).toBe(app.engine.calls.length - callsBefore)
+    expect(last.used).toBe(requests() - callsBefore)
     expect(result.proposals).toEqual([{ gap: 'Cleaning is barely covered', title: 'Who cleaned up after your last birthday party?',
       text: 'Thinking of your last party at home, who did the cleaning and what did it cost? Good and bad experiences welcome.' }])
     // The closing reading was told what was done about each gap, the latest of each, and a conclusion with the new story was saved.
@@ -142,11 +144,11 @@ describe('continuing a study (DEC-079)', () => {
     gaps = [GAPS[0], { ...GAPS[0], title: 'No prices from Miami', next: 'Find discussions of real prices' }]
     // A changed study makes the reading stale, so the run reads it again and gets these two gaps.
     await app.core.router.call('research.update', { ...ref, version: 1, changes: { pendingDecision: 'Which package first, for Miami?' } })
-    const callsBefore = app.engine.calls.length
+    const callsBefore = requests()
     const last = (await run({ iterations: 5, requests: 10 })).last!
     expect(last.outcome).toBe('requests')
-    expect(app.engine.calls.length - callsBefore).toBeLessThanOrEqual(10)
-    expect(last.used).toBe(app.engine.calls.length - callsBefore)
+    expect(requests() - callsBefore).toBeLessThanOrEqual(10)
+    expect(last.used).toBe(requests() - callsBefore)
     // A gap the run did not get to says so.
     const statuses = last.rounds.flatMap((round) => round.steps.map((step) => step.status))
     expect(statuses).toContain('skipped')

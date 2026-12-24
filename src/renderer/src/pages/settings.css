@@ -54,6 +54,23 @@
   gap: var(--space-2);
 }
 
+.engine-assistant-models {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 0;
+}
+.engine-assistant-models legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-weight: var(--fw-semibold, 600);
+}
+.engine-assistant-models .engine-model-row {
+  grid-template-columns: 130px minmax(0, 1fr);
+}
+
 /* The engine in use: a green check and the words, as tall as the button it replaces. */
 .engine-in-use {
   flex: none;
