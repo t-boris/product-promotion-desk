@@ -4,7 +4,7 @@ import type { Product, SeasonalEventView, SeasonalView } from '../../../../share
 import { call, useAction } from '../../hooks'
 import { getLocaleTag, useLanguage } from '../../i18n'
 import { Badge, Button, Card, ErrorNote, Hint } from '../../ui'
-import { MONTHS, inDays, orderedEvents, ownDateLine, prepareFrom, standingOf } from './dates-ahead'
+import { MONTHS, inDays, orderedEvents, ownDateLine, prepareFrom, standingOf, type EventStanding } from './dates-ahead'
 
 const dayOf = (iso: string): string => new Date(iso).toLocaleDateString(getLocaleTag(), { weekday: 'short', month: 'short', day: 'numeric' })
 
@@ -100,8 +100,47 @@ function AddDate({ productId, onDone }: { productId: string; onDone: () => void 
   )
 }
 
+/** What the owner is told of a date's standing; a date still ahead of every lead time says nothing. */
+function StandingBadge({ standing }: { standing: EventStanding }) {
+  if (standing === 'due') return <Badge tone="warn">Time to prepare</Badge>
+  if (standing === 'prepared') return <Badge tone="good">Prepared</Badge>
+  if (standing === 'skipped') return <Badge>Skipped</Badge>
+  return null
+}
+
+interface ChannelRowProps {
+  event: SeasonalEventView
+  channel: SeasonalEventView['channels'][number]
+  /** The draft for this very channel is being written. */
+  preparing: boolean
+  /** A draft for any channel of the date is being written. */
+  disabled: boolean
+  onPrepare: (channelId: string) => void
+  onOpen: (opportunityId: string) => void
+}
+
+/** One channel of a date: its prepared post, or when to prepare one and the button for it. */
+function ChannelRow({ event, channel, preparing, disabled, onPrepare, onOpen }: ChannelRowProps) {
+  return (
+    <li className="dates-channel">
+      <span>{channel.target}</span>
+      {channel.opportunityId ? (
+        <button type="button" className="link-btn" onClick={() => onOpen(channel.opportunityId as string)}>
+          Open the prepared post
+        </button>
+      ) : (
+        <>
+          <span className="muted">prepare {prepareFrom(event.days, channel.leadDays)}</span>
+          <Button onClick={() => onPrepare(channel.channelId)} disabled={disabled} data-testid={`date-prepare-${event.key}-${channel.channelId}`}>
+            {preparing ? 'Preparing…' : 'Prepare a post'}
+          </Button>
+        </>
+      )}
+    </li>
+  )
+}
+
 function EventRow({ productId, event, onPrepared }: { productId: string; event: SeasonalEventView; onPrepared: (opportunityId: string) => void }) {
-  const standing = standingOf(event)
   const [skip, skipping] = useAction(() => call('seasonal.skip', { productId, eventKey: event.key, skipped: !event.skipped }))
   const [busyChannel, setBusyChannel] = useState<string | null>(null)
   const [prepare, preparing] = useAction(async (channelId: string) => {
@@ -120,9 +159,7 @@ function EventRow({ productId, event, onPrepared }: { productId: string; event: 
         <span className="muted">
           {dayOf(event.at)} · {inDays(event.days)}
         </span>
-        {standing === 'due' && <Badge tone="warn">Time to prepare</Badge>}
-        {standing === 'prepared' && <Badge tone="good">Prepared</Badge>}
-        {standing === 'skipped' && <Badge>Skipped</Badge>}
+        <StandingBadge standing={standingOf(event)} />
         <Button onClick={() => void skip()} disabled={skipping.busy} data-testid={`date-skip-${event.key}`}>
           {event.skipped ? 'Bring back' : 'Skip this date'}
         </Button>
@@ -130,21 +167,15 @@ function EventRow({ productId, event, onPrepared }: { productId: string; event: 
       {!event.skipped && event.channels.length > 0 && (
         <ul className="dates-channels">
           {event.channels.map((channel) => (
-            <li key={channel.channelId} className="dates-channel">
-              <span>{channel.target}</span>
-              {channel.opportunityId ? (
-                <button type="button" className="link-btn" onClick={() => onPrepared(channel.opportunityId as string)}>
-                  Open the prepared post
-                </button>
-              ) : (
-                <>
-                  <span className="muted">prepare {prepareFrom(event.days, channel.leadDays)}</span>
-                  <Button onClick={() => void prepare(channel.channelId)} disabled={preparing.busy} data-testid={`date-prepare-${event.key}-${channel.channelId}`}>
-                    {busyChannel === channel.channelId ? 'Preparing…' : 'Prepare a post'}
-                  </Button>
-                </>
-              )}
-            </li>
+            <ChannelRow
+              key={channel.channelId}
+              event={event}
+              channel={channel}
+              preparing={busyChannel === channel.channelId}
+              disabled={preparing.busy}
+              onPrepare={(channelId) => void prepare(channelId)}
+              onOpen={onPrepared}
+            />
           ))}
         </ul>
       )}

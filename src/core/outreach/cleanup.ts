@@ -19,6 +19,25 @@ const CLEANED_NOTE = 'cleaned-campaigns'
 const doneNote = (computerId: string): string => `cleaned-by-${computerId}`
 const RETRY_MS = 15 * 60_000
 
+/** One campaign without its companies: the rows go, and what stays of the campaign itself is written anew. */
+function purgeOne(db: Db, id: Id, aggregate: Aggregate | null): void {
+  const row = db.prepare('SELECT data_json AS d FROM outreach_campaigns WHERE id = ?').get(id) as { d: string }
+  const { title, question, criterion } = parseJson<CampaignData>(row.d, {} as CampaignData)
+  // The name and the question stay to tell the campaigns apart; a company or a person named in them goes with the rest (DEC-104).
+  const rows = <T>(sql: string): T[] => (db.prepare(sql).all(id) as { d: string }[]).map((r) => parseJson<T>(r.d, {} as T))
+  const companies = rows<Company>('SELECT data_json AS d FROM outreach_companies WHERE campaign_id = ?').map((c) => ({ ...c, name: c.name ?? '', domain: c.domain ?? '', otherDomains: c.otherDomains ?? [], contacts: c.contacts ?? [] }))
+  const clients = [...rows<Trial>("SELECT data_json AS d FROM outreach_records WHERE campaign_id = ? AND kind = 'trial'").map((t) => t.project), ...rows<Order>("SELECT data_json AS d FROM outreach_records WHERE campaign_id = ? AND kind = 'order'").flatMap((o) => [o.payer, o.project])].filter(Boolean)
+  const clean = withoutNames({ companies, people: [], clients })
+  const retrospective = Boolean(criterion) && (criterion!.afterSending || db.prepare('SELECT 1 FROM outreach_sends WHERE campaign_id = ? AND sent_at < ? LIMIT 1').get(id, criterion!.setAt) !== undefined)
+  db.prepare('UPDATE outreach_no_contact SET event_id = NULL WHERE event_id IN (SELECT id FROM outreach_events WHERE campaign_id = ?)').run(id)
+  for (const table of PARTS) db.prepare(`DELETE FROM ${table} WHERE campaign_id = ?`).run(id)
+  const kept: CampaignData = {
+    title: clean(title ?? ''), question: clean(question ?? ''), criterion: criterion && { ...criterion, success: '', weak: '', insufficient: '', afterSending: retrospective }, decision: '', geography: '', researchLanguage: '', letterLanguage: '', companyType: '', buyerRole: '', trigger: '',
+    research: null, researchHistory: [], researchKept: null, watch: newWatch(), aggregate
+  }
+  db.prepare("UPDATE outreach_campaigns SET state = 'cleaned', data_json = ? WHERE id = ?").run(JSON.stringify(kept), id)
+}
+
 /** Deletes what belongs to single companies in one database and rewrites the file, so nothing of it stays in unused pages. */
 export function purge(db: Db, campaigns: { id: Id; aggregate: Aggregate | null }[]): number {
   const known = campaigns.filter(({ id }) => (db.prepare("SELECT state FROM outreach_campaigns WHERE id = ?").get(id) as { state: string } | undefined)?.state !== undefined)
@@ -26,23 +45,7 @@ export function purge(db: Db, campaigns: { id: Id; aggregate: Aggregate | null }
   if (known.length === 0) return 0
   db.pragma('secure_delete = ON')
   db.transaction(() => {
-    for (const { id, aggregate } of known) {
-      const row = db.prepare('SELECT data_json AS d FROM outreach_campaigns WHERE id = ?').get(id) as { d: string }
-      const { title, question, criterion } = parseJson<CampaignData>(row.d, {} as CampaignData)
-      // The name and the question stay to tell the campaigns apart; a company or a person named in them goes with the rest (DEC-104).
-      const rows = <T>(sql: string): T[] => (db.prepare(sql).all(id) as { d: string }[]).map((r) => parseJson<T>(r.d, {} as T))
-      const companies = rows<Company>('SELECT data_json AS d FROM outreach_companies WHERE campaign_id = ?').map((c) => ({ ...c, name: c.name ?? '', domain: c.domain ?? '', otherDomains: c.otherDomains ?? [], contacts: c.contacts ?? [] }))
-      const clients = [...rows<Trial>("SELECT data_json AS d FROM outreach_records WHERE campaign_id = ? AND kind = 'trial'").map((t) => t.project), ...rows<Order>("SELECT data_json AS d FROM outreach_records WHERE campaign_id = ? AND kind = 'order'").flatMap((o) => [o.payer, o.project])].filter(Boolean)
-      const clean = withoutNames({ companies, people: [], clients })
-      const retrospective = Boolean(criterion) && (criterion!.afterSending || db.prepare('SELECT 1 FROM outreach_sends WHERE campaign_id = ? AND sent_at < ? LIMIT 1').get(id, criterion!.setAt) !== undefined)
-      db.prepare('UPDATE outreach_no_contact SET event_id = NULL WHERE event_id IN (SELECT id FROM outreach_events WHERE campaign_id = ?)').run(id)
-      for (const table of PARTS) db.prepare(`DELETE FROM ${table} WHERE campaign_id = ?`).run(id)
-      const kept: CampaignData = {
-        title: clean(title ?? ''), question: clean(question ?? ''), criterion: criterion && { ...criterion, success: '', weak: '', insufficient: '', afterSending: retrospective }, decision: '', geography: '', researchLanguage: '', letterLanguage: '', companyType: '', buyerRole: '', trigger: '',
-        research: null, researchHistory: [], researchKept: null, watch: newWatch(), aggregate
-      }
-      db.prepare("UPDATE outreach_campaigns SET state = 'cleaned', data_json = ? WHERE id = ?").run(JSON.stringify(kept), id)
-    }
+    for (const { id, aggregate } of known) purgeOne(db, id, aggregate)
   })()
   db.exec('VACUUM')
   db.pragma('wal_checkpoint(TRUNCATE)')
@@ -50,6 +53,8 @@ export function purge(db: Db, campaigns: { id: Id; aggregate: Aggregate | null }
 }
 
 interface Row { campaign_id: Id; started_at: string; cloud_at: string | null; computers_json: string; error: string | null; finished_at: string | null }
+/** How far the cleanup of one campaign came outside this database; `waiting` are the computers that did not answer yet. */
+interface Reached { row: Row; cloudAt: string | null; waiting: string[]; error: string | null }
 
 export class OutreachCleanup {
   private running: Promise<void> | null = null
@@ -132,39 +137,44 @@ export class OutreachCleanup {
     const role = copies?.role() ?? 'off'
     this.remember()
     if (copies && role === 'away') return this.finishAway(copies)
-    const rows = this.rows(), open = rows.filter((r) => r.finished_at === null)
-    const reached: { row: Row; cloudAt: string | null; waiting: string[]; error: string | null }[] = []
-    for (const row of open) {
-      let error: string | null = null
-      let cloudAt = row.cloud_at
-      let waiting = parseJson<string[]>(row.computers_json, [])
-      try {
-        if (role === 'holder' && copies) {
-          if (cloudAt === null && (await copies.replace())) cloudAt = this.core.clock.now().toISOString()
-          if (cloudAt === null) error ??= 'The cleaned copy could not be saved to the cloud.'
-          else {
-            await copies.leaveNote(CLEANED_NOTE, rows.map((r) => r.campaign_id))
-            const still: string[] = []
-            for (const id of waiting) if (id !== copies.computer().id && !(await this.reached(copies, id, row.campaign_id))) still.push(id)
-            waiting = still
-          }
-        } else if (cloudAt === null && !this.cloudUsed()) cloudAt = 'none'
-      } catch {
-        error ??= 'The cloud could not be reached.'
-      }
-      reached.push({ row, cloudAt, waiting, error })
-    }
+    const rows = this.rows(), cleaned = rows.map((r) => r.campaign_id)
+    const reached: Reached[] = []
+    for (const row of rows.filter((r) => r.finished_at === null)) reached.push(await this.reachCloud(row, cleaned, role === 'holder' ? copies : undefined))
     // The copies set aside come after the cloud (REQ-030), and are cleaned also when it could not be reached. One set aside later (another computer
     // took over) may hold a campaign that was cleaned long ago, so every cleaned one is looked for.
-    const aside = this.cleanAside(rows.map((r) => r.campaign_id))
+    const aside = this.cleanAside(cleaned)
     this.asideFailed = !aside
-    for (const { row, cloudAt, waiting, error } of reached) {
-      const finished = aside && cloudAt !== null && waiting.length === 0
-      this.core.db.prepare('UPDATE outreach_cleanups SET cloud_at = ?, computers_json = ?, error = ?, finished_at = ? WHERE campaign_id = ?')
-        .run(cloudAt, JSON.stringify(waiting), aside ? error : 'A set-aside copy of the database could not be opened.', finished ? this.core.clock.now().toISOString() : null, row.campaign_id)
-      if (finished) this.core.log.info('outreach', 'Cleanup: every copy of the campaign was cleaned.')
-    }
+    for (const one of reached) this.record(one, aside)
     if (reached.length > 0) this.core.events.changed('outreach')
+  }
+  /** Goes on with the cloud for one campaign. What was reached before a failure stays reached. `copies` is there only on the computer that holds the work. */
+  private async reachCloud(row: Row, cleaned: Id[], copies: DeskCopies | undefined): Promise<Reached> {
+    const reached: Reached = { row, cloudAt: row.cloud_at, waiting: parseJson<string[]>(row.computers_json, []), error: null }
+    try {
+      if (copies) await this.replaceCopies(copies, reached, cleaned)
+      else if (reached.cloudAt === null && !this.cloudUsed()) reached.cloudAt = 'none'
+    } catch {
+      reached.error = 'The cloud could not be reached.'
+    }
+    return reached
+  }
+  /** Puts the cleaned copy in place of the older ones, tells the other computers what was cleaned and sees which of them did the same. */
+  private async replaceCopies(copies: DeskCopies, reached: Reached, cleaned: Id[]): Promise<void> {
+    if (reached.cloudAt === null && (await copies.replace())) reached.cloudAt = this.core.clock.now().toISOString()
+    if (reached.cloudAt === null) {
+      reached.error = 'The cleaned copy could not be saved to the cloud.'
+      return
+    }
+    await copies.leaveNote(CLEANED_NOTE, cleaned)
+    const still: string[] = []
+    for (const id of reached.waiting) if (id !== copies.computer().id && !(await this.reached(copies, id, reached.row.campaign_id))) still.push(id)
+    reached.waiting = still
+  }
+  private record({ row, cloudAt, waiting, error }: Reached, aside: boolean): void {
+    const finished = aside && cloudAt !== null && waiting.length === 0
+    this.core.db.prepare('UPDATE outreach_cleanups SET cloud_at = ?, computers_json = ?, error = ?, finished_at = ? WHERE campaign_id = ?')
+      .run(cloudAt, JSON.stringify(waiting), aside ? error : 'A set-aside copy of the database could not be opened.', finished ? this.core.clock.now().toISOString() : null, row.campaign_id)
+    if (finished) this.core.log.info('outreach', 'Cleanup: every copy of the campaign was cleaned.')
   }
   private asideFailed = false
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { isVideoMime, type Attachment } from '../../../../shared/types'
+import { isVideoMime, type Attachment, type OpportunityCard } from '../../../../shared/types'
 import { ViewableImage } from '../../pictures/ViewableImage'
 import { mediaPicture } from '../../pictures/picture-viewer'
 import { VideoTile } from '../../pictures/VideoTile'
@@ -36,6 +36,67 @@ function whenOf(row: PostRow): string {
   return `Updated ${shortTime(row.updatedAt)}`
 }
 
+/** What needs the owner's eye is coloured before the state is: a failure or a removal as bad, the rest as a warning. */
+function toneOf(row: PostRow): Tone {
+  if (!row.attention) return STATE_TONE[row.state]
+  return row.attention === 'Failed' || row.attention === 'Removed' ? 'bad' : 'warn'
+}
+
+function RowButton({ row, selected, onSelect }: { row: PostRow; selected: boolean; onSelect: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      tabIndex={selected ? 0 : -1}
+      className={`posts-row${selected ? ' selected' : ''}`}
+      onClick={() => onSelect(row.id)}
+      data-testid={`post-row-${row.id}`}
+      data-kind={row.kind}
+      data-state={row.state}
+    >
+      <Thumb attachment={row.thumbnail} />
+      <span className="posts-row-main">
+        <span className="posts-row-top">
+          <span className="posts-row-title">{row.title}</span>
+          {row.kind === 'comment' && <Badge>Comment</Badge>}
+          <Badge tone={toneOf(row)}>{row.attention ?? STATE_LABEL[row.state]}</Badge>
+        </span>
+        <span className="posts-row-line">
+          {row.targets.join(' · ')}
+          {row.replyContext ? ` · ${row.replyContext}` : ''}
+        </span>
+        <span className="posts-row-line posts-row-when">
+          {whenOf(row)}
+          {row.numbers && <span data-testid={`post-row-numbers-${row.id}`}> · {row.numbers}</span>}
+        </span>
+      </span>
+    </button>
+  )
+}
+
+/** The versions a group opens into, one line for each channel. */
+function Versions({ row }: { row: PostRow }) {
+  return (
+    <div className="posts-versions" role="group" aria-label="Versions of this post" data-testid="post-versions">
+      {row.cards.map((card, at) => (
+        <VersionLine key={card.opportunity.id} card={card} state={row.states[at] ?? row.state} />
+      ))}
+    </div>
+  )
+}
+
+function VersionLine({ card, state }: { card: OpportunityCard; state: PostState }) {
+  // The community that took the post down is the one that says so; the others keep their own state.
+  const removed = removedFlag(card)
+  return (
+    <div className="posts-version" data-testid="post-version">
+      <span className="posts-version-target">{card.channelTarget}</span>
+      <span className={`posts-version-state${removed ? ' bad' : ''}`}>{removed ?? STATE_LABEL[state]}</span>
+    </div>
+  )
+}
+
 /**
  * The left pane of the list view: one compact row for each post and each group (a post for several channels), the first picture as a
  * small thumbnail, the title, where it goes, its state and its time. A selected group opens into its versions, one line each. The list is
@@ -51,56 +112,12 @@ export function PostsList({ rows, selectedId, onSelect, footer }: { rows: PostRo
   }, [selectedId])
   return (
     <div className="posts-list" role="listbox" aria-label="Posts" ref={list} data-testid="posts-list">
-      {rows.map((row) => {
-        const selected = row.id === selectedId
-        const tone: Tone = row.attention ? (row.attention === 'Failed' || row.attention === 'Removed' ? 'bad' : 'warn') : STATE_TONE[row.state]
-        return (
-          <div key={row.id} className="posts-row-wrap">
-            <button
-              type="button"
-              role="option"
-              aria-selected={selected}
-              tabIndex={selected ? 0 : -1}
-              className={`posts-row${selected ? ' selected' : ''}`}
-              onClick={() => onSelect(row.id)}
-              data-testid={`post-row-${row.id}`}
-              data-kind={row.kind}
-              data-state={row.state}
-            >
-              <Thumb attachment={row.thumbnail} />
-              <span className="posts-row-main">
-                <span className="posts-row-top">
-                  <span className="posts-row-title">{row.title}</span>
-                  {row.kind === 'comment' && <Badge>Comment</Badge>}
-                  <Badge tone={tone}>{row.attention ?? STATE_LABEL[row.state]}</Badge>
-                </span>
-                <span className="posts-row-line">
-                  {row.targets.join(' · ')}
-                  {row.replyContext ? ` · ${row.replyContext}` : ''}
-                </span>
-                <span className="posts-row-line posts-row-when">
-                  {whenOf(row)}
-                  {row.numbers && <span data-testid={`post-row-numbers-${row.id}`}> · {row.numbers}</span>}
-                </span>
-              </span>
-            </button>
-            {selected && row.kind === 'group' && (
-              <div className="posts-versions" role="group" aria-label="Versions of this post" data-testid="post-versions">
-                {row.cards.map((card, at) => {
-                  // The community that took the post down is the one that says so; the others keep their own state.
-                  const removed = removedFlag(card)
-                  return (
-                    <div key={card.opportunity.id} className="posts-version" data-testid="post-version">
-                      <span className="posts-version-target">{card.channelTarget}</span>
-                      <span className={`posts-version-state${removed ? ' bad' : ''}`}>{removed ?? STATE_LABEL[row.states[at] ?? row.state]}</span>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )
-      })}
+      {rows.map((row) => (
+        <div key={row.id} className="posts-row-wrap">
+          <RowButton row={row} selected={row.id === selectedId} onSelect={onSelect} />
+          {row.id === selectedId && row.kind === 'group' && <Versions row={row} />}
+        </div>
+      ))}
       {footer}
     </div>
   )
