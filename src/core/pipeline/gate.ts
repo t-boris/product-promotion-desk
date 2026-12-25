@@ -21,6 +21,7 @@ import { OTHER_LOGIN_SPEAKS_REASON, type FlowStore } from './store'
 import { errorMessage } from './util'
 import { CLOUD_WORDS } from '../cloud/words'
 import { block, type GateBlock, type Snapshot } from './gate-block'
+import { checkAccountLimits } from './gate-limits'
 import { checkLiveThread } from './gate-thread'
 
 export type { GateBlock, GateEffect } from './gate-block'
@@ -58,9 +59,6 @@ export interface GateRequest {
   /** The post is being handed to its platform to be published at this time (DEC-077): the account's limits are counted at that time, not now. */
   publishAt?: string
 }
-
-const HOUR_MS = 60 * 60 * 1000
-const DAY_MS = 24 * HOUR_MS
 
 /** The block of a computer that does not hold the work (the cloud copy's one active computer). */
 export const NOT_ACTIVE_COMPUTER_CODE = 'not_active_computer'
@@ -140,7 +138,7 @@ export class SendGate {
 
     // The owner may have edited or withdrawn the item while the thread was being read: decide on fresh state.
     const now = this.load(req.opportunityId)
-    const late = this.checkStanding(now, req, ctx) ?? this.checkLimits(now, undefined, req.publishAt) ?? this.checkOpenAction(now)
+    const late = this.checkStanding(now, req, ctx) ?? checkAccountLimits({ core: this.core, store: this.store }, now, { at: req.publishAt }) ?? this.checkOpenAction(now)
     return late ?? this.grant(now)
   }
 
@@ -212,7 +210,7 @@ export class SendGate {
     if ('allowed' in connected) return connected
     const req = { opportunityId: oppId, automatic }
     const now = this.load(oppId)
-    const problem = this.checkStanding(now, req, connected.ctx) ?? this.checkLimits(now, grant.actionId)
+    const problem = this.checkStanding(now, req, connected.ctx) ?? checkAccountLimits({ core: this.core, store: this.store }, now, { exceptActionId: grant.actionId })
     if (problem) return problem
 
     const bound = this.bound(now)
@@ -372,41 +370,6 @@ export class SendGate {
   private async checkThread(s: Snapshot, ctx: ConnectorContext, connector: Connector): Promise<GateBlock | null> {
     if (s.opp.kind !== 'reply' || s.opp.findingId !== null) return null
     return checkLiveThread({ core: this.core, store: this.store, connector, ctx }, s)
-  }
-
-  // ───────────── (d) limits, aggregated per account ─────────────
-
-  /**
-   * A channel's perHour/perDay is the budget of the ACCOUNT it posts with, not of the channel alone: this
-   * channel's limit is compared with the number of sends made by the account across ALL its channels. Channels
-   * that share an account therefore share one budget, and each channel's own limit is the ceiling it is
-   * measured against. That keeps one real login within the platform's tolerance.
-   */
-  private checkLimits(s: Snapshot, exceptActionId?: Id, at?: string): GateBlock | null {
-    const { channel, account } = s
-    // A post handed to its platform goes out at its own time: the window is counted back from then, with what the platform already holds for it.
-    const now = at ? Date.parse(at) : this.core.clock.now().getTime()
-    const { perHour, perDay } = channel.settings.limits
-    const windows = [
-      { label: 'hourly', code: 'limit_hour', ms: HOUR_MS, max: perHour },
-      { label: 'daily', code: 'limit_day', ms: DAY_MS, max: perDay }
-    ]
-    for (const w of windows) {
-      const since = new Date(now - w.ms).toISOString()
-      const sent = this.store.countActions(account.id, since, exceptActionId)
-      const oldest = sent.oldest
-      const count = sent.count + this.store.countKept(account.id, since, new Date(now).toISOString(), s.opp.id)
-      if (count >= w.max) {
-        // All of the account's channels share one allowance: count what was sent anywhere with this account.
-        const next = oldest ? new Date(new Date(oldest).getTime() + w.ms).toISOString() : null
-        return block(
-          'hold',
-          w.code,
-          `The ${w.label} limit of ${w.max} is reached for account "${account.label}" (${count} send(s) across all its channels).${next ? ` Try again after ${next}.` : ''}`
-        )
-      }
-    }
-    return null
   }
 
   // ───────────── (e) earlier attempts ─────────────

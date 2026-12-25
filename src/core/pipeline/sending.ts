@@ -55,7 +55,19 @@ function isHttpUrl(value: string): boolean {
 
 const isUniqueViolation = (error: unknown): boolean => typeof error === 'object' && error !== null && (error as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE'
 
+/** What a send goes through: the gate that allows it, the review its item goes back to, what stores a thread that was read, and who watches the sign-in. */
+export interface SendingParts {
+  gate: SendGate
+  review: ReviewFlow
+  ingestor: Ingestor
+  watch: LoginWatch
+}
+
 export class SendingFlow implements SendingService {
+  private readonly gate: SendGate
+  private readonly review: ReviewFlow
+  private readonly ingestor: Ingestor
+  private readonly watch: LoginWatch
   private readonly locks = new KeyedMutex()
   /** Attempts being executed by this process right now; any other 'sending' row is a leftover of a stopped process. */
   private readonly inFlight = new Set<string>()
@@ -71,11 +83,13 @@ export class SendingFlow implements SendingService {
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
-    private readonly gate: SendGate,
-    private readonly review: ReviewFlow,
-    private readonly ingestor: Ingestor,
-    private readonly watch: LoginWatch
+    parts: SendingParts
   ) {
+    const { gate, review, ingestor, watch } = parts
+    this.gate = gate
+    this.review = review
+    this.ingestor = ingestor
+    this.watch = watch
     this.missions = new MissionPublisher(core, gate, store)
     this.attempts = new SendAttempts(core, this.missions, watch)
     this.reconciliation = new Reconciliation({ core, store, review, isInFlight: (actionId) => this.inFlight.has(actionId) })

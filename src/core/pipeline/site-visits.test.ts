@@ -9,24 +9,22 @@ let world: World
 afterEach(async () => closeWorld(world))
 
 const KEY = 'plausible-key-1234567890'
+const TOTAL = [{ metrics: [412], dimensions: [] }]
+const BY_SOURCE = [
+  { metrics: [40], dimensions: ['reddit', 'beginnerastrology'] },
+  { metrics: [300], dimensions: ['(not set)', '(not set)'] },
+  { metrics: [7], dimensions: ['instagram', 'boris_chart_notebook'] }
+]
 /** A Plausible that knows one key and answers the two questions the application asks. */
 function fakePlausible(asked: HttpRequest[], answer: { status?: number } = {}): HttpPort {
-  return {
-    request: async (req) => {
-      asked.push(req)
-      if (req.headers?.authorization !== `Bearer ${KEY}`) return { status: 401, headers: {}, text: '{"error":"Invalid API key"}' }
-      if (answer.status) return { status: answer.status, headers: {}, text: '{}' }
-      const body = req.json as { dimensions?: string[] }
-      const results = body.dimensions
-        ? [
-            { metrics: [40], dimensions: ['reddit', 'beginnerastrology'] },
-            { metrics: [300], dimensions: ['(not set)', '(not set)'] },
-            { metrics: [7], dimensions: ['instagram', 'boris_chart_notebook'] }
-          ]
-        : [{ metrics: [412], dimensions: [] }]
-      return { status: 200, headers: {}, text: JSON.stringify({ results, meta: {}, query: {} }) }
-    }
+  const request: HttpPort['request'] = async (req) => {
+    asked.push(req)
+    if (req.headers?.authorization !== `Bearer ${KEY}`) return { status: 401, headers: {}, text: '{"error":"Invalid API key"}' }
+    if (answer.status) return { status: answer.status, headers: {}, text: '{}' }
+    const results = (req.json as { dimensions?: string[] }).dimensions ? BY_SOURCE : TOTAL
+    return { status: 200, headers: {}, text: JSON.stringify({ results, meta: {}, query: {} }) }
   }
+  return { request }
 }
 const useNetwork = (http: HttpPort): void => void ((world.core as unknown as { http: HttpPort }).http = http)
 

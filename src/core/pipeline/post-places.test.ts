@@ -18,6 +18,13 @@ afterEach(async () => {
 const call = (method: string, args?: unknown) => (world.core.router.call as (m: string, a?: unknown) => Promise<unknown>)(method, args)
 const sending = (): SendingFlow => world.sending as SendingFlow
 
+/** The outcome of a post that went out, with what the real connectors say about its place: put on when its id was given, and why not otherwise. */
+function withPlace(outcome: PublishOutcome, place: PublishRequest['location']): PublishOutcome {
+  if (!place || outcome.status === 'failed') return outcome
+  const location = place.facebookId ? { attached: true, place: place.name } : { attached: false, place: place.name, reason: place.missing ?? 'no Facebook place is known for it.' }
+  return { ...outcome, location } as PublishOutcome
+}
+
 /**
  * A Facebook Page connector of the test: works through an API, finds places as `answer` says (counting the questions), and says the place was put on
  * a post when it was given the id of one, as the real connectors do.
@@ -34,9 +41,7 @@ function pageConnector(answer: (name: string) => { id: string; name: string } | 
     },
     publish: async (ctx: ConnectorContext, ticket: SendTicket, request: PublishRequest): Promise<PublishOutcome> => {
       const outcome = await publish(ctx, ticket, request)
-      const place = request.location
-      if (!place || outcome.status === 'failed') return outcome
-      return { ...outcome, location: place.facebookId ? { attached: true, place: place.name } : { attached: false, place: place.name, reason: place.missing ?? 'no Facebook place is known for it.' } } as PublishOutcome
+      return withPlace(outcome, request.location)
     }
   })
   world.core.connectors.register(page)

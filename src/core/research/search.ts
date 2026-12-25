@@ -262,7 +262,7 @@ export class ResearchSearch {
       this.remember(study, plan, runId, results)
       for (const i of indices) {
         const progress: Progress = (state) => this.rememberStep(run, i, { status: 'pending', ...state })
-        this.rememberStep(run, i, await dispatch(() => reader.collect(ref, study, plan, sources[i], dispatch, progress)))
+        this.rememberStep(run, i, await dispatch(() => reader.collect({ ref, study, plan, dispatch }, sources[i], progress)))
         if (results[i].status === 'interrupted') break
       }
       if (reader.collected.size && !results.some((result) => result.status === 'interrupted')) {

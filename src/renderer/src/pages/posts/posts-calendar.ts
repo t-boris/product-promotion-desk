@@ -107,11 +107,17 @@ export function rhythmMarkers(cards: MixCard[], first: string, last: string, off
   return markers
 }
 
+/** The day it is for the viewer, and how far their clock is from UTC, in minutes east. */
+export interface ViewerDay {
+  today: string
+  offsetMinutes: number
+}
+
 /**
  * The weeks of a month, whole weeks from `weekStart` (0 is Sunday): the days of the neighbouring months that fill the first and last
- * week are `inMonth: false`. `today` is the viewer's local today.
+ * week are `inMonth: false`.
  */
-export function monthGrid(at: YearMonth, entries: CalendarEntry[], today: string, offsetMinutes: number, weekStart = 0, markers: ReadonlyMap<string, string[]> = new Map()): CalendarDay[][] {
+export function monthGrid(at: YearMonth, entries: CalendarEntry[], { today, offsetMinutes }: ViewerDay, weekStart = 0, markers: ReadonlyMap<string, string[]> = new Map()): CalendarDay[][] {
   const firstOfMonth = `${at.year}-${pad(at.month + 1)}-01`
   const lead = (new Date(`${firstOfMonth}T00:00:00Z`).getUTCDay() - weekStart + 7) % 7
   const daysInMonth = new Date(Date.UTC(at.year, at.month + 1, 0)).getUTCDate()

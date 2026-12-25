@@ -155,8 +155,16 @@ export function stackSegments(values: number[], baseline: number, scale: number,
   return rects
 }
 
+/** Where a bar stands and how large it is, in the pixels of the drawing. */
+export interface BarBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** A bar whose far end is rounded and whose baseline end is square. `rounded` picks the end: the top of a column, the right of a row. */
-export function roundedEndPath(x: number, y: number, width: number, height: number, radius: number, end: 'top' | 'right'): string {
+export function roundedEndPath({ x, y, width, height }: BarBox, radius: number, end: 'top' | 'right'): string {
   const r = Math.max(0, Math.min(radius, end === 'top' ? Math.min(height, width / 2) : Math.min(width, height / 2)))
   const [x0, y0, x1, y1] = [round(x), round(y), round(x + width), round(y + height)]
   if (end === 'top') {

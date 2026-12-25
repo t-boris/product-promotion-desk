@@ -58,7 +58,7 @@ export class ReelFinishing {
       for (const [i, scene] of scenes.entries()) parts.push(await this.part(job, scene, fit.seconds[i] ?? scene.seconds, i + 1))
       const out = `finished-${newId()}.mp4`
       spare.push(out)
-      const made = await assemble(tools, parts, size, work, this.store.path(id, out), signal)
+      const made = await assemble(tools, parts, { size, work, out: this.store.path(id, out) }, signal)
       await this.keepVideo(id, out, { seconds: made.seconds, ...size }, scenes.every((scene) => scene.kind !== 'animated'))
     } catch (error) {
       this.progress.fail(id, (now) => {
@@ -141,7 +141,7 @@ export class ReelFinishing {
     const media = this.core.services.media
     if (!media) throw new ApiError('unavailable', 'The library is not available.')
     const reel = this.store.get(id)
-    const item = await media.addFile(reel.productId, this.store.path(id, file), fileName(reel.doc.title), 'generated', reel.doc.brief.slice(0, 300))
+    const item = await media.addFile(this.store.path(id, file), { productId: reel.productId, name: fileName(reel.doc.title), origin: 'generated', description: reel.doc.brief.slice(0, 300) })
     this.store.edit(id, (now) => {
       now.video = { mediaId: item.id, name: item.name, ...made, createdAt: this.core.clock.now().toISOString(), siteOnly }
       now.own.assembled = assembledFrom(now)

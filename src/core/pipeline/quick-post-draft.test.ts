@@ -219,7 +219,7 @@ describe('a quick post for several channels is a group of quick posts with the s
     }
     world.core.db.prepare('UPDATE channels SET platform = ? WHERE id = ?').run('instagram', world.channel.id)
     const help = { refine: async (args: { form: { text: string } }) => ({ text: `${args.form.text} (adapted)` }) } as unknown as DraftHelp
-    const flow = new PostGroupsFlow(world.core, world.store, world.core.services.pipeline as unknown as ReviewFlow, world.core.services.sending as unknown as SendingFlow, help, new PublicationsFlow(world.core, world.store), { sleep: async () => {} })
+    const flow = new PostGroupsFlow(world.core, world.store, { review: world.core.services.pipeline as unknown as ReviewFlow, sending: world.core.services.sending as unknown as SendingFlow, help, publications: new PublicationsFlow(world.core, world.store) }, { sleep: async () => {} })
     return { channels, flow }
   }
 

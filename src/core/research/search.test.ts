@@ -1,20 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RedditConnector } from '../../connectors/reddit/connector'
 import { commentThing, isoAt, listing, postThing, seedChannel, threadJson, type RedditFakePage } from '../../connectors/test-helpers'
 import type { SearchPlan, StudyRef } from '../../shared/research'
-import { AiError, type AiTask } from '../ports'
-import { FakeEngine, makeTestCore, type TestCore } from '../testing/fakes'
+import type { TestCore } from '../testing/fakes'
+import { answer, extract, openSearch, pageRead, pageStory, searchCalls, story, thread, web } from './search-fixture'
 import { pageOf, webFinds } from './testkit'
-import { FindingStore } from '../pipeline/findings'
-import type { Ingestor } from '../pipeline/ingest'
-
-const web = 'research.search.web'
-const pageRead = 'research.search.page'
-const extract = 'research.search.extract'
-const thread = 'https://www.reddit.com/r/test/comments/abc/party_for_Liam/?utm_source=test'
-const story = { summary: 'A family hired a cleaner.', relevance: 'A purchase after a home party.', sourceText: 'We paid somebody to tidy up the mess after our celebration at home, which saved us a lot of work.' }
-const pageStory = { ...story, url: 'https://www.forum.test/party?utm_source=ai', region: 'Miami' }
-const answer = (...finds: unknown[]) => JSON.stringify({ finds })
 
 describe('read-only story collection (I-2)', () => {
   let app: TestCore
@@ -22,24 +11,9 @@ describe('read-only story collection (I-2)', () => {
   let page: RedditFakePage
   let channelId: string
   let plan: SearchPlan
-  const search = () => app.core.router.call('research.search', ref)
-  const run = (changes: Partial<SearchPlan> = {}) => app.core.router.call('research.search.run', { ...ref, version: 1, plan: { ...plan, ...changes } })
-  const retry = (runId: string, index: number) => app.core.router.call('research.search.retry', { ...ref, runId, index })
-  const items = () => app.core.services.researchEvidence!.list(ref)
-  const stored = () => ['research_evidence', 'research_threads', 'research_searches', 'discussions', 'comments', 'opportunities', 'send_actions', 'log_events']
-    .map((table) => JSON.stringify(app.core.db.prepare(`SELECT * FROM ${table}`).all())).join('\n')
+  const { search, run, retry, items, stored } = searchCalls(() => ({ app, ref, plan }))
 
-  beforeEach(async () => {
-    app = makeTestCore({ connectors: [new RedditConnector({ pacingMs: 0 })] })
-    const seeded = seedChannel(app)
-    page = seeded.page
-    channelId = seeded.channel.id
-    const study = await app.core.router.call('research.create', {
-      productId: seeded.productId, question: 'What did parents pay for?', audience: 'families', geography: 'Miami', language: 'English', period: 'since 2022'
-    })
-    ref = { productId: study.productId, studyId: study.id }
-    plan = (await search()).plan
-  })
+  beforeEach(async () => { ({ app, ref, page, channelId, plan } = await openSearch()) })
   afterEach(async () => { await app.core.shutdown() })
 
   it('suggests from the question, saves edits without reading, drops a source, and scopes plans and retries by product and question version', async () => {
@@ -107,66 +81,6 @@ describe('read-only story collection (I-2)', () => {
     }
   })
 
-  it('protects web-discovered threads across product channels, minimizes earlier generic copies, and keeps Feed triage from storing them again', async () => {
-    const evidence = app.core.services.researchEvidence!
-    const generic = (app.core.services.monitor as unknown as { ingestor: Ingestor }).ingestor
-    const findings = new FindingStore(app.core)
-    const alternate = seedChannel(app, { target: 'r/elsewhere' })
-    app.core.db.prepare('UPDATE channels SET product_id = ? WHERE id = ?').run(ref.productId, alternate.channel.id)
-    const channel = app.core.repos.channel(alternate.channel.id)
-    const remote = {
-      externalId: 't3_abc', url: thread, author: 'stranger', title: 'My son Liam, email family@example.test',
-      body: 'This is my full personal account of planning and discussing our event.', postedAt: null,
-      comments: [{ externalId: 't1_cc', parentExternalId: 't3_abc', author: 'stranger', body: 'My complete private reply.', url: 'https://reddit.com/comments/abc/_/cc', postedAt: null }]
-    }
-    generic.ingest(channel, app.core.repos.account(channel.accountId), [remote])
-    expect(findings.addPending(ref.productId, channel.id, remote, true)).toBe(true)
-    webFinds(app.engine, [{ ...story, url: thread }])
-    await run()
-    expect(evidence.guardsThread(channelId, 't3_abc')).toBe(true)
-    expect(evidence.guardsThread(channel.id, 't3_abc')).toBe(true)
-    expect(JSON.stringify(app.core.db.prepare('SELECT body, title FROM discussions').all())).not.toMatch(/Liam|family@example|full personal account/)
-    expect(JSON.stringify(app.core.db.prepare('SELECT body FROM comments').all())).not.toContain(remote.comments[0].body)
-    expect(JSON.stringify(app.core.db.prepare('SELECT title FROM findings').all())).not.toContain('Liam')
-    generic.refreshThread(channel, app.core.repos.account(channel.accountId), remote)
-    expect(findings.addPending(ref.productId, channelId, remote, true)).toBe(false)
-    const foreign = seedChannel(app)
-    expect(evidence.guardsThread(foreign.channel.id, 't3_abc')).toBe(false)
-    expect(findings.addPending(foreign.productId, foreign.channel.id, remote, true)).toBe(true)
-  })
-
-  it('remembers connected own identities and explicit removals across studies and refuses a removed manual link', async () => {
-    page.route('/r/test/new.json', listing([postThing({ id: 'abc', author: 'natal_bot' })]))
-    webFinds(app.engine, [{ ...story, url: thread }])
-    await run({ channelIds: [channelId] })
-    expect(items()).toMatchObject([{ counts: false }])
-    const deleted = 'https://reddit.com/comments/def'
-    page.route('/r/test/new.json', listing([postThing({ id: 'def', removedByCategory: 'deleted' })]))
-    await run({ web: false, channelIds: [channelId] })
-    const second = await app.core.router.call('research.create', { productId: ref.productId, question: 'Another question' })
-    const secondRef = { productId: ref.productId, studyId: second.id }
-    webFinds(app.engine, [{ ...story, url: thread }, { ...story, url: deleted }])
-    await app.core.router.call('research.search.run', { ...secondRef, version: 1, plan })
-    expect(app.core.services.researchEvidence!.list(secondRef)).toEqual([])
-    await expect(app.core.router.call('research.replies.attachManualLink', {
-      ...secondRef, input: { url: deleted, channelId: null, summary: 'A family hired a cleaner.' }
-    })).rejects.toThrow(/original source was removed/)
-  })
-
-  it('refuses a manual link to a found story and leaves that story as it was (BUG-071)', async () => {
-    webFinds(app.engine, [pageStory])
-    await run()
-    const before = items()
-    expect(before).toMatchObject([{ origin: 'web_search' }])
-    const attach = (url: string, summary: string) => app.core.router.call('research.replies.attachManualLink', { ...ref, input: { url, channelId: null, summary } })
-    await expect(attach('https://forum.test/party/', 'Another wording of the owner.')).rejects.toMatchObject({ code: 'invalid_state', message: expect.stringContaining('already in the study') })
-    expect(items()).toEqual(before)
-    // A link the owner added is theirs to update.
-    await attach('https://forum.test/other', 'A family cleaned up alone.')
-    await attach('https://forum.test/other', 'A family cleaned up with friends.')
-    expect(items().filter((item) => item.origin === 'owner_link')).toMatchObject([{ summary: 'A family cleaned up with friends.' }])
-  })
-
   it('clears a withdrawn region on a successful community edit while keeping owner overrides', async () => {
     page.route('/r/test/new.json', listing([postThing({ id: 'abc', selftext: 'I booked a venue in Miami and hired cleanup help.' })]))
     app.engine.on(extract, answer({ index: 0, ...story, region: 'Miami', summary: 'A family booked a venue and paid for cleanup.' }))
@@ -203,97 +117,6 @@ describe('read-only story collection (I-2)', () => {
     expect(again.results.some((step) => step.status === 'login')).toBe(false)
     expect(page.fetched).toContain('/r/test/new.json?limit=100&raw_json=1')
     expect(items()).toEqual([])
-  })
-
-  it('accepts ordinary public thread links in a plan and keeps the stories a web search found at such addresses', async () => {
-    const links = [
-      'https://stackoverflow.com/questions/12345678/how', 'https://news.ycombinator.com/item?id=41234567',
-      'https://www.mumsnet.com/talk/parties/4567890-party-cost', 'https://www.mumsnet.com/talk/parties/4567890-how-much-did-you-pay',
-      'https://forum.test/viewtopic.php?t=1234567', 'https://forum.test/threads/birthday-party-ideas.1234567/',
-      'https://x.com/someuser/status/1789012345678901234', 'https://forum.test/showthread.php?1234567-party-costs',
-      'https://www.facebook.com/groups/123456789012/posts/987654321098/', 'https://medium.com/@some.writer/what-a-party-costs-1a2b3c4d5e6f'
-    ]
-    const saved = await app.core.router.call('research.search.save', { ...ref, version: 1, plan: { ...plan, links: links.map((url) => ({ url, channelId: null })) } })
-    expect(saved.plan.links.map((link) => link.url)).toEqual(links)
-    await app.core.router.call('research.search.save', { ...ref, version: 1, plan })
-    webFinds(app.engine, [
-      { ...story, url: links[0] }, { ...story, url: links[1] }, { ...story, url: links[3] }, { ...story, url: links[5] }, { ...story, url: links[6] }, { ...story, url: links[7] }
-    ])
-    expect((await run()).results).toEqual([{ status: 'found', found: 6 }])
-    expect(items().map((item) => item.url).sort()).toEqual([links[0], links[1], links[3], links[5], links[6], links[7]].sort())
-    expect(items().every((item) => item.counts)).toBe(true)
-  })
-
-  // R125: one Reddit thread reached under several hosts and path prefixes is one record.
-  it('keeps one record for a Reddit thread found under different hosts and path prefixes', async () => {
-    webFinds(app.engine, [
-      { ...story, url: 'https://www.reddit.com/r/test/comments/abc/title/' },
-      { ...story, url: 'https://sh.reddit.com/r/test/comments/abc/title/' },
-      { ...story, url: 'https://www.reddit.com/user/bob/comments/abc/title/' },
-      { ...story, url: 'https://de.reddit.com/r/test/comments/abc/title/' },
-      { ...story, url: 'https://www.google.com/amp/s/amp.reddit.com/r/test/comments/abc/title/' }
-    ])
-    expect((await run()).results).toEqual([{ status: 'found', found: 1 }])
-    expect(items()).toMatchObject([{ url: 'https://reddit.com/comments/abc' }])
-    expect((await run()).results).toEqual([{ status: 'found', found: 1 }])
-    expect(items()).toHaveLength(1)
-  })
-
-  // R126: two threads of a forum that routes by the fragment are two records, each with its own link.
-  // R125, records kept before the fix: one thread stored once per form of its link.
-  it('joins the records an earlier version kept for one Reddit thread under different link forms when the thread is found again', async () => {
-    webFinds(app.engine, [{ ...story, url: 'https://forum.test/a' }, { ...story, url: 'https://forum.test/b' }, { ...story, url: 'https://forum.test/c' }])
-    await run({ phrases: ['party'] })
-    const rows = app.core.db.prepare('SELECT id FROM research_evidence ORDER BY first_seen_at, id').all() as { id: string }[]
-    expect(rows).toHaveLength(3)
-    const legacy = ['https://sh.reddit.com/r/test/comments/abc/title', 'https://reddit.com/user/bob/comments/abc/title', 'https://google.com/amp/s/amp.reddit.com/r/test/comments/abc/title']
-    rows.forEach((row, index) => app.core.db.prepare('UPDATE research_evidence SET address = ?, url = ? WHERE id = ?').run(legacy[index], legacy[index], row.id))
-    // The owner had excluded one of the copies: the joined record keeps that choice.
-    app.core.db.prepare('UPDATE research_evidence SET included = 0 WHERE id = ?').run(rows[1]!.id)
-    expect(items().filter((item) => item.source === 'verifiable')).toHaveLength(3)
-
-    webFinds(app.engine, [{ ...story, url: 'https://de.reddit.com/r/test/comments/abc/title/' }])
-    await run({ phrases: ['party'] })
-    const after = items()
-    expect(after).toHaveLength(3)
-    expect(after.filter((item) => item.source === 'verifiable')).toMatchObject([{ id: rows[0]!.id, url: 'https://reddit.com/comments/abc', included: false, counts: false }])
-    expect(after.filter((item) => item.source === 'unverifiable').map((item) => item.counts)).toEqual([false, false])
-    expect(app.core.db.prepare('SELECT COUNT(*) AS n FROM research_evidence_aliases WHERE target_id = ?').get(rows[0]!.id)).toEqual({ n: 2 })
-    // Found once more: nothing is added and nothing changes.
-    await run({ phrases: ['party'] })
-    expect(items()).toHaveLength(3)
-    expect(app.core.db.prepare('SELECT COUNT(*) AS n FROM research_evidence_aliases').get()).toEqual({ n: 2 })
-  })
-
-  it('keeps two threads of a hash-routed forum apart, each with its own link and summary', async () => {
-    webFinds(app.engine, [
-      { ...story, url: 'https://forum.test/#/thread/5', summary: 'A family hired a cleaner.' },
-      { ...story, url: 'https://forum.test/#/thread/6', summary: 'A family rented a hall.' }
-    ])
-    expect((await run()).results).toEqual([{ status: 'found', found: 2 }])
-    expect(items().map((item) => [item.url, item.summary]).sort()).toEqual([
-      ['https://forum.test/#/thread/5', 'A family hired a cleaner.'], ['https://forum.test/#/thread/6', 'A family rented a hall.']
-    ])
-  })
-
-  it('retires a previously accepted citation when a later read identifies a child name in its address', async () => {
-    const url = 'https://forum.test/t/Toby-party'
-    webFinds(app.engine, [{ ...story, url, summary: 'Toby chose a venue.' }])
-    expect((await run()).results[0]?.status).toBe('found')
-    const id = items()[0]!.id
-    const old = await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
-    expect(old.snapshots[0]?.result.sample.stories.evidenceIds).toEqual([id])
-    webFinds(app.engine, [{ ...story, url, summary: 'A child chose a venue.',
-      sourceText: 'My son Toby wanted a party venue that was easier for his family to reach.', names: ['Toby'] }])
-    expect((await run()).results[0]?.status).toBe('failed')
-    expect(items()[0]).toMatchObject({ id, counts: false, url: '' })
-    const current = await app.core.router.call('research.analysis.recalculate', { ...ref, version: 1 })
-    expect(current.current.sample.stories.evidenceIds).toEqual([])
-    expect(current.snapshots[1]?.privacyRedaction?.fields.length).toBeGreaterThan(0)
-    expect(current.snapshots[1]?.result.sample.stories.evidenceIds).toEqual([id])
-    expect(JSON.stringify(current)).not.toContain('Toby')
-    expect(stored()).not.toContain('Toby')
-    expect(JSON.stringify(app.core.db.prepare('SELECT * FROM research_conclusions').all())).not.toContain('Toby')
   })
 
   it('treats a malformed listing as a read failure and attempts missing labels in the application language before returning', async () => {
@@ -361,24 +184,6 @@ describe('read-only story collection (I-2)', () => {
     expect(items()).toMatchObject([{ origin: 'owner_link', publishedAt: '2024-07-03' }, { origin: 'web_search' }])
   })
 
-  it('rejects invented citations on attached links, preserves valid siblings and suppresses raw engine diagnostics', async () => {
-    // The search names an address that is no public page (never opened) and a page whose read gives no usable story; the read of the
-    // owner's link answers with another page's address.
-    webFinds(app.engine, [pageStory, { ...story, url: 'javascript:alert(1)' }, { url: 'https://invalid.test', summary: 'no reason' }])
-    const found = app.engine.scripts.get(pageRead) as (task: AiTask) => string
-    app.engine.on(pageRead, (task) => pageOf(task).includes('other.test') ? answer(pageStory) : found(task))
-    const mixed = await run({ links: [{ url: 'https://other.test/only', channelId: null }] })
-    expect(mixed.results).toEqual([{ status: 'partial', found: 1, detail: 'Pages that could not be read: 1 of 2' }, { status: 'failed', found: 0 }])
-    expect(app.engine.calls.filter((call) => call.label === pageRead).map(pageOf).sort()).toEqual(['https://invalid.test/', 'https://other.test/only', 'https://www.forum.test/party'])
-    vi.spyOn(app.engine, 'run').mockImplementation(async (_, options) => {
-      options?.onProgress?.('UNREDACTED BODY')
-      throw new AiError('failed', 'UNREDACTED BODY')
-    })
-    expect((await retry(mixed.runId!, 0)).results[0].status).toBe('failed')
-    expect(items()).toHaveLength(1)
-    expect(JSON.stringify(app.core.aiActivity.list()) + stored()).not.toContain('UNREDACTED BODY')
-  })
-
   it('refuses a copied short post, retains good rows, and keeps the first community when the web rediscovers it', async () => {
     const body = 'We rented a room and paid for cleanup.'
     page.route('/r/test/new.json', listing([postThing({ id: 'abc' }), postThing({ id: 'xyz', selftext: body })]))
@@ -406,21 +211,6 @@ describe('read-only story collection (I-2)', () => {
     expect(items()).toHaveLength(1)
   })
 
-  it('protects the first read but does not register a missing or mismatched thread', async () => {
-    const path = '/r/test/comments/abc.json'
-    const check = () => app.core.services.researchEvidence!.guardsThread(channelId, 't3_abc')
-    const attached = { web: false, links: [{ url: thread, channelId }] }
-    page.route(path, {}, 404)
-    const pending = run(attached)
-    expect(check()).toBe(true)
-    expect((await pending).results[0].status).toBe('unreachable')
-    expect(check()).toBe(false)
-    page.route(path, threadJson({ id: 'abc', subreddit: 'wrong' }, []))
-    expect((await run(attached)).results[0].status).toBe('unreachable')
-    expect(check()).toBe(false)
-    expect(app.engine.calls).toHaveLength(0)
-  })
-
   it('does not launch an automatic format repair after the owner pauses', async () => {
     app.engine.on(web, async () => {
       await app.core.router.call('research.setPaused', { ...ref, paused: true })
@@ -428,157 +218,6 @@ describe('read-only story collection (I-2)', () => {
     })
     expect((await run()).results).toEqual([{ status: 'interrupted', found: 0 }])
     expect(app.engine.calls.map((task) => task.label)).toEqual([web])
-  })
-
-  it('shares protection for readable links across studies and trusts connected access states only from the reader', async () => {
-    const path = '/r/test/comments/abc.json'
-    page.route(path, threadJson({ id: 'abc', numComments: 1 }, [commentThing({ id: 'foo', body: 'Useful first-hand experience.' })]))
-    app.engine.on(extract, JSON.stringify({ issue: 'login', finds: [{ index: 0, ...story }] }))
-    const attached = { ...plan, web: false, links: [{ url: thread, channelId }] }
-    expect((await run(attached)).results).toEqual([{ status: 'found', found: 1 }])
-    const second = await app.core.router.call('research.create', { productId: ref.productId, question: 'What else did families do?' })
-    expect((await app.core.router.call('research.search.run', { productId: ref.productId, studyId: second.id, version: 1, plan: attached })).results)
-      .toEqual([{ status: 'found', found: 1 }])
-    expect(app.core.db.prepare('SELECT count(*) AS n FROM research_threads WHERE channel_id = ? AND external_id = ?').get(channelId, 't3_abc')).toEqual({ n: 2 })
-  })
-
-  it('requires the transient web source and rejects text copied from it, without storing that body', async () => {
-    const body = 'There was a long messy party and after everyone left, we spent the entire Sunday scrubbing chairs and floor mats by hand.'
-    webFinds(app.engine, [{ ...pageStory, sourceText: body, summary: body }, { ...story, url: 'https://other.test/t', sourceText: undefined }])
-    expect((await run()).results).toEqual([{ status: 'failed', found: 0, detail: 'Pages that could not be read: 2 of 2' }])
-    expect(items()).toEqual([])
-    expect(stored()).not.toContain(body)
-  })
-
-  it('works with the engine chosen in Settings, also one that is not tool-free, and never with another one', async () => {
-    const codex = new FakeEngine('codex', 'Codex')
-    codex.toolFree = false
-    const claude = new FakeEngine('claude', 'Claude Code')
-    const other = makeTestCore({ engines: [claude, codex], connectors: [new RedditConnector({ pacingMs: 0 })] })
-    try {
-      other.core.settings.updateApp({ engineId: 'codex' })
-      const seeded = seedChannel(other)
-      const study = await other.core.router.call('research.create', { productId: seeded.productId, question: 'What did parents pay for?' })
-      webFinds(codex, [pageStory])
-      const view = await other.core.router.call('research.search.run', { productId: seeded.productId, studyId: study.id, version: 1, plan: { web: true, phrases: ['cleanup'], language: '', period: '', channelIds: [], links: [] } })
-      expect(view.results).toEqual([{ status: 'found', found: 1 }])
-      expect(codex.calls.map((call) => call.label).slice(0, 2)).toEqual([web, pageRead])
-      expect(claude.calls).toEqual([])
-      // With no engine chosen the step says what to do, and no other engine is taken in its place.
-      other.core.settings.updateApp({ engineId: null })
-      const again = await other.core.router.call('research.search.run', { productId: seeded.productId, studyId: study.id, version: 1, plan: { web: true, phrases: ['cleanup'], language: '', period: '', channelIds: [], links: [] } })
-      expect(again.results).toEqual([{ status: 'failed', found: 0, detail: 'Choose an available AI engine in Settings to read research stories.' }])
-      expect(claude.calls).toEqual([])
-    } finally {
-      await other.core.shutdown()
-    }
-  })
-
-  it('removes a child\'s name that only the page tells to be one, though the AI did not flag it', async () => {
-    webFinds(app.engine, [{ ...story, url: 'https://forum.test/a', names: [], summary: 'Kaisley blew out the candles while a cleaner tidied up.', sourceText: `${story.sourceText} Our daughter Kaisley turned five that day.` }])
-    await run()
-    expect(JSON.stringify(app.core.services.researchEvidence!.list(ref))).not.toContain('Kaisley')
-  })
-
-  it('reads the found pages one by one, keeps what each gave at once, says how far it is, and names the reason of a failure', async () => {
-    const pages = ['a', 'b', 'c', 'd'].map((name) => ({ ...story, url: `https://forum.test/${name}`, sourceText: `${story.sourceText} (${name})` }))
-    webFinds(app.engine, pages)
-    const read = app.engine.scripts.get(pageRead) as (task: AiTask) => string
-    const seen: { status: string; found: number; detail?: string; kept: number }[] = []
-    app.engine.on(pageRead, async (task) => {
-      // What is on the screen while this page is read, and what is already kept.
-      const step = (await search()).results[0]
-      seen.push({ ...step, kept: items().length })
-      if (pageOf(task).endsWith('/c')) throw new AiError('timeout', 'RAW ENGINE WORDS')
-      return read(task)
-    })
-    const result = await run()
-    expect(result.results).toEqual([{ status: 'partial', found: 3, detail: 'Pages that could not be read: 1 of 4' }])
-    expect(items().map((item) => item.url).sort()).toEqual(['https://forum.test/a', 'https://forum.test/b', 'https://forum.test/d'])
-    // Three pages at a time: the first three start before anything is kept; the fourth starts when a story is already saved.
-    expect(seen.slice(0, 3)).toEqual(Array(3).fill({ status: 'pending', found: 0, detail: 'Pages read: 0 of 4', kept: 0 }))
-    expect(seen[3]).toMatchObject({ status: 'pending' })
-    expect(seen[3]!.kept).toBeGreaterThan(0)
-    expect(seen[3]!.detail).toMatch(/^Pages read: [1-3] of 4$/)
-    // Every page failing the same way gives the reason itself, in the application's words.
-    app.engine.on(pageRead, () => { throw new AiError('timeout', 'RAW ENGINE WORDS') })
-    const failed = await app.core.router.call('research.search.retry', { ...ref, runId: result.runId!, index: 0 })
-    expect(failed.results).toEqual([{ status: 'failed', found: 0, detail: 'The AI engine did not answer in time. Retry this step.' }])
-    expect(items()).toHaveLength(3)
-    app.engine.on(web, () => { throw new AiError('timeout', 'RAW ENGINE WORDS') })
-    expect((await app.core.router.call('research.search.retry', { ...ref, runId: result.runId!, index: 0 })).results)
-      .toEqual([{ status: 'failed', found: 0, detail: 'The AI engine did not answer in time. Retry this step.' }])
-    expect(stored() + JSON.stringify(app.core.aiActivity.list())).not.toContain('RAW ENGINE WORDS')
-  })
-
-  it('aims the search at where people of the study\'s place write, and takes the region of a story from its page, a national site or its currency included', async () => {
-    webFinds(app.engine, [{ ...story, url: 'https://www.mumsnet.test/talk/party', region: 'United Kingdom' }])
-    await run({ channelIds: [] })
-    const find = app.engine.calls.find((call) => call.label === web)!
-    // Owner 2026-12-19: a general search returns the biggest national forums, often of another country.
-    expect(find.prompt).toContain('The study names a place, so aim at least half of the searches at where people of that place write')
-    expect(find.prompt).toContain('customer reviews of local businesses')
-    expect(find.prompt).toContain('A national forum of another country tells about another market: add it only after the local places.')
-    const read = app.engine.calls.find((call) => call.label === pageRead)!
-    expect(read.prompt).toContain('by the currency of its amounts or by being a national site of one country')
-    expect(read.prompt).toContain('or where the local business a review is about is, as the page shows it')
-    expect(read.prompt).toContain('Never take it from the query, the study\'s place or the community you were sent to.')
-    expect(read.prompt).not.toContain('Give the region only if explicitly stated')
-    // A story from another country is kept and counted, with its region: the place check then tells it does not fit.
-    expect(items()).toMatchObject([{ url: 'https://www.mumsnet.test/talk/party', region: 'United Kingdom', counts: true }])
-    // A story read under this rule is not asked about again by the reading of the stories.
-    expect(app.core.db.prepare('SELECT region_checked_at AS checked FROM research_evidence').get()).toEqual({ checked: expect.any(String) })
-    // Without a place there is no local search to aim at.
-    await app.core.router.call('research.update', { ...ref, version: 1, changes: { geography: '' } })
-    const version = (await app.core.router.call('research.get', ref)).version
-    await app.core.router.call('research.search.run', { ...ref, version, plan: { ...(await search()).plan, channelIds: [] } })
-    expect(app.engine.calls.filter((call) => call.label === web).at(-1)!.prompt).not.toContain('The study names a place')
-  })
-
-  it('searches once more for other sites when most of the found pages could not be opened, and never opens a closed site again', async () => {
-    const closed = ['a', 'b', 'c'].map((name) => ({ ...story, url: `https://closed.test/${name}` }))
-    const open = { ...story, url: 'https://open.test/thread' }
-    const finds: AiTask[] = []
-    app.engine.on(web, (task) => {
-      finds.push(task)
-      // The second search still names a page of the closed site and a page already tried: neither is opened.
-      return JSON.stringify({ issue: null, links: (finds.length === 1 ? closed : [open, closed[0], { url: 'https://closed.test/other' }]).map(({ url }) => ({ url })) })
-    })
-    app.engine.on(pageRead, (task) => pageOf(task).includes('closed.test') ? JSON.stringify({ issue: 'unreachable', finds: [] }) : answer(open))
-    expect((await run()).results).toEqual([{ status: 'partial', issue: 'unreachable', found: 1, detail: 'Pages that could not be read: 3 of 4' }])
-    expect(finds).toHaveLength(2)
-    expect(finds[0]!.prompt).not.toContain('unreadableSites')
-    expect(finds[1]!.prompt).toContain('"unreadableSites":["closed.test"]')
-    expect(finds[1]!.prompt).toContain('https://closed.test/a')
-    expect(app.engine.calls.filter((call) => call.label === pageRead).map(pageOf).sort())
-      .toEqual(['https://closed.test/a', 'https://closed.test/b', 'https://closed.test/c', 'https://open.test/thread'])
-    expect(items().map((item) => item.url)).toEqual(['https://open.test/thread'])
-    // When most pages open there is no second search.
-    finds.length = 0
-    app.engine.on(web, (task) => {
-      finds.push(task)
-      return JSON.stringify({ issue: null, links: [{ url: 'https://open.test/one' }, { url: 'https://open.test/two' }, { url: 'https://shut.test/x' }] })
-    })
-    app.engine.on(pageRead, (task) => pageOf(task).includes('shut.test') ? JSON.stringify({ issue: 'unreachable', finds: [] }) : answer({ ...story, url: pageOf(task), sourceText: `${story.sourceText} ${pageOf(task)}` }))
-    expect((await run()).results).toEqual([{ status: 'partial', issue: 'unreachable', found: 2, detail: 'Pages that could not be read: 1 of 3' }])
-    expect(finds).toHaveLength(1)
-  })
-
-  it('leaves out a web story dated before the period of the plan, keeps one with no date, and does not filter the owner\'s own link (BUG-070)', async () => {
-    webFinds(app.engine, [
-      { ...story, url: 'https://forum.test/old', publishedAt: '2023-03-15' },
-      { ...story, url: 'https://forum.test/new', publishedAt: '2025-06-01', sourceText: `${story.sourceText} Later.` },
-      { ...story, url: 'https://forum.test/undated', publishedAt: null, sourceText: `${story.sourceText} Sometime.` },
-      { ...story, url: 'https://forum.test/mine', publishedAt: '2020-01-01', sourceText: `${story.sourceText} Long ago.` }
-    ])
-    const result = await run({ period: '2025', links: [{ url: 'https://forum.test/mine', channelId: null }] })
-    expect(result.results).toEqual([{ status: 'found', found: 2, detail: 'Older than the period, left out: 2' }, { status: 'found', found: 1 }])
-    expect(items().map((item) => [item.url, item.origin]).sort()).toEqual([
-      ['https://forum.test/mine', 'owner_link'], ['https://forum.test/new', 'web_search'], ['https://forum.test/undated', 'web_search']
-    ])
-    // A period in free words cannot be checked by the application: nothing is left out.
-    webFinds(app.engine, [{ ...story, url: 'https://forum.test/old', publishedAt: '2023-03-15' }])
-    expect((await run({ period: 'last two years' })).results).toEqual([{ status: 'found', found: 1 }])
   })
 
   it('deletes a study with everything collected in it, leaves the other study and the product\'s memory of sources, and refuses while a search runs', async () => {

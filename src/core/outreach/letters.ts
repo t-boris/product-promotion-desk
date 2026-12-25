@@ -58,7 +58,7 @@ export class OutreachLetters {
   /** Writes the first letter to a company, or a new version of it. False when it was stopped or may no longer be written to. */
   private async writeFirst(ref: CampaignRef, about: { campaign: Campaign; company: Company; brand: Brand; offer: Kept<'offer'> | null }, signal: AbortSignal): Promise<boolean> {
     const { campaign, company, brand, offer } = about
-    const written = await this.ai.write(campaign, brand, offer, company, signal)
+    const written = await this.ai.write({ campaign, brand, offer, company }, signal)
     if (signal.aborted || this.checks.whyNot(ref, company.id, 'first') !== null) return false
     const version = { subject: written.subject, body: withRequired(written.body, brand), origin: 'ai' as const, offerVersion: offer?.version ?? null }
     const contactId = this.store.company(ref.campaignId, company.id).contactId!
@@ -80,7 +80,7 @@ export class OutreachLetters {
     this.base.start(ref, 'letters', 1, async ({ signal, step }) => {
       step(0, company.name)
       const brand = this.store.brand(ref.productId), offer = this.store.records(ref.campaignId, 'offer').at(-1) ?? null
-      const written = await this.ai.write(campaign, brand, offer, company, signal, said)
+      const written = await this.ai.write({ campaign, brand, offer, company }, signal, said)
       if (signal.aborted || this.checks.whyNot(ref, companyId, 'reply')) return
       this.store.addLetter(ref.campaignId, { companyId, contactId: company.contactId!, kind: 'reply' }, {
         versions: [{ n: 1, subject: /^re:/i.test(send.subject) ? send.subject : `Re: ${send.subject}`, body: withRequired(written.body, brand), origin: 'ai', offerVersion: offer?.version ?? null, at: this.store.now(), approvedAt: null }], facts: written.facts, reasons: written.reasons, replyTo: send.id
@@ -127,7 +127,7 @@ export class OutreachLetters {
     const last = letter.versions.at(-1)!
     let body = last.body
     for (const part of [brand.optOut, brand.postal, brand.signature]) if (part.trim()) body = body.replace(part.trim(), '')
-    const next = await this.ai.rewrite(campaign, brand, { subject: last.subject, body: body.trim(), facts: letter.facts }, company, how === 'formal' ? 'formal' : 'another', signal)
+    const next = await this.ai.rewrite({ campaign, company }, { subject: last.subject, body: body.trim(), facts: letter.facts }, how === 'formal' ? 'formal' : 'another', signal)
     const now = this.store.letter(ref.campaignId, letter.id)
     // The owner edited the letter meanwhile: their text wins.
     if (signal.aborted || now.versions.at(-1)!.n !== last.n || this.checks.barred(ref, now) !== null) return false

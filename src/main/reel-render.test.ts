@@ -44,6 +44,12 @@ const page = (name: string): string => renderToStaticMarkup(createElement(ReelVi
 const inDesk = (name: string, element: ReactElement): string => renderToStaticMarkup(createElement(DeskContext.Provider, { value: deskOf(reelOf(name), STATES[name].services) }, element))
 
 const decode = (text: string): string => text.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+/** What is the owner's own is not translated. */
+const NOT_TRANSLATED = /translate="no"|data-no-i18n/
+/** The words an element says in its attributes. */
+const wordsOfAttributes = (attributes: string): string[] => [...attributes.matchAll(/ (?:placeholder|title|aria-label)="([^"]*)"/g)].map(([, value]) => decode(value))
+/** Whether an element has a closing tag, so that something can stand in it. */
+const holdsMore = (tag: string, attributes: string): boolean => !/^(input|br|img|path|circle|rect|line|hr|polyline|polygon|ellipse)$/i.test(tag) && !attributes.endsWith('/')
 /** The words a person would read or hear: the texts and the labels outside of what is the owner's own, each as the screen's own piece of text. */
 function wordsOf(html: string): string[] {
   const found: string[] = [], open: boolean[] = []
@@ -56,9 +62,9 @@ function wordsOf(html: string): string[] {
       open.pop()
       continue
     }
-    const own = tag === 'textarea' || /translate="no"|data-no-i18n/.test(attributes!)
-    if (!open.includes(true) && !/translate="no"|data-no-i18n/.test(attributes!)) for (const [, value] of attributes!.matchAll(/ (?:placeholder|title|aria-label)="([^"]*)"/g)) found.push(decode(value))
-    if (!/^(input|br|img|path|circle|rect|line|hr|polyline|polygon|ellipse)$/i.test(tag!) && !attributes!.endsWith('/')) open.push(own)
+    const untranslated = NOT_TRANSLATED.test(attributes!)
+    if (!open.includes(true) && !untranslated) found.push(...wordsOfAttributes(attributes!))
+    if (holdsMore(tag!, attributes!)) open.push(tag === 'textarea' || untranslated)
   }
   return found.filter((words) => /[A-Za-z]{2}/.test(words))
 }

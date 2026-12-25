@@ -17,7 +17,8 @@ function approve(h: ReturnType<typeof makeHarness>, draftId: string, destination
     .run(newId(), draftId, 'hash', h.account.id, destination, 'user', NOW)
 }
 
-function snapshot(h: ReturnType<typeof makeHarness>, channelId: string, key: string, value: number | null, at: string, available = value !== null): void {
+function snapshot(h: ReturnType<typeof makeHarness>, channelId: string, metric: { key: string; value: number | null; at: string; available?: boolean }): void {
+  const { key, value, at, available = value !== null } = metric
   h.core.db
     .prepare('INSERT INTO metric_snapshots (id, channel_id, key, label, value, available, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(newId(), channelId, key, key.toUpperCase(), value, available ? 1 : 0, at)
@@ -216,13 +217,13 @@ describe('results.history', () => {
   it('returns the readings inside the period per channel and metric, oldest first, and leaves a missing reading missing', async () => {
     const h = makeHarness()
     const channel = h.channel()
-    snapshot(h, channel.id, 'upvotes', 3, ago(2 * DAY))
-    snapshot(h, channel.id, 'upvotes', 0, ago(DAY))
-    snapshot(h, channel.id, 'upvotes', null, ago(DAY / 2))
-    snapshot(h, channel.id, 'upvotes', 9, ago(60 * DAY))
-    snapshot(h, channel.id, 'reach', 12, ago(DAY))
+    snapshot(h, channel.id, { key: 'upvotes', value: 3, at: ago(2 * DAY) })
+    snapshot(h, channel.id, { key: 'upvotes', value: 0, at: ago(DAY) })
+    snapshot(h, channel.id, { key: 'upvotes', value: null, at: ago(DAY / 2) })
+    snapshot(h, channel.id, { key: 'upvotes', value: 9, at: ago(60 * DAY) })
+    snapshot(h, channel.id, { key: 'reach', value: 12, at: ago(DAY) })
     // A connector bug that kept a number beside "not available" must not become a reading.
-    snapshot(h, channel.id, 'clicks', 7, ago(DAY), false)
+    snapshot(h, channel.id, { key: 'clicks', value: 7, at: ago(DAY), available: false })
 
     const history = await h.core.router.call('results.history', { productId: h.productId, days: 7 })
 
@@ -252,7 +253,7 @@ describe('results.history', () => {
   it("never returns another product's readings", async () => {
     const h = makeHarness()
     const channel = h.channel()
-    snapshot(h, channel.id, 'upvotes', 1, ago(DAY))
+    snapshot(h, channel.id, { key: 'upvotes', value: 1, at: ago(DAY) })
     const otherProduct = newId()
     h.core.db.prepare("INSERT INTO products (id, name, created_at, updated_at) VALUES (?, 'Other', ?, ?)").run(otherProduct, NOW, NOW)
 

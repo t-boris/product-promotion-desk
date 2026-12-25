@@ -96,18 +96,28 @@ function missingBefore(stage: ChosenStage): string {
   return stage === 'visuals' ? 'Accept the script first.' : 'This stage is not reached yet.'
 }
 
+/** The parts of the module that do the work of a video's stages: the services outside, the pictures of the scenes, the visit to the site, the making. */
+export interface ReelParts {
+  services: ReelServices
+  visuals: ReelVisuals
+  visits: ReelVisits
+  maker: ReelMaker
+}
+
 export class ReelsService {
+  private readonly visits: ReelVisits
+  private readonly maker: ReelMaker
   private readonly scripts: ReelScripts
   private readonly files: ReelWindowFiles
 
   constructor(
     private readonly core: Core,
     readonly store: ReelStore,
-    services: ReelServices,
-    visuals: ReelVisuals,
-    private readonly visits: ReelVisits,
-    private readonly maker: ReelMaker
+    parts: ReelParts
   ) {
+    const { services, visuals, visits, maker } = parts
+    this.visits = visits
+    this.maker = maker
     this.scripts = new ReelScripts(core, store, visuals, visits)
     this.files = new ReelWindowFiles(core, store, services)
   }

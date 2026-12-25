@@ -72,7 +72,7 @@ export class ResearchLabelling {
       if (!this.unchanged(job.ref, story)) continue
       this.studies.startJob(job.ref, () => tx(this.core.db, () => {
         this.dropPlaceholderConfirmations(story, version)
-        return this.evidence.labelFromSummary({ ...job.ref, evidenceId: story.evidence.id }, result.fields, result.labels, result.names, version, assumptions)
+        return this.evidence.labelFromSummary({ ...job.ref, evidenceId: story.evidence.id }, { fields: result.fields, labels: result.labels, names: result.names, version, assumptions })
       }))
     }
   }

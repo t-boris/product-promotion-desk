@@ -77,7 +77,7 @@ export class ReelClips {
     const { doc, scene, made } = order
     if (scene.kind === 'animated') {
       if (!made.raw) throw new ApiError('invalid_state', 'This scene was not made yet.')
-      return movingClip(tools, { path: this.store.path(id, made.raw) }, order.seconds, REEL_SIZE[doc.shape ?? '9:16'], order.out, signal)
+      return movingClip(tools, { path: this.store.path(id, made.raw) }, { seconds: order.seconds, size: REEL_SIZE[doc.shape ?? '9:16'], out: order.out }, signal)
     }
     const visual = siteOf(doc, scene.id)
     const look = made.look ?? visual
@@ -89,7 +89,7 @@ export class ReelClips {
     const shot = doc.visit?.steps.find((step) => step.n === look.shotStep)?.shot
     const file = doc.own.shots[String(look.shotStep)]
     if (!shot || !file) throw new ApiError('not_found', 'The screenshot of this scene is not kept any more.')
-    return stillClip(tools, { path: this.store.path(id, file), width: shot.width, height: shot.height }, { move: look.move, focus: look.focus }, seconds, REEL_SIZE[doc.shape ?? '9:16'], out, signal)
+    return stillClip(tools, { path: this.store.path(id, file), width: shot.width, height: shot.height }, { move: look.move, focus: look.focus }, { seconds, size: REEL_SIZE[doc.shape ?? '9:16'], out }, signal)
   }
 
   private async renderRecording(tools: ReelTools, id: Id, { doc, seconds, out }: ClipOrder, look: SiteLook, signal: AbortSignal): Promise<void> {
@@ -97,6 +97,6 @@ export class ReelClips {
     if (!recording || recording.removed || !recording.approvedAt || !doc.own.recording) throw new ApiError('invalid_state', 'The recording is not approved or not kept any more.')
     // A fragment longer than the scene is cut at its end; a shorter one goes on in the recording, and at its very end the last picture is held.
     const from = Math.max(0, Math.min(look.from ?? 0, recording.seconds - 0.1))
-    return movingClip(tools, { path: this.store.path(id, doc.own.recording), from }, seconds, REEL_SIZE[doc.shape ?? '9:16'], out, signal)
+    return movingClip(tools, { path: this.store.path(id, doc.own.recording), from }, { seconds, size: REEL_SIZE[doc.shape ?? '9:16'], out }, signal)
   }
 }

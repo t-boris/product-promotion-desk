@@ -211,7 +211,7 @@ export class ExpansionWork {
       return work()
     })
     const reader = new SearchReader(core, studies, evidence)
-    const result = await reader.collect(ref, study, plan, { kind: 'web' }, dispatch, (state) => {
+    const result = await reader.collect({ ref, study, plan, dispatch }, { kind: 'web' }, (state) => {
       step.detail = state.detail
       this.save()
     }, scope)

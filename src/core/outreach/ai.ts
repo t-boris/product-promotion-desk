@@ -17,6 +17,21 @@ const EMAIL = /[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[a-z]{2,}/gi
 const text = (value: unknown, max: number): string => (typeof value === 'string' && !/^(?:unknown|n\/a|null|none|not (?:stated|known)|неизвестно)$/i.test(value.trim()) ? plainText(value.replace(EMAIL, ''), max) : '')
 const items = (raw: unknown, key: string): Record<string, unknown>[] | null => (isRecord(raw) && Array.isArray(raw[key]) ? raw[key].filter(isRecord) : null)
 
+/** What a letter is written from: the campaign it belongs to, who sends it, what is offered and the company it goes to. */
+export interface LetterSubject {
+  campaign: Campaign
+  brand: Brand
+  offer: Offer | null
+  company: Company
+}
+
+/** The words of a letter and the statements they make, each with its source. */
+export interface LetterWords {
+  subject: string
+  body: string
+  facts: LetterFact[]
+}
+
 export interface FoundCompany {
   company: Omit<Company, 'id' | 'createdAt' | 'group' | 'excludeReason' | 'contacts' | 'contactId' | 'history'>
   contacts: { name: string; role: string; email: string; kind: 'personal' | 'shared'; source: string }[]
@@ -119,7 +134,7 @@ export class OutreachAi {
   }
 
   /** What a writer may know: only what is meant for the reader, never an address, an internal note or a word of the mail. */
-  private forWriter(campaign: Campaign, brand: Brand, offer: Offer | null, company: Company): { block: string; sources: Map<string, string>; language: string } {
+  private forWriter({ campaign, brand, offer, company }: LetterSubject): { block: string; sources: Map<string, string>; language: string } {
     const { internal: _internal, ...terms } = offer ?? { internal: '' }
     const contact = company.contacts.find((c) => c.id === company.contactId)
     const materials = brand.materials.filter((m) => m.kind !== 'local' && m.url).map((m) => ({ name: m.name, url: m.url, whatItIs: m.kind === 'working' ? 'works, can be tried' : 'a simulation that only illustrates; never call it a working demo' }))
@@ -135,8 +150,9 @@ export class OutreachAi {
     return { block: fence('letter_data', JSON.stringify(data).replace(EMAIL, '')), sources, language }
   }
 
-  write(campaign: Campaign, brand: Brand, offer: Offer | null, company: Company, signal: AbortSignal, task?: string): Promise<WrittenLetter> {
-    const { block, sources, language } = this.forWriter(campaign, brand, offer, company)
+  write(about: LetterSubject, signal: AbortSignal, task?: string): Promise<WrittenLetter> {
+    const { campaign } = about
+    const { block, sources, language } = this.forWriter(about)
     if (task) sources.set('owner', task)
     const names = [...sources.values()].join('\n')
     return this.ask(campaign.productId, signal, ({ product, ui }) => { sources.set('product', product); return {
@@ -159,7 +175,7 @@ export class OutreachAi {
   }
 
   /** The same letter in another tone or another wording: what it says, to whom and under which terms stays. */
-  rewrite(campaign: Campaign, brand: Brand, letter: { subject: string; body: string; facts: LetterFact[] }, company: Company, how: 'formal' | 'another', signal: AbortSignal): Promise<{ subject: string; body: string; facts: LetterFact[] }> {
+  rewrite({ campaign, company }: Pick<LetterSubject, 'campaign' | 'company'>, letter: LetterWords, how: 'formal' | 'another', signal: AbortSignal): Promise<LetterWords> {
     const links = letter.body.match(/https?:\/\/[^\s<>()]+[^\s<>().,;:!?]/g) ?? []
     return this.ask(campaign.productId, signal, () => ({
       label: 'outreach.tone', title: 'Rewording a letter', subject: campaign.id, timeoutMs: 180_000,

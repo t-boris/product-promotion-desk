@@ -168,7 +168,7 @@ export class StudioMaterials {
       }
       try {
         if (mimeOfPath(path) !== undefined || mayBeAudio(path)) {
-          ids.push(this.keep(session.id, await this.media.addFile(session.productId, path, name, 'picked', '', true)))
+          ids.push(this.keep(session.id, await this.media.addFile(path, { productId: session.productId, name, origin: 'picked', description: '' }, true)))
         } else if (classifyDocument(path) === 'text') {
           assertReadableFile(path)
           const read = readDocumentText(path)

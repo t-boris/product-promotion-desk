@@ -33,7 +33,7 @@ export interface InboxOutcome {
 const NOTHING: InboxOutcome = { newOpportunities: 0, note: '' }
 
 /** What one read of the inbox works with: the channel, the account it is read as, and the way to the platform. */
-interface InboxRead {
+export interface InboxRead {
   core: Core
   store: FlowStore
   ingestor: Ingestor
@@ -43,17 +43,10 @@ interface InboxRead {
   ctx: ConnectorContext
 }
 
-export async function collectInbox(
-  core: Core,
-  store: FlowStore,
-  ingestor: Ingestor,
-  channel: Channel,
-  account: Account,
-  connector: Connector,
-  ctx: ConnectorContext
-): Promise<InboxOutcome> {
+export async function collectInbox(inbox: InboxRead): Promise<InboxOutcome> {
+  const { core, store, channel } = inbox
   try {
-    return await read({ core, store, ingestor, channel, account, connector, ctx })
+    return await read(inbox)
   } catch (error) {
     // The owner took the browser: the inbox is read on the next cycle, nothing is wrong.
     if (error instanceof TakeoverError) return NOTHING

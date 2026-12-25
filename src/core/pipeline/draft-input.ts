@@ -148,7 +148,7 @@ function namedPicture(attachment: GivenAttachment, ctx: DraftInputContext): Retu
 /** A file given by its path becomes a picture of the library, so nothing outside can change it behind the approval. */
 function addGivenFile(attachment: GivenAttachment, ctx: DraftInputContext): ReturnType<MediaService['addFile']> {
   const name = attachment.name || attachment.path.split('/').pop() || 'picture'
-  return ctx.media.addFile(ctx.productId, attachment.path, name, 'picked', '')
+  return ctx.media.addFile(attachment.path, { productId: ctx.productId, name, origin: 'picked', description: '' })
 }
 
 /** The attachments as pictures of the library, each once; a file given by its path is added to the library here. */

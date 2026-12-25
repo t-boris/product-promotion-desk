@@ -42,7 +42,7 @@ interface PostsCalendarProps {
  */
 export function PostsCalendar({ rows, month, onMonth, today, offsetMinutes, rhythm, dates, day, onDay, onOpen, onWrite }: PostsCalendarProps) {
   useLanguage()
-  const weeks = useMemo(() => monthGrid(month, calendarEntries(rows), today, offsetMinutes, 0, rhythm), [rows, month, today, offsetMinutes, rhythm])
+  const weeks = useMemo(() => monthGrid(month, calendarEntries(rows), { today, offsetMinutes }, 0, rhythm), [rows, month, today, offsetMinutes, rhythm])
   const chosen: CalendarDay | undefined = weeks.flat().find((cell) => cell.date === day)
 
   return (

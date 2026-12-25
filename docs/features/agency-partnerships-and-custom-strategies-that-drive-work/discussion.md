@@ -39,3 +39,15 @@ A. Пока вы сами её не удалите.
 ### AI updated the requirements · 2026-12-25
 
 DEC-105, DEC-106, DEC-107, DEC-108, DEC-109, DEC-110, DEC-111 written into REQ-002, REQ-004, REQ-005.
+
+### AI updated the requirements · 2026-12-25
+
+The HTML preview was updated to match.
+
+### AI updated the requirements · 2026-12-25
+
+DEC-112, DEC-113, DEC-114, DEC-115, DEC-116, DEC-117, DEC-118, DEC-119, DEC-120, DEC-121 written into REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-037, the overview.
+
+### AI updated the requirements · 2026-12-25
+
+The HTML preview was updated to match.

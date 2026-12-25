@@ -57,17 +57,31 @@ function checkSummary(totals: CheckTotals): string {
   return notes ? `${summary}; ${notes}` : summary
 }
 
+/** What a check hands its work to: what stores what was read, who watches the sign-in, the AI's triage, and the look in the browser. */
+export interface MonitorParts {
+  ingestor: Ingestor
+  watch: LoginWatch
+  triage: TriageFlow
+  browserWatch: BrowserWatchFlow
+}
+
 export class MonitorFlow implements MonitorService {
+  private readonly ingestor: Ingestor
+  private readonly watch: LoginWatch
+  private readonly triage: TriageFlow
+  private readonly browserWatch: BrowserWatchFlow
   private readonly running = new Set<string>()
 
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
-    private readonly ingestor: Ingestor,
-    private readonly watch: LoginWatch,
-    private readonly triage: TriageFlow,
-    private readonly browserWatch: BrowserWatchFlow
-  ) {}
+    parts: MonitorParts
+  ) {
+    this.ingestor = parts.ingestor
+    this.watch = parts.watch
+    this.triage = parts.triage
+    this.browserWatch = parts.browserWatch
+  }
 
   async runChannel(channelId: string, options: { scheduled?: boolean } = {}): Promise<MonitorOutcome> {
     if (this.running.has(channelId)) return { status: 'skipped', summary: 'A check of this channel is already running', newOpportunities: 0 }
@@ -168,7 +182,7 @@ export class MonitorFlow implements MonitorService {
       const baseline = channel.baselineDoneAt === null
       const result = this.ingestor.ingest(channel, account, discussions)
       // The account's inbox after the discussion read (DEC-039); it never throws and never fails the cycle.
-      const inbox = await collectInbox(this.core, this.store, this.ingestor, channel, account, connector, ctx)
+      const inbox = await collectInbox({ core: this.core, store: this.store, ingestor: this.ingestor, channel, account, connector, ctx })
       // The AI triage of the channel's posts (DEC-040), last: it can take minutes, and it never throws and never fails the cycle.
       const triage = await this.triage.run(channel, account, connector, ctx)
       // Linked research threads on this channel reuse the standard monitoring cadence and minimized path (REQ-021); never throws.

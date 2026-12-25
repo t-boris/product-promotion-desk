@@ -116,19 +116,31 @@ function whyNotRead(outcome: WatchOutcome): ReadResult {
   return { state: 'failed', message: `The AI did not save what it read${lastWords(outcome)}.` }
 }
 
+/** Where a look puts what it saw: the posts of the Feed, their pictures, and the item a post that needs an answer becomes. */
+export interface WatchRecords {
+  findings: FindingStore
+  ingestor: Ingestor
+  pictures: FindingPictures
+}
+
 export class BrowserWatchFlow {
+  private readonly findings: FindingStore
+  private readonly ingestor: Ingestor
+  private readonly pictures: FindingPictures
   /** The posts being read now for the owner: a second press on the same post is answered, not started. */
   private readonly reading = new Set<Id>()
 
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
-    private readonly findings: FindingStore,
-    private readonly ingestor: Ingestor,
-    private readonly pictures: FindingPictures,
+    records: WatchRecords,
     /** Told after a look that recorded posts, or a post read: the analysis of the whole Feed may be made again. */
     private readonly afterNew: (productId: Id) => void = () => undefined
-  ) {}
+  ) {
+    this.findings = records.findings
+    this.ingestor = records.ingestor
+    this.pictures = records.pictures
+  }
 
   /**
    * One look at the channel. Never throws for what it can name: the monitor turns the result into the channel's state. A look the schedule started

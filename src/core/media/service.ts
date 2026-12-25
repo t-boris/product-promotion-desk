@@ -114,7 +114,7 @@ export class MediaService {
   /** One file the dialog returned. The dialog of videos lists only videos, but what it returns is checked here too: a picture is never copied in as "the video". */
   private async addPicked(productId: Id, path: string, only: 'video' | undefined): Promise<MediaItem> {
     if (only === 'video' && !isVideoMime(mimeOfPath(path) ?? '')) throw new ApiError('invalid_attachment', `${basename(path)}: only a video (MP4, MOV, M4V or WebM) can be chosen here.`)
-    return this.addFile(productId, path, cleanName(path, 'picture'), 'picked', '')
+    return this.addFile(path, { productId, name: cleanName(path, 'picture'), origin: 'picked', description: '' })
   }
 
   /** A picture from bytes (the clipboard, a drop): the file is written, checked and kept, or refused with nothing left behind. */
@@ -143,7 +143,7 @@ export class MediaService {
     const productId = this.product(args.productId)
     if (typeof args.path !== 'string' || args.path === '') throw new ApiError('invalid_attachment', 'Choose a file.')
     if (args.origin !== 'picked' && args.origin !== 'dropped') throw new ApiError('invalid_input', 'Say where the file came from.')
-    return this.addFile(productId, args.path, cleanName(args.path, 'file'), args.origin, '')
+    return this.addFile(args.path, { productId, name: cleanName(args.path, 'file'), origin: args.origin, description: '' })
   }
 
   /**
@@ -151,15 +151,14 @@ export class MediaService {
    * only where `recordings` says so (the material of a session of the Studio): everywhere else a file is added to be attached to a post, and a
    * post never carries a recording.
    */
-  async addFile(productId: Id, path: string, name: string, origin: MediaOrigin, description: string, recordings = false): Promise<MediaItem> {
+  async addFile(path: string, about: MediaAbout, recordings = false): Promise<MediaItem> {
     const folder = this.store.folder()
     await mkdir(folder, { recursive: true })
-    const about: MediaAbout = { productId, name, origin, description }
     // A recording (an audio file) is kept for its speech and is never a part of a post: it is checked apart from what a post may carry.
     const audio = await audioKind(path)
-    if (audio && !recordings) throw new ApiError('invalid_attachment', `"${name}" is a recording. A post carries pictures and videos only; a recording can be material of a session in the Studio.`)
+    if (audio && !recordings) throw new ApiError('invalid_attachment', `"${about.name}" is a recording. A post carries pictures and videos only; a recording can be material of a session in the Studio.`)
     if (audio) return this.keeper.keepLarge(path, { ...audio, sha256: await sha256OfFile(path) }, about)
-    const [checked] = await validateAttachments([{ name, path, mime: '', sha256: '' }])
+    const [checked] = await validateAttachments([{ name: about.name, path, mime: '', sha256: '' }])
     // A video is not read into memory, copied twice or measured in pixels: it is hashed in pieces and copied once.
     if (isVideoMime(checked.mime)) return this.keeper.keepLarge(path, { mime: checked.mime, sha256: checked.sha256, extension: EXTENSION_BY_MIME[checked.mime] }, about)
     const incoming = join(folder, `incoming-${this.store.newId()}${EXTENSION_BY_MIME[checked.mime]}`)
@@ -264,7 +263,7 @@ export class MediaService {
     const item = await withMadeImage(
       this.core,
       { label: 'media.make', subject: productId, prompt: mediaPrompt(description, args.shape), folder: join(this.store.folder(), 'work') },
-      (file, engineLabel) => this.addFile(productId, file, `${engineLabel} picture.png`, 'generated', description)
+      (file, engineLabel) => this.addFile(file, { productId, name: `${engineLabel} picture.png`, origin: 'generated', description })
     )
     return item
   }

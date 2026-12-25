@@ -94,18 +94,25 @@ function draw(v: CampaignView, tab: () => ReactNode): string {
 const Keeping = (): ReactNode => createElement(KeepingCard, { desk: useDesk() }), Left = (): ReactNode => createElement(Cleaned, { desk: useDesk() })
 const TABS = { MarketTab, OfferTab, CompaniesTab, LettersTab, RepliesTab, ResultTab, MailboxCard }
 
+const VOID_TAG = /^(input|br|img|path|circle|rect|line|hr)$/i
+const NAMES = ['Gmail', 'MX', 'SPF', 'DKIM', 'DMARC', 'USD']
+const readable = (text: string): string => text.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim()
+const isUntranslated = (words: string): boolean => /[A-Za-z]{2}/.test(words) && translateText(words, 'ru') === words
+/** Dates are written by the language of the interface, not by a dictionary, and names stay as they are. */
+const isDateOrName = (words: string): boolean => /^[A-Z][a-z]{2} \d{1,2}, \d{4}/.test(words) || NAMES.includes(words)
+const keepsItsWords = (tag: string, attributes: string): boolean => tag === 'textarea' || attributes.includes('translate="no"')
+
 /** The words the screen would leave in English: text outside of `translate="no"` the dictionaries do not know. */
 function english(html: string): string[] {
   const left: string[] = [], open: boolean[] = []
   for (const [, close, tag, attributes, text] of html.matchAll(/<(\/?)([a-z0-9]+)([^>]*)>|([^<]+)/gi)) {
     if (text !== undefined) {
-      const words = text.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim()
-      if (!open.includes(true) && /[A-Za-z]{2}/.test(words) && translateText(words, 'ru') === words) left.push(words)
+      const words = readable(text)
+      if (!open.includes(true) && isUntranslated(words)) left.push(words)
     } else if (close) open.pop()
-    else if (!/^(input|br|img|path|circle|rect|line|hr)$/i.test(tag!) && !attributes!.endsWith('/')) open.push(tag === 'textarea' || attributes!.includes('translate="no"'))
+    else if (!VOID_TAG.test(tag!) && !attributes!.endsWith('/')) open.push(keepsItsWords(tag!, attributes!))
   }
-  // Dates are written by the language of the interface, not by a dictionary.
-  return left.filter((w) => !/^[A-Z][a-z]{2} \d{1,2}, \d{4}/.test(w) && !['Gmail', 'MX', 'SPF', 'DKIM', 'DMARC', 'USD'].includes(w))
+  return left.filter((words) => !isDateOrName(words))
 }
 
 async function linkThree(): Promise<FakeMessage[]> {

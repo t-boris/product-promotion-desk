@@ -71,8 +71,10 @@ Both kinds of strategy connect directly to the existing research, campaigns and 
 - Running paid ads inside the app; `paid_performance` stays advisory.
 - Rebuilding the existing Work with companies sections.
 
+**Decided**
+- The existing `direct_partnerships` strategy stays in the catalog as advisory. Its description is narrowed to warm intros, events and marketplaces and points to Agency Partnerships for work with agencies. Products that have it active are offered the switch, and nothing changes without the owner's confirmation. (DEC-121)
+
 **Open assumptions (not confirmed by the owner)**
-- The existing `direct_partnerships` strategy stays in the catalog for warm intros, events and marketplaces; the new strategy is added beside it.
 - A custom strategy belongs to one product, as campaigns do.
 
 ## Existing behaviour
@@ -88,6 +90,10 @@ Both kinds of strategy connect directly to the existing research, campaigns and 
 - The campaign funnel already counts companies at sent, replied, task, shown, paid and repeat. It also measures repeat orders within 30 days of the first paid delivery. There is no permanent-partner stage and no total across campaigns. (`src/shared/outreach-metrics.ts`)
 - Costs are recorded per task: revenue, machine costs, fixes, five kinds of human time and an hourly rate. An unknown cost keeps the result unknown instead of counting as zero. (`src/shared/outreach-records.ts; src/shared/outreach-metrics.ts`)
 - The FairBuild pilot criterion is accepted: at least one agency gives a concrete task and a meeting date within 14 days. Payment and repeat are judged separately. (`docs/features/b2b-agency-outreach/decisions/DEC-103.md`)
-- 90 days after a campaign is closed, its company cards, orders, payments and costs are deleted. Only campaign totals and do-not-contact records remain, and a late repeat order cannot be linked. (`docs/features/b2b-agency-outreach/decisions/DEC-104.md`)
+- 90 days after a campaign is closed, its company cards, orders, payments and costs are deleted. Only campaign totals and do-not-contact records remain, and a late repeat order cannot be linked. (`docs/features/b2b-agency-outreach/decisions/DEC-104.md`) This feature adds one exception: the partner record of an agency with a confirmed payment is kept with its company, orders, payments and costs. Later orders and payments go to that record and do not change the closed campaign's totals. (DEC-120)
 - The owner records continue, change, stop or insufficient data with grounds and a next step. The screen states that the application does not decide for the owner. (`src/renderer/src/pages/outreach/Conclusion.tsx`)
 - The owner sends letters from Gmail personally, and incoming correspondence is not used as AI context. (`docs/features/b2b-agency-outreach/overview.md`)
+
+## Preview
+
+[Open the HTML preview](preview/index.html)

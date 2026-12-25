@@ -22,7 +22,7 @@ function DayColumn({ day, column, area, scale }: { day: ColumnDay; column: Colum
   return stackSegments([day.replies, day.posts], area.top + area.plotH, scale).map((rect) => {
     const fill = `var(--series-${rect.series + 1})`
     return rect.top ? (
-      <path key={rect.series} className="chart-seg" fill={fill} d={roundedEndPath(x, rect.y, column.width, rect.height, 4, 'top')} />
+      <path key={rect.series} className="chart-seg" fill={fill} d={roundedEndPath({ x, y: rect.y, width: column.width, height: rect.height }, 4, 'top')} />
     ) : (
       <rect key={rect.series} className="chart-seg" fill={fill} x={x} y={rect.y} width={column.width} height={rect.height} />
     )

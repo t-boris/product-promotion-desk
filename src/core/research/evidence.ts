@@ -12,7 +12,7 @@
 // `ResearchEvidence` is the one door to all of it for the rest of the application; each subject has its own `evidence-*.ts` file behind it.
 
 import type {
-  Assumption, ConclusionSnapshot, Evidence, EvidenceCorrections, EvidenceField, EvidenceRef, EvidenceView, SourceState, StudyRef
+  ConclusionSnapshot, Evidence, EvidenceCorrections, EvidenceField, EvidenceRef, EvidenceView, SourceState, StudyRef
 } from '../../shared/research'
 import type { Id, LogLevel } from '../../shared/types'
 import type { Core } from '../core'
@@ -21,7 +21,7 @@ import { EvidenceCuration } from './evidence-curation'
 import { failureWords, logResearch } from './evidence-diagnostics'
 import { EvidenceGrouping } from './evidence-grouping'
 import { EvidenceIntake, type IntakeContext, type IntakeResult } from './evidence-intake'
-import { EvidenceLabelling } from './evidence-labels'
+import { EvidenceLabelling, type SummaryReading } from './evidence-labels'
 import { minimizeAfterUpgrade } from './evidence-minimize'
 import { EvidenceObservations } from './evidence-observations'
 import { knownOwn, knownRemoved, messageAlias } from './evidence-ownership'
@@ -29,7 +29,6 @@ import { EvidencePrivacy } from './evidence-privacy'
 import { quarantineGenericThread } from './evidence-quarantine'
 import { EvidenceRecords } from './evidence-records'
 import { EvidenceThreads } from './evidence-threads'
-import type { LabelInput } from './labels'
 import type { ResearchStudies } from './studies'
 
 export { maskHistory, redactionMark } from './evidence-history'
@@ -107,9 +106,8 @@ export class ResearchEvidence {
   }
 
   /** Upgrade or retry a pending extraction using only the already minimized story. */
-  labelFromSummary(ref: EvidenceRef, fields: Record<EvidenceField, string>, labels: LabelInput,
-    names: string[], version: number | null, assumptions: Assumption[]): boolean {
-    return this.labelling.labelFromSummary(ref, { fields, labels, names, version, assumptions })
+  labelFromSummary(ref: EvidenceRef, reading: SummaryReading): boolean {
+    return this.labelling.labelFromSummary(ref, reading)
   }
 
   // ───────────── the owner's curation ─────────────

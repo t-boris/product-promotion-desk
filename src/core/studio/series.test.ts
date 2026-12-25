@@ -1,104 +1,14 @@
 // A series of the Studio: the rows are checked as the preview checked them, every post is written by the writer of its channel's kind of post and
 // saved as a draft with its planned time and its origin, a failure of one stops nothing, Stop leaves the rest unmade, and nothing is ever approved
-// or sent. Then what an idea shows of its posts: where each stands, the numbers of the sent ones, the order by results, and what the AI is told.
+// or sent. What an idea shows of its posts is in series-results.test.ts.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { StudioAngle, StudioSessionDetail } from '../../shared/studio'
-import { dayKeyOf, planSeries, seriesAttachments, sessionFiles, tomorrowOf, usedFiles, type SeriesRow, type StudioSeries } from '../../shared/studio-series'
-import type { Channel } from '../../shared/types'
-import { closeWorld, makeWorld, type World } from '../pipeline/test-fixture'
+import { dayKeyOf, seriesAttachments, sessionFiles, tomorrowOf, usedFiles, type StudioSeries } from '../../shared/studio-series'
 import type { SendingService } from '../services'
 import { AiError } from '../ports'
-import { mp4Bytes } from '../testing/fakes'
-import { knowledgeSection, studioKnowledge } from './knowledge'
+import { CAPTION, HEADLINE, PICTURE_IDEA, TEXT, VIDEO_IDEA, block, call, caption, closeStage, count, draftOf, finished, make, openWindow, pid, post, rowsFor, stage, suggestionOf, world } from './series-fixture'
 
-const PICTURE = join(__dirname, '..', '..', 'ai', 'fixtures', 'words.png')
-
-let world: World
-let dataDir: string
-afterEach(async () => {
-  await world.core.services.studioSeries?.idle()
-  await closeWorld(world)
-  rmSync(dataDir, { recursive: true, force: true })
-})
-
-const call = <M extends Parameters<World['core']['router']['call']>[0]>(method: M, args: Parameters<typeof world.core.router.call<M>>[1]) => world.core.router.call(method, args)
-const pid = (): string => world.product.id
-const everyDayAt = (minute: number) => [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, minute }))
-const SCORES = { appeal: { value: 8, reason: 'r' }, clickbait: { value: 2, reason: 'r' }, honesty: { value: 9, reason: 'r' }, effort: { value: 4, reason: 'r' } }
-const angle = (title: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({ title, hook: `Hook of ${title}`, sketch: `How ${title} goes.`, audience: 'Couples', format: 'picture', platforms: ['fake'], scores: SCORES, risks: '', needs: '', ...over })
-const CAPTION = 'Tu fecha, hora y lugar de nacimiento bastan para leer tu carta. ✨ #astrologia'
-const TEXT = 'It builds a natal chart from your birth date, time and place.'
-const HEADLINE = 'Tu carta natal en tres datos'
-const PICTURE_IDEA = { kind: 'picture', suggestion: 'Кольцо на ладони крупным планом, на фоне моря на закате.' }
-const VIDEO_IDEA = { kind: 'video', suggestion: 'Короткое видео: яхта выходит из гавани, в конце ответ «да».' }
-const caption = (over: Record<string, unknown> = {}): string => JSON.stringify({ caption: CAPTION, headline: HEADLINE, media: PICTURE_IDEA, usedClaimIds: ['c1'], statesProductFacts: true, ...over })
-const post = (title: string, over: Record<string, unknown> = {}): string => JSON.stringify({ title, text: TEXT, media: VIDEO_IDEA, usedClaimIds: ['c1'], statesProductFacts: true, ...over })
-/** A window that draws cards: it answers the core's request as the application's window does, with a picture it stored in the library. */
-function openWindow(): { asked: { headline: string; style: string }[]; close: () => void } {
-  const asked: { headline: string; style: string }[] = []
-  const close = world.core.events.subscribe((event) => {
-    if (event.type !== 'card') return
-    asked.push({ headline: event.card.headline, style: event.card.style })
-    void call('media.add', { productId: event.productId, name: 'card.png', base64: readFileSync(PICTURE).toString('base64'), origin: 'card', description: event.card.headline }).then((item) => call('studio.cards.drawn', { requestId: event.requestId, mediaId: item.id }))
-  })
-  return { asked, close }
-}
-const suggestionOf = (opportunityId: string) => call('studio.suggestions.ofPost', { opportunityId })
-const block = (prompt: string, tag: string): string => prompt.slice(prompt.indexOf(`<${tag}>\n`) + tag.length + 3, prompt.indexOf(`\n</${tag}>`))
-const count = (table: string): number => (world.core.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
-
-interface Stage {
-  session: StudioSessionDetail
-  insta: Channel
-  angles: StudioAngle[]
-}
-
-/**
- * A product with an article channel (posting at 09:30) and an Instagram channel in Spanish (posting at 18:00), and a session with a picture and a
- * video as material and three angles: the second stands on the picture, the third on the video.
- */
-async function stage(): Promise<Stage> {
-  dataDir = mkdtempSync(join(tmpdir(), 'ppd-series-'))
-  world = makeWorld({ deps: { dataDir } })
-  world.setRole(world.account.id, null)
-  // The account is worked through a key: its channels are the owner's own places.
-  world.core.db.prepare("UPDATE accounts SET access = 'api' WHERE id = ?").run(world.account.id)
-  world.setSettings(world.channel.id, { postingSlots: everyDayAt(9 * 60 + 30), limits: { perHour: 50, perDay: 50 } })
-  const insta = world.addChannel({ platform: 'instagram', reads: false, target: '@vivaa', settings: { languages: ['es'], style: 'warm', postingSlots: everyDayAt(18 * 60) } })
-  const idea = await call('studio.ideas.add', { productId: pid(), title: 'A proposal on a yacht', detail: 'Show the route and the sunset.' })
-  const session = await call('studio.sessions.open', { productId: pid(), ideaId: idea.id })
-  mkdirSync(join(dataDir, 'in'))
-  writeFileSync(join(dataDir, 'in', 'yacht.mp4'), mp4Bytes('yacht.mp4'))
-  await call('studio.materials.addFiles', { sessionId: session.id, paths: [PICTURE, join(dataDir, 'in', 'yacht.mp4')] })
-  world.engine.on(
-    'studio.talk',
-    JSON.stringify({
-      reply: 'Three ways in.',
-      angles: [angle('The route'), angle('The ring', { uses: [{ material: 'm1', atSeconds: null, why: 'the ring is in it' }] }), angle('The answer', { format: 'video', uses: [{ material: 'm2', atSeconds: 3, why: 'she says yes' }] })],
-      summary: 'Angles for the yacht post.'
-    })
-  )
-  const talked = await call('studio.sessions.say', { id: session.id, ask: 'angles' })
-  // In the order the AI gave them.
-  const angles = ['The route', 'The ring', 'The answer'].map((title) => talked.angles.find((known) => known.title === title) as StudioAngle)
-  world.engine.calls.length = 0
-  return { session: talked, insta, angles }
-}
-
-async function rowsFor(s: Stage, angles: StudioAngle[], channelIds: string[], rhythm: 'daily' | 'weekly' = 'daily'): Promise<SeriesRow[]> {
-  const { channels } = await call('studio.series.options', { sessionId: s.session.id })
-  return planSeries({ angleIds: angles.map((a) => a.id), channels: channels.filter((channel) => channelIds.includes(channel.id)), rhythm, firstDay: tomorrowOf(world.clock.now()), now: world.clock.now() })
-}
-const make = (s: Stage, rows: SeriesRow[], rhythm: 'daily' | 'weekly' = 'daily'): Promise<StudioSeries> => call('studio.series.make', { sessionId: s.session.id, rhythm, firstDay: tomorrowOf(world.clock.now()), rows })
-async function finished(s: Stage): Promise<StudioSeries> {
-  await world.core.services.studioSeries?.idle()
-  return (await call('studio.series.list', { sessionId: s.session.id }))[0] as StudioSeries
-}
-const draftOf = (opportunityId: string) => world.core.repos.latestDraft(opportunityId)!
+afterEach(closeStage)
 
 describe('which files of the session go into a post', () => {
   it('a picture post takes the file its angle names first, else the session’s first video, else its first picture; an article only what its angle names', async () => {
@@ -501,89 +411,5 @@ describe('what a series is refused for', () => {
     expect(await refusal(call('studio.series.make', { ...base, rows }))).toMatch(/^busy: A series of this session is being written right now/)
     release()
     expect((await finished(s)).posts.map((p) => p.state)).toEqual(['done', 'done', 'done'])
-  })
-})
-
-describe('an idea, its posts and their numbers', () => {
-  /** A post of the idea made, approved and sent by the owner, with the numbers its site showed. */
-  async function sent(ideaId: string, title: string, numbers: { likes: number | null; comments: number | null; views: number | null }, from: { sessionId?: string; angleId?: string } = {}): Promise<string> {
-    const { opportunity } = await call('publications.create', { channelId: world.channel.id, draft: { title, text: 'A post of my own.' }, ideaId, ...from })
-    await call('opportunities.approve', { id: opportunity.id })
-    const action = await (world.core.services.sending as SendingService).send(opportunity.id)
-    world.core.db.prepare('UPDATE send_actions SET likes = ?, comments = ?, views = ?, numbers_read_at = ? WHERE id = ?').run(numbers.likes, numbers.comments, numbers.views, world.clock.now().toISOString(), action.id)
-    return opportunity.id
-  }
-
-  it('shows where each post stands, the latest numbers of the sent ones, and one summary of what they brought', async () => {
-    const s = await stage()
-    const ideaId = s.session.ideaId as string
-    const first = await sent(ideaId, 'The route, sent', { likes: 20, comments: 3, views: null }, { sessionId: s.session.id, angleId: s.angles[0]!.id })
-    const second = await sent(ideaId, 'The ring, sent', { likes: 11, comments: 1, views: null })
-    const unread = await call('publications.create', { channelId: world.channel.id, draft: { title: 'Approved, waiting', text: 'A post.' }, ideaId })
-    await call('opportunities.approve', { id: unread.opportunity.id })
-    const at = new Date(world.clock.now().getTime() + 86_400_000).toISOString()
-    await call('publications.schedule', { id: unread.opportunity.id, at })
-    await call('publications.create', { channelId: world.channel.id, draft: { title: 'A draft', text: 'A post.' }, ideaId })
-
-    const idea = await call('studio.ideas.get', { id: ideaId })
-    expect(idea.posts.map((p) => [p.title, p.versions.length])).toEqual([
-      ['The route, sent', 1],
-      ['The ring, sent', 1],
-      ['Approved, waiting', 1],
-      ['A draft', 1]
-    ])
-    expect(idea.posts[0]!.versions[0]).toMatchObject({ opportunityId: first, channel: world.channel.target, angle: 'The route', state: 'confirmed', numbers: { likes: 20, comments: 3, views: null } })
-    expect(idea.posts[0]!.versions[0]!.sentAt).not.toBeNull()
-    expect(idea.posts[1]!.versions[0]).toMatchObject({ opportunityId: second, angle: null, numbers: { likes: 11, comments: 1, views: null } })
-    expect(idea.posts[2]!.versions[0]).toMatchObject({ state: 'ready', scheduledAt: at, sentAt: null, numbers: null })
-    expect(idea.posts[3]!.versions[0]).toMatchObject({ state: 'draft', scheduledAt: null, numbers: null })
-    expect(idea.results).toEqual({ sent: 2, likes: 31, comments: 4, views: null })
-
-    // A sent post whose numbers were never read has none yet, and still counts as sent.
-    const quiet = await call('studio.ideas.add', { productId: pid(), title: 'Quiet' })
-    const { opportunity } = await call('publications.create', { channelId: world.channel.id, draft: { title: 'No numbers', text: 'A post.' }, ideaId: quiet.id })
-    await call('opportunities.approve', { id: opportunity.id })
-    await (world.core.services.sending as SendingService).send(opportunity.id)
-    const read = await call('studio.ideas.get', { id: quiet.id })
-    expect(read.posts[0]!.versions[0]).toMatchObject({ state: 'confirmed', numbers: null })
-    expect(read.results).toEqual({ sent: 1, likes: null, comments: null, views: null })
-  })
-
-  it('orders the board by results: the most likes and comments first, then views, and the ideas with no sent post last', async () => {
-    const s = await stage()
-    const add = async (title: string): Promise<string> => (await call('studio.ideas.add', { productId: pid(), title })).id
-    const [small, big, seen, none] = [await add('Small'), await add('Big'), await add('Seen'), await add('Never sent')]
-    await sent(small, 'S', { likes: 2, comments: 0, views: 900 })
-    await sent(big, 'B1', { likes: 20, comments: 5, views: null })
-    await sent(big, 'B2', { likes: 4, comments: 0, views: null })
-    await sent(seen, 'V', { likes: 2, comments: 0, views: 5000 })
-    await call('publications.create', { channelId: world.channel.id, draft: { title: 'Only a draft', text: 'A post.' }, ideaId: none })
-
-    const page = await call('studio.ideas.page', { productId: pid(), sort: 'results' })
-    expect(page.ideas.map((idea) => idea.title)).toEqual(['Big', 'Seen', 'Small', 'Never sent', s.session.title])
-    // The Used chip is what it was: every idea a post was made from, sent or not.
-    expect((await call('studio.ideas.page', { productId: pid(), status: 'used', sort: 'results' })).ideas.map((idea) => idea.title)).toEqual(['Big', 'Seen', 'Small', 'Never sent'])
-    expect(page.counts.used).toBe(4)
-  })
-
-  it('tells the AI which idea and which angle the best posts grew from, when known', async () => {
-    const s = await stage()
-    await sent(s.session.ideaId as string, 'The route, sent', { likes: 20, comments: 3, views: null }, { sessionId: s.session.id, angleId: s.angles[0]!.id })
-    await sent(s.session.ideaId as string, 'Idea alone', { likes: 9, comments: 0, views: null })
-    const { opportunity } = await call('publications.create', { channelId: world.channel.id, draft: { title: 'No idea', text: 'A post of my own.' } })
-    await call('opportunities.approve', { id: opportunity.id })
-    const action = await (world.core.services.sending as SendingService).send(opportunity.id)
-    world.core.db.prepare('UPDATE send_actions SET likes = 1, numbers_read_at = ? WHERE id = ?').run(world.clock.now().toISOString(), action.id)
-
-    const k = studioKnowledge(world.core, pid())
-    expect(k.bestPosts).toEqual([
-      { title: 'The route, sent', channel: world.channel.target, idea: 'A proposal on a yacht', angle: 'The route', likes: 20, comments: 3, views: null },
-      { title: 'Idea alone', channel: world.channel.target, idea: 'A proposal on a yacht', likes: 9, comments: 0, views: null },
-      { title: 'No idea', channel: world.channel.target, likes: 1, comments: null, views: null }
-    ])
-    const section = knowledgeSection(k)
-    expect(section).toContain(`- The route, sent | ${world.channel.target} | likes or points 20, comments 3, views not shown | from the idea: A proposal on a yacht | angle: The route`)
-    expect(section).toContain(`- Idea alone | ${world.channel.target} | likes or points 9, comments 0, views not shown | from the idea: A proposal on a yacht\n`)
-    expect(section).toContain(`- No idea | ${world.channel.target} | likes or points 1, comments not shown, views not shown\n`)
   })
 })

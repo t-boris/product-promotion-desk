@@ -5,12 +5,12 @@ import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVer
 import { ElectronRawPage, type AgentSurface } from './agent-page'
 import { openAgentWindow } from './agent-window'
 import { watchInstagramPublishes } from './instagram-publish-note'
+import { OwnerWindows } from './owner-windows'
 import { pageReadingScript, type PageReading } from './page-scripts'
 import { PageRecorder } from './page-recorder'
 import { addressOf, forgetReports, saveReport } from './page-report'
 import { isSessionAddress } from '../core/session-address'
 import { cleanUserAgent, normalizeBrowserUrl, persistentPartition, siteOrigins, visitPartition } from './targets'
-import { UserBrowserWindow } from './user-window'
 import { ElectronVisitPage } from './visit-page'
 
 export { describeInstagramPublishRequest } from './instagram-publish-note'
@@ -23,10 +23,8 @@ interface AccountBrowser {
   /** The AI's pages that are open now: one for each running task and each call, every one with a window of its own. They share the account's session. */
   agentPages: Set<ElectronRawPage>
   partition: string
-  /** The owner's windows on the account's session (DEC-038): any number, none of them takes anything from the AI. */
-  userWindows: Set<UserBrowserWindow>
-  /** The one the owner used last: "Use the page I'm on" reads it. */
-  lastUsed: UserBrowserWindow | null
+  /** The owner's windows on the account's session (DEC-038). */
+  windows: OwnerWindows
   recorder: PageRecorder
 }
 
@@ -81,9 +79,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
   /** Updates the toolbar language of every open account browser window live. */
   refreshLanguage(): void {
     const language = this.options.getLanguage?.() ?? 'en'
-    for (const entry of this.accounts.values()) {
-      for (const win of entry.userWindows) win.setLanguage(language)
-    }
+    for (const entry of this.accounts.values()) entry.windows.setLanguage(language)
   }
 
   session(account: Account): BrowserSession {
@@ -97,8 +93,9 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     const entry: AccountBrowser = {
       partition,
       agentPages: new Set(),
-      userWindows: new Set(),
-      lastUsed: null,
+      windows: new OwnerWindows(() => {
+        if (this.accounts.get(account.id) === entry) this.onUserWindowChange?.(account.id, 'closed')
+      }),
       recorder: new PageRecorder(
         () => Date.now(),
         () => this.pageHost(entry),
@@ -144,37 +141,21 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     const target = normalizeBrowserUrl(url ?? this.latestAgent(entry)?.currentUrl() ?? '')
     const tabId = `account-${account.id}`
 
-    const same = [...entry.userWindows].find((window) => window.focusAddress(target))
-    if (same) {
-      entry.lastUsed = same
-      return { tabId }
-    }
+    if (entry.windows.focusAddress(target)) return { tabId }
 
     this.configureSession(entry.partition)
-    const first = this.openWindows(entry) === 0
-    const window: UserBrowserWindow = new UserBrowserWindow({
+    const first = !entry.windows.anyOpen()
+    entry.windows.open({
       account: { label: account.label, identity: account.identity },
       partition: entry.partition,
       url: target,
       language: this.options.getLanguage?.() ?? 'en',
       onAddress: (address) => this.ownerAddress(entry, address, 'page'),
-      onTabCreated: (contents) => this.watchConsole(contents, entry.recorder),
-      onFocused: () => void (entry.lastUsed = window),
-      onClosed: () => {
-        entry.userWindows.delete(window)
-        if (entry.lastUsed === window) entry.lastUsed = null
-        if (this.openWindows(entry) === 0 && this.accounts.get(account.id) === entry) this.onUserWindowChange?.(account.id, 'closed')
-      }
+      onTabCreated: (contents) => this.watchConsole(contents, entry.recorder)
     })
-    entry.userWindows.add(window)
-    entry.lastUsed = window
     this.owners.set(entry.partition, entry)
     if (first) this.onUserWindowChange?.(account.id, 'opened')
     return { tabId }
-  }
-
-  private openWindows(entry: AccountBrowser): number {
-    return [...entry.userWindows].filter((window) => !window.isClosed()).length
   }
 
   /**
@@ -185,17 +166,9 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     if (isSessionAddress(address, use)) entry.session.noteIdentityActivity()
   }
 
-  /** The window of the owner's that was used last and is still open. */
-  private ownerWindow(entry: AccountBrowser | undefined): UserBrowserWindow | null {
-    if (!entry) return null
-    const open = [...entry.userWindows].filter((window) => !window.isClosed() && !window.siteContents().isDestroyed())
-    if (entry.lastUsed && open.includes(entry.lastUsed)) return entry.lastUsed
-    return open.at(-1) ?? null
-  }
-
   /** The page the account is on now: the owner's window used last while one is open, else the page the AI works in (none when it is idle). */
   private livePage(entry: AccountBrowser): { contents: WebContents; where: PageReport['where'] } | null {
-    const window = this.ownerWindow(entry)
+    const window = entry.windows.current()
     if (window) return { contents: window.siteContents(), where: 'owner_window' }
     const contents = this.latestAgent(entry)?.existingContents()
     return contents ? { contents, where: 'app_page' } : null
@@ -248,7 +221,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
    * the page. Null when no window is open. Windows are tracked by focus, so there is always one page the owner is on, and `tabs` stays unset.
    */
   async ownerPage(account: Account): Promise<OwnerPage | null> {
-    const window = this.ownerWindow(this.accounts.get(account.id))
+    const window = this.accounts.get(account.id)?.windows.current()
     if (!window) return null
     const contents = window.siteContents()
     return { url: contents.getURL(), title: contents.getTitle() }
@@ -256,13 +229,12 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
 
   /** True while at least one window of the owner's on this account is open. */
   hasUserWindow(account: Account): boolean {
-    const entry = this.accounts.get(account.id)
-    return entry !== undefined && this.openWindows(entry) > 0
+    return this.accounts.get(account.id)?.windows.anyOpen() ?? false
   }
 
   /** Brings the owner's window used last to the front. False when none is open. */
   showUserWindow(account: Account): boolean {
-    const window = this.ownerWindow(this.accounts.get(account.id))
+    const window = this.accounts.get(account.id)?.windows.current()
     if (!window) return false
     window.focus()
     return true
@@ -270,7 +242,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
 
   /** Closes every window of the owner's on the account, without a prompt. */
   closeUserWindow(account: Account): void {
-    for (const window of [...(this.accounts.get(account.id)?.userWindows ?? [])]) window.destroy()
+    this.accounts.get(account.id)?.windows.closeAll()
   }
 
   /** Lets go of the account's windows and the AI's pages without erasing its session (the account moves to the other browser, DEC-026). */
@@ -377,7 +349,6 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
   private ownerRequest(partition: string, details: RequestDetails): void {
     const entry = this.owners.get(partition)
     if (!entry || details.webContentsId === undefined || !BACKGROUND_KINDS.has(details.resourceType ?? '')) return
-    const ownerWindow = [...entry.userWindows].some((window) => !window.isClosed() && !window.siteContents().isDestroyed() && window.siteContents().id === details.webContentsId)
-    if (ownerWindow) this.ownerAddress(entry, details.url, 'request')
+    if (entry.windows.shows(details.webContentsId)) this.ownerAddress(entry, details.url, 'request')
   }
 }

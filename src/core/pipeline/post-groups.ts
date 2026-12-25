@@ -64,7 +64,18 @@ function assertSeen(seen: SeenDrafts): void {
   if (typeof seen !== 'object' || seen === null || Array.isArray(seen)) throw new ApiError('invalid_input', 'Say which text of each version you were shown.')
 }
 
+/** The flows of a single post, of which a post for several channels uses these steps for each of its versions. */
+export interface SinglePostFlows {
+  review: Pick<ReviewFlow, 'approve' | 'saveDraft' | 'reject' | 'currentHash'>
+  sending: Pick<SendingFlow, 'send'>
+  help: Pick<DraftHelp, 'refine'>
+  publications: Pick<PublicationsFlow, 'schedule' | 'enqueue'>
+}
+
 export class PostGroupsFlow {
+  private readonly review: SinglePostFlows['review']
+  private readonly help: SinglePostFlows['help']
+  private readonly publications: SinglePostFlows['publications']
   private readonly busy = new Set<Id>()
   private readonly records: GroupRecords
   private readonly links: GroupLinks
@@ -73,15 +84,15 @@ export class PostGroupsFlow {
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
-    private readonly review: Pick<ReviewFlow, 'approve' | 'saveDraft' | 'reject' | 'currentHash'>,
-    sending: Pick<SendingFlow, 'send'>,
-    private readonly help: Pick<DraftHelp, 'refine'>,
-    private readonly publications: Pick<PublicationsFlow, 'schedule' | 'enqueue'>,
+    flows: SinglePostFlows,
     options: PostGroupsOptions = {}
   ) {
+    this.review = flows.review
+    this.help = flows.help
+    this.publications = flows.publications
     this.records = new GroupRecords(core, store)
     this.links = new GroupLinks(core)
-    this.approvals = new GroupApprovals(core, store, review, sending, options)
+    this.approvals = new GroupApprovals(core, store, flows.review, flows.sending, options)
   }
 
   // ───────────── making a group ─────────────

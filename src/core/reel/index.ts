@@ -2,7 +2,7 @@
 
 import type { Core } from '../core'
 import { ReelMaker } from './maker'
-import { ReelsService } from './service'
+import { ReelsService, type ReelParts } from './service'
 import { ReelServices } from './services'
 import { ReelStore } from './store'
 import { ReelVisits } from './visits'
@@ -15,18 +15,14 @@ export function register(core: Core): void {
   // The script is written by itself when the visit is over: the owner asked for a video, not for a visit.
   const visits: ReelVisits = new ReelVisits(core, store, (id) => void reels.write({ id }))
   const maker = new ReelMaker(core, store, services)
-  const reels: ReelsService = new ReelsService(core, store, services, visuals, visits, maker)
+  const reels: ReelsService = new ReelsService(core, store, { services, visuals, visits, maker })
   serve(core, { reels, services, visuals, visits, maker })
   reels.recover()
   core.onShutdown(() => reels.shutdown())
 }
 
-interface Parts {
+interface Parts extends ReelParts {
   reels: ReelsService
-  services: ReelServices
-  visuals: ReelVisuals
-  visits: ReelVisits
-  maker: ReelMaker
 }
 
 /** Every method of `reels.*` and the part that answers it; a change of a video is answered with the whole video as the screen shows it. */

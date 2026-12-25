@@ -13,6 +13,21 @@ interface Run {
   go(work: (task: AiTask) => Promise<string>, more?: Partial<VisitRequest>, hooks?: Partial<VisitHooks>, limits?: Partial<VisitLimits>): Promise<VisitEnd>
 }
 
+const REQUEST: VisitRequest = { reelId: 'r1', partition: 'persist:reel-r1', url: 'https://lumen.example/book', site: 'lumen.example', plan: 'Show the home page', brief: 'Nails', window: { width: 540, height: 960, scale: 2 }, folder: '/f', language: 'en' }
+
+/** An owner who agrees to everything, and a list of what the visit says about itself. */
+const agreeing = (log: string[], signal: AbortSignal): VisitHooks => ({
+  signal,
+  opened: () => void log.push('opened'),
+  planned: (titles) => void log.push(`planned ${titles.join(' | ')}`),
+  stepStarted: (n) => void log.push(`started ${n}`),
+  stepDone: (n, seen) => void log.push(`done ${n} ${JSON.stringify(seen)}`),
+  at: (url) => void log.push(`at ${url}`),
+  recording: (on, ms) => void log.push(`recording ${on} ${ms}`),
+  askSignIn: async () => true,
+  askPermission: async () => true
+})
+
 function setUp(): Run {
   const test = makeTestCore()
   const page = new FakeVisitPage()
@@ -36,23 +51,7 @@ function setUp(): Run {
     tool: async (name, args = {}) => (await test.bridge.host.call(name, args)).text,
     go: (work, more = {}, hooks = {}, limits = {}) => {
       test.engine.on('agent.visit', work as never)
-      return runVisit(
-        test.core,
-        { reelId: 'r1', partition: 'persist:reel-r1', url: 'https://lumen.example/book', site: 'lumen.example', plan: 'Show the home page', brief: 'Nails', window: { width: 540, height: 960, scale: 2 }, folder: '/f', language: 'en', ...more },
-        {
-          signal: stop.signal,
-          opened: () => void log.push('opened'),
-          planned: (titles) => void log.push(`planned ${titles.join(' | ')}`),
-          stepStarted: (n) => void log.push(`started ${n}`),
-          stepDone: (n, seen) => void log.push(`done ${n} ${JSON.stringify(seen)}`),
-          at: (url) => void log.push(`at ${url}`),
-          recording: (on, ms) => void log.push(`recording ${on} ${ms}`),
-          askSignIn: async () => true,
-          askPermission: async () => true,
-          ...hooks
-        },
-        { ...VISIT_LIMITS, windDownMs: 50, ...limits }
-      )
+      return runVisit(test.core, { ...REQUEST, ...more }, { ...agreeing(log, stop.signal), ...hooks }, { ...VISIT_LIMITS, windDownMs: 50, ...limits })
     }
   }
 }

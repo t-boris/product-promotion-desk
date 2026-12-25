@@ -368,14 +368,15 @@ describe('the place of a post the platform keeps (feature default-location-on-pu
     scheduleWorld()
     world.core.db.prepare("UPDATE channels SET platform = 'facebook' WHERE id = ?").run(world.channel.id)
     const publish = world.connector.publish.bind(world.connector)
+    const publishWithPlace: typeof publish = async (...args) => {
+      const outcome = await publish(...args)
+      const place = args[2].location
+      return place?.facebookId && outcome.status !== 'failed' ? { ...outcome, location: { attached: true, place: place.name } } : outcome
+    }
     Object.assign(world.connector, {
       api: { accountKind: 'Page', keyLabel: 'Page access token', steps: [] },
       findPlace: async (_ctx: unknown, name: string) => ({ id: name === 'Miami, Florida' ? '108233792538196' : `id-${name}`, name }),
-      publish: async (...args: Parameters<typeof publish>) => {
-        const outcome = await publish(...args)
-        const place = args[2].location
-        return place?.facebookId && outcome.status !== 'failed' ? { ...outcome, location: { attached: true, place: place.name } } : outcome
-      }
+      publish: publishWithPlace
     })
   }
 

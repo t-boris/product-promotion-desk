@@ -20,7 +20,7 @@ export function usePostsCalendar(productId: Id, channels: Channel[], shown: bool
     shown
   )
   const rhythm = useMemo(() => {
-    const grid = monthGrid(month, [], today, offset).flat()
+    const grid = monthGrid(month, [], { today, offsetMinutes: offset }).flat()
     return rhythmMarkers(mixCards, grid[0].date, grid[grid.length - 1].date, offset)
   }, [mixCards, month, today, offset])
 

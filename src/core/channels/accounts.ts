@@ -61,7 +61,7 @@ export class AccountsService {
     const via = access === 'api' ? null : signInThrough(this.core, platform, args.signsInVia, profileId)
     assertAccessOffered(this.core, platform, args.access)
     const kind = parseKind(this.core, platform, access, args.kind)
-    const account = this.store.insertAccount(product?.id ?? null, platform, label, role, email, mailboxId, profileId, via, access, kind)
+    const account = this.store.insertAccount({ productId: product?.id ?? null, platform, label, role, email, mailboxId, profileId, viaAccountId: via, access, kind })
     this.core.log.info('accounts', this.createdLine(account, product, role))
     this.core.events.changed('accounts', 'attention')
     return account

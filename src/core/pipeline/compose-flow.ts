@@ -212,7 +212,7 @@ export class PostComposer {
       if (!file) continue
       const isVideo = file.kind === 'video'
       try {
-        const item = await media.addFile(productId, file.path, file.name, 'picked', '')
+        const item = await media.addFile(file.path, { productId, name: file.name, origin: 'picked', description: '' })
         kept.set(match[2], { id: item.id, alt: altOf(match[1], item.name) })
         attach(item, isVideo)
       } catch (error) {

@@ -10,6 +10,20 @@ import { ProfileStore, type NewProfile, type ProfileData, type StoredProfile } f
 
 export type { StoredMailRow } from './mailbox-store'
 
+/** An account to be written down: what it is and how it is worked. Null is what is not known or not used. */
+export interface NewAccount {
+  productId: string | null
+  platform: string
+  label: string
+  role: AccountRole | null
+  email: string | null
+  mailboxId: string | null
+  profileId: string | null
+  viaAccountId: string | null
+  access: AccountAccess
+  kind: string | null
+}
+
 export interface NewChannel {
   productId: string
   accountId: string
@@ -103,7 +117,8 @@ export class ChannelsStore {
 
   // ───────────── accounts ─────────────
 
-  insertAccount(productId: string | null, platform: string, label: string, role: AccountRole | null = null, email: string | null = null, mailboxId: string | null = null, profileId: string | null = null, viaAccountId: string | null = null, access: AccountAccess = 'browser', kind: string | null = null): Account {
+  insertAccount(account: NewAccount): Account {
+    const { productId, platform, label, role, email, mailboxId, profileId, viaAccountId, access, kind } = account
     const id = newId()
     // The prefix makes the browser session persistent: cookies survive restarts.
     const partition = `persist:ppd-account-${id}`

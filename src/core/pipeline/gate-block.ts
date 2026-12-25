@@ -1,4 +1,5 @@
-// What the send gate looks at and what it answers when it says no: shared by the gate (gate.ts) and by its check of the live thread (gate-thread.ts).
+// What the send gate looks at and what it answers when it says no: shared by the gate (gate.ts), its check of the
+// live thread (gate-thread.ts) and its check of the account's limits (gate-limits.ts).
 
 import type { Account, Channel, Comment, Discussion, Draft, Opportunity } from '../../shared/types'
 import type { RemoteDiscussion } from '../ports'

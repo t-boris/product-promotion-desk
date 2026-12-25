@@ -18,35 +18,75 @@ const literal = (node: ts.Node | undefined): string | null => (node && (ts.isStr
 /** A whole sentence or a title in the application's words: starts with a capital, has a space, no code punctuation. */
 const worded = (text: string): boolean => /^[A-Z][a-z]+[ ,:]/.test(text) && !/[{}<>=]|^\w+\.\w+$/.test(text)
 
+/** Where a node stands, for the message of a failed check: the name of the file and the line. */
+const placeIn = (name: string, file: ts.SourceFile, node: ts.Node): string => `${name}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`
+/** Shows the node and everything under it to `see`; what is under a node that `see` answers with false is left out. */
+function walk(node: ts.Node, see: (node: ts.Node) => boolean): void {
+  if (see(node)) ts.forEachChild(node, (child) => walk(child, see))
+}
+
+/** The name of the function that a call calls, or an empty text for any other node. */
+const calledName = (node: ts.Node): string => (ts.isCallExpression(node) && ts.isIdentifier(node.expression) ? node.expression.text : '')
+const REFUSALS: Record<string, (what: string) => string> = {
+  requireText: (what) => `${what} is missing.`,
+  found: (what) => `${what} was not found. It may have been removed.`
+}
+const composes = (name: string): boolean => Object.hasOwn(REFUSALS, name)
+/** The refusal that a call composes from its second argument (composed in src/core/channels/errors.ts), or null. */
+function composedRefusal(node: ts.Node): string | null {
+  const name = calledName(node)
+  if (!composes(name)) return null
+  const what = literal((node as ts.CallExpression).arguments[1])
+  return what === null ? null : REFUSALS[name]!(what)
+}
+/** A line of an AI prompt (an element of the array a prompt is joined from) or the correction asked of the AI: not shown to the owner. */
+function saidToTheAi(node: ts.Node, file: ts.SourceFile): boolean {
+  for (let up: ts.Node | undefined = node.parent; up; up = up.parent) {
+    if (ts.isArrayLiteralExpression(up)) return true
+    if (ts.isPropertyAssignment(up) && ['error', 'prompt'].includes(up.name.getText(file))) return true
+  }
+  return false
+}
+/** The sentence that the node itself writes for the owner, or null. */
+function writtenSentence(node: ts.Node, file: ts.SourceFile): string | null {
+  const text = literal(node)
+  if (text === null || !worded(text)) return null
+  return saidToTheAi(node, file) || composes(calledName(node.parent)) ? null : text
+}
+
 /** The sentences the research services can hand to the screen: refusals, reasons, AI run titles and stored fallback texts. */
 function coreSentences(): Map<string, string> {
   const found = new Map<string, string>()
   const dir = join(root, 'core/research')
-  for (const name of readdirSync(dir).filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))) {
+  // The tests and the set-up they share (x-fixture.ts) are not services: nothing of theirs reaches the screen.
+  for (const name of readdirSync(dir).filter((file) => file.endsWith('.ts') && !/(\.test|-fixture)\.ts$/.test(file))) {
     const file = sourceOf(join(dir, name))
-    const where = (node: ts.Node): string => `${name}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`
-    const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && (node.expression.text === 'requireText' || node.expression.text === 'found')) {
-        // Composed in src/core/channels/errors.ts.
-        const what = literal(node.arguments[1])
-        if (what !== null) found.set(node.expression.text === 'requireText' ? `${what} is missing.` : `${what} was not found. It may have been removed.`, where(node))
-      }
-      const text = literal(node)
-      if (text !== null && worded(text)) {
-        // A line of an AI prompt (an element of the array a prompt is joined from) and the correction asked of the AI are not shown to the owner.
-        let prompt = false
-        for (let up: ts.Node | undefined = node.parent; up; up = up.parent) {
-          if (ts.isArrayLiteralExpression(up)) prompt = true
-          if (ts.isPropertyAssignment(up) && ['error', 'prompt'].includes(up.name.getText(file))) prompt = true
-        }
-        const argumentOf = ts.isCallExpression(node.parent) && ts.isIdentifier(node.parent.expression) ? node.parent.expression.text : ''
-        if (!prompt && argumentOf !== 'requireText' && argumentOf !== 'found') found.set(text, where(node))
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(file)
+    walk(file, (node) => {
+      for (const text of [composedRefusal(node), writtenSentence(node, file)]) if (text !== null) found.set(text, placeIn(name, file, node))
+      return true
+    })
   }
   return found
+}
+
+const SILENT = new Set(['className', 'data-testid', 'testId', 'confirmTestId', 'cancelTestId', 'key', 'id', 'name', 'type', 'role', 'variant', 'icon', 'tone', 'art', 'translate', 'autoCorrect', 'autoCapitalize', 'href'])
+/** A part of a screen file that shows no words of the application: an import, a silent attribute, an element that is not translated. */
+function wordless(node: ts.Node, file: ts.SourceFile): boolean {
+  if (ts.isImportDeclaration(node)) return true
+  if (ts.isJsxAttribute(node)) return SILENT.has(node.name.getText(file))
+  return ts.isJsxElement(node) && node.openingElement.attributes.properties.some((attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText(file) === 'translate')
+}
+/** The words drawn between tags, without the marks around them, or null. */
+function drawnText(node: ts.Node, file: ts.SourceFile): string | null {
+  if (!ts.isJsxText(node)) return null
+  const text = node.getText(file).replace(/\s+/g, ' ').trim().replace(/^[^A-Za-z]+|[^A-Za-z.…?!):]+$/g, '')
+  return text.length > 1 && /[A-Za-z]{2}/.test(text) ? text : null
+}
+/** The words passed as a string: a sentence anywhere, or an attribute that starts with a capital. */
+function passedText(node: ts.Node): string | null {
+  const text = literal(node)
+  if (text === null) return null
+  return worded(text) || (ts.isJsxAttribute(node.parent) && /^[A-Z][a-z]/.test(text)) ? text : null
 }
 
 /** Every line the Research screen files draw or pass as a label, a hint, a reason or a question. */
@@ -54,24 +94,14 @@ function screenLines(): Map<string, string> {
   const found = new Map<string, string>()
   const pages = join(root, 'renderer/src/pages')
   const files = [join(pages, 'Research.tsx'), ...readdirSync(join(pages, 'research')).filter((file) => file.endsWith('.tsx')).map((file) => join(pages, 'research', file))]
-  const SILENT = new Set(['className', 'data-testid', 'testId', 'confirmTestId', 'cancelTestId', 'key', 'id', 'name', 'type', 'role', 'variant', 'icon', 'tone', 'art', 'translate', 'autoCorrect', 'autoCapitalize', 'href'])
   for (const path of files) {
     const file = sourceOf(path, ts.ScriptKind.TSX)
     const name = path.slice(pages.length + 1)
-    const where = (node: ts.Node): string => `${name}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`
-    const visit = (node: ts.Node): void => {
-      if (ts.isImportDeclaration(node)) return
-      if (ts.isJsxAttribute(node) && SILENT.has(node.name.getText(file))) return
-      if (ts.isJsxElement(node) && node.openingElement.attributes.properties.some((attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText(file) === 'translate')) return
-      if (ts.isJsxText(node)) {
-        const text = node.getText(file).replace(/\s+/g, ' ').trim().replace(/^[^A-Za-z]+|[^A-Za-z.…?!):]+$/g, '')
-        if (text.length > 1 && /[A-Za-z]{2}/.test(text)) found.set(text, where(node))
-      }
-      const text = literal(node)
-      if (text !== null && (worded(text) || (ts.isJsxAttribute(node.parent) && /^[A-Z][a-z]/.test(text)))) found.set(text, where(node))
-      ts.forEachChild(node, visit)
-    }
-    visit(file)
+    walk(file, (node) => {
+      if (wordless(node, file)) return false
+      for (const text of [drawnText(node, file), passedText(node)]) if (text !== null) found.set(text, placeIn(name, file, node))
+      return true
+    })
   }
   return found
 }

@@ -19,15 +19,16 @@ describe('the words in the source', () => {
   }
   /** The attributes and names under which a phrase for the owner stands. */
   const SPOKEN = /^(label|title|hint|placeholder|aria-label|question|confirmLabel|says|name|what|value|loss|about|note|text|problem)$/
+  /** The name of the attribute or of the property a text is the value of. */
+  const nameOver = (node: ts.Node): string => (ts.isJsxAttribute(node.parent) || ts.isPropertyAssignment(node.parent) ? node.parent.name.getText() : '')
+  /** A sentence is a phrase wherever it stands; a single word only where a phrase belongs. */
+  const isPhrase = (node: ts.StringLiteralLike): boolean =>
+    !ts.isImportDeclaration(node.parent) && (/^[A-Z][a-z]*[ ,].*[a-z]/.test(node.text) || (SPOKEN.test(nameOver(node)) && /^[A-Z]/.test(node.text)))
   const said = (file: string): string[] => {
     const found: string[] = []
     const visit = (node: ts.Node): void => {
       if (ts.isJsxText(node) && !own(node)) found.push(node.text.replace(/\s+/g, ' ').trim())
-      else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-        const named = ts.isJsxAttribute(node.parent) ? node.parent.name.getText() : ts.isPropertyAssignment(node.parent) ? node.parent.name.getText() : ''
-        // A sentence is a phrase wherever it stands; a single word only where a phrase belongs.
-        if (!ts.isImportDeclaration(node.parent) && (/^[A-Z][a-z]*[ ,].*[a-z]/.test(node.text) || (SPOKEN.test(named) && /^[A-Z]/.test(node.text)))) found.push(node.text)
-      }
+      else if (ts.isStringLiteralLike(node) && isPhrase(node)) found.push(node.text)
       ts.forEachChild(node, visit)
     }
     visit(parse(file))
@@ -49,21 +50,22 @@ describe('the words in the source', () => {
     expect(translateText(phrases[0] ?? '', 'ru')).not.toMatch(/video|voice/)
   })
 
+  /** A value that is a text of its own: a word in quotes, a comparison, or something that holds an element. */
+  const standsAlone = (held: ts.Expression): boolean => ts.isStringLiteral(held) || (ts.isBinaryExpression(held) && /=> ?|<\w/.test(held.getText())) || /<\w/.test(held.getText())
+  /** The values in braces right before and right after a phrase that would be translated apart from it. */
+  const valuesBeside = (children: readonly ts.JsxChild[], i: number): ts.Expression[] =>
+    [children[i - 1], children[i + 1]].flatMap((beside) => (beside && ts.isJsxExpression(beside) && beside.expression && !standsAlone(beside.expression) ? [beside.expression] : []))
+  const splitPhrases = (children: readonly ts.JsxChild[]): string[] =>
+    children.flatMap((child, i) => {
+      if (!ts.isJsxText(child) || own(child) || !/[A-Za-z]{2}/.test(child.text)) return []
+      return valuesBeside(children, i).map((held) => `${child.text.trim()} {${held.getText().slice(0, 60)}}`)
+    })
+
   it('keeps every phrase in one piece of text: words beside a value in braces would be translated apart', () => {
     const split: string[] = []
     for (const file of files) {
       const visit = (node: ts.Node): void => {
-        if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
-          node.children.forEach((child, i) => {
-            if (!ts.isJsxText(child) || own(child) || !/[A-Za-z]{2}/.test(child.text)) return
-            for (const beside of [node.children[i - 1], node.children[i + 1]]) {
-              if (!beside || !ts.isJsxExpression(beside) || !beside.expression) continue
-              const held = beside.expression
-              const alone = ts.isStringLiteral(held) || (ts.isBinaryExpression(held) && /=> ?|<\w/.test(held.getText())) || /<\w/.test(held.getText())
-              if (!alone) split.push(`${file.slice(SRC.length + 1)}: ${child.text.trim()} {${held.getText().slice(0, 60)}}`)
-            }
-          })
-        }
+        if (ts.isJsxElement(node) || ts.isJsxFragment(node)) split.push(...splitPhrases(node.children).map((words) => `${file.slice(SRC.length + 1)}: ${words}`))
         ts.forEachChild(node, visit)
       }
       visit(parse(file))

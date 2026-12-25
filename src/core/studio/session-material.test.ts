@@ -43,7 +43,8 @@ function start(options: { transcribes?: boolean; model?: boolean } = {}): void {
     writeFileSync(join(dataDir, 'models', 's.bin'), 's')
     writeFileSync(join(dataDir, 'models', 'v.bin'), 'v')
   }
-  world = makeWorld({ deps: { dataDir, speechModelFiles: files, ...(options.transcribes === false ? {} : { transcription: { binary: '/app/whisper-cli', run: programs } }) } })
+  const tools = options.transcribes === false ? {} : { transcription: { binary: '/app/whisper-cli', run: programs } }
+  world = makeWorld({ deps: { dataDir, speechModelFiles: files, ...tools } })
 }
 const call = <M extends Parameters<World['core']['router']['call']>[0]>(method: M, args: Parameters<typeof world.core.router.call<M>>[1]) => world.core.router.call(method, args)
 const transcription = (): TranscriptionService => world.core.services.transcription as TranscriptionService
@@ -74,7 +75,7 @@ describe('a recording in the library', () => {
     // An .ogg file is the Opus fixture under the other name (one more byte, so the library does not take it for the same file).
     const ogg = file('tone.ogg', Buffer.concat([readFileSync(join(AUDIO, 'tone.opus')), Buffer.from([0])]))
     for (const name of ['tone.mp3', 'tone.m4a', 'tone.wav', 'tone.aac', 'tone.aiff', 'tone.ogg', 'tone.opus', 'sound-only.webm']) {
-      const item = await media.addFile(world.product.id, name === 'tone.ogg' ? ogg : join(AUDIO, name), name, 'picked', '', true)
+      const item = await media.addFile(name === 'tone.ogg' ? ogg : join(AUDIO, name), { productId: world.product.id, name, origin: 'picked', description: '' }, true)
       expect(item.mime, name).toMatch(/^audio\//)
       expect(item.path.endsWith(name.slice(name.lastIndexOf('.'))), name).toBe(true)
       expect(await media.thumb({ id: item.id })).toBeNull()
@@ -99,7 +100,7 @@ describe('a recording in the library', () => {
   it('refuses a file that is named as a recording and is not one', async () => {
     start()
     const fake = file('notes.mp3', 'just some text, not sound')
-    await expect(world.core.services.media!.addFile(world.product.id, fake, 'notes.mp3', 'picked', '', true)).rejects.toMatchObject({ message: expect.stringContaining('is not a recording this application reads') })
+    await expect(world.core.services.media!.addFile(fake, { productId: world.product.id, name: 'notes.mp3', origin: 'picked', description: '' }, true)).rejects.toMatchObject({ message: expect.stringContaining('is not a recording this application reads') })
   })
 })
 

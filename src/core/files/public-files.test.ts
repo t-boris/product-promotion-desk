@@ -10,6 +10,9 @@ import { FILE_PLACE_SECRET, LEGAL_DELETION_PATH, LEGAL_PRIVACY_PATH } from './pu
 
 const FAKE_VERCEL_TOKEN = 'vercel_blob_rw_abc123STORE_secretTokenValue987654321'
 
+/** How Vercel Blob says no. */
+const refusal = (status: number, code: string, message: string): HttpResponse => ({ status, headers: {}, text: JSON.stringify({ error: { code, message } }) })
+
 class FakeVercelBlobHttp implements HttpPort {
   readonly blobs = new Map<string, string>()
   readonly requests: HttpRequest[] = []
@@ -18,29 +21,27 @@ class FakeVercelBlobHttp implements HttpPort {
 
   async request(req: HttpRequest): Promise<HttpResponse> {
     this.requests.push(req)
-    if (req.method === 'PUT' && req.url.startsWith(`${VERCEL_BLOB_API_BASE}/?`)) {
-      if (req.headers?.authorization !== `Bearer ${FAKE_VERCEL_TOKEN}`) {
-        return { status: 403, headers: {}, text: JSON.stringify({ error: { code: 'forbidden', message: 'Access denied' } }) }
-      }
-      if (this.privateMode) {
-        return { status: 400, headers: {}, text: JSON.stringify({ error: { code: 'bad_request', message: 'Cannot use public access on a private store' } }) }
-      }
-      const pathname = new URL(req.url).searchParams.get('pathname') ?? 'file'
-      const suffix = req.headers?.['x-add-random-suffix'] === '0' ? '' : '-rand123'
-      const publicUrl = `https://abc123STORE.public.blob.vercel-storage.com/${pathname}${suffix}`
-      this.blobs.set(publicUrl, req.file ? readFileSync(req.file.path, 'utf8') : '')
-      return { status: 200, headers: {}, text: JSON.stringify({ url: publicUrl, pathname }) }
-    }
-    if (req.method === 'POST' && req.url === `${VERCEL_BLOB_API_BASE}/delete`) {
-      if (this.refuseDelete) return { status: 403, headers: {}, text: JSON.stringify({ error: { code: 'forbidden', message: 'Delete denied' } }) }
-      const urls = (req.json as { urls?: string[] } | undefined)?.urls ?? []
-      for (const u of urls) this.blobs.delete(u)
-      return { status: 200, headers: {}, text: '' }
-    }
-    if (req.method === 'GET' && this.blobs.has(req.url)) {
-      return { status: 200, headers: {}, text: this.blobs.get(req.url)! }
-    }
+    if (req.method === 'PUT' && req.url.startsWith(`${VERCEL_BLOB_API_BASE}/?`)) return this.put(req)
+    if (req.method === 'POST' && req.url === `${VERCEL_BLOB_API_BASE}/delete`) return this.remove(req)
+    if (req.method === 'GET' && this.blobs.has(req.url)) return { status: 200, headers: {}, text: this.blobs.get(req.url)! }
     return { status: 404, headers: {}, text: 'Not found' }
+  }
+
+  private put(req: HttpRequest): HttpResponse {
+    if (req.headers?.authorization !== `Bearer ${FAKE_VERCEL_TOKEN}`) return refusal(403, 'forbidden', 'Access denied')
+    if (this.privateMode) return refusal(400, 'bad_request', 'Cannot use public access on a private store')
+    const pathname = new URL(req.url).searchParams.get('pathname') ?? 'file'
+    const suffix = req.headers?.['x-add-random-suffix'] === '0' ? '' : '-rand123'
+    const publicUrl = `https://abc123STORE.public.blob.vercel-storage.com/${pathname}${suffix}`
+    this.blobs.set(publicUrl, req.file ? readFileSync(req.file.path, 'utf8') : '')
+    return { status: 200, headers: {}, text: JSON.stringify({ url: publicUrl, pathname }) }
+  }
+
+  private remove(req: HttpRequest): HttpResponse {
+    if (this.refuseDelete) return refusal(403, 'forbidden', 'Delete denied')
+    const urls = (req.json as { urls?: string[] } | undefined)?.urls ?? []
+    for (const u of urls) this.blobs.delete(u)
+    return { status: 200, headers: {}, text: '' }
   }
 }
 

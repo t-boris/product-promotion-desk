@@ -1,7 +1,7 @@
 // Search adapters have no send path. A model may describe a numbered post or return a public
 // citation. It cannot choose a channel, add a step, change inclusion or report a removal.
 import { ApiError } from '../../shared/api'
-import type { Assumption, ResearchStudy, SearchPlan, SearchResult, SearchSource, StudyRef } from '../../shared/research'
+import type { Assumption, SearchPlan, SearchResult, SearchSource } from '../../shared/research'
 import { excludedBy, maybeExcluded } from '../../shared/search-places'
 import { askWithRepair } from '../assist/kit'
 import type { Core } from '../core'
@@ -11,7 +11,7 @@ import { readBatch, type Batch } from './search-answers'
 import { CommunityReading, type CommunityPosts } from './search-community'
 import {
   interrupted, outcome, periodStart, workRefused,
-  type Dispatch, type Link, type Progress, type ReadIssue, type ReadSource, type SearchJob, type SearchServices, type WebScope
+  type Link, type Progress, type ReadIssue, type ReadSource, type SearchJob, type SearchServices, type WebScope
 } from './search-job'
 import { readingTask } from './search-prompts'
 import { OUTSIDE_PERIOD, WebSearch } from './search-web'
@@ -72,8 +72,7 @@ export class SearchReader {
    * One source of the plan. A web search reports how far it is through `progress`, because it is many reads: what a page gave is kept
    * as soon as that page is read, so a later failure loses nothing.
    */
-  collect(ref: StudyRef, study: ResearchStudy, plan: SearchPlan, source: SearchSource, dispatch: Dispatch, progress: Progress = () => {}, scope?: WebScope): Promise<SearchResult> {
-    const job: SearchJob = { ref, study, plan, dispatch }
+  collect(job: SearchJob, source: SearchSource, progress: Progress = () => {}, scope?: WebScope): Promise<SearchResult> {
     if (source.kind !== 'web') return this.read(job, source)
     return new WebSearch(this.services, job, (link) => this.read(job, { kind: 'link', url: link.url, channelId: null }, link), progress, scope).run()
   }

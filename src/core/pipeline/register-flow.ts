@@ -103,7 +103,7 @@ function buildFlow(core: Core, refreshWords: (productId: Id) => void): Flow {
   const ingestor = new Ingestor(core, store, review)
   const gate = new SendGate(core, store)
   const watch = new LoginWatch(core, store)
-  const sending = new SendingFlow(core, store, gate, review, ingestor, watch)
+  const sending = new SendingFlow(core, store, { gate, review, ingestor, watch })
   const findings = new FindingStore(core)
   const triage = new TriageFlow(core, store, findings, ingestor)
   const pictures = new FindingPictures(core, findings)
@@ -111,12 +111,12 @@ function buildFlow(core: Core, refreshWords: (productId: Id) => void): Flow {
   const feedAnalysis = new FeedAnalysis(core, findings)
   // The tags of the posts: given by the AI to the noted posts that have none, again after a look.
   const tags = new FindingTags(core, findings)
-  const watcher = new BrowserWatchFlow(core, store, findings, ingestor, pictures, (productId) => {
+  const watcher = new BrowserWatchFlow(core, store, { findings, ingestor, pictures }, (productId) => {
     tags.refreshSoon(productId)
     feedAnalysis.refreshSoon(productId)
     refreshWords(productId)
   })
-  const monitor = new MonitorFlow(core, store, ingestor, watch, triage, watcher)
+  const monitor = new MonitorFlow(core, store, { ingestor, watch, triage, browserWatch: watcher })
   const drafting = new DraftingFlow(core, store, review, sending)
   const publications = new PublicationsFlow(core, store)
 
@@ -194,7 +194,7 @@ function registerQuickHelp({ core }: Flow): void {
 }
 
 function registerPostGroups({ core, store, review, sending, publications }: Flow, draftHelp: DraftHelp): void {
-  const groups = new PostGroupsFlow(core, store, review, sending, draftHelp, publications)
+  const groups = new PostGroupsFlow(core, store, { review, sending, help: draftHelp, publications })
   repairSiteLinks(core, groups)
   core.router.register({
     'postGroups.create': async ({ productId, channelIds, draft, ideaId, sessionId, angleId, suggestionId }) => {
