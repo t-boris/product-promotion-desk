@@ -1,6 +1,51 @@
 import { useEffect, useRef } from 'react'
 import { Icon } from '../../icons'
-import { filterRows, platformChips, rowLine, type ChannelRow } from './channels-list'
+import { filterRows, platformChips, rowLine, type ChannelRow, type PlatformChip } from './channels-list'
+
+/** The platforms as chips, "All" first; the pressed one pressed again shows every platform. */
+function PlatformChips({ chips, platform, onPlatform }: { chips: PlatformChip[]; platform: string | null; onPlatform: (platform: string | null) => void }) {
+  return (
+    <div className="segmented channels-chips" role="group" aria-label="Platform" data-testid="channels-chips">
+      {chips.map((chip) => (
+        <button
+          key={chip.key ?? 'all'}
+          type="button"
+          className={`segmented-option${chip.key === platform ? ' on' : ''}`}
+          aria-pressed={chip.key === platform}
+          onClick={() => onPlatform(chip.key === platform ? null : chip.key)}
+          data-testid={`channels-chip-${chip.key ?? 'all'}`}
+        >
+          {chip.label} {chip.count}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** One channel of the list: how it stands, its address, the platform with a note, and how many posts wait there. */
+function ChannelOption({ row, shown, tabbable, onSelect }: { row: ChannelRow; shown: boolean; tabbable: boolean; onSelect: (id: string) => void }) {
+  return (
+    <button type="button" role="option" aria-selected={shown} tabIndex={tabbable ? 0 : -1} className={`channels-row${shown ? ' selected' : ''}`} onClick={() => onSelect(row.id)} data-testid={`channel-row-${row.id}`}>
+      <span className={`dot ${row.tone === 'neutral' ? '' : row.tone}`} role="img" aria-label={row.statusLabel} />
+      <span className="channels-row-text">
+        <span className="channels-row-title">
+          {row.starred && (
+            <span className="channels-row-star" role="img" aria-label="Favorite" title="Favorite">
+              <Icon name="starFilled" small />
+            </span>
+          )}
+          {row.target}
+        </span>
+        <span className="channels-row-line">{rowLine(row)}</span>
+      </span>
+      {row.waiting > 0 && (
+        <span className="channels-row-count" aria-label={`${row.waiting} waiting for you`}>
+          {row.waiting}
+        </span>
+      )}
+    </button>
+  )
+}
 
 /**
  * The left pane of Channels: a search box, the platforms as chips with how many channels each has, and one row for each channel (a dot for how it
@@ -41,52 +86,10 @@ export function ChannelsList({
   return (
     <div className="channels-list-col" data-testid="channels-list-col">
       <input className="input" type="search" value={search} placeholder="Search channels" aria-label="Search channels" onChange={(e) => onSearch(e.target.value)} data-testid="channels-search" />
-      {chips.length > 2 && (
-        <div className="segmented channels-chips" role="group" aria-label="Platform" data-testid="channels-chips">
-          {chips.map((chip) => (
-            <button
-              key={chip.key ?? 'all'}
-              type="button"
-              className={`segmented-option${chip.key === platform ? ' on' : ''}`}
-              aria-pressed={chip.key === platform}
-              onClick={() => onPlatform(chip.key === platform ? null : chip.key)}
-              data-testid={`channels-chip-${chip.key ?? 'all'}`}
-            >
-              {chip.label} {chip.count}
-            </button>
-          ))}
-        </div>
-      )}
+      {chips.length > 2 && <PlatformChips chips={chips} platform={platform} onPlatform={onPlatform} />}
       <div className="channels-list" role="listbox" aria-label="Channels" ref={list} data-testid="channel-list">
         {visible.map((row) => (
-          <button
-            key={row.id}
-            type="button"
-            role="option"
-            aria-selected={row.id === shownId}
-            tabIndex={row.id === tabbable ? 0 : -1}
-            className={`channels-row${row.id === shownId ? ' selected' : ''}`}
-            onClick={() => onSelect(row.id)}
-            data-testid={`channel-row-${row.id}`}
-          >
-            <span className={`dot ${row.tone === 'neutral' ? '' : row.tone}`} role="img" aria-label={row.statusLabel} />
-            <span className="channels-row-text">
-              <span className="channels-row-title">
-                {row.starred && (
-                  <span className="channels-row-star" role="img" aria-label="Favorite" title="Favorite">
-                    <Icon name="starFilled" small />
-                  </span>
-                )}
-                {row.target}
-              </span>
-              <span className="channels-row-line">{rowLine(row)}</span>
-            </span>
-            {row.waiting > 0 && (
-              <span className="channels-row-count" aria-label={`${row.waiting} waiting for you`}>
-                {row.waiting}
-              </span>
-            )}
-          </button>
+          <ChannelOption key={row.id} row={row} shown={row.id === shownId} tabbable={row.id === tabbable} onSelect={onSelect} />
         ))}
         {visible.length === 0 && (
           <p className="muted channels-none" data-testid="channels-none">

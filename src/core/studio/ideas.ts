@@ -11,15 +11,12 @@
 //  - The list can grow long, so it is searched, narrowed, ordered and cut into pages in SQL, like the People.
 
 import { ApiError } from '../../shared/api'
-import { channelDisplayName } from '../../shared/channel-name'
 import {
   IDEAS_COUNT_DEFAULT,
   IDEAS_COUNT_MAX,
   IDEAS_COUNT_MIN,
   IDEAS_PAGE_DEFAULT,
   IDEAS_PAGE_MAX,
-  IDEA_SCORE_KEYS,
-  IDEA_SOURCES,
   IDEA_STATUSES,
   MAX_IDEA_DETAIL,
   MAX_IDEA_SOURCE_NOTE,
@@ -33,11 +30,7 @@ import {
   ideaTitleKey,
   type IdeaCounts,
   type IdeaFilter,
-  type IdeaPost,
-  type IdeaScores,
   type IdeaSort,
-  type IdeaSource,
-  type IdeaSourceItem,
   type IdeaSourcesView,
   type IdeaStatus,
   type IdeasMade,
@@ -47,31 +40,25 @@ import {
   type StudioIdea
 } from '../../shared/studio'
 import { translateText } from '../../shared/i18n'
-import { resultsOf, type IdeaPostVersion } from '../../shared/studio-series'
-import type { Id, OpportunityState, Product } from '../../shared/types'
+import type { Id, Product } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
-import { askWithRepair, isRecord, plainText } from '../assist/kit'
+import { askWithRepair, plainText } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
-import { newId } from '../db/database'
 import { ownerLine } from '../pipeline/draft-help'
 import { KeyedMutex } from '../pipeline/util'
-import { AiError } from '../ports'
+import { AiError, type AiEngine } from '../ports'
 import { ideaPrompt, readIdeas, type IdeaDraft } from './idea-prompt'
-import { studioKnowledge } from './knowledge'
-import { audienceQuestionsOf, datesAheadOf, feedThemesOf, notesOf } from './material'
+import { linkForPost, type IdeaLinks, type PostFrom } from './idea-links'
+import { NOT_DELETED, SENT_ACTION, ideasByIds, ideasOfRows, insertIdea, type IdeaRow } from './idea-rows'
+import { ideaSources } from './idea-sources'
+import { studioKnowledge, type StudioKnowledge } from './knowledge'
 
-type Row = Record<string, unknown>
 type Bindable = string | number | null
 
 /** The name of the SQL function that lowers the case of any script: SQLite's own LIKE knows only ASCII, and an idea may be in any language. */
 const FOLD = 'studio_fold'
-/** How many items of each kind the board offers as ideas with one press. */
-const SOURCE_ITEMS = 20
 
-const NOT_DELETED = "o.state <> 'cancelled'"
-/** The send of a post that was published: where its numbers are kept. */
-const SENT_ACTION = "(SELECT x.id FROM send_actions x WHERE x.opportunity_id = o.id AND x.state = 'confirmed' ORDER BY x.completed_at DESC, x.rowid DESC LIMIT 1)"
 /** What the sent posts of an idea brought, for the order of the board: `sum` is an SQL expression over the send `a`. */
 const brought = (sum: string): string =>
   `(SELECT ${sum} FROM studio_idea_posts l JOIN opportunities o ON o.id = l.opportunity_id JOIN send_actions a ON a.id = ${SENT_ACTION} WHERE l.idea_id = i.id AND ${NOT_DELETED})`
@@ -96,53 +83,18 @@ const ORDER: Record<IdeaSort, string> = {
 
 const wholeNumber = (value: unknown, fallback: number, min: number, max: number): number => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback)
 
-function parseList(json: unknown): string[] {
-  try {
-    const value: unknown = JSON.parse(typeof json === 'string' ? json : '[]')
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-  } catch {
-    return []
-  }
-}
+// Kept importable from here: the services name the links of a post by this module.
+export type { IdeaLinks, PostFrom } from './idea-links'
 
-/** The four scores as they were stored, or null when the row has none that can be read whole. */
-function parseScores(json: unknown): IdeaScores | null {
-  if (typeof json !== 'string') return null
-  try {
-    const value: unknown = JSON.parse(json)
-    if (!isRecord(value)) return null
-    const scores = {} as IdeaScores
-    for (const key of IDEA_SCORE_KEYS) {
-      const entry = value[key]
-      if (!isRecord(entry) || typeof entry.value !== 'number') return null
-      scores[key] = {
-        value: entry.value,
-        reason: typeof entry.reason === 'string' ? entry.reason : ''
-      }
-    }
-    return scores
-  } catch {
-    return null
-  }
-}
-
-/** What a new post says it was made from: an idea, a session of the workbench, the angle chosen there. Each is an id, or absent. */
-export interface PostFrom {
-  ideaId?: unknown
-  sessionId?: unknown
-  angleId?: unknown
-  /** The picture or video the AI suggested with the post, as it was kept when the post was written. */
-  suggestionId?: unknown
-}
-
-/** What links a post to its idea when the post is saved. Implemented here; the handlers that create a post call it through `core.services.studio`. */
-export interface IdeaLinks {
-  /**
-   * Checks what a new post names before the post is made, and returns what records the link once it is: the ids of the post's versions go in.
-   * Null when the post names nothing, or only things that are no longer kept (the post is the owner's work and is saved all the same). An idea or
-   * a session of another product is refused. A post made in a session on a topic keeps the topic as an idea, so there is something to remember it on.
-   */
-  forPost(from: PostFrom, productId: Id): ((opportunityIds: Id[]) => void) | null
+/** What one call of the AI is asked for: new ideas, or a mix of the ideas `mix` names. */
+interface IdeasAsked {
+  wish: string
+  count: number
+  source: 'ai' | 'mix'
+  parents: Id[]
+  mix?: { title: string; detail: string }[]
+  /** What an idea says it came from when the AI did not say. */
+  fallbackNote: string
 }
 
 export class StudioIdeas implements IdeaLinks {
@@ -160,85 +112,14 @@ export class StudioIdeas implements IdeaLinks {
     return found(() => this.core.repos.product(id), 'The product')
   }
 
-  private row(rawId: unknown): Row {
-    const row = this.core.db.prepare('SELECT * FROM studio_ideas WHERE id = ?').get(requireText(rawId, 'The idea')) as Row | undefined
+  private row(rawId: unknown): IdeaRow {
+    const row = this.core.db.prepare('SELECT * FROM studio_ideas WHERE id = ?').get(requireText(rawId, 'The idea')) as IdeaRow | undefined
     if (!row) throw new ApiError('not_found', 'That idea is not kept any more.')
     return row
   }
 
-  /** The rows as ideas, each with its posts and, for a mix, the ideas it was made of that are still kept. */
-  private ideas(rows: Row[]): StudioIdea[] {
-    const ids = rows.map((r) => r.id as string)
-    const marks = (list: readonly string[]): string => list.map(() => '?').join(',')
-
-    const posts = new Map<string, Map<string, IdeaPost>>()
-    if (ids.length > 0) {
-      const channelName = new Map(this.core.repos.listChannels().map((channel) => [channel.id, channelDisplayName(channel)]))
-      const linked = this.core.db
-        .prepare(
-          `SELECT l.idea_id, o.id, COALESCE(o.group_id, o.id) AS post, o.channel_id, o.state, o.scheduled_at, d.title, d.text, g.title AS angle,
-             a.completed_at AS sent_at, a.likes, a.comments, a.views, a.numbers_read_at
-           FROM studio_idea_posts l JOIN opportunities o ON o.id = l.opportunity_id
-           LEFT JOIN drafts d ON d.id = (SELECT x.id FROM drafts x WHERE x.opportunity_id = o.id ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1)
-           LEFT JOIN studio_angles g ON g.id = l.angle_id
-           LEFT JOIN send_actions a ON a.id = ${SENT_ACTION}
-           WHERE l.idea_id IN (${marks(ids)}) AND ${NOT_DELETED} ORDER BY o.created_at, o.rowid`
-        )
-        .all(...ids) as Row[]
-      for (const r of linked) {
-        const ofIdea = posts.get(r.idea_id as string) ?? new Map<string, IdeaPost>()
-        posts.set(r.idea_id as string, ofIdea)
-        const read = typeof r.numbers_read_at === 'string' && (r.likes !== null || r.comments !== null || r.views !== null)
-        const version: IdeaPostVersion = {
-          opportunityId: r.id as string,
-          channel: channelName.get(r.channel_id as string) ?? '',
-          angle: (r.angle as string | null) ?? null,
-          state: r.state as OpportunityState,
-          scheduledAt: (r.scheduled_at as string | null) ?? null,
-          sentAt: (r.sent_at as string | null) ?? null,
-          numbers: read ? { likes: (r.likes as number | null) ?? null, comments: (r.comments as number | null) ?? null, views: (r.views as number | null) ?? null } : null
-        }
-        // The versions of a post for several channels are one post: the first one stands for it, and each is listed under it.
-        const known = ofIdea.get(r.post as string)
-        if (known) {
-          known.versions.push(version)
-          continue
-        }
-        const title = typeof r.title === 'string' && r.title.trim() !== '' ? r.title : typeof r.text === 'string' ? r.text : ''
-        ofIdea.set(r.post as string, {
-          opportunityId: r.id as string,
-          title: plainText(title, MAX_IDEA_TITLE),
-          versions: [version]
-        })
-      }
-    }
-
-    const parentIds = [...new Set(rows.flatMap((r) => parseList(r.parents_json)))]
-    const parentTitle = new Map<string, string>()
-    if (parentIds.length > 0) {
-      for (const r of this.core.db.prepare(`SELECT id, title FROM studio_ideas WHERE id IN (${marks(parentIds)})`).all(...parentIds) as { id: string; title: string }[]) parentTitle.set(r.id, r.title)
-    }
-
-    return rows.map((r) => ({
-      id: r.id as string,
-      productId: r.product_id as string,
-      title: r.title as string,
-      detail: r.detail as string,
-      source: IDEA_SOURCES.find((source) => source === r.source) ?? 'owner',
-      sourceNote: r.source_note as string,
-      parents: parseList(r.parents_json).flatMap((id) => (parentTitle.has(id) ? [{ id, title: parentTitle.get(id) as string }] : [])),
-      scores: parseScores(r.scores_json),
-      platforms: parseList(r.platforms_json),
-      status: IDEA_STATUSES.find((status) => status === r.status) ?? 'new',
-      posts: [...(posts.get(r.id as string)?.values() ?? [])],
-      results: resultsOf([...(posts.get(r.id as string)?.values() ?? [])]),
-      createdAt: r.created_at as string,
-      updatedAt: r.updated_at as string
-    }))
-  }
-
   get(args: { id: Id }): StudioIdea {
-    return this.ideas([this.row(args?.id)])[0]
+    return ideasOfRows(this.core, [this.row(args?.id)])[0]
   }
 
   /** One page of a product's ideas. `counts` say how many each chip would show under the same search. */
@@ -265,8 +146,8 @@ export class StudioIdeas implements IdeaLinks {
     }
     const filter: IdeaFilter = typeof args.status === 'string' && args.status in FILTER ? args.status : 'all'
     const order = ORDER[typeof args.sort === 'string' && args.sort in ORDER ? args.sort : 'newest']
-    const rows = this.core.db.prepare(`SELECT i.* FROM studio_ideas i WHERE ${[...where, FILTER[filter]].join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as Row[]
-    return { total: counts[filter], ideas: this.ideas(rows), counts }
+    const rows = this.core.db.prepare(`SELECT i.* FROM studio_ideas i WHERE ${[...where, FILTER[filter]].join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as IdeaRow[]
+    return { total: counts[filter], ideas: ideasOfRows(this.core, rows), counts }
   }
 
   /** The title keys of a product's ideas: all of them, or only those the owner did not reject. */
@@ -281,83 +162,10 @@ export class StudioIdeas implements IdeaLinks {
    */
   sources(args: { productId: Id }): IdeaSourcesView {
     const product = this.product(args?.productId)
-    const taken = this.keptKeys(product.id, true)
-    const items: IdeaSourceItem[] = []
-    const counts = { feed: 0, words: 0, dates: 0, notes: 0 }
-    const offer = (item: IdeaSourceItem): void => {
-      const key = ideaTitleKey(item.title)
-      if (item.title === '' || taken.has(key) || counts[item.kind] >= SOURCE_ITEMS) return
-      taken.add(key)
-      counts[item.kind] += 1
-      items.push(item)
-    }
-    for (const theme of feedThemesOf(this.core, product.id)) {
-      if (theme.idea.trim() === '') continue
-      offer({
-        kind: 'feed',
-        key: `feed:${ideaTitleKey(theme.name)}`,
-        title: plainText(theme.name, MAX_IDEA_TITLE),
-        detail: plainText(theme.idea, MAX_IDEA_DETAIL),
-        sourceNote: plainText(theme.name, MAX_IDEA_SOURCE_NOTE)
-      })
-    }
-    for (const word of audienceQuestionsOf(this.core, product.id, SOURCE_ITEMS * 2)) {
-      const title = plainText(word.text, MAX_IDEA_TITLE)
-      // The whole of what was said is kept beside a title that had to be cut.
-      offer({
-        kind: 'words',
-        key: `words:${ideaTitleKey(word.text)}`,
-        title,
-        detail: title.endsWith('…') ? plainText(word.text, MAX_IDEA_DETAIL) : '',
-        sourceNote: plainText(word.text, MAX_IDEA_SOURCE_NOTE)
-      })
-    }
-    for (const date of datesAheadOf(this.core, product.id)) {
-      // The day is part of the name: a full moon comes every month, and each one is its own occasion.
-      const title = plainText(`${date.name}, ${date.day}`, MAX_IDEA_TITLE)
-      offer({
-        kind: 'dates',
-        key: `dates:${date.key}`,
-        title,
-        detail: '',
-        sourceNote: title
-      })
-    }
-    for (const note of notesOf(this.core, product.id)) {
-      if (note.used) continue
-      const title = plainText(note.text, MAX_IDEA_TITLE)
-      offer({
-        kind: 'notes',
-        key: `notes:${note.id}`,
-        title,
-        detail: title.endsWith('…') ? plainText(note.text, MAX_IDEA_DETAIL) : '',
-        sourceNote: ''
-      })
-    }
-    return { counts, items }
+    return ideaSources(this.core, product.id, this.keptKeys(product.id, true))
   }
 
   // ───────────── the owner's actions ─────────────
-
-  private insert(
-    productId: Id,
-    idea: {
-      title: string
-      detail: string
-      source: IdeaSource
-      sourceNote: string
-      parents?: Id[]
-      scores?: IdeaScores | null
-      platforms?: string[]
-    }
-  ): Id {
-    const id = newId()
-    const now = this.core.clock.now().toISOString()
-    this.core.db
-      .prepare("INSERT INTO studio_ideas (id, product_id, title, detail, source, source_note, parents_json, scores_json, platforms_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)")
-      .run(id, productId, idea.title, idea.detail, idea.source, idea.sourceNote, JSON.stringify(idea.parents ?? []), idea.scores ? JSON.stringify(idea.scores) : null, JSON.stringify(idea.platforms ?? []), now, now)
-    return id
-  }
 
   private title(raw: unknown): string {
     if (typeof raw !== 'string' || raw.trim() === '') throw new ApiError('invalid_input', 'Give the idea a title.')
@@ -383,7 +191,7 @@ export class StudioIdeas implements IdeaLinks {
     if (args.source !== undefined && args.source !== source) throw new ApiError('invalid_input', "An idea you add is your own, or comes from the Feed, the audience's words or a date ahead.")
     const sourceNote = typeof args.sourceNote === 'string' ? plainText(args.sourceNote, MAX_IDEA_SOURCE_NOTE) : ''
     if (this.keptKeys(product.id, false).has(ideaTitleKey(title))) throw new ApiError('invalid_input', 'You already keep an idea with this title.')
-    const id = this.insert(product.id, { title, detail, source, sourceNote })
+    const id = insertIdea(this.core, product.id, { title, detail, source, sourceNote })
     this.core.events.changed('studio')
     return this.get({ id })
   }
@@ -412,65 +220,7 @@ export class StudioIdeas implements IdeaLinks {
   }
 
   forPost(from: PostFrom, productId: Id): ((opportunityIds: Id[]) => void) | null {
-    const named = (value: unknown, what: string): string | null => {
-      if (value === undefined || value === null || value === '') return null
-      if (typeof value !== 'string') throw new ApiError('invalid_input', `${what} of a post is named by its id.`)
-      return value
-    }
-    const ideaId = named(from.ideaId, 'The idea')
-    const sessionId = named(from.sessionId, 'The session')
-    const angleId = named(from.angleId, 'The angle')
-    const session =
-      sessionId === null
-        ? undefined
-        : (this.core.db.prepare('SELECT id, product_id, idea_id, title FROM studio_sessions WHERE id = ?').get(sessionId) as
-            | {
-                id: string
-                product_id: string
-                idea_id: string | null
-                title: string
-              }
-            | undefined)
-    if (session && session.product_id !== productId) throw new ApiError('invalid_input', 'This session belongs to another product.')
-    // The post names its idea; a post made in a session on an idea has that idea even when only the session is named.
-    const wanted = ideaId ?? session?.idea_id ?? null
-    const idea = wanted === null ? undefined : (this.core.db.prepare('SELECT id, product_id FROM studio_ideas WHERE id = ?').get(wanted) as { id: string; product_id: string } | undefined)
-    if (idea && idea.product_id !== productId) throw new ApiError('invalid_input', 'This idea belongs to another product.')
-    if (!idea && !session) return null
-    // An angle is remembered only as an angle of that session.
-    const angle = session && angleId !== null ? (this.core.db.prepare('SELECT id FROM studio_angles WHERE id = ? AND session_id = ?').get(angleId, session.id) as { id: string } | undefined) : undefined
-    // A suggestion is remembered only as one of this product's; one that is gone (or another product's) is left out, and the post is saved all the same.
-    const suggestionId = named(from.suggestionId, 'The suggestion')
-    const suggestion = suggestionId === null ? undefined : (this.core.db.prepare('SELECT id FROM studio_suggestions WHERE id = ? AND product_id = ?').get(suggestionId, productId) as { id: string } | undefined)
-    return (opportunityIds) => {
-      const now = this.core.clock.now().toISOString()
-      const link = this.core.db.prepare('INSERT OR IGNORE INTO studio_idea_posts (idea_id, opportunity_id, session_id, angle_id, suggestion_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      this.core.db.transaction(() => {
-        const sessionNow = session ? (this.core.db.prepare('SELECT id, idea_id, title FROM studio_sessions WHERE id = ?').get(session.id) as { id: string; idea_id: string | null; title: string } | undefined) : undefined
-        let target = idea && this.core.db.prepare('SELECT 1 FROM studio_ideas WHERE id = ?').get(idea.id) ? idea.id : null
-        // A session on a topic has no idea to remember the post on. The topic became a post, so it is kept as the owner's idea from here on (or
-        // joined to the idea they already keep under that name), and the session is a session on it.
-        if (target === null && !idea && sessionNow) {
-          const key = ideaTitleKey(sessionNow.title)
-          const same = (this.core.db.prepare("SELECT id, title FROM studio_ideas WHERE product_id = ? AND status <> 'rejected'").all(productId) as { id: string; title: string }[]).find((row) => ideaTitleKey(row.title) === key)
-          target =
-            same?.id ??
-            this.insert(productId, {
-              title: plainText(sessionNow.title, MAX_IDEA_TITLE),
-              detail: '',
-              source: 'owner',
-              sourceNote: ''
-            })
-          this.core.db.prepare('UPDATE studio_sessions SET idea_id = ? WHERE id = ?').run(target, sessionNow.id)
-        }
-        // The idea may have been removed while the post was being saved: then there is nothing to link.
-        if (target === null) return
-        const angleNow = angle && this.core.db.prepare('SELECT 1 FROM studio_angles WHERE id = ?').get(angle.id) ? angle.id : null
-        const suggestionNow = suggestion && this.core.db.prepare('SELECT 1 FROM studio_suggestions WHERE id = ?').get(suggestion.id) ? suggestion.id : null
-        for (const id of opportunityIds) link.run(target, id, sessionNow?.id ?? null, angleNow, suggestionNow, now)
-      })()
-      this.core.events.changed('studio')
-    }
+    return linkForPost(this.core, from, productId)
   }
 
   // ───────────── the AI proposes ─────────────
@@ -517,66 +267,48 @@ export class StudioIdeas implements IdeaLinks {
     )
   }
 
-  private async ask(
-    product: Product,
-    request: {
-      wish: string
-      count: number
-      source: 'ai' | 'mix'
-      parents: Id[]
-      mix?: { title: string; detail: string }[]
-      fallbackNote: string
-    }
-  ): Promise<IdeasMade> {
+  private async ask(product: Product, request: IdeasAsked): Promise<IdeasMade> {
     const engine = await readyEngine(this.core)
     const knowledge = studioKnowledge(this.core, product.id)
     // The honesty of an idea is judged against the approved statements: without any there is nothing true to build a post on.
     if (knowledge.approved.length === 0) throw new ApiError('no_knowledge', 'There is no approved product knowledge yet. Approve claims in the product passport first.')
+    const answer = await this.proposed(engine, product.id, knowledge, request)
+    // The owner may have added an idea while the AI worked: what is kept now decides, not what was kept when it was asked.
+    const kept = this.keptKeys(product.id, false)
+    const fresh = answer.ideas.filter((idea) => !kept.has(ideaTitleKey(idea.title)))
+    const ids = this.core.db.transaction(() => fresh.map((idea) => insertIdea(this.core, product.id, { ...idea, source: request.source, parents: request.parents })))()
+    this.core.log.info('studio', `${ids.length} idea(s) for posts were proposed${request.source === 'mix' ? ' from a mix' : ''}`)
+    this.core.events.changed('studio')
+    // In the order the AI gave them.
+    const made = new Map(ideasByIds(this.core, ids).map((idea) => [idea.id, idea]))
+    return {
+      ideas: ids.flatMap((id) => made.get(id) ?? []),
+      repeated: answer.repeated + (answer.ideas.length - fresh.length)
+    }
+  }
+
+  /** The one call of the AI, and its answer checked against what the owner keeps. Nothing is stored here. */
+  private async proposed(engine: AiEngine, productId: Id, knowledge: StudioKnowledge, request: IdeasAsked): Promise<{ ideas: IdeaDraft[]; repeated: number }> {
     const context = {
       count: request.count,
-      kept: this.keptKeys(product.id, false),
+      kept: this.keptKeys(productId, false),
       platforms: [...new Set(knowledge.channels.map((channel) => channel.platform))],
       prohibited: knowledge.prohibited,
       fallbackNote: request.fallbackNote
     }
-    let answer: { ideas: IdeaDraft[]; repeated: number }
+    const task = ideaPrompt({
+      productId,
+      knowledge,
+      wish: request.wish,
+      count: request.count,
+      language: this.core.settings.app().language,
+      mix: request.mix
+    })
     try {
-      answer = await askWithRepair(
-        engine,
-        ideaPrompt({
-          productId: product.id,
-          knowledge,
-          wish: request.wish,
-          count: request.count,
-          language: this.core.settings.app().language,
-          mix: request.mix
-        }),
-        (raw) => readIdeas(raw, context),
-        {}
-      )
+      return await askWithRepair(engine, task, (raw) => readIdeas(raw, context), {})
     } catch (error) {
       if (error instanceof AiError) throw new ApiError('proposal_failed', error.message)
       throw error
-    }
-    // The owner may have added an idea while the AI worked: what is kept now decides, not what was kept when it was asked.
-    const kept = this.keptKeys(product.id, false)
-    const fresh = answer.ideas.filter((idea) => !kept.has(ideaTitleKey(idea.title)))
-    const ids = this.core.db.transaction(() =>
-      fresh.map((idea) =>
-        this.insert(product.id, {
-          ...idea,
-          source: request.source,
-          parents: request.parents
-        })
-      )
-    )()
-    this.core.log.info('studio', `${ids.length} idea(s) for posts were proposed${request.source === 'mix' ? ' from a mix' : ''}`)
-    this.core.events.changed('studio')
-    // In the order the AI gave them.
-    const made = new Map(this.ideas(ids.length > 0 ? (this.core.db.prepare(`SELECT * FROM studio_ideas WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Row[]) : []).map((idea) => [idea.id, idea]))
-    return {
-      ideas: ids.flatMap((id) => made.get(id) ?? []),
-      repeated: answer.repeated + (answer.ideas.length - fresh.length)
     }
   }
 }

@@ -15,8 +15,9 @@ export class EventBus {
     for (const listener of [...this.listeners]) {
       try {
         listener(event)
-      } catch {
-        // A broken listener must never break the core.
+      } catch (error) {
+        // A broken listener must never break the core. The log is not used here: writing to it sends an event, to the same listener.
+        console.error(`A listener failed on the event "${event.type}":`, error)
       }
     }
   }

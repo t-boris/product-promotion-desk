@@ -17,7 +17,10 @@ import {
   type StoryLabel,
   type StoryStance
 } from './research'
+import { regionKey, researchRegions } from './research-regions'
 import type { Id } from './types'
+
+export { regionKey, researchRegions } from './research-regions'
 
 export type InclusionFilter = 'included' | 'all' | 'excluded'
 export type OriginFilter = 'all' | 'reply' | 'found' | EvidenceOrigin
@@ -156,65 +159,51 @@ export function suggestAssumptionState(forCount: number, againstCount: number): 
   return 'mixed'
 }
 
-/** One spelling of a region name: composed Unicode form, single inner spaces, no outer ones. */
-function regionName(region: string): string {
-  return region.normalize('NFC').replace(/\s+/gu, ' ').trim()
+/** `*` matches every region. The empty filter matches only a story whose region is unknown, and such a story never matches a named region. */
+function matchesRegion(story: AnalysisStory, region: string): boolean {
+  return region === '*' || regionKey(story.evidence.region) === regionKey(region)
 }
 
-/**
- * The one identity of a region for the filter options, the filter itself and every count.
- * The same name typed in another Unicode form, letter case or spacing is the same region.
- * Lower-casing is locale-independent, so the key does not depend on the computer's language.
- */
-export function regionKey(region: string): string {
-  return regionName(region).toLowerCase()
+function matchesOrigin(story: AnalysisStory, wanted: OriginFilter): boolean {
+  if (wanted === 'all') return true
+  const origin = effectiveStoryOrigin(story)
+  return wanted === 'found' ? origin === 'web_search' || origin === 'community' : origin === wanted
 }
 
-/** One display spelling for every normalized region, including an explicit unknown key. */
-export function researchRegions(stories: AnalysisStory[]): string[] {
-  const names = new Map<string, string>()
-  for (const story of stories) {
-    const region = regionName(story.evidence.region)
-    const key = regionKey(region)
-    if (!names.has(key)) names.set(key, region)
+function matchesPayment(story: AnalysisStory, payment: PaymentFilter): boolean {
+  return payment === 'all' || (hasClassification(story, 'payment') && story.payment === payment)
+}
+
+function matchesLabels(story: AnalysisStory, labels: LabelsFilter): boolean {
+  switch (labels) {
+    case 'unconfirmed':
+      return storyHasUnconfirmed(story)
+    case 'confirmed':
+      return !storyHasUnconfirmed(story) && !storyLabelsPending(story)
+    case 'pending':
+      return storyLabelsPending(story)
+    default:
+      return true
   }
-  return [...names.values()].sort()
+}
+
+function matchesQuestionVersion(story: AnalysisStory, version: QuestionVersionFilter): boolean {
+  if (version === 'all') return true
+  const versions = storyVersions(story)
+  return version === 'unknown' ? versions.length === 0 : versions.includes(version)
 }
 
 /**
  * Matches all non-inclusion filters. Stories without a region NEVER match a named region such as Miami.
  */
 export function matchesNonInclusionFilters(story: AnalysisStory, filters: ResearchFilters): boolean {
-  if (filters.region !== '*') {
-    const region = regionKey(story.evidence.region)
-    if (regionKey(filters.region) === '') {
-      if (region !== '') return false
-    } else if (region !== regionKey(filters.region)) {
-      return false
-    }
-  }
-  if (filters.origin !== 'all') {
-    const origin = effectiveStoryOrigin(story)
-    if (filters.origin === 'found') {
-      if (origin !== 'web_search' && origin !== 'community') return false
-    } else if (origin !== filters.origin) {
-      return false
-    }
-  }
-  if (filters.payment !== 'all' && (!hasClassification(story, 'payment') || story.payment !== filters.payment)) return false
-  const scoped = versionScopedStory(story, filters.questionVersion)
-  if (filters.labels === 'unconfirmed' && !storyHasUnconfirmed(scoped)) return false
-  if (filters.labels === 'confirmed' && (storyHasUnconfirmed(scoped) || storyLabelsPending(scoped))) return false
-  if (filters.labels === 'pending' && !storyLabelsPending(scoped)) return false
-  if (filters.questionVersion !== 'all') {
-    const versions = storyVersions(story)
-    if (filters.questionVersion === 'unknown') {
-      if (versions.length !== 0) return false
-    } else if (!versions.includes(filters.questionVersion)) {
-      return false
-    }
-  }
-  return true
+  return (
+    matchesRegion(story, filters.region) &&
+    matchesOrigin(story, filters.origin) &&
+    matchesPayment(story, filters.payment) &&
+    matchesLabels(versionScopedStory(story, filters.questionVersion), filters.labels) &&
+    matchesQuestionVersion(story, filters.questionVersion)
+  )
 }
 
 export function matchesResearchFilters(story: AnalysisStory, filters: ResearchFilters): boolean {

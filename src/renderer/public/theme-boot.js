@@ -12,7 +12,8 @@
     var root = document.documentElement
     if (typeof hint.theme === 'string' && THEMES.indexOf(hint.theme) !== -1) root.setAttribute('data-theme', hint.theme)
     if (hint.animatedBackground === true && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) root.setAttribute('data-animated', 'on')
-  } catch {
-    // No storage, or a damaged value.
+  } catch (error) {
+    // No storage, or a damaged value: the page stays as it is.
+    window.console.warn('The appearance was not read before the start:', error)
   }
 })()

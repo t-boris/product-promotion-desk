@@ -8,7 +8,7 @@
 // Tags are the product's own labels across its channels, shown in the application: they are written in English, like every other text of the AI that belongs to no one channel.
 
 import { ApiError } from '../../shared/api'
-import type { FeedPeriod, Finding, FindingTag, Id, TagsView } from '../../shared/types'
+import type { FeedPeriod, Finding, FindingTag, Id, Product, TagsView } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { appLanguageRule, askWithRepair, fence, holdsCredential, isRecord, oneLine, type Parsed } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
@@ -103,6 +103,17 @@ export function tagPrompt(input: TagInput): AiTask {
   return { label: 'feed.tag', title: 'Tagging the posts', subject: input.productId, timeoutMs: TAG_TIMEOUT_MS, prompt }
 }
 
+/** The usable tags the AI gave to one post, each once, at most three. */
+function tagNames(value: unknown): string[] {
+  const names: string[] = []
+  for (const candidate of Array.isArray(value) ? value : []) {
+    const name = normalizeTag(candidate)
+    if (name !== null && !names.includes(name)) names.push(name)
+    if (names.length >= MAX_TAGS_PER_POST) break
+  }
+  return names
+}
+
 /** Reads and checks the answer: unknown posts are dropped, names are made plain, at most three each, a post once. A problem is handed back for one repair. */
 export function readTags(raw: unknown, input: TagInput): Parsed<Tagged> {
   if (!isRecord(raw) || !Array.isArray(raw.posts)) return { ok: false, error: 'The answer must be a JSON object with "posts": a list of {"post": "p1", "tags": ["..."]}.' }
@@ -112,13 +123,7 @@ export function readTags(raw: unknown, input: TagInput): Parsed<Tagged> {
     if (!isRecord(entry) || typeof entry.post !== 'string') continue
     const post = byKey.get(entry.post.trim().toLowerCase())
     if (!post || tagged.has(post.id)) continue
-    const names: string[] = []
-    for (const candidate of Array.isArray(entry.tags) ? entry.tags : []) {
-      const name = normalizeTag(candidate)
-      if (name !== null && !names.includes(name)) names.push(name)
-      if (names.length >= MAX_TAGS_PER_POST) break
-    }
-    tagged.set(post.id, names)
+    tagged.set(post.id, tagNames(entry.tags))
   }
   // An answer that covers less than half of the posts was cut off: ask again rather than keep it.
   if (tagged.size * 2 < input.posts.length) return { ok: false, error: `Only ${tagged.size} of ${input.posts.length} posts were tagged. Give every post (by its id like p3) one to ${MAX_TAGS_PER_POST} tags.` }
@@ -161,22 +166,7 @@ export class FindingTags {
     for (let batch = 0; batch < TAG_MAX_BATCHES; batch++) {
       const posts = this.untagged(productId, TAG_BATCH)
       if (posts.length === 0) break
-      const channels = new Map<Id, string>()
-      for (const f of posts) if (!channels.has(f.channelId)) channels.set(f.channelId, this.core.repos.channel(f.channelId).target)
-      const input: TagInput = {
-        productId,
-        product: { name: product.name, description: product.description ?? '' },
-        vocabulary: this.vocabulary(productId),
-        posts: posts.map((f, i) => ({
-          key: `p${i + 1}`,
-          id: f.id,
-          channel: channels.get(f.channelId) ?? '',
-          title: oneLine(f.title, 140),
-          note: oneLine(f.relation, 140),
-          about: f.readAt !== null ? oneLine(f.about, 200) : '',
-          topics: f.readAt !== null ? f.topics.slice(0, 3).map((t) => oneLine(t.topic, 60)) : []
-        }))
-      }
+      const input = this.inputFor(product, posts)
       let answer: Tagged
       try {
         answer = await this.ai.tag(engine, input)
@@ -193,6 +183,25 @@ export class FindingTags {
     this.core.log.info('pipeline', `The AI tagged ${tagged} noted post${tagged === 1 ? '' : 's'} of the Feed.`)
     if (tagged > 0) this.findings.notify()
     return { tagged, left: this.untaggedCount(productId) }
+  }
+
+  private inputFor(product: Product, posts: Finding[]): TagInput {
+    const channels = new Map<Id, string>()
+    for (const f of posts) if (!channels.has(f.channelId)) channels.set(f.channelId, this.core.repos.channel(f.channelId).target)
+    return {
+      productId: product.id,
+      product: { name: product.name, description: product.description ?? '' },
+      vocabulary: this.vocabulary(product.id),
+      posts: posts.map((f, i) => ({
+        key: `p${i + 1}`,
+        id: f.id,
+        channel: channels.get(f.channelId) ?? '',
+        title: oneLine(f.title, 140),
+        note: oneLine(f.relation, 140),
+        about: f.readAt !== null ? oneLine(f.about, 200) : '',
+        topics: f.readAt !== null ? f.topics.slice(0, 3).map((t) => oneLine(t.topic, 60)) : []
+      }))
+    }
   }
 
   /** Keeps what the AI gave: the tags that are new, and the posts' links to them. Returns how many posts were gone through. */

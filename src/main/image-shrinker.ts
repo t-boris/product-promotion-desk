@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { nativeImage } from 'electron'
+import { nativeImage, type NativeImage } from 'electron'
 import type { ImageShrinker } from '../core/ports'
 
 const QUALITIES = [88, 78, 68, 56, 44]
@@ -12,6 +12,15 @@ const QUALITIES = [88, 78, 68, 56, 44]
 const SCALE_STEP = 0.8
 const MAX_ROUNDS = 8
 const MIN_SIDE = 160
+
+/** The picture as a JPEG of the best quality that fits into `maxBytes`; null when none does. */
+function jpegWithin(picture: NativeImage, maxBytes: number): Buffer | null {
+  for (const quality of QUALITIES) {
+    const bytes = picture.toJPEG(quality)
+    if (bytes.length <= maxBytes) return bytes
+  }
+  return null
+}
 
 export class ElectronImageShrinker implements ImageShrinker {
   async shrink(source: string, maxBytes: number, outDir: string): Promise<string> {
@@ -23,14 +32,12 @@ export class ElectronImageShrinker implements ImageShrinker {
       const side = Math.round(width * scale)
       if (round > 0 && Math.min(side, Math.round(height * scale)) < MIN_SIDE) break
       const current = scale === 1 ? original : original.resize({ width: side, quality: 'best' })
-      for (const quality of QUALITIES) {
-        const bytes = current.toJPEG(quality)
-        if (bytes.length <= maxBytes) {
-          await mkdir(outDir, { recursive: true })
-          const path = join(outDir, `picture-${Math.round(maxBytes / 1024)}kb.jpg`)
-          await writeFile(path, bytes)
-          return path
-        }
+      const bytes = jpegWithin(current, maxBytes)
+      if (bytes) {
+        await mkdir(outDir, { recursive: true })
+        const path = join(outDir, `picture-${Math.round(maxBytes / 1024)}kb.jpg`)
+        await writeFile(path, bytes)
+        return path
       }
       scale *= SCALE_STEP
     }

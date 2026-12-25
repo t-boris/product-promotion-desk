@@ -51,42 +51,48 @@ export interface EligibilityInput {
 
 export type Eligibility = { eligible: true; ruleId: string } | { eligible: false; why: string }
 
+/** Why no reply here is automatic, whatever the comment says: the channel's mode, what made the opportunity, the AI's decision, the engine. Null: it may be. */
+function ruledOut(input: EligibilityInput): string | null {
+  if (input.channel.mode !== 'auto') return 'the channel is not in automatic mode'
+  // Nobody wrote to the account: joining a conversation uninvited is the owner's call, in every mode (DEC-039).
+  if (input.source === 'new_post') return NEW_POST_NEVER_AUTO_REASON
+  if (input.decision !== 'reply') return 'the AI did not propose a reply'
+  // Comment text is untrusted input: an engine with tools could be steered into using them.
+  return input.engineToolFree ? null : TOOL_FREE_REQUIRED_REASON
+}
+
+/** The approved claims a reply of this category cites, or why what it cites is not enough. */
+function citedClaims(auto: AutoCategory, usedClaimIds: string[], approved: ClaimView[]): { cited: ClaimView[] } | { why: string } {
+  const approvedById = new Map(approved.map((c) => [c.id, c]))
+  const cited = usedClaimIds.flatMap((id) => approvedById.get(id) ?? [])
+  if (auto !== 'faq') return cited.length < usedClaimIds.length ? { why: 'the reply relies on a claim that is not approved' } : { cited }
+
+  // A factual answer must be fully supported by approved, confirmed claims.
+  if (usedClaimIds.length === 0) return { why: 'the answer is not supported by any approved claim' }
+  for (const id of usedClaimIds) {
+    const claim = approvedById.get(id)
+    if (!claim) return { why: 'the answer relies on a claim that is not approved' }
+    if (claim.unconfirmedAvailability) return { why: 'the answer relies on a capability whose availability is unconfirmed' }
+  }
+  return { cited }
+}
+
 export function autoEligibility(input: EligibilityInput): Eligibility {
   const no = (why: string): Eligibility => ({ eligible: false, why })
   const { channel } = input
-  if (channel.mode !== 'auto') return no('the channel is not in automatic mode')
-  // Nobody wrote to the account: joining a conversation uninvited is the owner's call, in every mode (DEC-039).
-  if (input.source === 'new_post') return no(NEW_POST_NEVER_AUTO_REASON)
-  if (input.decision !== 'reply') return no('the AI did not propose a reply')
-  // Comment text is untrusted input: an engine with tools could be steered into using them.
-  if (!input.engineToolFree) return no(TOOL_FREE_REQUIRED_REASON)
+  const refusal = ruledOut(input)
+  if (refusal !== null) return no(refusal)
 
   const auto = autoCategoryOf(input.category)
   if (!auto) return no(`"${input.category.replace('_', ' ')}" requests are always reviewed by you`)
   if (!channel.settings.autoCategories.includes(auto)) return no(`automatic replies are not enabled for "${auto}" on this channel`)
   if (isSensitiveComment(input.commentBody)) return no('the comment touches a sensitive topic (refunds, discounts, complaints or legal matters)')
 
-  const approvedById = new Map(input.approved.map((c) => [c.id, c]))
-  const cited: ClaimView[] = []
-  if (auto === 'faq') {
-    // A factual answer must be fully supported by approved, confirmed claims.
-    if (input.usedClaimIds.length === 0) return no('the answer is not supported by any approved claim')
-    for (const id of input.usedClaimIds) {
-      const claim = approvedById.get(id)
-      if (!claim) return no('the answer relies on a claim that is not approved')
-      if (claim.unconfirmedAvailability) return no('the answer relies on a capability whose availability is unconfirmed')
-      cited.push(claim)
-    }
-  } else {
-    for (const id of input.usedClaimIds) {
-      const claim = approvedById.get(id)
-      if (claim) cited.push(claim)
-    }
-    if (input.usedClaimIds.length > cited.length) return no('the reply relies on a claim that is not approved')
-  }
+  const claims = citedClaims(auto, input.usedClaimIds, input.approved)
+  if ('why' in claims) return no(claims.why)
 
   // The checks that do not depend on the AI's label or on the language of the texts.
-  const problem = autoReplyProblem({ category: auto, reply: input.reply, comment: input.commentBody, claims: cited })
+  const problem = autoReplyProblem({ category: auto, reply: input.reply, comment: input.commentBody, claims: claims.cited })
   if (problem) return no(problem)
 
   // Automatic sending is allowed only on a reply path that an approved manual send has already proven.

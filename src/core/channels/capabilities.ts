@@ -55,29 +55,33 @@ export function statusOf(capabilities: Capability[], key: CapabilityKey): Capabi
   return find(capabilities, key)?.status ?? null
 }
 
+/** What a connector said of one capability, in the stored form: a status it is not known by, or no report at all, needs checking. */
+function reportedState(reported: Capability | undefined): Pick<Capability, 'status' | 'detail'> {
+  if (!reported) return { status: 'needs_check', detail: 'The connector did not report this capability.' }
+  return {
+    status: STATUSES.includes(reported.status) ? reported.status : 'needs_check',
+    detail: typeof reported.detail === 'string' ? reported.detail.trim() : ''
+  }
+}
+
+/** A sending ability a connector calls verified without a send that proved it: it still needs checking, and the detail says what confirms it. */
+function awaitingFirstSend(detail: string): Pick<Capability, 'status' | 'detail'> {
+  return { status: 'needs_check', detail: detail ? `${detail} ${CONFIRMED_BY_FIRST_SEND}` : CONFIRMED_BY_FIRST_SEND }
+}
+
 /**
  * Turns a connector's assessment into the stored capability list: all keys present, nothing claimed that was not
  * observed. `previous` carries proof from earlier authorized sends, which a later read-only check cannot disprove.
  */
 export function normalizeAssessment(previous: Capability[], assessed: Capability[], at: IsoTime): Capability[] {
   return CAPABILITY_KEYS.map((key): Capability => {
-    const reported = find(assessed, key)
+    const state = reportedState(find(assessed, key))
+    if (!isSendingKey(key)) return { key, ...state, checkedAt: at }
+
     const prior = find(previous, key)
-    const provenBySend = isSendingKey(key) && prior?.status === 'verified'
-
-    let status: CapabilityStatus = reported && STATUSES.includes(reported.status) ? reported.status : 'needs_check'
-    let detail = typeof reported?.detail === 'string' ? reported.detail.trim() : ''
-    if (!reported) detail = 'The connector did not report this capability.'
-
-    if (isSendingKey(key) && status === 'verified') {
-      if (provenBySend && prior) return prior
-      status = 'needs_check'
-      detail = `${detail ? `${detail.replace(/\s*$/, '')} ` : ''}${CONFIRMED_BY_FIRST_SEND}`
-    }
     // A form that merely loads says nothing against an ability a real send already proved.
-    if (provenBySend && prior && status === 'needs_check') return prior
-
-    return { key, status, detail, checkedAt: at }
+    if (prior?.status === 'verified' && (state.status === 'verified' || state.status === 'needs_check')) return prior
+    return { key, ...(state.status === 'verified' ? awaitingFirstSend(state.detail) : state), checkedAt: at }
   })
 }
 

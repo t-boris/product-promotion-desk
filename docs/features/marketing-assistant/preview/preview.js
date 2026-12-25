@@ -138,6 +138,39 @@
     return hit;
   }
 
+  // What the stories for and against say about an assumption; fewer than three say nothing yet.
+  function verdict(pro, con) {
+    if (pro + con === 0) return { label: 'Нет данных', tone: '' };
+    if (pro + con < 3) return { label: 'Недостаточно данных', tone: '' };
+    return con > pro ? { label: 'Оспорено', tone: ' badge-warn' } : { label: 'Подтверждено', tone: ' badge-good' };
+  }
+  function assumptionRow(text, sides, customers) {
+    var says = verdict(sides[0], sides[1]);
+    var tr = make('tr');
+    tr.appendChild(make('td', '', text));
+    tr.appendChild(make('td', '', String(sides[0])));
+    tr.appendChild(make('td', '', String(sides[1])));
+    var state = make('td');
+    state.appendChild(make('span', 'badge' + says.tone, says.label));
+    tr.appendChild(state);
+    tr.appendChild(make('td', '', String(customers)));
+    return tr;
+  }
+  function storyRow(story, number) {
+    var row = make('div', 'record');
+    row.id = 'story-' + number;
+    var title = make('p');
+    title.appendChild(make('b', '', 'История ' + number + '. '));
+    title.appendChild(document.createTextNode(story[0]));
+    row.appendChild(title);
+    row.appendChild(make('p', 'muted', story[1] + (story[2] ? ' · ' + story[2] + ' предположение об уборке' : ' · о помощи на месте')));
+    return row;
+  }
+  function shownNote(data) {
+    if (data.stories === 0) return 'Истории пока не собраны.';
+    return data.list.length < data.stories ? 'В превью показано ' + data.list.length + ' из ' + data.stories + '.' : '';
+  }
+
   function drawStudy() {
     var data = DATA[current] || EMPTY;
     var customers = CUSTOMERS[current] || [0, 0, 0];
@@ -146,36 +179,11 @@
     });
     var body = el('assume-rows');
     body.textContent = '';
-    ASSUMPTIONS.forEach(function (text, i) {
-      var pro = data.rows[i][0];
-      var con = data.rows[i][1];
-      var sides = pro + con;
-      var label = sides === 0 ? 'Нет данных' : sides < 3 ? 'Недостаточно данных' : con > pro ? 'Оспорено' : 'Подтверждено';
-      var tone = sides < 3 ? '' : con > pro ? ' badge-warn' : ' badge-good';
-      var tr = make('tr');
-      tr.appendChild(make('td', '', text));
-      tr.appendChild(make('td', '', String(pro)));
-      tr.appendChild(make('td', '', String(con)));
-      var state = make('td');
-      state.appendChild(make('span', 'badge' + tone, label));
-      tr.appendChild(state);
-      tr.appendChild(make('td', '', String(customers[i])));
-      body.appendChild(tr);
-    });
+    ASSUMPTIONS.forEach(function (text, i) { body.appendChild(assumptionRow(text, data.rows[i], customers[i])); });
     var list = el('story-rows');
     list.textContent = '';
-    data.list.forEach(function (key, i) {
-      var story = STORIES[key];
-      var row = make('div', 'record');
-      row.id = 'story-' + (i + 1);
-      var title = make('p');
-      title.appendChild(make('b', '', 'История ' + (i + 1) + '. '));
-      title.appendChild(document.createTextNode(story[0]));
-      row.appendChild(title);
-      row.appendChild(make('p', 'muted', story[1] + (story[2] ? ' · ' + story[2] + ' предположение об уборке' : ' · о помощи на месте')));
-      list.appendChild(row);
-    });
-    el('story-more').textContent = data.stories === 0 ? 'Истории пока не собраны.' : data.list.length < data.stories ? 'В превью показано ' + data.list.length + ' из ' + data.stories + '.' : '';
+    data.list.forEach(function (key, i) { list.appendChild(storyRow(STORIES[key], i + 1)); });
+    el('story-more').textContent = shownNote(data);
     el('plan').open = current === 'created' || current === 'plan';
     el('plan-fields').disabled = current === 'search';
   }

@@ -114,6 +114,26 @@ export function followersOpenedScript(handle: string): string {
 })()`
 }
 
+/** Looks for the count of followers until the header is drawn: a page that refuses for another reason than a missing control is not looked at again. */
+async function findFollowersControl(page: BrowserPage, handle: string, sleep: (ms: number) => Promise<void>): Promise<Found> {
+  let found: Found = { ok: false, reason: 'no_control' }
+  for (let look = 0; look < LOOKS; look++) {
+    if (look > 0) await sleep(LOOK_GAP_MS)
+    found = (await page.read<Found | undefined>(followersControlScript(handle))) ?? { ok: false, reason: 'no_control' }
+    if (found.ok || found.reason !== 'no_control') break
+  }
+  return found
+}
+
+/** Whether the list opened within a few looks after the press. */
+async function listOpened(page: BrowserPage, handle: string, sleep: (ms: number) => Promise<void>): Promise<boolean> {
+  for (let look = 0; look < LOOKS; look++) {
+    await sleep(LOOK_GAP_MS)
+    if ((await page.read<{ ok: boolean } | undefined>(followersOpenedScript(handle)))?.ok === true) return true
+  }
+  return false
+}
+
 /**
  * Opens the list of followers on the account's own profile, which the page already shows: finds the count of followers, presses it once with the
  * browser's own mouse, and says whether a list opened. Called once in a reading; it never presses a second time and never presses anything else.
@@ -121,19 +141,10 @@ export function followersOpenedScript(handle: string): string {
  */
 export async function openFollowersList(page: BrowserPage, options: { handle: string; hosts: string[]; sleep: (ms: number) => Promise<void> }): Promise<FollowersPressOutcome> {
   const { handle, hosts, sleep } = options
-  let found: Found = { ok: false, reason: 'no_control' }
-  for (let look = 0; look < LOOKS; look++) {
-    if (look > 0) await sleep(LOOK_GAP_MS)
-    found = (await page.read<Found | undefined>(followersControlScript(handle))) ?? { ok: false, reason: 'no_control' }
-    if (found.ok || found.reason !== 'no_control') break
-  }
+  const found = await findFollowersControl(page, handle, sleep)
   if (!found.ok || !found.ref || !found.by) return { opened: false, reason: found.reason ?? 'no_control' }
   const pressed = await page.pageStep({ do: 'click', ref: found.ref }, hosts)
   // Nothing reached the page: the control left it between the look and the press, or the page is not the platform's any more.
   if (pressed.status === 'not_found' || pressed.status === 'wrong_host') return { opened: false, reason: 'no_control' }
-  for (let look = 0; look < LOOKS; look++) {
-    await sleep(LOOK_GAP_MS)
-    if ((await page.read<{ ok: boolean } | undefined>(followersOpenedScript(handle)))?.ok === true) return { opened: true, by: found.by }
-  }
-  return { opened: false, reason: 'not_opened' }
+  return (await listOpened(page, handle, sleep)) ? { opened: true, by: found.by } : { opened: false, reason: 'not_opened' }
 }

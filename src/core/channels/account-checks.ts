@@ -59,6 +59,15 @@ const passedAs = (seen: SeenIdentity): string => `The browser acts as "${describ
 export const ONLY_WATCHED = 'This page is only watched: nothing is posted here, so there is no profile to check.'
 const keptAs = (seen: SeenIdentity): string => `The browser acts as "${describeIdentity(seen)}": kept as the profile this channel posts as.`
 
+/** What a check was made with, as its record needs it. */
+interface CheckRun {
+  accountId: string
+  /** The session's identity count from before the check. */
+  epoch: number
+  hosts: string[]
+  log: (line: string) => void
+}
+
 export class AccountCheckService {
   /** The checks that passed, by channel: trusted for half an hour, while the account's session moved by no sign-in, sign-out or switch page (DEC-038). */
   private readonly passes = new Map<string, { accountId: string; at: number; epoch: number }>()
@@ -240,12 +249,12 @@ export class AccountCheckService {
     // A run stopped while its check worked (the owner's Stop, or a look that gave way to the owner's post) keeps nothing: only a check that was let
     // finish is trusted for the next half hour, and a look stopped part of the way may not have seen what it says it saw.
     if (input.signal?.aborted) throw new AiError('cancelled', 'The account check was stopped.')
-    this.record(channel, verdict, epoch, account.id, hosts, log)
+    this.record(channel, verdict, { accountId: account.id, epoch, hosts, log })
     return verdict
   }
 
   /** Keeps how the check ended: the channel shows it, and a pass is trusted for half an hour. A skipped check changes nothing that is kept. */
-  private record(channel: Channel, verdict: AccountCheckVerdict, epoch: number, accountId: string, hosts: string[], log: (line: string) => void): void {
+  private record(channel: Channel, verdict: AccountCheckVerdict, { accountId, epoch, hosts, log }: CheckRun): void {
     const now = this.core.clock.now()
     if (!verdict.passed) {
       this.passes.delete(channel.id)

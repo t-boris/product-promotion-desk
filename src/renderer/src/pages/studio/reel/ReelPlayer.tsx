@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentPropsWithRef } from 'react'
 import type { ReelFile } from '../../../../../shared/reel'
 import { usePlayback } from '../../../pictures/use-playback'
 import { CANNOT_PLAY, LOADING_THE_VIDEO, loadedPercent, pictureProblem, type PieceReader } from '../../../pictures/video-source'
@@ -18,18 +18,30 @@ export interface Seek {
   n: number
 }
 
-/**
- * A moving picture of a video's work, played where it is shown: the finished video, one version of a scene, the recording of the site or a fragment
- * of it (`from` to `to`). It is loaded in pieces when it is first played. The bar under it holds the play button, the parts it is made of (scenes or
- * steps), and either the times of the fragment or the scene that is on.
- */
-export function ReelPlayer({ id, mime = 'video/mp4', read, poster, name, size, height, from = 0, to, parts, says = 'time', kept = null, seek }: { id: string; mime?: string; read?: PieceReader; poster: string | null | undefined; name: string; size: Size; height: number; from?: number; to: number; /** The seconds of each part, in order, from `from` to `to`. */ parts: readonly number[]; says?: 'time' | 'scene'; kept?: ReturnType<typeof keptPart>; seek?: Seek }) {
+interface ReelPlayerProps {
+  id: string
+  mime?: string
+  read?: PieceReader
+  poster: string | null | undefined
+  name: string
+  size: Size
+  height: number
+  from?: number
+  to: number
+  /** The seconds of each part, in order, from `from` to `to`. */
+  parts: readonly number[]
+  says?: 'time' | 'scene'
+  kept?: ReturnType<typeof keptPart>
+  seek?: Seek
+}
+
+/** The playing of a fragment: where it is now, the button's press, and what the window's own player is told and tells (`screen`). */
+function useFragment({ id, mime, read, from, to, seek }: Pick<ReelPlayerProps, 'id' | 'read' | 'to' | 'seek'> & { mime: string; from: number }) {
   const { state, play, failed } = usePlayback(id, mime, read)
   const video = useRef<HTMLVideoElement | null>(null)
   const start = useRef(from)
   const [playing, setPlaying] = useState(false)
   const [at, setAt] = useState(from)
-  const loading = state.at === 'loading'
 
   const playFrom = (moment: number): void => {
     start.current = moment
@@ -54,53 +66,69 @@ export function ReelPlayer({ id, mime = 'video/mp4', read, poster, name, size, h
     if (playing) return video.current?.pause()
     playFrom(at >= to - END ? from : at)
   }
+  const screen: ComponentPropsWithRef<'video'> = {
+    ref: video,
+    onError: () => failed(CANNOT_PLAY),
+    onLoadedMetadata: (event) => {
+      const problem = pictureProblem(event.currentTarget.videoWidth)
+      if (problem) return failed(problem)
+      event.currentTarget.currentTime = start.current
+    },
+    onPlay: () => setPlaying(true),
+    onPause: () => setPlaying(false),
+    onTimeUpdate: (event) => {
+      const now = event.currentTarget.currentTime
+      setAt(Math.min(now, to))
+      if (now >= to - END) event.currentTarget.pause()
+    }
+  }
+  return { state, playing, at, toggle, screen }
+}
+
+function LoadingNote({ share }: { share: number }) {
+  const percent = loadedPercent(share)
+  return (
+    <span className="reel-player-note" role="status">
+      {LOADING_THE_VIDEO}
+      {percent !== null && <span aria-hidden="true">{` ${percent}%`}</span>}
+    </span>
+  )
+}
+
+/** The parts of a fragment as a line, lit up to the moment that is shown, and beside them the times or the scene that is on. */
+function PlayedParts({ parts, says = 'time', from, to, at, playing }: Pick<ReelPlayerProps, 'parts' | 'says' | 'to'> & { from: number; at: number; playing: boolean }) {
   // The part that is on: the last one that has begun.
   let begun = from
   const on = Math.max(0, parts.findIndex((seconds) => (begun += seconds) > at + 0.001))
-  const percent = loading ? loadedPercent(state.share) : null
+  return (
+    <>
+      <span className="reel-length" aria-hidden="true">
+        {parts.map((seconds, i) => (
+          <i key={i} className={(playing || at > from) && i <= on ? 'on' : ''} style={{ flex: seconds }} />
+        ))}
+      </span>
+      <span className="muted">{says === 'scene' ? `Scene ${on + 1} of ${parts.length}` : `${clock(from)}–${clock(to)}`}</span>
+    </>
+  )
+}
+
+/**
+ * A moving picture of a video's work, played where it is shown: the finished video, one version of a scene, the recording of the site or a fragment
+ * of it (`from` to `to`). It is loaded in pieces when it is first played. The bar under it holds the play button, the parts it is made of (scenes or
+ * steps), and either the times of the fragment or the scene that is on.
+ */
+export function ReelPlayer({ id, mime = 'video/mp4', read, poster, name, size, height, from = 0, to, parts, says, kept = null, seek }: ReelPlayerProps) {
+  const { state, playing, at, toggle, screen } = useFragment({ id, mime, read, from, to, seek })
   return (
     <div className="reel-player" data-testid="reel-player">
       <ReelFrame size={size} height={height} className="reel-screen">
-        {state.at === 'ready' ? (
-          <video
-            ref={video}
-            src={state.url}
-            autoPlay
-            playsInline
-            aria-label="Video"
-            onError={() => failed(CANNOT_PLAY)}
-            onLoadedMetadata={(event) => {
-              const problem = pictureProblem(event.currentTarget.videoWidth)
-              if (problem) return failed(problem)
-              event.currentTarget.currentTime = start.current
-            }}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onTimeUpdate={(event) => {
-              const now = event.currentTarget.currentTime
-              setAt(Math.min(now, to))
-              if (now >= to - END) event.currentTarget.pause()
-            }}
-          />
-        ) : (
-          poster && <img className="reel-art" src={poster} alt={name} translate="no" />
-        )}
+        {state.at === 'ready' ? <video src={state.url} autoPlay playsInline aria-label="Video" {...screen} /> : poster && <img className="reel-art" src={poster} alt={name} translate="no" />}
         <KeptPart part={kept} />
-        {loading && (
-          <span className="reel-player-note" role="status">
-            {LOADING_THE_VIDEO}
-            {percent !== null && <span aria-hidden="true">{` ${percent}%`}</span>}
-          </span>
-        )}
+        {state.at === 'loading' && <LoadingNote share={state.share} />}
       </ReelFrame>
       <div className="reel-player-bar">
-        <IconButton icon={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Watch'} onClick={toggle} disabled={loading} data-testid="reel-play" />
-        <span className="reel-length" aria-hidden="true">
-          {parts.map((seconds, i) => (
-            <i key={i} className={(playing || at > from) && i <= on ? 'on' : ''} style={{ flex: seconds }} />
-          ))}
-        </span>
-        <span className="muted">{says === 'scene' ? `Scene ${on + 1} of ${parts.length}` : `${clock(from)}–${clock(to)}`}</span>
+        <IconButton icon={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Watch'} onClick={toggle} disabled={state.at === 'loading'} data-testid="reel-play" />
+        <PlayedParts parts={parts} says={says} from={from} to={to} at={at} playing={playing} />
       </div>
       {state.at === 'failed' && (
         <p className="hint bad" role="alert">

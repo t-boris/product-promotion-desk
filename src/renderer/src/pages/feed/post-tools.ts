@@ -2,6 +2,7 @@
 // what a translated post shows in place of the original, the words of the explanation, and the wish that "Write a reply from this" opens the reply window with.
 // Pure, with no React and no DOM types, so it is tested from src/main.
 
+import { remember } from '../../remember'
 import { DEFAULT_READING_LANGUAGE, readingLanguage, type ReadingLanguage } from '../../../../shared/reading-language'
 import type { AssistAngle, AssistJudgement, Finding, FindingAssist, FindingComment, FindingTranslation } from '../../../../shared/types'
 import type { Place } from './reply-composer'
@@ -25,11 +26,7 @@ export function storedLanguage(storage: LanguageStorage | undefined): ReadingLan
 }
 
 export function rememberLanguage(storage: LanguageStorage | undefined, language: ReadingLanguage): void {
-  try {
-    storage?.setItem(READING_LANGUAGE_KEY, language)
-  } catch {
-    // Remembering is a convenience; without it the language starts from Russian again.
-  }
+  remember(() => storage, READING_LANGUAGE_KEY, language)
 }
 
 /**

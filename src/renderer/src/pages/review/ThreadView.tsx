@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import type { Comment, OpportunityCard } from '../../../../shared/types'
+import type { Comment, Discussion, OpportunityCard } from '../../../../shared/types'
 import { Badge, formatTime } from '../../ui'
 import { OPEN_IN_ACCOUNT_BROWSER } from '../channels/open-browser'
 import { OpenChannelBrowser } from '../channels/OpenChannelBrowser'
@@ -40,15 +40,9 @@ function CommentBox({ comment, highlight, depth, extra, under }: { comment: Comm
   )
 }
 
-/**
- * The conversation around the comment being answered: the post, the chain of parent comments, the comment
- * itself and the replies already under it (REQ-003 criterion 2: the owner sees the same context the AI used).
- * It reads as one quoted conversation on a well, its lines split by hairlines.
- */
-export function ThreadView({ card }: { card: OpportunityCard }) {
-  const { discussion, comment, thread } = card
+/** The chain of comments above the one being answered, the first one first, as far as it is known. */
+function ancestorsOf(comment: Comment | null | undefined, thread: readonly Comment[]): Comment[] {
   const byExternalId = new Map(thread.map((c) => [c.externalId, c]))
-
   const ancestors: Comment[] = []
   const seen = new Set<string>()
   let parent = comment?.parentExternalId ?? null
@@ -59,26 +53,42 @@ export function ThreadView({ card }: { card: OpportunityCard }) {
     ancestors.unshift(found)
     parent = found.parentExternalId
   }
+  return ancestors
+}
+
+/** The post the conversation is under, with its links beside the author. */
+function ThreadPost({ discussion, inAccount }: { discussion: Discussion; inAccount: ReactNode }) {
+  return (
+    <div className="thread-post">
+      <div className="thread-meta">
+        <strong data-testid="discussion-title">{discussion.title || 'Untitled post'}</strong>
+        <span>by {discussion.author}</span>
+        <ExternalLink url={discussion.url}>Open post in browser</ExternalLink>
+        {inAccount}
+      </div>
+      {discussion.body && <div className="thread-post-body">{preview(discussion.body)}</div>}
+    </div>
+  )
+}
+
+/**
+ * The conversation around the comment being answered: the post, the chain of parent comments, the comment
+ * itself and the replies already under it (REQ-003 criterion 2: the owner sees the same context the AI used).
+ * It reads as one quoted conversation on a well, its lines split by hairlines.
+ */
+export function ThreadView({ card }: { card: OpportunityCard }) {
+  const { discussion, comment, thread } = card
+  const ancestors = ancestorsOf(comment, thread)
   // The same place in the browser of the account the channel is served by, signed in as it (DEC-028): the comment, else the post.
   // One control for the thread, in the post's line, or in the comment's when the post is not known.
-  const browseUrl = isHttpUrl(comment?.url) ? comment?.url : isHttpUrl(discussion?.url) ? discussion?.url : undefined
+  const browseUrl = [comment?.url, discussion?.url].find(isHttpUrl)
   const inAccount = browseUrl ? <OpenChannelBrowser channelId={card.opportunity.channelId} url={browseUrl} label={OPEN_IN_ACCOUNT_BROWSER} testId={`thread-browse-${card.opportunity.id}`} /> : null
   const ancestorIds = new Set(ancestors.map((c) => c.id))
   const others = thread.filter((c) => !ancestorIds.has(c.id) && c.id !== comment?.id)
 
   return (
     <div className="thread" data-testid="thread-view">
-      {discussion && (
-        <div className="thread-post">
-          <div className="thread-meta">
-            <strong data-testid="discussion-title">{discussion.title || 'Untitled post'}</strong>
-            <span>by {discussion.author}</span>
-            <ExternalLink url={discussion.url}>Open post in browser</ExternalLink>
-            {inAccount}
-          </div>
-          {discussion.body && <div className="thread-post-body">{preview(discussion.body)}</div>}
-        </div>
-      )}
+      {discussion && <ThreadPost discussion={discussion} inAccount={inAccount} />}
       {ancestors.map((c, i) => (
         <CommentBox key={c.id} comment={c} depth={i} />
       ))}

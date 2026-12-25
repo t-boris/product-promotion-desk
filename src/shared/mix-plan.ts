@@ -75,20 +75,28 @@ export function planWords(step: Pick<PlanStep, 'from' | 'to'>): string {
   return `a draft ${days(step.to.everyDays)} (yours: ${days(step.from.everyDays)})`
 }
 
+/** A kept setting read back; null when it is not a whole one within the limits. */
+function readRhythm(value: unknown): Rhythm | null {
+  const v = value as { enabled?: unknown; everyDays?: unknown } | null | undefined
+  if (!v || typeof v.enabled !== 'boolean' || typeof v.everyDays !== 'number') return null
+  const inLimits = Number.isInteger(v.everyDays) && v.everyDays >= MIX_MIN_DAYS && v.everyDays <= MIX_MAX_DAYS
+  return inLimits ? { enabled: v.enabled, everyDays: v.everyDays } : null
+}
+
+/** A kept step read back; null when a part of it is missing or is not what it should be. */
+function readStep(entry: unknown): PlanStep | null {
+  const e = entry as { channelId?: unknown; kind?: unknown; move?: unknown; from?: unknown; to?: unknown } | null | undefined
+  if (!e || typeof e.channelId !== 'string' || typeof e.kind !== 'string' || !PLAN_MOVES.includes(e.move as PlanMove)) return null
+  const from = readRhythm(e.from)
+  const to = readRhythm(e.to)
+  return from && to ? { channelId: e.channelId, kind: e.kind as MixKind, move: e.move as PlanMove, from, to } : null
+}
+
 /** Reads kept steps back: anything that is not a whole step is left out. */
 export function parsePlan(raw: unknown): PlanStep[] {
   if (!Array.isArray(raw)) return []
-  const rhythm = (value: unknown): Rhythm | null => {
-    const v = value as { enabled?: unknown; everyDays?: unknown } | null
-    return v && typeof v.enabled === 'boolean' && typeof v.everyDays === 'number' && Number.isInteger(v.everyDays) && v.everyDays >= MIX_MIN_DAYS && v.everyDays <= MIX_MAX_DAYS ? { enabled: v.enabled, everyDays: v.everyDays } : null
-  }
-  const steps: PlanStep[] = []
-  for (const entry of raw) {
-    const e = entry as { channelId?: unknown; kind?: unknown; move?: unknown; from?: unknown; to?: unknown } | null
-    const from = rhythm(e?.from)
-    const to = rhythm(e?.to)
-    if (!e || typeof e.channelId !== 'string' || typeof e.kind !== 'string' || !PLAN_MOVES.includes(e.move as PlanMove) || !from || !to) continue
-    steps.push({ channelId: e.channelId, kind: e.kind as MixKind, move: e.move as PlanMove, from, to })
-  }
-  return steps.slice(0, MAX_PLAN_STEPS)
+  return raw
+    .map(readStep)
+    .filter((step): step is PlanStep => step !== null)
+    .slice(0, MAX_PLAN_STEPS)
 }

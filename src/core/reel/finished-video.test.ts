@@ -336,7 +336,7 @@ describe.runIf(CAN_RENDER)('a video of the site alone', { timeout: 240_000 }, ()
     writeFileSync(picture, chart(TALL, 200))
     const out = join(folder, `crossed-${move}.mp4`)
     const focus = { x: 0.5, y: 0.4 }
-    await stillClip({ ...realTools, subtitle: lines() }, { path: picture, ...TALL }, { move, focus }, 2, WIDE, out)
+    await stillClip({ ...realTools, subtitle: lines() }, { path: picture, ...TALL }, { move, focus }, { seconds: 2, size: WIDE, out })
     const ends = [0.02, 1.95].map((at) => seen(frameAt(out, at)))
     const told = shownPart(TALL, WIDE, move, focus)
     near(Math.min(...ends.map((part) => part.y)), told.y, 0.02)

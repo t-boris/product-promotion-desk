@@ -30,6 +30,26 @@ interface Props {
  * takes the whole line under the button.
  */
 export function OpenAccountBrowser({ account, label = OPEN_BROWSER, open, onUsePage, blockedReason, hint, testId }: Props) {
+  const { start, starting, usePage, reading, windowOpen, pageNote } = useBrowserWindow(account, open, onUsePage)
+  const reason = blockedReason ?? null
+  return (
+    <>
+      <Button onClick={() => void start()} disabled={reason !== null || starting.busy} aria-describedby={reason ? `${testId}-reason` : undefined} data-testid={testId}>
+        {starting.busy ? 'Opening…' : label}
+      </Button>
+      {onUsePage && windowOpen && <UsePageButton onUse={() => void usePage()} reading={reading.busy} testId={`${testId}-use-page`} />}
+      {reason && (
+        <Hint className="row-note" id={`${testId}-reason`} data-testid={`${testId}-reason`}>
+          {reason}
+        </Hint>
+      )}
+      <LinesUnderButton hint={hint} pageNote={pageNote} error={starting.error ?? reading.error} testId={testId} />
+    </>
+  )
+}
+
+/** Opening the window, reading the address of its page, and whether a window of the owner's is open. */
+function useBrowserWindow(account: Account, open: Props['open'], onUsePage: Props['onUsePage']) {
   const browser = useQuery('accounts.browser', { accountId: account.id }, ['accounts'])
   const alive = useRef(true)
   useEffect(() => {
@@ -51,8 +71,6 @@ export function OpenAccountBrowser({ account, label = OPEN_BROWSER, open, onUseP
     setPageNote(result.note)
     if ('address' in result) onUsePage?.(result.address)
   })
-  const error = starting.error ?? reading.error
-
   const windowOpen = browser.data?.windowOpen === true
   // The owner closed their last window: what was said about its page is no longer true.
   const wasOpen = useRef(false)
@@ -64,22 +82,21 @@ export function OpenAccountBrowser({ account, label = OPEN_BROWSER, open, onUseP
     }
   }, [windowOpen])
 
-  const reason = blockedReason ?? null
+  return { start, starting, usePage, reading, windowOpen, pageNote }
+}
+
+function UsePageButton({ onUse, reading, testId }: { onUse: () => void; reading: boolean; testId: string }) {
+  return (
+    <Button variant="secondary" onClick={onUse} disabled={reading} data-testid={testId}>
+      {reading ? 'Reading…' : USE_THIS_PAGE}
+    </Button>
+  )
+}
+
+/** What is said under the button, each on a line of its own: what it does, what was read of the page, what went wrong. */
+function LinesUnderButton({ hint, pageNote, error, testId }: { hint?: string; pageNote: string | null; error: string | null; testId: string }) {
   return (
     <>
-      <Button onClick={() => void start()} disabled={reason !== null || starting.busy} aria-describedby={reason ? `${testId}-reason` : undefined} data-testid={testId}>
-        {starting.busy ? 'Opening…' : label}
-      </Button>
-      {onUsePage && windowOpen && (
-        <Button variant="secondary" onClick={() => void usePage()} disabled={reading.busy} data-testid={`${testId}-use-page`}>
-          {reading.busy ? 'Reading…' : USE_THIS_PAGE}
-        </Button>
-      )}
-      {reason && (
-        <Hint className="row-note" id={`${testId}-reason`} data-testid={`${testId}-reason`}>
-          {reason}
-        </Hint>
-      )}
       {hint && (
         <Hint className="open-browser-line" data-testid={`${testId}-hint`}>
           {hint}

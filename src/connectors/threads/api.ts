@@ -73,24 +73,48 @@ export interface ThreadsPublishingLimit {
   }[]
 }
 
-function read<T>(response: HttpResponse, token: string, secret: string | null): ThreadsAnswer<T> {
-  let parsed: unknown
+/** What is asked of Threads about a profile, a post and a reply. */
+export const PROFILE_FIELDS = 'id,username,name'
+export const POST_FIELDS = 'id,text,timestamp,permalink,username,media_type,has_replies'
+export const REPLY_FIELDS = 'id,text,timestamp,permalink,username,replied_to,root_post,is_reply_owned_by_me,hide_status'
+
+/** Threads writes a time as "2023-10-17T05:42:03+0000". */
+export function iso(time: string | undefined): string | null {
+  if (!time) return null
+  const ms = Date.parse(time.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'))
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
+}
+
+const objectOf = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' ? (value as Record<string, unknown>) : null)
+
+function parsedBody(text: string): Record<string, unknown> | null {
   try {
-    parsed = JSON.parse(response.text)
+    return objectOf(JSON.parse(text))
   } catch {
-    parsed = null
+    return null
   }
-  const body = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
-  const nested = body && typeof body.error === 'object' && body.error !== null ? (body.error as Record<string, unknown>) : null
+}
+
+/** The refusal an answer carries, in either of the two shapes Threads gives it; null when it carries none. */
+function failureIn(body: Record<string, unknown> | null): { code: unknown; said: unknown } | null {
+  const nested = objectOf(body?.error)
+  if (nested) return { code: nested.code, said: nested.message }
   // A container that could not be prepared answers with `error_message` beside its `status`: that is a state, not a refusal. A refusal names its `error_type`.
-  const flat = body && typeof body.error_type === 'string' ? body : null
-  const failure = nested ?? flat
+  return body && typeof body.error_type === 'string' ? { code: body.code, said: body.error_message } : null
+}
+
+function withoutKeys(message: string, token: string, secret: string | null): string {
+  const clean = message.replaceAll(token, '[token]')
+  return secret ? clean.replaceAll(secret, '[secret]') : clean
+}
+
+function read<T>(response: HttpResponse, token: string, secret: string | null): ThreadsAnswer<T> {
+  const body = parsedBody(response.text)
+  const failure = failureIn(body)
   if (response.status >= 200 && response.status < 300 && body && !failure) return { ok: true, result: body as T }
-  const said = nested ? nested.message : flat ? flat.error_message : undefined
-  let message = typeof said === 'string' && said !== '' ? said : `HTTP ${response.status}`
-  message = message.replaceAll(token, '[token]')
-  if (secret) message = message.replaceAll(secret, '[secret]')
-  return { ok: false, status: response.status, code: typeof failure?.code === 'number' ? failure.code : 0, message }
+  const said = failure?.said
+  const message = typeof said === 'string' && said !== '' ? said : `HTTP ${response.status}`
+  return { ok: false, status: response.status, code: typeof failure?.code === 'number' ? failure.code : 0, message: withoutKeys(message, token, secret) }
 }
 
 export class ThreadsApi {

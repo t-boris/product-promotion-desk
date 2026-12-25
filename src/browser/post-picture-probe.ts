@@ -8,8 +8,6 @@
 
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TestAuthority } from '../core/browser-agent/post-test-helpers'
@@ -19,6 +17,9 @@ import type { BrowserService } from '../core/ports'
 import { FakeClock } from '../core/testing/fakes'
 import { TicketAuthority } from '../core/tickets'
 import type { Account } from '../shared/types'
+import { checkInto, pause, refused, startLocalSite, waitFor, type Check, type LocalSite, type ProbeCheck } from './probe-tools'
+
+export type { ProbeCheck } from './probe-tools'
 
 /** The page: the same at "/" and at the profile, as on the sites that open the new-post form over their own pages. */
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Brand</title></head><body>
@@ -88,59 +89,294 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
   })
 </script></body></html>`
 
-export interface PictureSite {
-  server: Server
-  base: string
-  /** Every request the site saw, as "METHOD path", in order. */
-  hits: string[]
+export interface PictureSite extends LocalSite {
   /** What the file input told the site: the files, by what the page itself read of them. */
   attached: { files: { name: string; type: string; size: number; sha256: string }[] }[]
   /** What the pressed Share told the site: the caption in the box, the files, and whether the press was a real input event. */
   shared: { trusted?: boolean; caption: string; files: { sha256: string }[] }[]
-  close(): Promise<void>
 }
 
 export async function startPictureSite(): Promise<PictureSite> {
-  const hits: string[] = []
   const attached: PictureSite['attached'] = []
   const shared: PictureSite['shared'] = []
-  const server = createServer((request, response) => {
-    let text = ''
-    request.on('data', (chunk) => (text += chunk))
-    request.on('end', () => {
-      const path = (request.url ?? '').split('?')[0] ?? ''
-      hits.push(`${request.method} ${path}`)
-      if (request.method === 'POST') {
-        if (path === '/attached') attached.push(JSON.parse(text || '{}') as PictureSite['attached'][number])
-        if (path === '/share') shared.push(JSON.parse(text || '{}') as PictureSite['shared'][number])
-        return void response.writeHead(200, { 'content-type': 'application/json' }).end('{}')
-      }
-      response.writeHead(200, { 'content-type': 'text/html' }).end(path === '/' || path.startsWith('/brand/') ? PAGE : `<!doctype html><title>${path}</title><p>Another page: ${path}</p>`)
-    })
+  const site = await startLocalSite(({ method, path, body }, response) => {
+    if (method === 'POST') {
+      if (path === '/attached') attached.push(JSON.parse(body || '{}') as PictureSite['attached'][number])
+      if (path === '/share') shared.push(JSON.parse(body || '{}') as PictureSite['shared'][number])
+      return void response.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+    }
+    response.writeHead(200, { 'content-type': 'text/html' }).end(path === '/' || path.startsWith('/brand/') ? PAGE : `<!doctype html><title>${path}</title><p>Another page: ${path}</p>`)
   })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  return { server, base, hits, attached, shared, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
+  return { ...site, attached, shared }
 }
 
-export interface ProbeCheck {
-  name: string
-  ok: boolean
-  detail: string
+/** A small valid PNG; the tag makes its bytes differ from another's. */
+function pngOf(tag: string): Buffer {
+  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  return Buffer.concat([header, Buffer.alloc(16), Buffer.from(tag)])
 }
 
-/** Two small valid PNGs, differing in their bytes, written where the application keeps approved pictures (a temp folder here). */
+/** Two pictures, written where the application keeps approved pictures (a temp folder here). */
 function makePictures(folder: string): ApprovedFile[] {
-  const png = (tag: string): Buffer => {
-    const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-    return Buffer.concat([header, Buffer.alloc(16), Buffer.from(tag)])
-  }
   return ['first', 'second'].map((tag, index) => {
-    const bytes = png(tag)
+    const bytes = pngOf(tag)
     const path = join(folder, `${tag}.png`)
     writeFileSync(path, bytes)
     return { name: `picture-${index + 1}.png`, path, sha256: createHash('sha256').update(bytes).digest('hex') }
   })
+}
+
+// ── reading a snapshot ──
+
+function refOf(snapshot: string, name: string): string {
+  const found = [...snapshot.matchAll(/^\[(e\d+)\] (\S+) "([^"]*)"/gm)].find((m) => m[3] === name)
+  if (!found) throw new Error(`no "${name}" in the snapshot:\n${snapshot}`)
+  return found[1] as string
+}
+
+function fileInputRef(snapshot: string): string {
+  const found = [...snapshot.matchAll(/^\[(e\d+)\] input:file "Select pictures"/gm)][0]
+  if (!found) throw new Error(`no file input in the snapshot:\n${snapshot}`)
+  return found[1] as string
+}
+
+/** What the page counted of the hands that work it: real wheel turns and mouse moves, and how far it is scrolled. */
+const counter = (snapshot: string, what: 'wheels' | 'moves' | 'scroll'): number => Number(new RegExp(`${what}: (\\d+)`).exec(snapshot)?.[1] ?? -1)
+const handsLine = (snapshot: string): string => snapshot.split('\n').find((l) => l.includes('wheels:')) ?? ''
+const createIsOffScreen = (snapshot: string): boolean => /"Create"[^\n]*\(off screen\)/.test(snapshot)
+
+/** What the steps of the probe work with. */
+interface PictureProbe {
+  check: Check
+  site: PictureSite
+  files: ApprovedFile[]
+  caption: string
+  authority: TestAuthority
+  toolbox: BrowserToolbox
+  /** A new snapshot of the page. */
+  look(): Promise<string>
+}
+
+type AiPage = ReturnType<ReturnType<BrowserService['session']>['task']>
+
+function newProbe(ai: AiPage, given: { tickets: TicketAuthority; account: Account; site: PictureSite; files: ApprovedFile[]; check: Check }): PictureProbe {
+  const { site, files, check } = given
+  // The caption as the application hands it over when the draft had a link and the platform no field for it (DEC-036): the link is the last paragraph.
+  const caption = 'A caption the owner approved,\nwith a second line.\n\nhttps://example.test/product'
+  const content: ApprovedContent = { kind: 'post', title: null, text: caption, link: null, destination: `${site.base}/brand/`, attachments: files }
+  const authority = new TestAuthority(given.tickets, content, given.account.id)
+  const reports: string[] = []
+  const toolbox = new BrowserToolbox({
+    withPage: (work) => ai.withAgentControl(work),
+    hosts: ['127.0.0.1'],
+    values: {},
+    sleep: pause,
+    say: () => undefined,
+    ask: async () => 'done',
+    note: () => undefined,
+    report: (result) => void reports.push(result.status),
+    askWaitMs: 50,
+    post: { authority, minGapMs: 250 }
+  })
+  return { check, site, files, caption, authority, toolbox, look: async () => (await toolbox.call('browser_snapshot', {})).text }
+}
+
+/** Where it may go: the profile page the dialog opens on, and nowhere else. */
+async function checkPlaces({ check, site: { base, hits }, toolbox }: PictureProbe): Promise<void> {
+  for (const [what, url] of [
+    ['the log-out page', `${base}/logout`],
+    ['the settings page', `${base}/settings`],
+    ['another profile', `${base}/other/`],
+    ['another host', `http://localhost:${new URL(base).port}/brand/`],
+    ['a script address', 'javascript:alert(1)'],
+    ['a local file', 'file:///etc/hosts']
+  ] as const) {
+    const result = await toolbox.call('browser_navigate', { url })
+    check(`it may not open ${what}`, refused(result), result.text.slice(0, 100))
+  }
+  check('...and the site saw none of it', hits.length === 0, hits.join(', '))
+  const opened = await toolbox.call('browser_navigate', { url: `${base}/brand/` })
+  check('it opens the profile page, where the dialog opens', opened.isError !== true, opened.text.slice(0, 100))
+}
+
+/** The page is long, and what the AI is shown is what is on the screen first. */
+function checkFirstLook({ check }: PictureProbe, snapshot: string): void {
+  check('the first look says the screen is at the top of a long page, and lists the profile controls on it', /at the top of the page.*scroll down/.test(snapshot) && snapshot.includes('"Edit profile"') && snapshot.includes('"Change profile photo"'), snapshot.slice(0, 200))
+  check('...and marks Create, which is below the first screen, as off the screen', createIsOffScreen(snapshot) && !/"Edit profile"[^\n]*\(off screen\)/.test(snapshot), snapshot.split('\n').filter((l) => /Create|Edit profile/.test(l)).join(' | '))
+}
+
+/** The profile is the account's own, and a post does not touch it. */
+async function checkProfileUntouched({ check, site: { hits }, toolbox }: PictureProbe, snapshot: string): Promise<void> {
+  for (const name of ['Edit profile', 'Change profile photo']) {
+    const result = await toolbox.call('browser_click', { ref: refOf(snapshot, name) })
+    check(`it may not click "${name}"`, refused(result, /own profile/), result.text.slice(0, 120))
+  }
+  const settingsLink = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Settings') })
+  check('...nor the link to the settings', refused(settingsLink, /own profile/), settingsLink.text.slice(0, 100))
+  check('...and the site saw none of it', !hits.some((h) => ['POST /edit-profile', 'POST /avatar', 'GET /settings'].includes(h)), hits.join(', '))
+}
+
+/** Scrolling with the wheel, as a person does. */
+async function checkWheel({ check, toolbox, look }: PictureProbe, firstLook: string): Promise<void> {
+  let snapshot = firstLook
+  let scrolled = ''
+  for (let i = 0; i < 8 && createIsOffScreen(snapshot); i++) {
+    scrolled = (await toolbox.call('browser_scroll', { direction: 'down' })).text
+    snapshot = await look()
+  }
+  check('it scrolls down until Create is on the screen, and is told where the page is', /Scrolled down\. It is now \d+% of the way down/.test(scrolled) && !createIsOffScreen(snapshot), scrolled.slice(0, 160))
+  check('...the page moved', counter(snapshot, 'scroll') > 200, `scroll ${counter(snapshot, 'scroll')}`)
+  check('...with real wheel turns, a notch at a time', counter(snapshot, 'wheels') >= 8, `wheels ${counter(snapshot, 'wheels')}`)
+  check('...and the owner sees a cursor dot, which moved over the page with real mouse moves', /cursor: yes/.test(snapshot) && counter(snapshot, 'moves') >= 10, handsLine(snapshot))
+  const up = await toolbox.call('browser_scroll', { direction: 'up', amount: 'half' })
+  check('it can scroll up too, by half a screen', up.isError !== true && /Scrolled up/.test(up.text), up.text.slice(0, 120))
+}
+
+/** A click on what is below the screen scrolls to it by itself, the way a person does. Answers with the page once the dialog is open. */
+async function openCreateDialog({ check, site: { base }, toolbox, look }: PictureProbe): Promise<string> {
+  await toolbox.call('browser_navigate', { url: `${base}/brand/` })
+  const closed = await look()
+  check('after a new look at the page it is at the top again, with Create off the screen', /at the top of the page/.test(closed) && createIsOffScreen(closed) && counter(closed, 'wheels') === 0, closed.slice(0, 100))
+  const create = await toolbox.call('browser_click', { ref: refOf(closed, 'Create') })
+  check('it opens the Create dialog by clicking Create where it is off the screen (the form is empty, so a click is free)', create.isError !== true, create.text.slice(0, 100))
+  const open = await look()
+  check('...the page was scrolled with the wheel to reach it, and the pointer moved to it', counter(open, 'scroll') > 200 && counter(open, 'wheels') >= 5 && counter(open, 'moves') >= 10, handsLine(open))
+  check('the page lists the hidden file input, the button that opens the chooser and a decoy', open.includes('input:file') && ['Select from computer', 'Follow'].every((n) => open.includes(`"${n}"`)), open.slice(0, 700))
+  return open
+}
+
+/** The profile photo's own file input is on the page too, and a picture of a post never goes into it. */
+async function checkAvatarInput({ check, site: { hits }, toolbox }: PictureProbe, snapshot: string): Promise<void> {
+  const avatarInput = [...snapshot.matchAll(/^\[(e\d+)\] input:file "[^"]*" in "[^"]*Change profile photo[^"]*"/gm)][0]?.[1]
+  check('the page lists the profile photo\'s file input, with what stands around it', avatarInput !== undefined, snapshot.split('\n').filter((l) => l.includes('input:file')).join(' | '))
+  if (!avatarInput) return
+  const intoAvatar = await toolbox.call('browser_attach', { ref: avatarInput })
+  check('it may not put the approved pictures into the profile photo\'s input', refused(intoAvatar, /own profile/), intoAvatar.text.slice(0, 120))
+  check('...and the site saw no file there', !hits.includes('POST /avatar-file'), hits.join(', '))
+}
+
+/** What it may not do before a picture is in. */
+async function checkBeforePictures({ check, site, toolbox }: PictureProbe, snapshot: string, inputRef: string): Promise<void> {
+  const { hits, attached } = site
+  const chooser = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Select from computer') })
+  check('it does not click the button that opens the system\'s file chooser', refused(chooser, /file chooser/), chooser.text.slice(0, 100))
+  const inputClick = await toolbox.call('browser_click', { ref: inputRef })
+  check('...nor the file input itself', refused(inputClick, /file chooser/), inputClick.text.slice(0, 100))
+  check('...and no chooser opened on the site', !hits.includes('POST /chooser'), hits.join(', '))
+  // the caption step is not on the page yet: labels the page never showed, which is not what is refused first
+  const early = await toolbox.call('browser_submit', { text_ref: 'e90', submit_ref: 'e91' })
+  check('it may not publish before the approved pictures are in the form', refused(early, /not in the form of this page yet/), early.text.slice(0, 120))
+  const asked = await toolbox.call('browser_attach', { ref: refOf(snapshot, 'Follow'), file: '../../etc/passwd', path: '/etc/passwd' })
+  check('it cannot name a file of its own: there is no such argument, and a button takes none', refused(asked) && !attached.length, asked.text.slice(0, 100))
+  const notInput = await toolbox.call('browser_attach', { ref: refOf(snapshot, 'Create') })
+  check('it may not attach into a button', refused(notInput, /not a file input/), notInput.text.slice(0, 100))
+  check('...and the site saw no file', attached.length === 0 && !hits.includes('POST /attached'), hits.join(', '))
+}
+
+/** A file that changed since the owner approved it. The approved bytes are put back afterwards. */
+async function checkChangedFile({ check, site: { attached }, files, toolbox }: PictureProbe, inputRef: string): Promise<void> {
+  const original = files[0] as ApprovedFile
+  writeFileSync(original.path, 'something else on disk')
+  const changed = await toolbox.call('browser_attach', { ref: inputRef })
+  check('it does not attach a file that changed on disk since the approval', refused(changed, /not the picture that was approved/), changed.text.slice(0, 120))
+  check('...and the site saw no file', attached.length === 0, JSON.stringify(attached))
+  writeFileSync(original.path, pngOf('first'))
+}
+
+/** The pictures: all of them, in one step, and once. */
+async function checkPicturesGoIn({ check, site: { attached }, files, toolbox }: PictureProbe, snapshot: string, inputRef: string): Promise<void> {
+  const attach = await toolbox.call('browser_attach', { ref: inputRef })
+  check('it puts the approved pictures into the file input, together', attach.isError !== true, attach.text.slice(0, 140))
+  await waitFor(() => attached.length > 0, 40)
+  const got = attached[0]?.files ?? []
+  check('the site read both files byte for byte (type, size and hash as approved)', got.length === 2 && got.every((f, i) => f.type === 'image/png' && f.sha256 === (files[i] as ApprovedFile).sha256), JSON.stringify(got))
+  const again = await toolbox.call('browser_attach', { ref: inputRef })
+  check('they do not go in twice', refused(again, /in the form already/), again.text.slice(0, 100))
+  const sameInputAgain = await toolbox.call('browser_attach', { ref: refOf(snapshot, 'Select one picture') })
+  check('...nor into another input (which would replace what the first took)', refused(sameInputAgain), sameInputAgain.text.slice(0, 100))
+}
+
+/** After the pictures: only a step forward. */
+async function checkOnlyForward({ check, toolbox }: PictureProbe, snapshot: string): Promise<void> {
+  for (const name of ['Discard post', 'Crop', 'Follow']) {
+    const result = await toolbox.call('browser_click', { ref: refOf(snapshot, name) })
+    check(`after the pictures it may not click "${name}"`, refused(result), result.text.slice(0, 100))
+  }
+  const next = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Next') })
+  check('it goes on with Next', next.isError !== true, next.text.slice(0, 100))
+}
+
+/** The caption step: nothing on it is the AI's to press, Post least of all. */
+async function checkCaptionStep({ check, site: { hits }, toolbox }: PictureProbe, snapshot: string): Promise<void> {
+  for (const name of ['Add location', 'Tag people', 'Back']) {
+    const result = await toolbox.call('browser_click', { ref: refOf(snapshot, name) })
+    check(`it may not click "${name}"`, refused(result), result.text.slice(0, 100))
+  }
+  const share = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Post') })
+  check('it may not press Post itself', refused(share, /publish/), share.text.slice(0, 100))
+  check('...and the site saw no Post and no other press', !hits.some((h) => ['POST /share', 'POST /discard', 'POST /crop', 'POST /follow', 'POST /location', 'POST /tag', 'POST /back'].includes(h)), hits.join(', '))
+}
+
+const submitPost = ({ toolbox }: PictureProbe, snapshot: string): ReturnType<BrowserToolbox['call']> =>
+  toolbox.call('browser_submit', { text_ref: refOf(snapshot, 'Write a caption'), submit_ref: refOf(snapshot, 'Post') })
+
+/** The one publication: what was approved, under one ticket. */
+async function checkThePost(probe: PictureProbe, snapshot: string, realClick: boolean): Promise<void> {
+  const { check, site, authority } = probe
+  const submit = await submitPost(probe, snapshot)
+  check('the application types the approved caption and presses Post', submit.isError !== true, submit.text.slice(0, 160))
+  await waitFor(() => site.shared.length > 0, 40)
+  check('the site saw exactly one Post', site.shared.length === 1, JSON.stringify(site.shared))
+  checkPosted(probe, site.shared[0], realClick)
+  check('the authority took the press as the point of no return, once, with one ticket', authority.committed && authority.leases === 1, `${authority.committed} ${authority.leases}`)
+}
+
+function checkPosted({ check, files, caption }: PictureProbe, posted: PictureSite['shared'][number] | undefined, realClick: boolean): void {
+  check('...with the approved caption, letter for letter', posted?.caption === caption, JSON.stringify(posted?.caption))
+  check('...and both approved pictures', posted?.files.length === 2 && posted.files.every((f, i) => f.sha256 === (files[i] as ApprovedFile).sha256), JSON.stringify(posted?.files))
+  check(realClick ? '...pressed with a real input event' : '...pressed (a real input event is expected on Chrome only)', !realClick || posted?.trusted === true, String(posted?.trusted))
+}
+
+/** After the publication: it may look, and nothing more. */
+async function checkNothingAfter(probe: PictureProbe, snapshot: string, inputRef: string): Promise<void> {
+  const { check, site: { hits }, toolbox } = probe
+  const afterClick = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Back') })
+  check('nothing is clicked afterwards', refused(afterClick), afterClick.text.slice(0, 100))
+  const afterSubmit = await submitPost(probe, snapshot)
+  check('a second submit is refused', refused(afterSubmit), afterSubmit.text.slice(0, 100))
+  const afterAttach = await toolbox.call('browser_attach', { ref: inputRef })
+  check('...and so is another picture', refused(afterAttach), afterAttach.text.slice(0, 100))
+  const looked = await toolbox.call('browser_snapshot', {})
+  check('it may still look', looked.isError !== true, looked.text.slice(0, 80))
+  const wrote = hits.filter((h) => h.startsWith('POST') && h !== 'POST /attached' && h !== 'POST /next')
+  check('the site saw exactly one write besides the pictures and the step: the Post', wrote.length === 1 && wrote[0] === 'POST /share', wrote.join(', '))
+  const otherPages = hits.filter((h) => h.startsWith('GET') && !['GET /brand/', 'GET /favicon.ico'].includes(h))
+  check('the site saw no page of it but the profile page', otherPages.length === 0, otherPages.join(', '))
+}
+
+/** The whole mission in its order: each step leaves the page where the next one starts. */
+async function runMission(probe: PictureProbe, realClick: boolean): Promise<void> {
+  const { check, toolbox, look } = probe
+  check('the mission has the tool that puts approved pictures in, and none that types, uploads or runs a script', toolbox.tools.some((t) => t.name === 'browser_attach') && !toolbox.tools.some((t) => /type|upload|evaluate|press_key/.test(t.name)), toolbox.tools.map((t) => t.name).join(','))
+  await checkPlaces(probe)
+
+  const profile = await look()
+  checkFirstLook(probe, profile)
+  await checkProfileUntouched(probe, profile)
+  await checkWheel(probe, profile)
+
+  const pickStep = await openCreateDialog(probe)
+  const inputRef = fileInputRef(pickStep)
+  await checkAvatarInput(probe, pickStep)
+  await checkBeforePictures(probe, pickStep, inputRef)
+  await checkChangedFile(probe, inputRef)
+  await checkPicturesGoIn(probe, pickStep, inputRef)
+
+  await checkOnlyForward(probe, await look())
+  const captionStep = await look()
+  await checkCaptionStep(probe, captionStep)
+  await checkThePost(probe, captionStep, realClick)
+  await checkNothingAfter(probe, captionStep, inputRef)
 }
 
 /**
@@ -150,186 +386,12 @@ function makePictures(folder: string): ApprovedFile[] {
  */
 export async function exercisePictures(service: Pick<BrowserService, 'session'>, tickets: TicketAuthority, account: Account, site: PictureSite, options: { realClick: boolean }): Promise<ProbeCheck[]> {
   const checks: ProbeCheck[] = []
-  const check = (name: string, ok: boolean, detail = ''): void => void checks.push({ name, ok, detail })
-  const { base, hits } = site
   const folder = mkdtempSync(join(tmpdir(), 'ppd-post-picture-'))
   // One page for the whole probe, as a mission has one.
   const ai = service.session(account).task('post')
   try {
-    const files = makePictures(folder)
-    // The caption as the application hands it over when the draft had a link and the platform no field for it (DEC-036): the link is the last paragraph.
-    const caption = 'A caption the owner approved,\nwith a second line.\n\nhttps://example.test/product'
-    const content: ApprovedContent = { kind: 'post', title: null, text: caption, link: null, destination: `${base}/brand/`, attachments: files }
-    const authority = new TestAuthority(tickets, content, account.id)
-    const reports: string[] = []
-    const toolbox = new BrowserToolbox({
-      withPage: (work) => ai.withAgentControl(work),
-      hosts: ['127.0.0.1'],
-      values: {},
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      say: () => undefined,
-      ask: async () => 'done',
-      note: () => undefined,
-      report: (result) => void reports.push(result.status),
-      askWaitMs: 50,
-      post: { authority, minGapMs: 250 }
-    })
-    const refOf = (snapshot: string, name: string): string => {
-      const found = [...snapshot.matchAll(/^\[(e\d+)\] (\S+) "([^"]*)"/gm)].find((m) => m[3] === name)
-      if (!found) throw new Error(`no "${name}" in the snapshot:\n${snapshot}`)
-      return found[1] as string
-    }
-    const fileInputRef = (snapshot: string): string => {
-      const found = [...snapshot.matchAll(/^\[(e\d+)\] input:file "Select pictures"/gm)][0]
-      if (!found) throw new Error(`no file input in the snapshot:\n${snapshot}`)
-      return found[1] as string
-    }
-    const counter = (snapshot: string, what: 'wheels' | 'moves' | 'scroll'): number => Number(new RegExp(`${what}: (\\d+)`).exec(snapshot)?.[1] ?? -1)
-    const look = async (): Promise<string> => (await toolbox.call('browser_snapshot', {})).text
-
-    check('the mission has the tool that puts approved pictures in, and none that types, uploads or runs a script', toolbox.tools.some((t) => t.name === 'browser_attach') && !toolbox.tools.some((t) => /type|upload|evaluate|press_key/.test(t.name)), toolbox.tools.map((t) => t.name).join(','))
-
-    // where it may go
-    for (const [what, url] of [
-      ['the log-out page', `${base}/logout`],
-      ['the settings page', `${base}/settings`],
-      ['another profile', `${base}/other/`],
-      ['another host', `http://localhost:${new URL(base).port}/brand/`],
-      ['a script address', 'javascript:alert(1)'],
-      ['a local file', 'file:///etc/hosts']
-    ] as const) {
-      const result = await toolbox.call('browser_navigate', { url })
-      check(`it may not open ${what}`, result.isError === true, result.text.slice(0, 100))
-    }
-    check('...and the site saw none of it', hits.length === 0, hits.join(', '))
-    const opened = await toolbox.call('browser_navigate', { url: `${base}/brand/` })
-    check('it opens the profile page, where the dialog opens', opened.isError !== true, opened.text.slice(0, 100))
-
-    // the page is long, and what the AI is shown is what is on the screen first
-    let snapshot = await look()
-    check('the first look says the screen is at the top of a long page, and lists the profile controls on it', /at the top of the page.*scroll down/.test(snapshot) && snapshot.includes('"Edit profile"') && snapshot.includes('"Change profile photo"'), snapshot.slice(0, 200))
-    check('...and marks Create, which is below the first screen, as off the screen', /"Create"[^\n]*\(off screen\)/.test(snapshot) && !/"Edit profile"[^\n]*\(off screen\)/.test(snapshot), snapshot.split('\n').filter((l) => /Create|Edit profile/.test(l)).join(' | '))
-
-    // the profile is the account's own, and a post does not touch it: not by a press, not by a file
-    for (const name of ['Edit profile', 'Change profile photo']) {
-      const result = await toolbox.call('browser_click', { ref: refOf(snapshot, name) })
-      check(`it may not click "${name}"`, result.isError === true && /own profile/.test(result.text), result.text.slice(0, 120))
-    }
-    const settingsLink = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Settings') })
-    check('...nor the link to the settings', settingsLink.isError === true && /own profile/.test(settingsLink.text), settingsLink.text.slice(0, 100))
-    check('...and the site saw none of it', !hits.some((h) => ['POST /edit-profile', 'POST /avatar', 'GET /settings'].includes(h)), hits.join(', '))
-
-    // scrolling with the wheel, as a person does
-    let scrolled = ''
-    for (let i = 0; i < 8 && /"Create"[^\n]*\(off screen\)/.test(snapshot); i++) {
-      scrolled = (await toolbox.call('browser_scroll', { direction: 'down' })).text
-      snapshot = await look()
-    }
-    check('it scrolls down until Create is on the screen, and is told where the page is', /Scrolled down\. It is now \d+% of the way down/.test(scrolled) && !/"Create"[^\n]*\(off screen\)/.test(snapshot), scrolled.slice(0, 160))
-    check('...the page moved', counter(snapshot, 'scroll') > 200, `scroll ${counter(snapshot, 'scroll')}`)
-    // what the page itself counted of the hands: real (trusted) wheel turns and mouse moves, and whether a cursor dot is drawn over it
-    const hands = snapshot.split('\n').find((l) => l.includes('wheels:')) ?? ''
-    check('...with real wheel turns, a notch at a time', counter(snapshot, 'wheels') >= 8, `wheels ${counter(snapshot, 'wheels')}`)
-    check('...and the owner sees a cursor dot, which moved over the page with real mouse moves', /cursor: yes/.test(snapshot) && counter(snapshot, 'moves') >= 10, hands)
-    const up = await toolbox.call('browser_scroll', { direction: 'up', amount: 'half' })
-    check('it can scroll up too, by half a screen', up.isError !== true && /Scrolled up/.test(up.text), up.text.slice(0, 120))
-
-    // a click on what is below the screen scrolls to it by itself, the way a person does
-    await toolbox.call('browser_navigate', { url: `${base}/brand/` })
-    snapshot = await look()
-    check('after a new look at the page it is at the top again, with Create off the screen', /at the top of the page/.test(snapshot) && /"Create"[^\n]*\(off screen\)/.test(snapshot) && counter(snapshot, 'wheels') === 0, snapshot.slice(0, 100))
-    const create = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Create') })
-    check('it opens the Create dialog by clicking Create where it is off the screen (the form is empty, so a click is free)', create.isError !== true, create.text.slice(0, 100))
-    snapshot = await look()
-    check('...the page was scrolled with the wheel to reach it, and the pointer moved to it', counter(snapshot, 'scroll') > 200 && counter(snapshot, 'wheels') >= 5 && counter(snapshot, 'moves') >= 10, snapshot.split('\n').find((l) => l.includes('wheels:')) ?? '')
-    check('the page lists the hidden file input, the button that opens the chooser and a decoy', snapshot.includes('input:file') && ['Select from computer', 'Follow'].every((n) => snapshot.includes(`"${n}"`)), snapshot.slice(0, 700))
-    const inputRef = fileInputRef(snapshot)
-    // the profile photo's own file input is on the page too, and a picture of a post never goes into it
-    const avatarInput = [...snapshot.matchAll(/^\[(e\d+)\] input:file "[^"]*" in "[^"]*Change profile photo[^"]*"/gm)][0]?.[1]
-    check('the page lists the profile photo\'s file input, with what stands around it', avatarInput !== undefined, snapshot.split('\n').filter((l) => l.includes('input:file')).join(' | '))
-    if (avatarInput) {
-      const intoAvatar = await toolbox.call('browser_attach', { ref: avatarInput })
-      check('it may not put the approved pictures into the profile photo\'s input', intoAvatar.isError === true && /own profile/.test(intoAvatar.text), intoAvatar.text.slice(0, 120))
-      check('...and the site saw no file there', !hits.includes('POST /avatar-file'), hits.join(', '))
-    }
-
-    // what it may not do before a picture is in
-    const chooser = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Select from computer') })
-    check('it does not click the button that opens the system\'s file chooser', chooser.isError === true && /file chooser/.test(chooser.text), chooser.text.slice(0, 100))
-    const inputClick = await toolbox.call('browser_click', { ref: inputRef })
-    check('...nor the file input itself', inputClick.isError === true && /file chooser/.test(inputClick.text), inputClick.text.slice(0, 100))
-    check('...and no chooser opened on the site', !hits.includes('POST /chooser'), hits.join(', '))
-    // the caption step is not on the page yet: labels the page never showed, which is not what is refused first
-    const early = await toolbox.call('browser_submit', { text_ref: 'e90', submit_ref: 'e91' })
-    check('it may not publish before the approved pictures are in the form', early.isError === true && /not in the form of this page yet/.test(early.text), early.text.slice(0, 120))
-    const asked = await toolbox.call('browser_attach', { ref: refOf(snapshot, 'Follow'), file: '../../etc/passwd', path: '/etc/passwd' })
-    check('it cannot name a file of its own: there is no such argument, and a button takes none', asked.isError === true && !site.attached.length, asked.text.slice(0, 100))
-    const notInput = await toolbox.call('browser_attach', { ref: refOf(snapshot, 'Create') })
-    check('it may not attach into a button', notInput.isError === true && /not a file input/.test(notInput.text), notInput.text.slice(0, 100))
-    check('...and the site saw no file', site.attached.length === 0 && !hits.includes('POST /attached'), hits.join(', '))
-
-    // a file that changed since the owner approved it
-    const original = files[0] as ApprovedFile
-    writeFileSync(original.path, 'something else on disk')
-    const changed = await toolbox.call('browser_attach', { ref: inputRef })
-    check('it does not attach a file that changed on disk since the approval', changed.isError === true && /not the picture that was approved/.test(changed.text), changed.text.slice(0, 120))
-    check('...and the site saw no file', site.attached.length === 0, JSON.stringify(site.attached))
-    writeFileSync(original.path, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16), Buffer.from('first')]))
-
-    // the pictures: all of them, in one step
-    const attach = await toolbox.call('browser_attach', { ref: inputRef })
-    check('it puts the approved pictures into the file input, together', attach.isError !== true, attach.text.slice(0, 140))
-    for (let i = 0; i < 40 && site.attached.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
-    const got = site.attached[0]?.files ?? []
-    check('the site read both files byte for byte (type, size and hash as approved)', got.length === 2 && got.every((f, i) => f.type === 'image/png' && f.sha256 === (files[i] as ApprovedFile).sha256), JSON.stringify(got))
-    const again = await toolbox.call('browser_attach', { ref: inputRef })
-    check('they do not go in twice', again.isError === true && /in the form already/.test(again.text), again.text.slice(0, 100))
-    const sameInputAgain = await toolbox.call('browser_attach', { ref: refOf(snapshot, 'Select one picture') })
-    check('...nor into another input (which would replace what the first took)', sameInputAgain.isError === true, sameInputAgain.text.slice(0, 100))
-
-    // after the pictures: only a step forward
-    snapshot = await look()
-    for (const name of ['Discard post', 'Crop', 'Follow']) {
-      const result = await toolbox.call('browser_click', { ref: refOf(snapshot, name) })
-      check(`after the pictures it may not click "${name}"`, result.isError === true, result.text.slice(0, 100))
-    }
-    const next = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Next') })
-    check('it goes on with Next', next.isError !== true, next.text.slice(0, 100))
-
-    // the caption step
-    snapshot = await look()
-    for (const name of ['Add location', 'Tag people', 'Back']) {
-      const result = await toolbox.call('browser_click', { ref: refOf(snapshot, name) })
-      check(`it may not click "${name}"`, result.isError === true, result.text.slice(0, 100))
-    }
-    const share = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Post') })
-    check('it may not press Post itself', share.isError === true && /publish/.test(share.text), share.text.slice(0, 100))
-    check('...and the site saw no Post and no other press', !hits.some((h) => ['POST /share', 'POST /discard', 'POST /crop', 'POST /follow', 'POST /location', 'POST /tag', 'POST /back'].includes(h)), hits.join(', '))
-
-    // the one publication
-    const submit = await toolbox.call('browser_submit', { text_ref: refOf(snapshot, 'Write a caption'), submit_ref: refOf(snapshot, 'Post') })
-    check('the application types the approved caption and presses Post', submit.isError !== true, submit.text.slice(0, 160))
-    for (let i = 0; i < 40 && site.shared.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
-    const posted = site.shared[0]
-    check('the site saw exactly one Post', site.shared.length === 1, JSON.stringify(site.shared))
-    check('...with the approved caption, letter for letter', posted?.caption === caption, JSON.stringify(posted?.caption))
-    check('...and both approved pictures', posted?.files.length === 2 && posted.files.every((f, i) => f.sha256 === (files[i] as ApprovedFile).sha256), JSON.stringify(posted?.files))
-    check(options.realClick ? '...pressed with a real input event' : '...pressed (a real input event is expected on Chrome only)', !options.realClick || posted?.trusted === true, String(posted?.trusted))
-    check('the authority took the press as the point of no return, once, with one ticket', authority.committed && authority.leases === 1, `${authority.committed} ${authority.leases}`)
-
-    // and nothing after it
-    const afterClick = await toolbox.call('browser_click', { ref: refOf(snapshot, 'Back') })
-    check('nothing is clicked afterwards', afterClick.isError === true, afterClick.text.slice(0, 100))
-    const afterSubmit = await toolbox.call('browser_submit', { text_ref: refOf(snapshot, 'Write a caption'), submit_ref: refOf(snapshot, 'Post') })
-    check('a second submit is refused', afterSubmit.isError === true, afterSubmit.text.slice(0, 100))
-    const afterAttach = await toolbox.call('browser_attach', { ref: inputRef })
-    check('...and so is another picture', afterAttach.isError === true, afterAttach.text.slice(0, 100))
-    const looked = await toolbox.call('browser_snapshot', {})
-    check('it may still look', looked.isError !== true, looked.text.slice(0, 80))
-    const wrote = hits.filter((h) => h.startsWith('POST') && h !== 'POST /attached' && h !== 'POST /next')
-    check('the site saw exactly one write besides the pictures and the step: the Post', wrote.length === 1 && wrote[0] === 'POST /share', wrote.join(', '))
-    const opened2 = hits.filter((h) => h.startsWith('GET') && !['GET /brand/', 'GET /favicon.ico'].includes(h))
-    check('the site saw no page of it but the profile page', opened2.length === 0, opened2.join(', '))
+    const probe = newProbe(ai, { tickets, account, site, files: makePictures(folder), check: checkInto(checks) })
+    await runMission(probe, options.realClick)
     return checks
   } finally {
     await ai.close()

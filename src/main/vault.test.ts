@@ -146,6 +146,8 @@ describe('FileVault', () => {
     expect(await vault.get('a')).toBeNull()
     await vault.set('b', 'y')
     expect(await new FileVault(path, encryptor()).get('b')).toBe('y')
+    // What could not be read is not destroyed by that save.
+    expect(readFileSync(`${path}.unreadable`, 'utf8')).toBe('not json at all')
   })
 
   it('does not trust the shape of a file: only its own values object is read', async () => {

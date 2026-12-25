@@ -2,7 +2,7 @@
 // "show password" button, and a form to send. The fields for a password are drawn in one colour nothing else has, so that a program can say whether a
 // picture shows one. Not imported by production code.
 
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 /** The colour of the password fields. */
@@ -61,19 +61,21 @@ export interface VisitSite {
   close(): Promise<void>
 }
 
+/** Takes a form that was sent, notes it in `sent` (never what was typed as a password), and leads to the page that follows. */
+function takeForm(request: IncomingMessage, response: ServerResponse, path: string, sent: string[]): void {
+  let body = ''
+  request.on('data', (chunk) => (body += String(chunk)))
+  request.on('end', () => {
+    sent.push(`POST ${path} ${path === '/enter' ? '' : decodeURIComponent(body.replace(/\+/g, ' '))}`.trim())
+    response.writeHead(303, { location: path === '/enter' ? '/inside' : '/thanks' }).end()
+  })
+}
+
 export async function startVisitSite(): Promise<VisitSite> {
   const sent: string[] = []
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://site').pathname
-    if (request.method === 'POST') {
-      let body = ''
-      request.on('data', (chunk) => (body += String(chunk)))
-      request.on('end', () => {
-        sent.push(`POST ${path} ${path === '/enter' ? '' : decodeURIComponent(body.replace(/\+/g, ' '))}`.trim())
-        response.writeHead(303, { location: path === '/enter' ? '/inside' : '/thanks' }).end()
-      })
-      return
-    }
+    if (request.method === 'POST') return takeForm(request, response, path, sent)
     const html = PAGES[path]
     // Services live in a process of their own, as a page of another site would: opening it changes the process that draws.
     response.writeHead(html ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', ...(path === '/services' ? { 'cross-origin-opener-policy': 'same-origin' } : {}) }).end(html ?? page('Not found', '<h1>No such page</h1>'))

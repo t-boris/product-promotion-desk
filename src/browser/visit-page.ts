@@ -5,6 +5,7 @@
 // is drawn larger than the window is, which only the input has to know (`input`). When the owner looks, the page is shown at the size of the window; it
 // then fills only the corner of the pictures of the recording, and that corner is cut out. Measured on Electron 45, on screens of one and two pixels.
 
+import { noteProblem } from '../shared/problems'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { nativeImage, type WebContents } from 'electron'
 import { ControlledSession } from '../core/browser-session'
@@ -30,6 +31,19 @@ const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 export function pngSize(png: Buffer): { width: number; height: number } {
   if (png.length < 24 || png.toString('latin1', 12, 16) !== 'IHDR') throw new Error('The browser gave no picture of the page.')
   return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }
+}
+
+/** Looks until the page has been without a password field for a moment; false when a field is there, or the page does not say in time. */
+async function staysClear(look: () => Promise<SecretCheck>): Promise<boolean> {
+  const gate = new SecretGate()
+  const until = Date.now() + PICTURE_WAIT_MS
+  for (;;) {
+    const check = await look()
+    if (check.state === 'password') return false
+    if (gate.note(check).opened) return true
+    if (Date.now() > until) return false
+    await pause(CHECK_EVERY_MS)
+  }
 }
 
 export class ElectronVisitPage implements VisitPage {
@@ -183,8 +197,9 @@ export class ElectronVisitPage implements VisitPage {
     while (!this.closed && !this.surface.contents.isDestroyed()) {
       try {
         this.recorder?.checked(await this.check())
-      } catch {
-        // The page is being closed.
+      } catch (error) {
+        // The page is being closed, or replaced by the next one.
+        if (!this.closed) noteProblem('visit', 'A look for a password field failed and is repeated', error)
       }
       await pause(CHECK_EVERY_MS)
     }
@@ -265,34 +280,39 @@ export class ElectronVisitPage implements VisitPage {
     return this.recorder?.frames() ?? []
   }
 
+  /** Takes the pointer the owner sees off the page, or puts it back, and waits until the page is drawn so. */
+  private hidePointer(hidden: boolean): Promise<unknown> {
+    return this.contents
+      .executeJavaScript(`(() => { const c = document.getElementById('__ppd-cursor'); if (c) c.style.visibility = ${hidden ? "'hidden'" : "''"}; return new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); setTimeout(() => done(true), 500); }); })()`)
+      .catch(() => undefined)
+  }
+
+  /** The recording takes pictures again after a screenshot, once none can show the page as it was for it. */
+  private recordAgain(): void {
+    const stale = this.seen ? STALE_MS : 0
+    this.takenFrom = Date.now() + stale
+    const recording = (): boolean => this.casting && !this.closed
+    if (!recording()) return
+    setTimeout(() => {
+      if (recording()) void this.cast().catch(() => undefined)
+    }, stale)
+  }
+
   /** A PNG of what the window shows, without the pointer; null when a password field was there before or after it, or the page did not say. */
   private async shot(): Promise<Buffer | null> {
-    const gate = new SecretGate()
-    const until = Date.now() + PICTURE_WAIT_MS
     // Clear for a moment first: right after a page with a password field the window may still show it.
-    for (;;) {
-      const check = await this.check()
-      if (check.state === 'password') return null
-      if (gate.note(check).opened) break
-      if (Date.now() > until) return null
-      await pause(CHECK_EVERY_MS)
-    }
-    const pointer = (hidden: boolean): Promise<unknown> =>
-      this.contents
-        .executeJavaScript(`(() => { const c = document.getElementById('__ppd-cursor'); if (c) c.style.visibility = ${hidden ? "'hidden'" : "''"}; return new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); setTimeout(() => done(true), 500); }); })()`)
-        .catch(() => undefined)
+    if (!(await staysClear(() => this.check()))) return null
     await this.shaping
     // The pointer is taken off the page and, in a window that is seen, the page is drawn at another size for a moment: neither is for the recording.
     this.takenFrom = Infinity
-    await pointer(true)
+    await this.hidePointer(true)
     try {
       const { data } = await this.cdp('Page.captureScreenshot', { format: 'png' })
       const after = await this.check()
       return after.state === 'clear' ? Buffer.from(String(data), 'base64') : null
     } finally {
-      await pointer(false)
-      this.takenFrom = Date.now() + (this.seen ? STALE_MS : 0)
-      if (this.casting && !this.closed) setTimeout(() => void (this.casting && !this.closed ? this.cast().catch(() => undefined) : undefined), this.seen ? STALE_MS : 0)
+      await this.hidePointer(false)
+      this.recordAgain()
     }
   }
 

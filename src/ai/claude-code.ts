@@ -1,5 +1,6 @@
 import { AiError, type AiTask } from '../core/ports'
 import { parseModelName } from '../shared/engine-model'
+import { jsonOrUndefined } from '../shared/problems'
 import type { EngineModel } from '../shared/types'
 import { readFileSync } from 'node:fs'
 import { CliEngine, type CliEngineOptions } from './cli-engine'
@@ -21,6 +22,30 @@ const SEARCH_TOOLS = 'WebSearch,WebFetch'
  */
 const STREAM_FORMAT = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
 
+/** The fields this application reads of the final event of a stream run. */
+interface ResultEvent {
+  type?: unknown
+  subtype?: unknown
+  is_error?: unknown
+  result?: unknown
+  errors?: unknown
+}
+
+/** The `result` event a line of the stream holds; null for a line that is not a JSON object and for every other event. */
+function resultEvent(line: string): ResultEvent | null {
+  const text = line.trim()
+  if (!text.startsWith('{')) return null
+  const event = jsonOrUndefined(text) as ResultEvent | undefined
+  return event?.type === 'result' ? event : null
+}
+
+/** What the engine said in its final event: the answer, or the errors it lists instead of one. */
+function wordsOf(event: ResultEvent): string {
+  if (typeof event.result === 'string') return event.result
+  if (!Array.isArray(event.errors)) return ''
+  return event.errors.filter((x): x is string => typeof x === 'string').join(' ')
+}
+
 /**
  * The final event of a stream run (`{"type":"result","subtype":"success","is_error":false,"result":"..."}`): its text, and whether it reports a
  * failure. Lines that are not JSON objects, and every other event (the start, the assistant's messages, rate limits), are passed over; the last
@@ -29,21 +54,27 @@ const STREAM_FORMAT = ['--input-format', 'stream-json', '--output-format', 'stre
 export function streamResult(stdout: string): { text: string; failed: boolean } | null {
   let found: { text: string; failed: boolean } | null = null
   for (const line of stdout.split('\n')) {
-    const text = line.trim()
-    if (!text.startsWith('{')) continue
-    let event: unknown
-    try {
-      event = JSON.parse(text)
-    } catch {
-      continue
-    }
-    const e = event as { type?: unknown; subtype?: unknown; is_error?: unknown; result?: unknown; errors?: unknown }
-    if (e === null || typeof e !== 'object' || e.type !== 'result') continue
-    const failed = e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success')
-    const said = typeof e.result === 'string' ? e.result : Array.isArray(e.errors) ? e.errors.filter((x): x is string => typeof x === 'string').join(' ') : ''
-    found = { text: said || (failed && typeof e.subtype === 'string' ? e.subtype : ''), failed }
+    const event = resultEvent(line)
+    if (!event) continue
+    const subtype = typeof event.subtype === 'string' ? event.subtype : null
+    const failed = event.is_error === true || (subtype !== null && subtype !== 'success')
+    found = { text: wordsOf(event) || (failed ? (subtype ?? '') : ''), failed }
   }
   return found
+}
+
+/** The list of models in a line of the answer to `initialize`; undefined for a line that is something else. */
+function modelsInLine(line: string): unknown {
+  if (!line.startsWith('{')) return undefined
+  const message = jsonOrUndefined(line) as { type?: string; response?: { response?: { models?: unknown } } } | undefined
+  return message?.type === 'control_response' ? message.response?.response?.models : undefined
+}
+
+/** One entry of that list as a choice for the owner; none for an entry that is not one. */
+function modelChoice(entry: { value?: unknown; displayName?: unknown; description?: unknown }): EngineModel[] {
+  // "default" is no choice of its own: it is the engine's own default, which the application's first option already is.
+  if (typeof entry.value !== 'string' || entry.value === 'default' || !parseModelName(entry.value)) return []
+  return [{ id: entry.value, label: typeof entry.displayName === 'string' && entry.displayName ? entry.displayName : entry.value, description: typeof entry.description === 'string' ? entry.description : '' }]
 }
 
 /** A server name that is one entry of an allow-list: a space or a comma would make it several, a wildcard would make it more. */
@@ -100,31 +131,14 @@ export class ClaudeCodeEngine extends CliEngine {
 
   protected parseModels(stdout: string): EngineModel[] {
     for (const line of stdout.split('\n')) {
-      if (!line.startsWith('{')) continue
-      let message: unknown
-      try {
-        message = JSON.parse(line)
-      } catch {
-        continue
-      }
-      const models = (message as { type?: string; response?: { response?: { models?: unknown } } }).type === 'control_response' ? (message as { response?: { response?: { models?: unknown } } }).response?.response?.models : undefined
-      if (!Array.isArray(models)) continue
-      return models.flatMap((entry: { value?: unknown; displayName?: unknown; description?: unknown }) => {
-        // "default" is no choice of its own: it is the engine's own default, which the application's first option already is.
-        if (typeof entry.value !== 'string' || entry.value === 'default' || !parseModelName(entry.value)) return []
-        return [{ id: entry.value, label: typeof entry.displayName === 'string' && entry.displayName ? entry.displayName : entry.value, description: typeof entry.description === 'string' ? entry.description : '' }]
-      })
+      const models = modelsInLine(line)
+      if (Array.isArray(models)) return models.flatMap(modelChoice)
     }
     throw new Error('there was no answer to "initialize" in its output')
   }
 
   protected buildArgs(task: AiTask, _cwd?: string, images: readonly ShownImage[] = []): string[] {
-    if (task.agent) {
-      const config = { mcpServers: { [task.agent.server]: { command: task.agent.launch.command, args: task.agent.launch.args, env: task.agent.launch.env } } }
-      const args = ['-p', '--output-format', 'text', ...this.modelArgs(task), ...this.accessFlags(task.agent), '--disable-slash-commands', '--no-session-persistence']
-      if (task.system) args.push('--system-prompt', task.system)
-      return [...args, '--strict-mcp-config', '--mcp-config', JSON.stringify(config)]
-    }
+    if (task.agent) return this.agentArgs(task, task.agent)
     const args = [
       '-p',
       // With pictures the prompt is one message of the stream protocol (the pictures as image blocks, then the text), and the answer comes back as
@@ -145,6 +159,14 @@ export class ClaudeCodeEngine extends CliEngine {
     return args
   }
 
+  private agentArgs(task: AiTask, agent: NonNullable<AiTask['agent']>): string[] {
+    const { command, args: serverArgs, env } = agent.launch
+    const config = { mcpServers: { [agent.server]: { command, args: serverArgs, env } } }
+    const args = ['-p', '--output-format', 'text', ...this.modelArgs(task), ...this.accessFlags(agent), '--disable-slash-commands', '--no-session-persistence']
+    if (task.system) args.push('--system-prompt', task.system)
+    return [...args, '--strict-mcp-config', '--mcp-config', JSON.stringify(config)]
+  }
+
   /** With pictures: one user message of the stream protocol, the pictures first (base64, each with its type), then the prompt with their list. */
   protected override buildInput(task: AiTask, images: readonly ShownImage[] = []): string {
     if (images.length === 0) return super.buildInput(task, images)
@@ -159,10 +181,11 @@ export class ClaudeCodeEngine extends CliEngine {
   protected override interpret(result: ProcessResult, task: AiTask): string {
     if (!task.images || task.images.length === 0 || task.agent) return super.interpret(result, task)
     const final = result.outcome === 'exited' ? streamResult(result.stdout) : null
-    // The process ended and said how: its own words are the answer or the failure, not the events around them.
-    if (final) return super.interpret({ ...result, exitCode: final.failed && result.exitCode === 0 ? 1 : result.exitCode, stdout: final.failed ? '' : final.text, stderr: final.failed ? final.text || result.stderr : result.stderr }, task)
     // No final event (stopped, crashed, or an output this application does not read): the events are not shown as if they were an answer.
-    return super.interpret({ ...result, stdout: '' }, task)
+    if (!final) return super.interpret({ ...result, stdout: '' }, task)
+    // The process ended and said how: its own words are the answer or the failure, not the events around them.
+    if (!final.failed) return super.interpret({ ...result, stdout: final.text }, task)
+    return super.interpret({ ...result, exitCode: result.exitCode === 0 ? 1 : result.exitCode, stdout: '', stderr: final.text || result.stderr }, task)
   }
 
   /** What the engine may do besides calling the application's tools: everything (DEC-018), or, for a confined run, nothing at all. */

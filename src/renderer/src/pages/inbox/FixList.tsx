@@ -1,6 +1,6 @@
 import type { AttentionItem, AttentionKind, Channel, Product } from '../../../../shared/types'
 import { Badge, Card, EmptyState } from '../../ui'
-import { fixLinkFor } from '../attention-links'
+import { fixLinkFor, type FixLink } from '../attention-links'
 import { KIND_TONE } from '../attention-tone'
 
 const KIND_LABEL: Record<AttentionKind, string> = {
@@ -30,28 +30,31 @@ export function FixList({ items, channels, products }: { items: AttentionItem[];
     <div data-testid="problem-list">
       <Card title="Connections and accounts">
         <div className="rows">
-          {items.map((item) => {
-            const fix = fixLinkFor(item, { channels, products })
-            return (
-              <div key={item.id} className="problem-row" data-testid={`attention-${item.kind}`}>
-                <div className="problem-main">
-                  <div className="problem-title">
-                    <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>
-                    <strong>{item.title}</strong>
-                  </div>
-                  <div className="problem-line">{item.detail}</div>
-                  {fix?.productName && <div className="problem-line">Product: {fix.productName}</div>}
-                </div>
-                {fix && (
-                  <a className="btn" href={fix.href} data-testid={`attention-link-${item.kind}`}>
-                    {fix.label}
-                  </a>
-                )}
-              </div>
-            )
-          })}
+          {items.map((item) => (
+            <ProblemRow key={item.id} item={item} fix={fixLinkFor(item, { channels, products })} />
+          ))}
         </div>
       </Card>
+    </div>
+  )
+}
+
+function ProblemRow({ item, fix }: { item: AttentionItem; fix: FixLink | null }) {
+  return (
+    <div className="problem-row" data-testid={`attention-${item.kind}`}>
+      <div className="problem-main">
+        <div className="problem-title">
+          <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>
+          <strong>{item.title}</strong>
+        </div>
+        <div className="problem-line">{item.detail}</div>
+        {fix?.productName && <div className="problem-line">Product: {fix.productName}</div>}
+      </div>
+      {fix && (
+        <a className="btn" href={fix.href} data-testid={`attention-link-${item.kind}`}>
+          {fix.label}
+        </a>
+      )}
     </div>
   )
 }

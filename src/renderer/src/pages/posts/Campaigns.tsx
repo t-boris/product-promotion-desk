@@ -32,20 +32,7 @@ export function Campaigns({ productId }: { productId: string }) {
                 <CampaignForm productId={productId} theme={theme} onDone={() => setOpen(null)} />
               </li>
             ) : (
-              <li key={theme.id} className="campaign">
-                <div className="row">
-                  <Badge tone={STATE_TONE[theme.state]}>{STATE_LABEL[theme.state]}</Badge>
-                  <strong>{theme.name}</strong>
-                  <span className="muted">
-                    {dayOf(theme.from)} – {dayOf(theme.to)}
-                  </span>
-                  <Button variant="quiet" onClick={() => setOpen(theme.id)} data-testid={`campaign-edit-${theme.id}`}>
-                    Edit
-                  </Button>
-                </div>
-                {theme.message && <span>{theme.message}</span>}
-                {theme.state !== 'ahead' && <span className="muted">{recapLine(theme.recap)}</span>}
-              </li>
+              <CampaignRow key={theme.id} theme={theme} onEdit={() => setOpen(theme.id)} />
             )
           )}
         </ul>
@@ -54,11 +41,41 @@ export function Campaigns({ productId }: { productId: string }) {
   )
 }
 
+/** A campaign as the list says it: its days, what it says and, once it began, what went out in it. */
+function CampaignRow({ theme, onEdit }: { theme: ThemeView; onEdit: () => void }) {
+  return (
+    <li className="campaign">
+      <div className="row">
+        <Badge tone={STATE_TONE[theme.state]}>{STATE_LABEL[theme.state]}</Badge>
+        <strong>{theme.name}</strong>
+        <span className="muted">
+          {dayOf(theme.from)} – {dayOf(theme.to)}
+        </span>
+        <Button variant="quiet" onClick={onEdit} data-testid={`campaign-edit-${theme.id}`}>
+          Edit
+        </Button>
+      </div>
+      {theme.message && <span>{theme.message}</span>}
+      {theme.state !== 'ahead' && <span className="muted">{recapLine(theme.recap)}</span>}
+    </li>
+  )
+}
+
+const EMPTY_CAMPAIGN = { name: '', message: '', from: '', to: '' }
+
+/** What is wrong with the days, once both are given, and whether the campaign can be saved. */
+function checkCampaign(name: string, from: string, to: string): { problem: string | null; complete: boolean } {
+  const bothDays = from !== '' && to !== ''
+  const problem = bothDays ? daysProblem(from, to) : null
+  return { problem, complete: name.trim() !== '' && bothDays && problem === null }
+}
+
 function CampaignForm({ productId, theme, onDone }: { productId: string; theme: ThemeView | null; onDone: () => void }) {
-  const [name, setName] = useState(theme?.name ?? '')
-  const [message, setMessage] = useState(theme?.message ?? '')
-  const [from, setFrom] = useState(theme?.from ?? '')
-  const [to, setTo] = useState(theme?.to ?? '')
+  const start = theme ?? EMPTY_CAMPAIGN
+  const [name, setName] = useState(start.name)
+  const [message, setMessage] = useState(start.message)
+  const [from, setFrom] = useState(start.from)
+  const [to, setTo] = useState(start.to)
   const [save, saving] = useAction(async () => {
     await call('themes.save', { productId, id: theme?.id ?? null, name, message, from, to })
     onDone()
@@ -68,9 +85,9 @@ function CampaignForm({ productId, theme, onDone }: { productId: string; theme: 
     await call('themes.remove', { id: theme.id })
     onDone()
   })
-  const [confirming, setConfirming] = useState(false)
   const busy = saving.busy || removing.busy
-  const problem = from !== '' && to !== '' ? daysProblem(from, to) : null
+  const { problem, complete } = checkCampaign(name, from, to)
+  const saveLabel = theme ? 'Save' : 'Add'
   return (
     <div className="stack" data-testid="campaign-form">
       <Field label="Name">
@@ -79,37 +96,51 @@ function CampaignForm({ productId, theme, onDone }: { productId: string; theme: 
       <Field label="What it says" hint="A sentence or two, in your words. The AI is given this while the campaign runs.">
         <textarea className="input short" value={message} maxLength={MAX_THEME_MESSAGE} onChange={(e) => setMessage(e.target.value)} disabled={busy} data-testid="campaign-message" />
       </Field>
-      <div className="campaign-days">
-        <Field label="First day">
-          <input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} disabled={busy} data-testid="campaign-from" />
-        </Field>
-        <Field label="Last day">
-          <input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} disabled={busy} data-testid="campaign-to" />
-        </Field>
-      </div>
+      <CampaignDays from={from} to={to} onFrom={setFrom} onTo={setTo} disabled={busy} />
       {problem && <Hint>{problem}</Hint>}
       <div className="row">
-        <Button variant="primary" onClick={() => void save()} disabled={busy || name.trim() === '' || from === '' || to === '' || problem !== null} data-testid="campaign-save">
-          {saving.busy ? 'Saving…' : theme ? 'Save' : 'Add'}
+        <Button variant="primary" onClick={() => void save()} disabled={busy || !complete} data-testid="campaign-save">
+          {saving.busy ? 'Saving…' : saveLabel}
         </Button>
         <Button variant="quiet" onClick={onDone} disabled={busy}>
           Cancel
         </Button>
-        {theme &&
-          (confirming ? (
-            <>
-              <span>Delete this campaign? The posts stay.</span>
-              <Button onClick={() => void remove()} disabled={busy} data-testid="campaign-delete-yes">
-                Yes, delete
-              </Button>
-            </>
-          ) : (
-            <Button onClick={() => setConfirming(true)} disabled={busy} data-testid="campaign-delete">
-              Delete
-            </Button>
-          ))}
+        {theme && <DeleteCampaign onDelete={() => void remove()} disabled={busy} />}
       </div>
       <ErrorNote error={saving.error ?? removing.error} />
     </div>
+  )
+}
+
+function CampaignDays({ from, to, onFrom, onTo, disabled }: { from: string; to: string; onFrom: (day: string) => void; onTo: (day: string) => void; disabled: boolean }) {
+  return (
+    <div className="campaign-days">
+      <Field label="First day">
+        <input className="input" type="date" value={from} onChange={(e) => onFrom(e.target.value)} disabled={disabled} data-testid="campaign-from" />
+      </Field>
+      <Field label="Last day">
+        <input className="input" type="date" value={to} onChange={(e) => onTo(e.target.value)} disabled={disabled} data-testid="campaign-to" />
+      </Field>
+    </div>
+  )
+}
+
+/** Deleting asks once more in place of the button. */
+function DeleteCampaign({ onDelete, disabled }: { onDelete: () => void; disabled: boolean }) {
+  const [confirming, setConfirming] = useState(false)
+  if (!confirming) {
+    return (
+      <Button onClick={() => setConfirming(true)} disabled={disabled} data-testid="campaign-delete">
+        Delete
+      </Button>
+    )
+  }
+  return (
+    <>
+      <span>Delete this campaign? The posts stay.</span>
+      <Button onClick={onDelete} disabled={disabled} data-testid="campaign-delete-yes">
+        Yes, delete
+      </Button>
+    </>
   )
 }

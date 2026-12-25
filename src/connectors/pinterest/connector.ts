@@ -1,24 +1,15 @@
-import { readFileSync, statSync } from 'node:fs'
-import { isVideoMime, type Capability, type CapabilityKey, type CapabilityStatus, type Channel, type MetricReading } from '../../shared/types'
+import type { Attachment, Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
 import type { PostNumbers } from '../../shared/post-numbers'
 import { HttpNoAnswerError } from '../../core/net/http'
 import type { ActivityBatch, ApiAccess, ChannelGuide, Connector, ConnectorContext, HttpPort, KeptKey, LoginState, NormalizedTarget, PublishedRef, PublishOutcome, PublishRequest, RemoteDiscussion, SendTicket } from '../../core/ports'
 import { earliestCreation } from '../reconcile'
 import { sameText } from '../text'
-import { PinterestApi, askToken, looksLikeAppId, looksLikeSecretKey, type PinterestAccount, type PinterestAnswer, type PinterestBoard, type PinterestList, type PinterestMedia, type PinterestPin, type PinterestPinNumbers } from './api'
+import { askToken, looksLikeAppId, looksLikeSecretKey, type PinterestAccount, type PinterestAnswer, type PinterestBoard, type PinterestList, type PinterestMedia, type PinterestPin, type PinterestPinNumbers } from './api'
+import { PinterestClients, keyRefused, refusal, unreadable } from './client'
+import { MOST_CAROUSEL_PICTURES, pinBody, pinOf } from './pin'
 
 export const PINTEREST_API_CONNECTOR_ID = 'pinterest-api'
 
-/** What a pin made through the API takes, by Pinterest's pages. */
-const MOST_TITLE = 100
-const MOST_DESCRIPTION = 800
-const MOST_LINK = 2_048
-const MOST_PICTURE_BYTES = 20 * 1024 * 1024
-const MOST_CAROUSEL_PICTURES = 5
-const PICTURES = new Set(['image/jpeg', 'image/png'])
-/** A video of a pin, by Pinterest's pages: MP4, MOV or M4V, up to 2 GB. */
-const VIDEOS = new Set(['video/mp4', 'video/quicktime', 'video/x-m4v'])
-const MOST_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
 /** How long the upload of a video may take, and how its processing is asked about: every five seconds, for ten minutes. */
 const UPLOAD_TIMEOUT_MS = 30 * 60_000
 const VIDEO_LOOK_MS = 5_000
@@ -75,24 +66,23 @@ export function parseExternalId(id: string | null): string | null {
 
 const addressOf = (pinId: string): string => `https://www.pinterest.com/pin/${pinId}/`
 
-type Refusal = Extract<PinterestAnswer<unknown>, { ok: false }>
-
-const keyRefused = (answer: Refusal): boolean => answer.status === 401
-
-/** What Pinterest refused, in words. */
-function refusal(answer: Refusal): string {
-  if (keyRefused(answer)) return `Pinterest does not accept the app id and the app secret key (${answer.message}). See both on the app's page in “My apps” and save them again on the account's page; the account that owns the app needs two-factor authentication.`
-  if (answer.status === 429) return `Pinterest asks to wait before the next request (${answer.message}).`
-  if (answer.status === 403) return `Pinterest does not allow it (${answer.message}). An app registered after 14 September 2026 reads boards and pins only of a business account.`
-  return `Pinterest refused it: ${answer.message}`
-}
-
-function unreadable(answer: Refusal): Error {
-  const error = new Error(refusal(answer))
-  return keyRefused(answer) ? Object.assign(error, { name: 'LoginRequiredError' }) : error
-}
-
 const failed = (error: string): PublishOutcome => ({ status: 'failed', error })
+
+/** Where a registered video goes and with which form fields; null when Pinterest did not name all of it, or named an address without https. */
+function uploadPlace({ media_id: mediaId, upload_url: url, upload_parameters: fields }: PinterestMedia): { mediaId: string; url: string; fields: Record<string, string> } | null {
+  return mediaId && url && /^https:\/\//i.test(url) && fields ? { mediaId, url, fields } : null
+}
+
+/** What Pinterest's answer to the request that creates the pin says of it: created, not created, or not known. */
+function outcomeOf(answer: PinterestAnswer<PinterestPin>): PublishOutcome {
+  if (!answer.ok) {
+    if (answer.status >= 500) return { status: 'unknown', error: `Pinterest answered with an error of its own (${answer.message}), so it is not known whether the pin was created.` }
+    return failed(`${refusal(answer)} Nothing was sent.`)
+  }
+  const id = answer.result.id
+  if (!id || !/^\d+$/.test(id)) return { status: 'unknown', error: 'Pinterest accepted the pin and returned no id for it, so it is not known whether it was created.' }
+  return { status: 'confirmed', url: addressOf(id), externalId: pinIdOf(id) }
+}
 
 const NO_COMMENTS = 'Pinterest\'s API has no comments: they are read and answered on Pinterest.'
 
@@ -130,12 +120,6 @@ const API: ApiAccess = {
   keyLooksValid: looksLikeSecretKey
 }
 
-/** The two values the vault keeps as one word: the app id, a colon, the app secret key. */
-function splitKept(kept: string): { appId: string; secretKey: string } | null {
-  const at = kept.indexOf(':')
-  return at > 0 ? { appId: kept.slice(0, at), secretKey: kept.slice(at + 1) } : null
-}
-
 /**
  * The Pinterest account that owns a developer app, worked through Pinterest's API with the app's id and secret key (DEC-085): a pin of one
  * picture with a title, a description and a link, created on the board the channel names; the numbers under each pin. Pinterest's API has no
@@ -150,8 +134,7 @@ export class PinterestApiConnector implements Connector {
   readonly videoCover = true
   readonly postNumberKinds = ['likes', 'comments', 'views'] as const
 
-  /** The token Pinterest gave each account's app, kept in memory only, and when it ends. */
-  private readonly tokens = new Map<string, { token: string; untilMs: number }>()
+  private readonly clients = new PinterestClients()
   private readonly accounts = new Map<string, PinterestAccount>()
 
   matches(input: string): boolean {
@@ -191,43 +174,11 @@ export class PinterestApiConnector implements Connector {
     return { key: `${appId}:${pasted.key}`, expiresAt: null }
   }
 
-  /** A client with a token that has at least a day left; a new token is asked for when there is none. Null when no key is saved. */
-  private async client(ctx: ConnectorContext, fresh = false): Promise<PinterestApi | null> {
-    const kept = await ctx.apiKey()
-    if (!kept) return null
-    const now = ctx.clock.now().getTime()
-    const has = fresh ? undefined : this.tokens.get(ctx.account.id)
-    if (has && has.untilMs - now > DAY_MS) return new PinterestApi(ctx.http, has.token)
-    const pair = splitKept(kept)
-    if (!pair) throw Object.assign(new Error('The saved Pinterest key is not an app id with a secret key. Save both again on the account\'s page.'), { name: 'LoginRequiredError' })
-    const answer = await askToken(ctx.http, pair.appId, pair.secretKey)
-    if (!answer.ok) throw unreadable(answer)
-    const token = answer.result.access_token
-    if (!token) throw new Error('Pinterest answered with no token.')
-    const lasts = typeof answer.result.expires_in === 'number' && answer.result.expires_in > 0 ? answer.result.expires_in * 1000 : 30 * DAY_MS
-    this.tokens.set(ctx.account.id, { token, untilMs: now + lasts })
-    return new PinterestApi(ctx.http, token)
-  }
-
-  private async requireClient(ctx: ConnectorContext): Promise<PinterestApi> {
-    const api = await this.client(ctx)
-    if (!api) throw Object.assign(new Error('No Pinterest app id and secret key are saved for this account. Save them on the account\'s page.'), { name: 'LoginRequiredError' })
-    return api
-  }
-
-  /** One request; a token Pinterest no longer takes (withdrawn before its time) is asked for anew once, and the request made again. */
-  private async ask<T>(ctx: ConnectorContext, call: (api: PinterestApi) => Promise<PinterestAnswer<T>>): Promise<PinterestAnswer<T>> {
-    const first = await call(await this.requireClient(ctx))
-    if (first.ok || !keyRefused(first)) return first
-    const again = await this.client(ctx, true)
-    return again ? call(again) : first
-  }
-
   /** Whose app it is: asked from Pinterest, and remembered until the next sign-in check. */
   private async account(ctx: ConnectorContext): Promise<PinterestAccount> {
     const kept = this.accounts.get(ctx.account.id)
     if (kept) return kept
-    const me = await this.ask<PinterestAccount>(ctx, (api) => api.get('user_account'))
+    const me = await this.clients.ask<PinterestAccount>(ctx, (api) => api.get('user_account'))
     if (!me.ok) throw unreadable(me)
     this.accounts.set(ctx.account.id, me.result)
     return me.result
@@ -235,10 +186,10 @@ export class PinterestApiConnector implements Connector {
 
   async checkLogin(ctx: ConnectorContext): Promise<LoginState> {
     this.accounts.delete(ctx.account.id)
-    this.tokens.delete(ctx.account.id)
+    this.clients.forget(ctx.account.id)
     const said = (signal: string): LoginState => ({ loggedIn: false, identity: null, captcha: false, signal })
     try {
-      if (!(await this.client(ctx))) return said('no Pinterest app id and secret key are saved')
+      if (!(await this.clients.client(ctx))) return said('no Pinterest app id and secret key are saved')
       const me = await this.account(ctx)
       return { loggedIn: true, identity: me.username ? `@${me.username}` : (me.business_name ?? 'Pinterest account'), captcha: false }
     } catch (error) {
@@ -252,7 +203,7 @@ export class PinterestApiConnector implements Connector {
     const all: PinterestBoard[] = []
     let bookmark: string | null = null
     for (let page = 0; page < MOST_PAGES; page += 1) {
-      const list: PinterestAnswer<PinterestList<PinterestBoard>> = await this.ask(ctx, (api) => api.get('boards', { page_size: String(PAGE), ...(bookmark ? { bookmark } : {}) }))
+      const list: PinterestAnswer<PinterestList<PinterestBoard>> = await this.clients.ask(ctx, (api) => api.get('boards', { page_size: String(PAGE), ...(bookmark ? { bookmark } : {}) }))
       if (!list.ok) throw unreadable(list)
       all.push(...(list.result.items ?? []))
       bookmark = list.result.bookmark ?? null
@@ -294,7 +245,7 @@ export class PinterestApiConnector implements Connector {
     this.accounts.delete(ctx.account.id)
     let found: Awaited<ReturnType<PinterestApiConnector['board']>>
     try {
-      if (!(await this.client(ctx))) return stopped('Save the app id and the app secret key on the account\'s page first.')
+      if (!(await this.clients.client(ctx))) return stopped('Save the app id and the app secret key on the account\'s page first.')
       found = await this.board(ctx)
     } catch (error) {
       return stopped(error instanceof Error ? error.message : String(error))
@@ -333,7 +284,7 @@ export class PinterestApiConnector implements Connector {
     for (const post of posts) {
       const id = parseExternalId(post.externalId)
       if (!id) continue
-      const numbers = await this.ask<Record<string, PinterestPinNumbers>>(ctx, (api) =>
+      const numbers = await this.clients.ask<Record<string, PinterestPinNumbers>>(ctx, (api) =>
         api.get(`pins/${id}/analytics`, { start_date: day(now - (NUMBER_DAYS - 1) * DAY_MS), end_date: day(now), metric_types: 'IMPRESSION,TOTAL_COMMENTS,TOTAL_REACTIONS', pin_metrics: 'true' })
       )
       if (!numbers.ok) {
@@ -357,7 +308,7 @@ export class PinterestApiConnector implements Connector {
     let bookmark: string | null = null
     // Two pages past the cap at most: a list that never ends (a bookmark given again and again) is left as partial.
     for (let page = 0; page < FOLLOWERS_CAP / FOLLOWERS_PAGE + 2; page += 1) {
-      const list: PinterestAnswer<PinterestList<{ type?: string; username?: string }>> = await this.ask(ctx, (api) => api.get('user_account/followers', { page_size: String(FOLLOWERS_PAGE), ...(bookmark ? { bookmark } : {}) }))
+      const list: PinterestAnswer<PinterestList<{ type?: string; username?: string }>> = await this.clients.ask(ctx, (api) => api.get('user_account/followers', { page_size: String(FOLLOWERS_PAGE), ...(bookmark ? { bookmark } : {}) }))
       if (!list.ok) throw unreadable(list)
       for (const item of list.result.items ?? []) {
         const name = typeof item.username === 'string' ? item.username.trim() : ''
@@ -375,124 +326,70 @@ export class PinterestApiConnector implements Connector {
   async publish(ctx: ConnectorContext, ticket: SendTicket, request: PublishRequest): Promise<PublishOutcome> {
     ctx.tickets.assertValid(ticket, { accountId: ctx.account.id, destination: request.destination })
     if (request.kind === 'reply') return failed(`${NO_COMMENTS} Nothing was sent.`)
-    const title = (request.title ?? '').trim()
-    const words = request.text.trim()
-    const link = (request.link ?? '').trim()
-    const videos = request.attachments.filter((file) => isVideoMime(file.mime))
-    // The cover of a video pin is one picture: the frame the owner chose for the video, else the picture that stands beside it on the post.
-    const beside = request.attachments.filter((file) => !isVideoMime(file.mime))
-    const pictures = videos.length === 1 && request.videoCover ? [request.videoCover.picture] : beside
-    const count = (n: number, one: string, many: string): string => (n === 0 ? `no ${one}` : n === 1 ? `one ${one}` : `${n} ${many}`)
-    const validPictures = videos.length === 0 && pictures.length >= 1 && pictures.length <= MOST_CAROUSEL_PICTURES
-    const validVideo = videos.length === 1 && pictures.length === 1 && beside.length <= 1
-    if (!validPictures && !validVideo) {
-      const has = `${count(pictures.length, 'picture', 'pictures')}${videos.length > 0 ? ` and ${count(videos.length, 'video', 'videos')}` : ''}`
-      return failed(`A pin made through Pinterest's API is 1 to ${MOST_CAROUSEL_PICTURES} pictures (carousel for 2–${MOST_CAROUSEL_PICTURES}), or one video with one picture as its cover; this post has ${has}. Nothing was sent.`)
-    }
-    const video = videos[0]
-    for (const picture of pictures) {
-      if (!PICTURES.has(picture.mime)) return failed(`Pinterest takes a JPEG or PNG picture through its API; “${picture.name}” is neither. Nothing was sent.`)
-    }
-    if (video && !VIDEOS.has(video.mime)) return failed(`Pinterest takes an MP4, MOV or M4V video; “${video.name}” is none of them. Nothing was sent.`)
-    if ([...title].length > MOST_TITLE) return failed(`Pinterest takes at most ${MOST_TITLE} characters in a pin's title; this one has ${[...title].length}. Nothing was sent.`)
-    if ([...words].length > MOST_DESCRIPTION) return failed(`Pinterest takes at most ${MOST_DESCRIPTION} characters in a pin's description; this one has ${[...words].length}. Nothing was sent.`)
-    if (link.length > MOST_LINK || (link !== '' && !/^https?:\/\//i.test(link))) return failed('The link of a pin is an address that starts with http:// or https://, at most 2048 characters. Nothing was sent.')
-    const encoded: { mime: string; data: string }[] = []
-    for (const picture of pictures) {
-      try {
-        const bytes = statSync(picture.path).size
-        if (bytes > MOST_PICTURE_BYTES) return failed(`Pinterest takes a picture up to 20 MB; “${picture.name}” is ${Math.round(bytes / (1024 * 1024))} MB. Nothing was sent.`)
-        encoded.push({ mime: picture.mime, data: readFileSync(picture.path).toString('base64') })
-      } catch {
-        return failed(`The picture “${picture.name}” could not be read from this Mac. Nothing was sent.`)
-      }
-    }
-    if (video) {
-      try {
-        const bytes = statSync(video.path).size
-        if (bytes > MOST_VIDEO_BYTES) return failed(`Pinterest takes a video up to 2 GB; “${video.name}” is ${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB. Nothing was sent.`)
-      } catch {
-        return failed(`The video “${video.name}” could not be read from this Mac. Nothing was sent.`)
-      }
-    }
-    let boardId: string
-    try {
-      const found = await this.board(ctx)
-      if ('problem' in found) return failed(`${found.problem} Nothing was sent.`)
-      boardId = found.board.id
-    } catch (error) {
-      if (error instanceof HttpNoAnswerError) return failed(`No answer came (${error.message}) before anything was created. Nothing was sent.`)
-      return failed(`${error instanceof Error ? error.message : String(error)} Nothing was sent.`)
-    }
-    // A video is uploaded first and named by its number; 2–5 pictures go as a carousel pin (multiple_image_base64).
-    const first = encoded[0] as (typeof encoded)[number]
-    let source: Record<string, unknown> =
-      encoded.length === 1
-        ? { source_type: 'image_base64', content_type: first.mime, data: first.data }
-        : {
-            source_type: 'multiple_image_base64',
-            index: 0,
-            items: encoded.map(({ mime, data }) => ({
-              content_type: mime,
-              data,
-              ...(title ? { title } : {}),
-              ...(words ? { description: words } : {}),
-              ...(link ? { link } : {})
-            }))
-          }
-    if (video) {
-      const uploaded = await this.upload(ctx, video)
+    const pin = pinOf(request)
+    if ('problem' in pin) return failed(pin.problem)
+    const place = await this.boardToPinOn(ctx)
+    if ('problem' in place) return failed(place.problem)
+    // A video is uploaded first and named by its number.
+    let mediaId: string | null = null
+    if (pin.video) {
+      const uploaded = await this.upload(ctx, pin.video)
       if ('problem' in uploaded) return failed(`${uploaded.problem} Nothing was sent.`)
-      source = { source_type: 'video_id', media_id: uploaded.mediaId, cover_image_content_type: first.mime, cover_image_data: first.data }
+      mediaId = uploaded.mediaId
     }
-    const body = {
-      board_id: boardId,
-      ...(title ? { title } : {}),
-      ...(words ? { description: words } : {}),
-      ...(link ? { link } : {}),
-      media_source: source
-    }
+    const body = pinBody(place.boardId, pin, mediaId)
     let answer: PinterestAnswer<PinterestPin>
     try {
-      answer = await this.ask<PinterestPin>(ctx, (api) => api.post('pins', body))
+      answer = await this.clients.ask<PinterestPin>(ctx, (api) => api.post('pins', body))
     } catch (error) {
       if (error instanceof HttpNoAnswerError) return { status: 'unknown', error: `Pinterest did not answer (${error.message}), so it is not known whether the pin was created.` }
       return failed(`${error instanceof Error ? error.message : String(error)} Nothing was sent.`)
     }
-    if (!answer.ok) {
-      if (answer.status >= 500) return { status: 'unknown', error: `Pinterest answered with an error of its own (${answer.message}), so it is not known whether the pin was created.` }
-      return failed(`${refusal(answer)} Nothing was sent.`)
+    return outcomeOf(answer)
+  }
+
+  /** The number of the channel's board for a new pin. Nothing has been created yet, so whatever fails here is a plain failure. */
+  private async boardToPinOn(ctx: ConnectorContext): Promise<{ boardId: string } | { problem: string }> {
+    try {
+      const found = await this.board(ctx)
+      return 'problem' in found ? { problem: `${found.problem} Nothing was sent.` } : { boardId: found.board.id }
+    } catch (error) {
+      if (error instanceof HttpNoAnswerError) return { problem: `No answer came (${error.message}) before anything was created. Nothing was sent.` }
+      return { problem: `${error instanceof Error ? error.message : String(error)} Nothing was sent.` }
     }
-    const id = answer.result.id
-    if (!id || !/^\d+$/.test(id)) return { status: 'unknown', error: 'Pinterest accepted the pin and returned no id for it, so it is not known whether it was created.' }
-    return { status: 'confirmed', url: addressOf(id), externalId: pinIdOf(id) }
   }
 
   /**
    * A video on its way to a pin, by Pinterest's guide: the upload is registered, the file goes to the address and with the form fields
    * Pinterest answered with (no token there), and its processing is asked about until it has succeeded. Nothing is published by any of it.
    */
-  private async upload(ctx: ConnectorContext, video: { name: string; path: string; mime: string }): Promise<{ mediaId: string } | { problem: string }> {
+  private async upload(ctx: ConnectorContext, video: Attachment): Promise<{ mediaId: string } | { problem: string }> {
     try {
-      const registered = await this.ask<PinterestMedia>(ctx, (api) => api.post('media', { media_type: 'video' }))
+      const registered = await this.clients.ask<PinterestMedia>(ctx, (api) => api.post('media', { media_type: 'video' }))
       if (!registered.ok) return { problem: refusal(registered) }
-      const { media_id: mediaId, upload_url: url, upload_parameters: fields } = registered.result
-      if (!mediaId || !url || !/^https:\/\//i.test(url) || !fields) return { problem: 'Pinterest gave no place to upload the video to.' }
+      const place = uploadPlace(registered.result)
+      if (!place) return { problem: 'Pinterest gave no place to upload the video to.' }
       // The file is the last field of the form, after everything Pinterest asked to send with it.
-      const sent = await ctx.http.request({ method: 'POST', url, form: { ...fields, file: { path: video.path, name: video.name, mime: video.mime } }, timeoutMs: UPLOAD_TIMEOUT_MS })
+      const file = { path: video.path, name: video.name, mime: video.mime }
+      const sent = await ctx.http.request({ method: 'POST', url: place.url, form: { ...place.fields, file }, timeoutMs: UPLOAD_TIMEOUT_MS })
       if (sent.status < 200 || sent.status >= 300) return { problem: `The upload of the video “${video.name}” was refused (HTTP ${sent.status}).` }
-      for (let look = 0; look < VIDEO_LOOKS; look += 1) {
-        await ctx.pause(VIDEO_LOOK_MS)
-        const state = await this.ask<PinterestMedia>(ctx, (api) => api.get(`media/${mediaId}`))
-        if (!state.ok) return { problem: refusal(state) }
-        if (state.result.status === 'succeeded') return { mediaId }
-        if (state.result.status === 'failed') return { problem: `Pinterest could not process the video “${video.name}”.` }
-      }
-      return { problem: `Pinterest was still processing the video “${video.name}” after ten minutes.` }
+      return await this.waitForVideo(ctx, place.mediaId, video.name)
     } catch (error) {
       if (error instanceof HttpNoAnswerError) return { problem: `No answer came (${error.message}) before anything was created.` }
       return { problem: error instanceof Error ? error.message : String(error) }
     }
+  }
+
+  /** Asks about an uploaded video until Pinterest has processed it. */
+  private async waitForVideo(ctx: ConnectorContext, mediaId: string, name: string): Promise<{ mediaId: string } | { problem: string }> {
+    for (let look = 0; look < VIDEO_LOOKS; look += 1) {
+      await ctx.pause(VIDEO_LOOK_MS)
+      const state = await this.clients.ask<PinterestMedia>(ctx, (api) => api.get(`media/${mediaId}`))
+      if (!state.ok) return { problem: refusal(state) }
+      if (state.result.status === 'succeeded') return { mediaId }
+      if (state.result.status === 'failed') return { problem: `Pinterest could not process the video “${name}”.` }
+    }
+    return { problem: `Pinterest was still processing the video “${name}” after ten minutes.` }
   }
 
   /** Looks among the account's newest pins for the one a send with a lost answer may have made: the same board, title and description, not older than the attempt. */
@@ -501,7 +398,7 @@ export class PinterestApiConnector implements Connector {
     const floor = earliestCreation(request)
     const found = await this.board(ctx)
     if ('problem' in found) throw new Error(found.problem)
-    const list = await this.ask<PinterestList<PinterestPin>>(ctx, (api) => api.get('pins', { page_size: String(PAGE) }))
+    const list = await this.clients.ask<PinterestList<PinterestPin>>(ctx, (api) => api.get('pins', { page_size: String(PAGE) }))
     if (!list.ok) throw unreadable(list)
     const hit = (list.result.items ?? []).find(
       (pin) => pin.board_id === found.board.id && sameText(pin.title ?? '', (request.title ?? '').trim()) && sameText(pin.description ?? '', request.text.trim()) && Date.parse(pin.created_at ?? '') >= floor

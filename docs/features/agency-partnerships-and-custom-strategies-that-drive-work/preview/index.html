@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="ru" data-theme="daylight">
+<head>
+<meta charset="utf-8">
+<title>Превью — партнёрства с агентствами и собственные стратегии</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+
+<!-- Glyphs of the product (icons.tsx) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 16 16"><path d="M3 13.25V8.5M8 13.25V3.25M13 13.25V6.5"/></symbol>
+  <symbol id="i-review" viewBox="0 0 16 16"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="1.75"/><path d="M2.25 6.5h11.5M5.25 1.75v3M10.75 1.75v3M5.5 10.25l1.75 1.5 3.25-3.25"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.5 4 3.75h8l1.75 5.75v2.25c0 .7-.55 1.25-1.25 1.25h-9c-.7 0-1.25-.55-1.25-1.25z"/><path d="M2.25 9.5h3.2l.8 1.75h3.5l.8-1.75h3.2"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 16 16"><path d="M3.25 3.25c5.5 0 9.5 4 9.5 9.5M3.25 7.25c3.3 0 5.5 2.2 5.5 5.5M3.75 12.75h.01"/></symbol>
+  <symbol id="i-research" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+  <symbol id="i-outreach" viewBox="0 0 16 16"><rect x="1.75" y="4.75" width="12.5" height="8.5" rx="1.5"/><path d="M5.75 4.75v-1.5a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v1.5M1.75 8.5h12.5M8 7.75v1.5"/></symbol>
+  <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.25"/><path d="M1.75 13c.4-2.3 2.1-3.75 4.25-3.75S9.85 10.7 10.25 13M10.5 3.6a2.1 2.1 0 0 1 0 3.8M11.75 9.6c1.3.5 2.2 1.7 2.5 3.4"/></symbol>
+  <symbol id="i-studio" viewBox="0 0 16 16"><path d="M5.75 10.5C4.5 9.7 3.75 8.35 3.75 6.75a4.25 4.25 0 0 1 8.5 0c0 1.6-.75 2.95-2 3.75v1.25h-4.5zM6.5 14.25h3"/></symbol>
+  <symbol id="i-posts" viewBox="0 0 16 16"><path d="M14.25 1.75 1.75 7.1l5.1 2.05 2.05 5.1zM14.25 1.75 6.85 9.15"/></symbol>
+  <symbol id="i-channels" viewBox="0 0 16 16"><circle cx="3.75" cy="8" r="1.5"/><circle cx="12.25" cy="3.75" r="1.5"/><circle cx="12.25" cy="12.25" r="1.5"/><path d="M5.1 7.3 10.9 4.5M5.1 8.7 10.9 11.5"/></symbol>
+  <symbol id="i-accounts" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="6.6" r="2.1"/><path d="M4.3 12.3c.9-1.45 2.2-2.2 3.7-2.2s2.8.75 3.7 2.2"/></symbol>
+  <symbol id="i-setup" viewBox="0 0 16 16"><path d="M2.5 4.5h5.75M11.75 4.5h1.75M2.5 11.5h1.75M7.75 11.5h5.75"/><circle cx="10" cy="4.5" r="1.75"/><circle cx="6" cy="11.5" r="1.75"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 16 16"><path d="M6.25 4h7.5M6.25 8h7.5M6.25 12h7.5M3 4h.01M3 8h.01M3 12h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 16 16"><path d="M12.68 6.24 14.51 6.92V9.08L12.68 9.76 12.55 10.06 13.37 11.84 11.84 13.37 10.06 12.55 9.76 12.68 9.08 14.51H6.92L6.24 12.68 5.94 12.55 4.16 13.37 2.63 11.84 3.45 10.06 3.32 9.76 1.49 9.08V6.92L3.32 6.24 3.45 5.94 2.63 4.16 4.16 2.63 5.94 3.45 6.24 3.32 6.92 1.49H9.08L9.76 3.32 10.06 3.45 11.84 2.63 13.37 4.16 12.55 5.94Z"/><circle cx="8" cy="8" r="2.1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.75 3.75v8.5M10.25 3.75v8.5"/></symbol>
+  <symbol id="i-updown" viewBox="0 0 16 16"><path d="M5.5 6.25 8 3.75l2.5 2.5M5.5 9.75 8 12.25l2.5-2.5"/></symbol>
+  <symbol id="i-assistant" viewBox="0 0 16 16"><path d="M3.25 3h9.5c.7 0 1.25.55 1.25 1.25v5.5c0 .7-.55 1.25-1.25 1.25H8l-3.25 2.5V11h-1.5C2.55 11 2 10.45 2 9.75v-5.5C2 3.55 2.55 3 3.25 3zM5.25 5.75h5.5M5.25 8.25h3.5"/></symbol>
+</svg>
+
+<!-- Reviewer navigation: not part of the application. Filled by preview.js -->
+<header class="pv-bar">
+  <div class="pv-line"><b>Превью</b><nav id="pv-screens" aria-label="Экраны"></nav><button id="pv-theme" type="button">Тёмная тема</button></div>
+  <div class="pv-line"><nav id="pv-states" aria-label="Состояния экрана"></nav></div>
+  <p id="pv-note">Для переключения экранов нужен JavaScript.</p>
+</header>
+
+<div class="shell">
+<aside class="sidebar">
+  <div class="sidebar-band"><span class="traffic"><i></i><i></i><i></i></span><span class="icon-btn"><svg class="icon"><use href="#i-sidebar"/></svg></span></div>
+  <div class="brand"><span class="brand-mark"><span></span><span></span><span></span></span><span>Promotion Desk</span></div>
+  <div class="switcher"><span class="switcher-trigger"><span class="switcher-name">FairBuild</span><span class="launch-dots"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i></i></span><svg class="icon icon-sm"><use href="#i-updown"/></svg></span></div>
+  <nav aria-label="Разделы">
+    <div class="nav-group">
+      <span class="nav-item"><svg class="icon"><use href="#i-overview"/></svg><span>Обзор</span></span>
+      <a class="nav-item" data-n="review" href="#week"><svg class="icon"><use href="#i-review"/></svg><span>На проверку</span></a>
+      <span class="nav-item"><svg class="icon"><use href="#i-inbox"/></svg><span>Входящие</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-feed"/></svg><span>Лента</span></span>
+      <a class="nav-item" data-n="research" href="#study"><svg class="icon"><use href="#i-research"/></svg><span>Исследования</span></a>
+      <a class="nav-item" data-n="outreach" href="#camps"><svg class="icon"><use href="#i-outreach"/></svg><span>Работа с компаниями</span></a>
+      <span class="nav-item"><svg class="icon"><use href="#i-people"/></svg><span>Люди</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-studio"/></svg><span>Студия</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-posts"/></svg><span>Посты</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-channels"/></svg><span>Каналы</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-accounts"/></svg><span>Аккаунты</span></span>
+      <a class="nav-item" data-n="setup" href="#custom"><svg class="icon"><use href="#i-setup"/></svg><span>Настройка</span></a>
+    </div>
+    <div class="nav-group nav-foot">
+      <span class="nav-item"><svg class="icon"><use href="#i-logs"/></svg><span>Журнал</span></span>
+      <span class="nav-item"><svg class="icon"><use href="#i-settings"/></svg><span>Настройки</span></span>
+    </div>
+  </nav>
+</aside>
+
+<div class="main">
+<header class="topbar">
+  <div class="tb-lead"><span class="badge">v1.14.2</span><span class="status-group"><span class="topbar-label">ИИ-движок</span><span class="tb-value"><span class="dot good"></span>Claude Code</span></span></div>
+  <div class="tb-trail"><span class="row" data-s="ai-run"><span class="ai-ring"></span><span class="muted">Подбор стратегии</span></span><span class="dot good" title="Автоматизация работает"></span><button class="btn btn-toolbar" type="button"><svg class="icon"><use href="#i-pause"/></svg>Пауза</button><button class="btn btn-toolbar" type="button"><svg class="icon"><use href="#i-assistant"/></svg>Ассистент</button><span class="segmented lang-switch"><span class="segmented-option">EN</span><span class="segmented-option on">RU</span></span></div>
+</header>
+
+<main class="content" id="content"><div class="page">
+
+<!-- ═════════ НАСТРОЙКА › СТРАТЕГИЯ ═════════ -->
+<section class="page" data-s="@setup">
+  <div class="page-head"><div><h1>Настройка</h1><p class="muted">FairBuild · Источники, проверенный паспорт продукта, анализ и цель</p></div></div>
+  <div class="obj-head"><div><h2>FairBuild</h2><div class="obj-meta"><span class="dot-line" data-s="!nopass"><span class="dot good"></span>Паспорт продукта одобрен</span><span class="dot-line" data-s="nopass"><span class="dot warn"></span>Нет одобренного паспорта продукта</span></div></div><div class="obj-actions"><button class="btn" type="button">Редактировать данные</button></div></div>
+
+  <ol class="setup-steps">
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Источники</span><span class="setup-step-summary">3 источника</span></div></li>
+    <li class="setup-step done" data-s="!nopass"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Паспорт продукта</span><span class="setup-step-summary">Одобрен · 24 утверждения</span></div></li>
+    <li class="setup-step current" data-s="nopass"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Паспорт продукта</span><span class="setup-step-summary warn">Черновик · 6 на проверку</span></div></li>
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Анализ</span><span class="setup-step-summary">Завершён</span></div></li>
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Позиционирование</span><span class="setup-step-summary">Одобрено</span></div></li>
+    <li class="setup-step open" id="step-strategy"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Стратегия</span><span class="setup-step-summary" id="step-summary"></span></div>
+    <div class="setup-step-body">
+
+      <p class="muted row" data-s="loading"><span class="ai-ring"></span>Загрузка стратегии…</p>
+      <div class="stack" data-s="error"><div class="error-note">Не удалось прочитать стратегию продукта. Сохранённая стратегия и кампании не изменены.</div><div><a class="btn" href="#custom">Повторить</a></div></div>
+
+      <!-- ── Главная карточка ── -->
+      <div class="card" data-s="none nopass custom active second other back del deleted direct* linked prog* rev* ai-*">
+        <div class="card-head"><h2>Стратегия продвижения</h2>
+          <div class="row" data-s="!ai-run !nopass"><a class="btn btn-secondary" href="#ai-prop">Отправить на проверку</a><a class="btn btn-primary" href="#ai-compare" data-s="!none !deleted">Подобрать заново автоматически</a><a class="btn btn-primary" href="#ai-applied" data-s="none deleted">Подобрать с ИИ</a></div>
+          <div class="row" data-s="ai-run"><button class="btn" disabled>Отправить на проверку</button><button class="btn" disabled>Подбор с ИИ…</button></div>
+          <div class="row" data-s="nopass"><button class="btn" disabled>Отправить на проверку</button><button class="btn" disabled>Подобрать с ИИ</button></div>
+        </div>
+        <p class="hint">Выберите одну основную стратегию роста и, если нужно, одну дополнительную. Стратегия публикаций направляет посты и каналы. Партнёрская или собственная стратегия на месте основной направляет ещё и кампании и результаты в «Работе с компаниями».</p>
+        <p class="hint warn" data-s="nopass">Сначала одобрите паспорт продукта, чтобы ИИ мог подобрать стратегию автоматически, или выберите её из каталога ниже.</p>
+
+        <div class="note good" data-s="deleted"><div>Стратегия «FairBuild: агентства США» удалена вместе со своими связями. Все 5 кампаний, исследование и 3 записи партнёров остались на месте.</div><a class="btn" href="#camps">К кампаниям</a></div>
+        <p class="muted" data-s="none nopass deleted">Стратегия продвижения ещё не выбрана. Нажмите <strong>Подобрать с ИИ</strong>, выберите стратегию ниже или создайте собственную.</p>
+
+        <!-- ИИ -->
+        <div class="note" data-s="ai-run">ИИ сравнивает 9 встроенных стратегий и 1 вашу по паспорту, позиционированию и целям FairBuild. Переписка с компаниями ИИ не передаётся. Пока он работает, ничего не меняется.</div>
+        <div class="error-note" data-s="ai-fail">ИИ не ответил, подбор не закончен. Обе стратегии, их параметры, заметки и настройки каналов остались прежними.</div>
+        <div class="note good" data-s="ai-best"><div><strong>Ваша стратегия подходит лучше других.</strong> ИИ сравнил её с девятью встроенными. Ничего не заменено.<br>Почему: паспорт и цели описывают продажу через агентства, а ваши параметры точнее встроенных.</div></div>
+        <div class="note good" data-s="ai-applied"><div>ИИ подобрал и сразу применил стратегию «Agency Partnerships»: до этого активной стратегии не было. Лимит каналов и ритм публикаций не изменились. Кампания не создана, пока вы её не подтвердите.</div><a class="btn" href="#prep-gaps">Подготовить кампанию</a></div>
+
+        <div class="box" data-s="ai-compare">
+          <div class="row"><span class="badge badge-warn">Нужно ваше решение</span><strong>Заменить стратегию, которую выбрали вы?</strong></div>
+          <div class="compare">
+            <div class="compare-side"><span class="muted">Сейчас</span><div><span class="muted">Основная</span><br><strong>FairBuild: агентства США</strong></div><div class="row"><span class="badge">Моя стратегия</span><span class="badge">Выбрано вами</span></div><div><span class="muted">Дополнительная</span><br><strong>Личный бренд основателя и Build in Public</strong></div><div class="row"><span class="badge">Выбрано вами</span></div></div>
+            <div class="compare-side on"><span class="muted">Предлагает ИИ</span><div><span class="muted">Основная</span><br><strong>Agency Partnerships</strong></div><div class="row"><span class="badge badge-info">Встроенная</span></div><div><span class="muted">Дополнительная</span><br><strong>Без изменений</strong></div><p><strong>Почему:</strong> в паспорте указано, что покупатель — маркетинговое агентство, а цель продукта — платящие партнёры.</p></div>
+          </div>
+          <p class="hint">Лимит каналов, ритм публикаций и заметки не изменятся. Ваша стратегия останется в каталоге с параметрами, 5 кампаниями и результатами: они вернутся, если снова сделать её основной.</p>
+          <div class="row"><a class="btn btn-secondary" href="#start">Заменить на Agency Partnerships</a><a class="btn" href="#custom">Оставить мою</a></div>
+        </div>
+
+        <div class="box" data-s="ai-second">
+          <div class="row"><span class="badge badge-warn">Нужно ваше решение</span><strong>Заменить дополнительную стратегию, которую выбрали вы?</strong></div>
+          <div class="compare">
+            <div class="compare-side"><span class="muted">Сейчас</span><div><span class="muted">Основная · подобрана ИИ</span><br><strong>Личный бренд основателя и Build in Public</strong></div><div><span class="muted">Дополнительная · выбрана вами</span><br><strong>Доверие через сообщества</strong></div></div>
+            <div class="compare-side on"><span class="muted">Предлагает ИИ</span><div><span class="muted">Основная</span><br><strong>Без изменений</strong></div><div><span class="muted">Дополнительная</span><br><strong>Agency Partnerships</strong></div><p><strong>Почему:</strong> паспорт описывает продажу через агентства, а сообщества этих покупателей не дают.</p></div>
+          </div>
+          <div class="note">Как дополнительная, Agency Partnerships только подсказывает посты и каналы. Кампаний, хода и сигналов пересмотра у неё не будет.</div>
+          <div class="row"><button class="btn btn-secondary" type="button">Заменить дополнительную</button><button class="btn" type="button">Оставить как есть</button></div>
+        </div>
+
+        <div class="box" data-s="ai-prop">
+          <div class="row"><span class="badge badge-warn">Рекомендация ИИ</span><strong>Agency Partnerships</strong><span class="muted">20 мар. 2027 г., 10:12</span></div>
+          <p>Паспорт описывает продажу через маркетинговые агентства, а среди целей — платящие партнёры. Одно агентство открывает доступ к задачам многих его клиентов.</p>
+          <div class="stack tight"><span class="muted">Ближайшие альтернативы:</span><div><strong>FairBuild: агентства США (моя):</strong> <span class="muted">тот же канал, параметры заданы точнее.</span></div><div><strong>Личный бренд основателя и Build in Public:</strong> <span class="muted">поддержит доверие в LinkedIn, но не приведёт агентства само.</span></div></div>
+          <div class="row"><a class="btn btn-secondary" href="#start">Использовать эту стратегию</a><a class="btn btn-quiet" href="#custom">Скрыть предложение</a></div>
+        </div>
+
+        <!-- Активная -->
+        <div class="box" data-s="custom active second other back del direct* linked prog* rev* ai-*">
+          <div class="row between">
+            <div class="row"><span class="badge badge-good">Активно</span><strong id="act-name"></strong>
+              <span class="badge" data-s="+own +other">Моя стратегия</span><span class="badge badge-info" data-s="+agency">В приложении</span><span class="badge badge-info" data-s="+post">Охват (Push)</span><span class="badge badge-warn" data-s="+direct">Внешняя рекомендация</span>
+              <span class="badge" id="act-second"></span></div>
+            <span class="muted" id="act-by"></span>
+          </div>
+          <div class="tabs" data-s="+own"><a class="tab" href="#custom" data-tab="custom linked back del ai-*">Стратегия</a><a class="tab" href="#prog" data-tab="prog*">Ход и эконом��ка</a><a class="tab" href="#rev" data-tab="rev*">Условия пересмотра <span class="count-inline warn" data-s="!rev-quiet !rev-gap">1</span></a></div>
+          <div class="tabs" data-s="+agency"><a class="tab" href="#active" data-tab="active ai-applied">Стратегия</a><a class="tab" href="#prog-none" data-tab="prog-none">Ход и экономика</a><a class="tab" href="#rev-none" data-tab="rev-none">Условия пересмотра</a></div>
+          <div class="tabs" data-s="+other"><a class="tab" href="#other" data-tab="other">Стратегия</a><a class="tab" href="#prog-owner" data-tab="prog-owner">Ход и экономика</a><a class="tab" href="#rev-owner" data-tab="rev-owner">Условия пересмотра</a></div>
+
+          <!-- вкладка: Стратегия -->
+          <div class="stack gap3" data-s="custom active second other back del direct* linked ai-*">
+            <div class="note warn" data-s="del"><strong>Удалить стратегию «FairBuild: агентства США»?</strong><br>Пропадут её параметры, 3 условия пересмотра и связи с 5 кампаниями и 1 исследованием. Сами кампании, исследование и записи партнёров останутся. Отменить удаление нельзя.<div class="row note-actions"><a class="btn btn-danger" href="#deleted">Удалить стратегию</a><a class="btn" href="#custom">Отмена</a></div></div>
+            <div class="note good" data-s="back"><div>Стратегия снова основная. Параметры, 3 условия пересмотра, 5 кампаний, исследование и результаты вернулись без изменений. Лимит каналов и ритм публикаций прежние.</div></div>
+            <div class="note good" data-s="linked"><div>Кампания «Прототип для встречи агентства» связана. Её вопрос, предложение, критерий, письма и записи не изменились.</div><a class="btn" href="#camps">К кампаниям</a></div>
+            <div class="note warn" data-s="linked"><strong>Пора пересмотреть: «Прототип для встречи агентства»</strong><br>Первое письмо подтверждено 24 дек. 2026 г., 14 дней закончились 7 янв. 2027 г. Задачу и дату встречи дали 0 из 8 агентств. Условие задано после первого письма.</div>
+            <div class="note warn" data-s="custom back"><strong>Пора пересмотреть: «Агентства Чикаго»</strong><br>За 14 дней ни одно агентство не дало задачу и дату встречи. <a href="#rev">Посмотреть условие</a></div>
+
+            <!-- прямые продажи: предложение перейти -->
+            <div class="stack gap3" data-s="+direct">
+              <div class="note" data-s="direct"><strong>Работаете с агентствами? Для этого появилась отдельная стратегия</strong><br>«Agency Partnerships» ведёт поиск агентств, письма, показы и заказы прямо в «Работе с компаниями». Без вашего подтверждения ничего не изменится. При переходе лимит каналов, ритм публикаций и заметки останутся прежними.<div class="row note-actions"><a class="btn btn-secondary" href="#start">Перейти на Agency Partnerships</a><a class="btn" href="#direct-kept">Оставить текущую</a></div></div>
+              <p>Тёплые знакомства, мероприятия и маркетплейсы. Основная работа идёт вне приложения: оно помогает с формулировками и контактами.</p>
+              <p class="hint" data-s="direct-kept">Вы оставили эту стратегию, ничего не изменилось. Для работы с агентствами в каталоге есть <a href="#none">Agency Partnerships</a>.</p>
+            </div>
+
+            <!-- стратегия публикаций как основная -->
+            <div class="stack gap3" data-s="+post">
+              <p>Делитесь реальным путём, компромиссами и уроками от лица живого создателя.</p>
+              <div class="compare-side" data-s="second">
+                <div class="row between"><div class="row"><strong>FairBuild: агентства США</strong><span class="badge">Дополнительная</span><span class="badge">Моя стратегия</span></div><a class="btn btn-secondary" href="#back">Сделать основной</a></div>
+                <p>Дополнительная стратегия только подсказывает. Поэтому у неё нет кампаний, хода и сигналов пересмотра.</p>
+                <p class="hint">Посты и каналы учитывают её целевой сегмент, повод, первое предложение и канал поддержки доверия. Параметры, 5 связей и результаты сохранены и вернутся, когда она снова станет основной. Сами кампании продолжают работать.</p>
+              </div>
+            </div>
+
+            <div data-s="+agency"><p>Партнёрский канал продаж: одно агентство открывает доступ к задачам многих его клиентов. Основная работа идёт в «Работе с компаниями». Публикации только поддерживают доверие.</p><div data-cycle></div></div>
+
+            <div data-s="+own +agency +other"><div class="row between sub"><h3><span data-s="!+agency">Параметры</span><span data-s="+agency">Параметры для FairBuild</span></h3><a class="btn" data-s="+own" href="#form">Изменить</a><a class="btn" data-s="+other" href="#form-other">Изменить</a><a class="btn" data-s="+agency" href="#form-builtin">Задать параметры</a></div>
+            <dl class="kv" data-s="+own">
+              <dt>Целевой сегмент</dt><dd>Маркетинговые агентства США</dd>
+              <dt>Кто принимает решение</dt><dd>Проверяем владельцев и руководителей агентств</dd>
+              <dt>Повод для обращения</dt><dd>Предстоящая презентация клиенту</dd>
+              <dt>Первое предложение</dt><dd>Бесплатный прототип одной функции</dd>
+              <dt>Канал привлечения</dt><dd>Email · персонализированный</dd>
+              <dt>Канал поддержки доверия</dt><dd>LinkedIn</dd>
+              <dt>Критерий первого успеха</dt><dd>Дали задачу и дату встречи: 1 агентство за 14 дней</dd>
+              <dt>Коммерческий успех</dt><dd>Заплатили: 1 агентство, <span class="muted">срок не задан</span></dd>
+              <dt>Основная метрика</dt><dd>Активные платящие партнёры: 3 за 90 дней</dd>
+              <dt>Экономика</dt><dd>Прибыль на агентство с учётом человеческого времени</dd>
+              <dt>Условия пересмотра</dt><dd>3 условия, одно проверяете вы</dd>
+            </dl>
+            <dl class="kv" data-s="+agency">
+              <dt>Целевой сегмент</dt><dd>Маркетинговые агентства США</dd>
+              <dt>Кто принимает решение</dt><dd class="muted">Не задано</dd>
+              <dt>Повод для обращения</dt><dd class="muted">Не задано</dd>
+              <dt>Первое предложение</dt><dd>Бесплатный прототип одной функции</dd>
+              <dt>Канал привлечения</dt><dd>Email</dd>
+              <dt>Канал поддержки доверия</dt><dd>LinkedIn</dd>
+              <dt>Критерий первого успеха</dt><dd>Дали задачу и дату встречи, <span class="muted">порог и срок не заданы</span></dd>
+              <dt>Коммерческий успех</dt><dd class="muted">Не задано</dd>
+              <dt>Основная метрика</dt><dd class="muted">Не задано</dd>
+              <dt>Экономика</dt><dd class="muted">Не задано</dd>
+              <dt>Условия пересмотра</dt><dd class="muted">Не задано</dd>
+            </dl>
+            <dl class="kv" data-s="+other">
+              <dt>Целевой сегмент</dt><dd>Агентства, которые выступают на конференциях</dd>
+              <dt>Кто принимает решение</dt><dd>Основатель агентства</dd>
+              <dt>Повод для обращения</dt><dd>Общая конференция</dd>
+              <dt>Первое предложение</dt><dd>Бесплатный прототип одной функции</dd>
+              <dt>Канал привлечения</dt><dd>Другой канал · отраслевые конференции</dd>
+              <dt>Канал поддержки доверия</dt><dd>LinkedIn</dd>
+              <dt>Критерий первого успеха</dt><dd>«Две договорённости о созвоне после конференции» <span class="badge">Проверяете вы</span></dd>
+              <dt>Коммерческий успех</dt><dd>«Первый оплаченный заказ от участника» <span class="badge">Проверяете вы</span></dd>
+              <dt>Основная метрика</dt><dd>«Агентства, пришедшие с конференций» <span class="badge">Проверяете вы</span></dd>
+              <dt>Экономика</dt><dd class="muted">Не задано</dd>
+              <dt>Условия пересмотра</dt><dd>1 условие, проверяете вы</dd>
+            </dl>
+            <details class="more gap-top"><summary>Что получают посты и каналы</summary><p>Черновики постов, подбор каналов и планы каналов учитывают целевой сегмент, <span data-s="+agency">того, кто принимает решение, </span>повод для обращения, первое предложение и канал поддержки доверия.</p><p class="hint">Экономика, основная метрика, критерии успеха и условия пересмотра<span data-s="+agency">, а также канал привлечения</span> туда не передаются. Лимит каналов и ритм публикаций эта стратегия не меняет.</p><p class="pv-ask gap-top" data-s="+own +other"><b>Открытый вопрос спецификации.</b> Передавать ли в черновики того, кто принимает решение, и канал привлечения собственной стратегии, ещё не решено.</p></details></div>
+
+            <div class="split-top" data-s="+own +agency +other"><h3>Исследования, кампании и результаты</h3>
+              <div class="note" data-s="+other">Кампании здесь нет: «Работа с компаниями» ведёт переписку по email, а у стратегии другой канал привлечения. Стратегия активна, её результаты проверяете вы.</div>
+              <div data-s="+agency"><p class="muted">С этой стратегией пока ничего не связано. Она активна и без кампании.</p><div class="row gap-top"><a class="btn btn-secondary" href="#prep-gaps">Подготовить кампанию</a><a class="btn" href="#start">Связать существующую</a><button class="btn" type="button">Связать исследование</button></div></div>
+              <ul class="lines" data-s="linked"><li><div class="grow"><a href="#camps">Прототип для встречи агентства</a> <span class="badge badge-good">Активно</span><div class="muted">Кампания · 8 компаний</div></div><a class="btn" href="#camps">Результат</a></li></ul>
+              <div class="stack" data-s="custom back del ai-run ai-compare ai-best ai-prop ai-fail">
+                <ul class="lines">
+                  <li><div class="grow"><a href="#study">В какой момент агентству нужна внешняя разработка?</a><div class="muted">Исследование · вывод версии 2</div></div></li>
+                  <li><div class="grow"><a href="#close">Агентства Остина</a> <span class="badge badge-good">Активно</span><div class="muted">Кампания · 12 компаний · заплатила 1</div></div><a class="btn" href="#close">Открыть</a></li>
+                  <li><div class="grow"><a href="#camp">Агентства Чикаго</a> <span class="badge badge-good">Активно</span> <span class="badge badge-warn">Пора пересмотреть</span><div class="muted">Кампания · 10 компаний · задач нет</div></div><a class="btn btn-quiet" href="#camp-move">Изменить связь</a><a class="btn" href="#camp">Результат</a></li>
+                  <li><div class="grow"><a href="#companies">Агентства Денвера</a> <span class="badge badge-good">Активно</span><div class="muted">Кампания · 9 компаний · заплатила 1</div></div><a class="btn" href="#companies">Открыть</a></li>
+                  <li><div class="grow"><a href="#camps">Агентства Сиэтла</a> <span class="badge badge-good">Активно</span><div class="muted">Кампания · писем ещё не отправляли</div></div></li>
+                  <li><div class="grow"><a href="#cleaned">Осенний пилот</a> <span class="badge">Данные удалены</span><div class="muted">Кампания · остались итоги и 1 запись партнёра</div></div></li>
+                </ul>
+                <div class="row"><a class="btn" href="#prep">Подготовить кампанию</a><a class="btn" href="#start">Связать кампанию</a><button class="btn" type="button">Связать исследование</button></div>
+              </div>
+            </div>
+
+            <label class="field"><span class="field-label">Дополнительная стратегия (необязательно)</span><select class="input" id="secondary"></select><span class="hint">Правило фокуса: 1 основная + не более 1 дополнительной стратегии. Партнёрская или собственная стратегия на этом месте только подсказывает: без кампаний, хода и сигналов.</span></label>
+            <label class="field"><span class="field-label">Ваши стратегические заметки (необязательно)</span><textarea class="input" rows="2">Не писать агентствам в праздничные недели.</textarea><span class="hint">Передаётся в ИИ-черновики вместе с активной стратегией.</span></label>
+            <div class="row"><button class="btn btn-secondary" type="button" data-s="+post +direct">Применить ритм и фокус (2 канала)</button><button class="btn btn-danger" type="button">Сбросить стратегию</button><a class="btn btn-danger" href="#del" data-s="+own !del">Удалить стратегию</a><span class="hint" data-s="+own +agency +other">После сброса стратегия станет неактивной, но сохранит параметры, связи и результаты.</span></div>
+          </div>
+
+          <!-- вкладка: Ход и экономика -->
+          <div class="stack gap4" data-s="prog prog-text prog-out">
+            <div class="note" data-s="prog-out"><strong>Harbor Lane не учитывается в стратегии</strong><br>Вы удалили запись этого партнёра. Его данные ещё есть в кампании «Агентства Денвера», поэтому итоги кампании больше итогов стратегии. <a href="#companies-out">Посмотреть в кампании</a></div>
+            <div class="tiles">
+              <div class="tile" data-s="prog prog-out"><span class="muted">Основная метрика · активные платящие партнёры</span><strong><span data-s="!prog-out">2</span><span data-s="prog-out">1</span></strong><span>Порог 3 · срок 90 дней</span><span class="muted">Одно значение на всю стратегию</span></div>
+              <div class="tile" data-s="prog-text"><span class="muted">Основная метрика · свой текст</span><p>«Агентства сами приносят следующую задачу, без напоминаний»</p><span><span class="badge">Проверяете вы</span></span></div>
+              <div class="tile" data-s="prog-text"><span class="muted">Активные платящие партнёры</span><strong>2</strong><span class="muted">Первая оплата заказа за последние 90 дней</span></div>
+              <div class="tile"><span class="muted">Постоянные партнёры</span><strong>2</strong><span class="muted">Два и более оплаченных заказа за всё время</span></div>
+            </div>
+            <p class="hint">Активный партнёр считается по дате <strong>первой подтверждённой оплаты</strong> заказа: доплата за тот же заказ срок не продлевает. Показатель «Заплатили» в кампании считается по <strong>дате заказа</strong>, поэтому числа могут различаться.</p>
+            <p class="pv-ask" data-s="prog"><b>Открытый вопрос спецификации.</b> С какого дня отсчитывать срок показателя всей стратегии, не решено. Поэтому здесь нет вывода «выполнено» или «не выполнено».</p>
+
+            <div class="compare">
+              <div class="compare-side"><span class="muted">Первый успех</span><strong>Дали задачу и дату встречи</strong><span>Порог 1 за 14 дней, в каждой кампании отдельно</span><div class="row"><span class="badge badge-good">Остин: да</span><span class="badge badge-good">Денвер: да</span><span class="badge badge-bad">Чикаго: нет</span><span class="badge">Сиэтл: писем нет</span><span class="badge badge-warn">Осенний пилот: мало данных</span></div></div>
+              <div class="compare-side"><span class="muted">Коммерческий успех</span><strong>Заплатили</strong><span>Сейчас: <span data-s="!prog-out">3 агентства</span><span data-s="prog-out">2 агентства</span> · порог 1</span><div class="row"><span class="badge">Срок не задан, не оценивается</span></div></div>
+            </div>
+
+            <div><h3>Агентства по этапам</h3><div class="table-wrap"><table class="table"><thead><tr><th>Этап</th><th class="num">Агентств</th><th>Чем подтверждено</th><th class="num">В итогах удалённой кампании</th></tr></thead><tbody>
+              <tr><td>Найдены</td><td class="num"><b data-s="!prog-out">38</b><b data-s="prog-out">37</b></td><td class="muted">Компания в кампании или в записи партнёра</td><td class="num muted">8</td></tr>
+              <tr><td>Изучение клиентов и проектов</td><td class="num muted">Не измеряется</td><td><a href="#companies">Открыть карточки компаний</a></td><td class="num muted">—</td></tr>
+              <tr><td>Получили предложение</td><td class="num"><b data-s="!prog-out">30</b><b data-s="prog-out">29</b></td><td class="muted">Подтверждённое письмо</td><td class="num muted">8</td></tr>
+              <tr><td>Получили прототип</td><td class="num"><b data-s="!prog-out">4</b><b data-s="prog-out">3</b></td><td>Northfield Studio, Elm Row, Bright Fork<span data-s="!prog-out">, Harbor Lane</span></td><td class="num muted">3</td></tr>
+              <tr><td>Показ клиенту агентства</td><td class="num"><b data-s="!prog-out">3</b><b data-s="prog-out">2</b></td><td>Northfield Studio, Elm Row<span data-s="!prog-out">, Harbor Lane</span></td><td class="num muted">2</td></tr>
+              <tr><td>Первый оплаченный заказ</td><td class="num"><b data-s="!prog-out">3</b><b data-s="prog-out">2</b></td><td>Northfield Studio, Cedar &amp; Co<span data-s="!prog-out">, Harbor Lane</span></td><td class="num muted">1</td></tr>
+              <tr><td>Повторные заказы / постоянный партнёр</td><td class="num"><b>2</b></td><td>Northfield Studio, Cedar &amp; Co</td><td class="num muted">1</td></tr>
+            </tbody></table></div>
+            <p class="hint">Northfield Studio есть в двух кампаниях и посчитано один раз. Повторные заказы считаются по агентству, даже если платили разные плательщики. Итоги «Осеннего пилота» нельзя сопоставить с агентствами, поэтому они стоят отдельно и не прибавляются.</p></div>
+
+            <div><h3>Промежуточные сигналы</h3><ul class="figures"><li><strong><span data-s="!prog-out">10</span><span data-s="prog-out">9</span></strong><span>агентств ответило</span></li><li><strong><span data-s="!prog-out">4</span><span data-s="prog-out">3</span></strong><span>агентств дало задачу</span></li></ul><p class="hint gap-top">Ответ и задача — ещё не этап: это признаки того, что работа движется.</p></div>
+
+            <div><div class="row between sub"><h3>Прибыль на агентство с учётом вашего времени</h3><a href="#partners">Все партнёры</a></div><div class="table-wrap"><table class="table"><thead><tr><th>Агентство</th><th class="num">Оплаченных заказов</th><th class="num">Доход</th><th class="num">Расходы</th><th class="num">Ваше время</th><th class="num">Прибыль</th></tr></thead><tbody>
+              <tr><td>Northfield Studio</td><td class="num">2</td><td class="num">2300.00 USD</td><td class="num">−38.00 USD</td><td class="num">−540.00 USD</td><td class="num"><b>1722.00 USD</b></td></tr>
+              <tr data-s="!prog-out"><td><a href="#partner-live">Harbor Lane</a></td><td class="num">1</td><td class="num">700.00 USD</td><td class="num">−12.00 USD</td><td class="num muted">Не известно</td><td class="num muted">Не известна</td></tr>
+              <tr><td><a href="#partner">Cedar &amp; Co</a></td><td class="num">2</td><td class="num">1250.00 CAD</td><td class="num">−20.00 CAD</td><td class="num">−400.00 CAD</td><td class="num"><b>830.00 CAD</b></td></tr>
+            </tbody></table></div>
+            <p class="hint">Суммы в USD и CAD не складываются. <span data-s="!prog-out">Прибыль Harbor Lane не известна, пока не записано время: неизвестное не считается нулём.</span></p></div>
+          </div>
+
+          <div class="empty" data-s="prog-none"><svg class="icon empty-art"><use href="#i-outreach"/></svg><strong>Результатов пока нет</strong><p class="muted">Они появятся из подтверждённых записей связанных кампаний: писем, прототипов, показов, заказов, оплат и затрат.</p><div class="empty-action"><a class="btn btn-secondary" href="#prep-gaps">Подготовить кампанию</a><a class="btn" href="#start">Связать существующую</a></div></div>
+
+          <div class="stack gap3" data-s="prog-owner">
+            <div class="note"><strong>Результаты этой стратегии проверяете вы</strong><br>Её канал привлечения — не email, поэтому кампании нет и считать приложению нечего.</div>
+            <dl class="kv"><dt>Первый успех</dt><dd>«Две договорённости о созвоне после конференции» <span class="badge">Проверяете вы</span></dd><dt>Коммерческий успех</dt><dd>«Первый оплаченный заказ от участника» <span class="badge">Проверяете вы</span></dd><dt>Основная метрика</dt><dd>«Агентства, пришедшие с конференций» <span class="badge">Проверяете вы</span></dd></dl>
+          </div>
+
+          <!-- вкладка: Условия пересмотра -->
+          <div class="empty" data-s="rev-none"><strong>Условия пересмотра не заданы</strong><p class="muted">Задайте их до первого письма: тогда результат нельзя будет подогнать под ожидания.</p><div class="empty-action"><a class="btn btn-secondary" href="#form-builtin">Задать условия</a></div></div>
+
+          <div class="stack gap3" data-s="rev-owner">
+            <div class="note">Кампании у этой стратегии нет, поэтому сигналов пересмотра не будет. Условие сохранено, проверяете его вы.</div>
+            <div><h3>1. «Если после двух конференций никто не согласился на созвон, сменить канал»</h3><div class="row gap-top"><span class="badge">Проверяете вы</span></div></div>
+          </div>
+
+          <div class="stack gap4" data-s="rev rev-quiet rev-gap rev-out">
+            <div class="note warn" data-s="rev rev-out"><strong>Пора пересмотреть: «Агентства Чикаго»</strong><br>С 1 по 15 мар. 2027 г. задачу и дату встречи дали 0 из 10 агентств, ответили 2. Стратегия работает как прежде, пока вы сами её не измените.<div class="row note-actions"><a class="btn" href="#camp">Открыть результат кампании</a><a class="btn" href="#form-late">Изменить стратегию</a></div></div>
+            <div class="note" data-s="rev-quiet">Ни одно условие, которое считает приложение, не сработало.</div>
+            <div class="note warn" data-s="rev-gap"><strong>«Агентства Чикаго»: недостаточно данных</strong><br>Почта за 9–12 мар. 2027 г. не прочитана. Это не значит, что эксперимент не удался.<div class="row note-actions"><a class="btn" href="#camp">Проверить почту кампании</a></div></div>
+            <div class="note" data-s="rev-out">Harbor Lane исключено: запись партнёра удалена. Условия оцениваются без его данных, поэтому результат Денвера меньше, чем в самой кампании.</div>
+
+            <div><h3>1. Ни одно агентство не дало задачу и дату встречи за 14 дней</h3><p class="hint">Звать на пересмотр, если порог 1 не достигнут к концу срока. Задано 20 дек. 2026 г.</p>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Кампания</th><th>Первое письмо</th><th>Срок до</th><th>Результат</th><th>Состояние</th><th>Когда задано</th></tr></thead><tbody>
+                <tr><td>Агентства Остина</td><td>11 янв. 2027 г.</td><td>25 янв.</td><td>3</td><td><span class="badge">Не сработало</span></td><td>Заранее</td></tr>
+                <tr><td>Агентства Денвера</td><td>10 фев. 2027 г.</td><td>24 фев.</td><td><span data-s="!rev-out">2</span><span data-s="rev-out">1 <span class="muted">(в кампании 2)</span></span></td><td><span class="badge">Не сработало</span></td><td>Заранее</td></tr>
+                <tr><td>Агентства Чикаго</td><td>1 мар. 2027 г.</td><td>15 мар.</td><td><span data-s="rev rev-out">0</span><span data-s="rev-quiet">1</span><span data-s="rev-gap" class="muted">Не известно</span></td><td><span class="badge badge-warn" data-s="rev rev-out">Пора пересмотреть</span><span class="badge" data-s="rev-quiet">Не сработало</span><span class="badge badge-warn" data-s="rev-gap">Недостаточно данных</span></td><td>Заранее</td></tr>
+                <tr><td>Агентства Сиэтла</td><td class="muted">Писем нет</td><td class="muted">—</td><td class="muted">—</td><td><span class="badge">Срок не идёт</span></td><td>Заранее</td></tr>
+                <tr><td>Осенний пилот</td><td>5 окт. 2026 г.</td><td>19 окт.</td><td class="muted">Данные удалены</td><td><span class="badge badge-warn">Недостаточно данных</span></td><td><span class="badge badge-info">Изменено позже</span></td></tr>
+              </tbody></table></div></div>
+
+            <div><h3>2. Два агентства заплатили за 60 дней</h3><p class="hint">Звать на пересмотр, когда порог 2 достигнут. Изменено 5 мар. 2027 г.</p>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Кампания</th><th>Первое письмо</th><th>Срок до</th><th>Результат</th><th>Состояние</th><th>Когда задано</th></tr></thead><tbody>
+                <tr><td>Агентства Остина</td><td>11 янв. 2027 г.</td><td>12 мар.</td><td>1 из 2</td><td><span class="badge">Не сработало</span></td><td><span class="badge badge-info">Изменено позже</span></td></tr>
+                <tr><td>Агентства Денвера</td><td>10 фев. 2027 г.</td><td>11 апр.</td><td><span data-s="!rev-out">1 из 2</span><span data-s="rev-out">0 из 2 <span class="muted">(в кампании 1)</span></span></td><td><span class="badge badge-info">Срок идёт</span></td><td><span class="badge badge-info">Изменено позже</span></td></tr>
+                <tr><td>Агентства Чикаго</td><td>1 мар. 2027 г.</td><td>30 апр.</td><td>0 из 2</td><td><span class="badge badge-info">Срок идёт</span></td><td><span class="badge badge-info">Изменено позже</span></td></tr>
+                <tr><td>Агентства Сиэтла</td><td class="muted">Писем нет</td><td class="muted">—</td><td class="muted">—</td><td><span class="badge">Срок не идёт</span></td><td>Заранее</td></tr>
+                <tr><td>Осенний пилот</td><td>5 окт. 2026 г.</td><td>4 дек.</td><td class="muted">Данные удалены</td><td><span class="badge badge-warn">Недостаточно данных</span></td><td><span class="badge badge-info">Изменено позже</span></td></tr>
+              </tbody></table></div>
+              <p class="hint" data-s="!rev-out">Одна оплата в Остине и одна в Денвере не складываются: каждая кампания оценивается отдельно.</p></div>
+
+            <div><h3>3. «Если агентства просят только правки сайта, сменить первое предложение»</h3><div class="row gap-top"><span class="badge">Проверяете вы</span><span class="hint">Сейчас: задачу дали <span data-s="!rev-out">4 агентства, заплатили 3</span><span data-s="rev-out">3 агентства, заплатили 2</span>. По своему тексту приложение сигнал не подаёт.</span></div></div>
+            <p class="hint">Срок каждой кампании начинается с её первого подтверждённого письма. Приложение за вас не решает.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Каталог ── -->
+      <div class="card" data-s="none nopass custom active second other back del deleted direct* ai-*">
+        <div class="card-head"><h2>Каталог стратегий (11 встроенных и ваши)</h2><a class="btn btn-secondary" href="#form-new"><svg class="icon"><use href="#i-plus"/></svg>Создать свою</a></div>
+        <div class="segmented" id="families"></div>
+        <div class="stack gap3 catalog" id="catalog"></div>
+      </div>
+
+      <!-- ── Запуск: связать или подготовить ── -->
+      <div class="card" data-s="start*">
+        <div class="card-head"><h2>С чего начать в «Работе с компаниями»</h2><span class="badge badge-good">Стратегия активна</span></div>
+        <p class="hint">У FairBuild уже есть кампании. Свяжите одну из них или подготовьте новую из параметров стратегии. Без вашего подтверждения ничего не создаётся и не связывается.</p>
+        <div class="picks">
+          <label class="pick"><input type="radio" name="pick" checked><span><b>Прототип для встречи агентства</b> <span class="badge badge-good">Активно</span><br><span class="muted">8 компаний · первое письмо подтверждено 24 дек. 2026 г.</span></span></label>
+          <label class="pick"><input type="radio" name="pick"><span><b>Интеграции с CRM</b> <span class="badge badge-warn">Пауза</span><br><span class="muted">Писем ещё не отправляли</span></span></label>
+        </div>
+        <div class="note warn" data-s="start-running"><strong>Срок этой кампании уже закончился.</strong> 14 дней прошли 7 янв. 2027 г., задачу и дату встречи дали 0 агентств. После связывания сразу появится сигнал пересмотра, а условие получит отметку «Изменено позже».</div>
+        <p class="hint">Вопрос, предложение, критерий, письма и записи кампании не изменятся. Импортировать письма заново не нужно. Лимит каналов и ритм публикаций остались прежними. Письма не отправляются, посты не одобряются.</p>
+        <div class="row end"><a class="btn btn-quiet" href="#active">Позже</a><a class="btn" href="#prep">Подготовить новую</a><a class="btn btn-primary" href="#linked">Связать кампанию</a></div>
+      </div>
+
+      <!-- ── Форма стратегии ── -->
+      <div class="card" data-s="form*">
+        <div class="card-head"><h2><span data-s="form-new form-err">Новая собственная стратегия</span><span data-s="form form-text form-part form-late form-other">Изменить стратегию</span><span data-s="form-builtin">Agency Partnerships: параметры для FairBuild</span></h2></div>
+        <p class="hint"><span data-s="!form-builtin">Стратегия принадлежит только FairBuild. Обязательно лишь название: пустой параметр будет показан как «Не задано». Ритм публикаций не нужен.</span><span data-s="form-builtin">Изменения действуют только для FairBuild. У других продуктов эта стратегия останется прежней.</span></p>
+        <div class="note" data-s="form form-text form-part">Подтверждённые кампании от этих правок не изменятся: у каждой остаются свои вопрос, предложение и критерий.</div>
+        <div class="note warn" data-s="form-late"><strong>В трёх действующих кампаниях письма уже отправлены.</strong> Если изменить условие сейчас, для Остина, Денвера и Чикаго оно получит отметку «Изменено позже». Для Сиэтла писем ещё нет, там условие считается заданным заранее. Сами кампании не изменятся.</div>
+        <div class="form">
+          <label class="field" data-s="!form-builtin"><span class="field-label">Название</span><input class="input" data-fill="FairBuild: агентства США" data-other="FairBuild: конференции"><span class="hint bad" data-s="form-err">Напишите название, чтобы сохранить стратегию.</span></label>
+          <h3>Кому и с чем</h3>
+          <div class="fields">
+            <label class="field"><span class="field-label">Целевой сегмент</span><input class="input" data-fill="Маркетинговые агентства США" data-other="Агентства, которые выступают на конференциях" data-builtin placeholder="Не задано"></label>
+            <label class="field"><span class="field-label">Кто принимает решение</span><input class="input" data-fill="Проверяем владельцев и руководителей агентств" data-other="Основатель агентства" placeholder="Не задано"></label>
+            <label class="field"><span class="field-label">Повод для обращения</span><input class="input" data-fill="Предстоящая презентация клиенту" data-other="Общая конференция" placeholder="Не задано"></label>
+            <label class="field"><span class="field-label">Первое предложение</span><input class="input" data-fill="Бесплатный прототип одной функции" data-builtin placeholder="Не задано"></label>
+            <div class="field"><span class="field-label">Канал привлечения</span><div class="segmented" id="channel"><button type="button" class="segmented-option" data-ch="email">Email</button><button type="button" class="segmented-option" data-ch="other">Другой канал</button></div><input class="input" aria-label="Уточнение канала привлечения" data-fill="Персонализированный" data-other="Отраслевые конференции" placeholder="Уточнение не задано"><span class="hint" id="channel-hint"></span></div>
+            <label class="field"><span class="field-label">Канал поддержки доверия</span><input class="input" data-fill="LinkedIn" data-builtin placeholder="Не задано"></label>
+          </div>
+          <h3>Успех и метрика</h3>
+          <div id="measures" class="stack gap3"></div>
+          <label class="field"><span class="field-label">Экономика</span><input class="input" data-fill="Прибыль на агентство с учётом человеческого времени" data-other="" placeholder="Не задано"></label>
+          <h3>Условия пересмотра</h3>
+          <p class="hint">Срок идёт в каждой связанной кампании отдельно, с её первого подтверждённого письма. Результаты разных кампаний не складываются.</p>
+          <div id="conditions" class="stack gap3"></div>
+          <div><button class="btn" type="button"><svg class="icon"><use href="#i-plus"/></svg>Добавить условие</button></div>
+          <div class="row end"><span class="hint" data-s="form-part">Стратегию можно сохранить. Показатель без порога или срока не оценивается.</span><a class="btn" href="#custom" data-s="!form-builtin !form-other">Отмена</a><a class="btn" href="#active" data-s="form-builtin">Отмена</a><a class="btn" href="#other" data-s="form-other">Отмена</a>
+            <button class="btn" disabled data-s="form-new form-err">Сохранить и сделать основной</button><a class="btn btn-primary" href="#start" data-s="form">Сохранить и сделать основной</a><a class="btn btn-primary" href="#other" data-s="form-other">Сохранить и сделать основной</a><a class="btn btn-primary" href="#custom" data-s="form-text form-part form-late">Сохранить</a><a class="btn btn-primary" href="#active" data-s="form-builtin">Сохранить</a></div>
+        </div>
+      </div>
+    </div></li>
+    <li class="setup-step done"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Цель</span><span class="setup-step-summary">1 цель</span></div></li>
+    <li class="setup-step"><div class="setup-step-head"><span class="setup-step-mark"></span><span class="setup-step-title">Слова аудитории</span><span class="setup-step-summary">Пока ничего не собрано</span></div></li>
+  </ol>
+</section>
+
+<!-- ═════════ РАБОТА С КОМПАНИЯМИ ═════════ -->
+<section class="page" data-s="@outreach">
+  <div class="page-head"><div><h1>Работа с компаниями</h1><p class="muted">FairBuild · От вопроса о покупателе до повторного заказа</p></div></div>
+  <div class="tabs" data-s="camps partners* partner-gone"><a class="tab" href="#camps" data-tab="camps">Кампании</a><a class="tab" href="#partners" data-tab="partners* partner-gone">Партнёры <span class="count-inline" data-s="!partners-empty !partner-gone">3</span><span class="count-inline" data-s="partner-gone">2</span></a></div>
+
+  <!-- Список кампаний -->
+  <div class="stack" data-s="camps">
+    <div class="card"><div class="card-head"><h2>Кампании</h2><div class="row"><button class="btn" type="button">Привязать отправленные письма</button><a class="btn btn-primary" href="#prep"><svg class="icon"><use href="#i-plus"/></svg>Новая кампания</a></div></div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Кампания и вопрос</th><th>Стратегия</th><th>Состояние</th><th>Компании</th><th>Ответили</th><th>Следующий шаг</th></tr></thead><tbody>
+        <tr><td><a href="#close"><b>Агентства Остина</b></a><div class="muted">Даст ли агентство задачу к ближайшей презентации?</div></td><td><a href="#custom">FairBuild: агентства США</a></td><td><span class="badge badge-good">Активно</span></td><td>12</td><td>5</td><td>Спросите о следующей задаче, платной</td></tr>
+        <tr><td><a href="#camp"><b>Агентства Чикаго</b></a><div class="muted">Работает ли тот же повод в другом городе?</div></td><td><a href="#rev">FairBuild: агентства США</a><div><span class="badge badge-warn">Пора пересмотреть</span></div></td><td><span class="badge badge-good">Активно</span></td><td>10</td><td>2</td><td>Запишите своё решение<div class="muted">Срок закончился 15 мар. 2027 г.</div></td></tr>
+        <tr><td><a href="#companies"><b>Агентства Денвера</b></a><div class="muted">Готовы ли платить после первого показа?</div></td><td><a href="#custom">FairBuild: агентства США</a></td><td><span class="badge badge-good">Активно</span></td><td>9</td><td>4</td><td>Спросите о следующей задаче, платной</td></tr>
+        <tr><td><b>Агентства Сиэтла</b><div class="muted">Кто решает: владелец или руководитель проектов?</div></td><td><a href="#custom">FairBuild: агентства США</a></td><td><span class="badge badge-good">Активно</span></td><td>7</td><td>0</td><td>Прочитайте письма и одобрите их</td></tr>
+        <tr><td><b>Интеграции с CRM</b><div class="muted">Кто передаёт интеграции подрядчику?</div></td><td class="muted">Не связана</td><td><span class="badge badge-warn">Пауза</span></td><td>0</td><td>0</td><td>Найдите компании, которым писать</td></tr>
+        <tr><td><a href="#cleaned"><b>Осенний пилот</b></a><div class="muted">Нужен ли агентствам прототип?</div></td><td><a href="#custom">FairBuild: агентства США</a></td><td><span class="badge">Данные удалены</span></td><td>8</td><td>4</td><td>Остались цифры и 1 партнёр</td></tr>
+      </tbody></table></div></div>
+    <p class="hint">Кампании относятся только к этому продукту. Общий с другим продуктом ящик не открывает здесь его кампании.</p>
+  </div>
+
+  <!-- Подготовленная кампания -->
+  <div class="card narrow" data-s="prep*">
+    <div class="card-head"><h2>Новая кампания</h2><span class="badge badge-info" data-s="prep prep-own">Из стратегии «FairBuild: агентства США»</span><span class="badge badge-info" data-s="prep-gaps">Из стратегии «Agency Partnerships»</span></div>
+    <div class="note">Поля взяты из параметров стратегии. Проверьте и измените их: кампания появится только после вашего подтверждения. Дальше она живёт отдельно, и правки стратегии её не изменят. Письма не отправляются.</div>
+    <div class="form">
+      <label class="field"><span class="field-label">Название</span><input class="input" data-prep="Агентства Сиэтла"></label>
+      <label class="field"><span class="field-label">Вопрос</span><textarea class="input" rows="2" data-prep="Кто решает: владелец или руководитель проектов?"></textarea><span class="hint">Что вы хотите узнать о покупателе.</span></label>
+      <label class="field"><span class="field-label">Какое решение вы хотите принять</span><input class="input" data-prep="Кому писать в следующих городах"></label>
+      <h3>Из стратегии</h3>
+      <div class="fields">
+        <label class="field"><span class="field-label">Тип компании</span><input class="input" value="Маркетинговые агентства США"><span class="hint">Целевой сегмент</span></label>
+        <label class="field"><span class="field-label">Роль покупателя</span><input class="input" data-prep="Проверяем владельцев и руководителей агентств" placeholder="Не задано"><span class="hint" data-s="!prep-gaps">Кто принимает решение</span><span class="hint warn" data-s="prep-gaps">В стратегии не задано</span></label>
+        <label class="field"><span class="field-label">Повод написать сейчас</span><input class="input" data-prep="Предстоящая презентация клиенту" placeholder="Не задано"><span class="hint" data-s="!prep-gaps">Повод для обращения</span><span class="hint warn" data-s="prep-gaps">В стратегии не задано</span></label>
+        <label class="field"><span class="field-label">Предложение</span><input class="input" value="Бесплатный прототип одной функции"><span class="hint">Первое предложение</span></label>
+      </div>
+      <div class="fields">
+        <label class="field"><span class="field-label">Что должно случиться, чтобы продолжать</span><select class="input" data-prep="meeting" data-keep data-crit><option value="">Не задано</option><option value="meeting">Дала настоящую задачу и дату встречи</option><option value="reply">Ответила</option><option value="paid">Заплатила</option></select></label>
+        <label class="field"><span class="field-label">У скольких компаний</span><input class="input" data-prep="1" data-crit placeholder="Не задано"></label>
+        <label class="field"><span class="field-label">За сколько дней</span><input class="input" data-prep="14" data-crit placeholder="Не задано"></label>
+      </div>
+      <div class="note warn" data-s="prep-own"><strong>Критерий стратегии сюда не перенесён</strong><br>«Агентство само предлагает второй проект» — свой текст, а кампания считает только ответы, задачи, показы и оплаты. В стратегии критерий сохранён без изменений. Здесь выберите другой или оставьте «Не задано».</div>
+      <div class="row end"><span class="hint" data-s="prep-gaps">Напишите вопрос. Без него результат нельзя оценить.</span><a class="btn" href="#active" data-s="prep-gaps">Не сейчас</a><a class="btn" href="#custom" data-s="!prep-gaps">Не сейчас</a><a class="btn btn-primary" href="#camps" data-s="!prep-gaps">Создать кампанию</a><button class="btn" disabled data-s="prep-gaps">Создать кампанию</button></div>
+    </div>
+  </div>
+
+  <!-- Кампания: общий верх -->
+  <div class="stack" data-s="camp camp-* close cleaned companies*">
+    <div><a class="btn btn-quiet" href="#camps">Все кампании</a></div>
+    <div class="obj-head"><div><h2><span data-s="camp camp-*">Агентства Чикаго</span><span data-s="close">Агентства Остина</span><span data-s="cleaned">Осенний пилот</span><span data-s="companies*">Агентства Денвера</span></h2>
+      <div class="obj-meta"><span class="badge badge-good" data-s="!cleaned">Активно</span><span class="badge" data-s="cleaned">Данные удалены</span><span data-s="!camp-free">Стратегия: <a href="#custom">FairBuild: агентства США</a></span><span data-s="camp-free">Не связана со стратегией</span><a href="#camp-move" data-s="camp">Изменить связь</a><a href="#start" data-s="camp-free">Связать</a></div></div>
+      <div class="obj-actions" data-s="!cleaned"><button class="btn" type="button">Проверить почту сейчас</button><button class="btn" type="button"><svg class="icon"><use href="#i-pause"/></svg>Пауза</button><button class="btn" type="button">Редактировать</button></div></div>
+    <p class="muted"><span data-s="camp camp-*">Работает ли тот же повод в другом городе?</span><span data-s="close">Даст ли агентство задачу к ближайшей презентации?</span><span data-s="cleaned">Нужен ли агентствам прототип?</span><span data-s="companies*">Готовы ли платить после первого показа?</span></p>
+  </div>
+
+  <div class="card" data-s="camp-move"><div class="card-head"><h2>Связь со стратегией</h2></div>
+    <div class="form"><label class="field"><span class="field-label">Стратегия FairBuild</span><select class="input"><option>Agency Partnerships</option><option>FairBuild: агентства США (сейчас)</option></select><span class="hint">Перенести можно только на стратегию этого же продукта.</span></label>
+    <p>Прежняя стратегия перестанет оценивать эту кампанию. Новая применит свои условия с первого письма, 1 мар. 2027 г., поэтому сигнал пересмотра может появиться сразу.</p><p class="hint">Вопрос, предложение, критерий, письма, записи и партнёры кампании не изменятся.</p>
+    <div class="row end"><a class="btn btn-quiet" href="#camp">Отмена</a><a class="btn" href="#camp-free">Отвязать от стратегии</a><a class="btn btn-primary" href="#camps">Перенести</a></div></div></div>
+
+  <div class="stack" data-s="camp camp-* close companies*">
+    <div class="note good" data-s="camp-free"><div>Кампания отвязана. Её данные и записи партнёров остались, а условия стратегии к ней больше не применяются.</div></div>
+    <ul class="figures" data-s="camp camp-*"><li><strong>10</strong><span>компаний</span></li><li><strong>10</strong><span>писем отправлено</span></li><li><strong>2 / 10</strong><span>компаний ответило</span></li><li><strong>0</strong><span>задач</span></li><li><strong>0</strong><span>показов</span></li></ul>
+    <ul class="figures" data-s="close"><li><strong>12</strong><span>компаний</span></li><li><strong>12</strong><span>писем отправлено</span></li><li><strong>5 / 12</strong><span>компаний ответило</span></li><li><strong>3</strong><span>задач</span></li><li><strong>2</strong><span>показов</span></li></ul>
+    <ul class="figures" data-s="companies*"><li><strong>9</strong><span>компаний</span></li><li><strong>9</strong><span>писем отправлено</span></li><li><strong>4 / 9</strong><span>компаний ответило</span></li><li><strong>2</strong><span>задач</span></li><li><strong>1</strong><span>показов</span></li></ul>
+    <div class="tabs"><span class="tab">Рынок</span><span class="tab">Предложение</span><span class="tab" data-tab="companies*">Компании <span class="count-inline"><span data-s="camp camp-*">10</span><span data-s="close">12</span><span data-s="companies*">9</span></span></span><span class="tab">Письма</span><span class="tab">Ответы</span><span class="tab" data-tab="camp camp-* close">Результат</span></div>
+
+    <div class="note" data-s="companies-out"><strong>Harbor Lane не учитывается в стратегии</strong><br>Вы удалили запись этого партнёра. Данные остаются здесь до обычной очистки кампании, и отметка удалится вместе с ними. В кампании заплатила 1 компания, в стратегии по этой кампании — 0. Запись партнёра сама не появится снова.</div>
+    <div class="card" data-s="companies*"><div class="card-head"><h2>Компании</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Компания</th><th>Клиенты и проекты</th><th>Что было</th><th>В стратегии</th></tr></thead><tbody>
+      <tr><td><b>Harbor Lane</b></td><td>Сети кафе, доставка</td><td>Показ, 1 оплаченный заказ</td><td><span data-s="companies">Учитывается · <a href="#partner-live">запись партнёра</a></span><span class="badge badge-warn" data-s="companies-out">Не учитывается</span></td></tr>
+      <tr><td><b>Northfield Studio</b></td><td>Клиники, запись на приём</td><td>Дали задачу</td><td>Учитывается один раз вместе с Остином</td></tr>
+      <tr><td><b>Juniper Works</b></td><td>Застройщики, калькуляторы</td><td>Ответили</td><td>Учитывается</td></tr>
+    </tbody></table></div><p class="hint">Показаны 3 из 9 компаний.</p></div>
+
+    <div class="note warn" data-s="camp camp-move"><strong>Сработало условие стратегии</strong><br>Ни одно агентство не дало задачу и дату встречи за 14 дней: с 1 по 15 мар. 2027 г. Условие относится только к этой кампании. <a href="#rev">Открыть условие</a></div>
+    <div class="card" data-s="camp camp-*"><div class="card-head"><h2>Ответ на вопрос</h2><span class="badge badge-bad">Критерий не выполнен</span></div><p>Срок прочитан до конца, действия не случилось. Это говорит об этих компаниях и этом предложении, а не обо всём рынке.</p><dl class="kv"><dt>Критерий</dt><dd>Дала настоящую задачу и дату встречи</dd><dt>Оплата и возвращение</dt><dd>Оцениваются отдельно, ниже</dd></dl></div>
+    <div class="card" data-s="camp camp-*"><div class="card-head"><h2>Ваше решение</h2><button class="btn btn-primary" type="button">Записать решение</button></div><p class="hint">Решение ещё не записано. Приложение за вас не решает.</p></div>
+
+    <details class="disclosure" open data-s="close"><summary>Закрытие и данные компаний</summary><div class="disclosure-body">
+      <p class="hint">Кампания открыта, поэтому ничего не удаляется. Если закрыть сейчас, <strong>18 июн. 2027 г.</strong> её история удалится насовсем. Исключение — платящие партнёры: их записи останутся.</p>
+      <div class="compare">
+        <div class="compare-side"><strong>Будет удалено</strong><ul><li>Все данные 11 компаний без подтверждённой оплаты заказа</li><li>Elm Row: было только пробное списание, запись партнёра не создаётся</li><li>Контакты, письма, ответы и связи с почтой всех 12 компаний, включая Northfield Studio</li><li>Старые точки восстановления всей базы</li></ul></div>
+        <div class="compare-side on"><strong>Останется</strong><ul><li>Запись партнёра Northfield Studio: компания, 2 заказа, 2 оплаты, затраты и ваше время. Хранится, пока вы её не удалите</li><li>Итоги всей кампании</li><li>Список тех, кто попросил не писать</li></ul></div>
+      </div>
+      <p class="hint">Поздний заказ Northfield Studio можно будет добавить в запись партнёра, итоги кампании от этого не изменятся. Заказ компании без записи партнёра к кампании уже не привязать. Письма в Gmail остаются на месте.</p>
+      <div class="row"><span class="grow">Закрыть эту кампанию? Проверки и работа ИИ остановятся. Открыть её снова можно в течение 90 дней.</span><a class="btn btn-danger" href="#camps">Закрыть кампанию</a><a class="btn" href="#camps">Отмена</a></div>
+    </div></details>
+  </div>
+
+  <div class="stack" data-s="cleaned">
+    <div class="card"><div class="card-head"><h2>Что осталось</h2></div><dl class="kv"><dt>Компании</dt><dd>8</dd><dt>Писем отправлено</dt><dd>8</dd><dt>Компаний ответило</dt><dd>4</dd><dt>Задач</dt><dd>3</dd><dt>Показов</dt><dd>2</dd><dt>Компаний заплатило</dt><dd>1</dd><dt>Компаний вернулось</dt><dd>1</dd></dl><p class="hint">Эти итоги нельзя сопоставить с отдельн��ми агентствами. Новые заказы партнёров их не меняют.</p></div>
+    <div class="card"><div class="card-head"><h2>Партнёры из этой кампании</h2></div><ul class="lines"><li><div class="grow"><a href="#partner">Cedar &amp; Co</a><div class="muted">2 оплаченных заказа, оплаты и затраты сохранены</div></div><a class="btn" href="#partner">Открыть запись</a></li></ul></div>
+    <div class="card"><div class="card-head"><h2>Очистка</h2><span class="badge badge-good">Закончена</span></div><p>История кампании удалена насовсем, кроме записи платящего партнёра.</p><dl class="kv"><dt>Этот компьютер</dt><dd><span class="badge badge-good">Удалено</span></dd><dt>Облачная копия</dt><dd><span class="badge badge-good">Удалено</span></dd></dl></div>
+  </div>
+
+  <!-- Партнёры -->
+  <div class="stack" data-s="partners partner-gone">
+    <div class="note good" data-s="partner-gone"><div>Запись Harbor Lane удалена здесь и в облачной копии. После синхронизации она не вернётся. Данные в кампании «Агентства Денвера» остались, но в стратегии не учитываются.</div><a class="btn" href="#companies-out">Открыть кампанию</a><a class="btn" href="#prog-out">Результаты стратегии</a></div>
+    <div class="card"><div class="card-head"><h2>Партнёры</h2></div>
+      <p class="hint">Агентства FairBuild с подтверждённой оплатой. Запись хранится, пока вы сами её не удалите, даже без новых заказов.</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Агентство</th><th>Сейчас</th><th>Отношения</th><th class="num">Оплаченных заказов</th><th>Последний заказ оплачен</th><th class="num">Прибыль</th><th>Кампании</th></tr></thead><tbody>
+        <tr><td><b>Northfield Studio</b></td><td><span class="badge badge-good">Активный</span></td><td><span class="badge badge-info">Постоянный</span></td><td class="num">2</td><td>9 мар. 2027 г.</td><td class="num">1722.00 USD</td><td>Остин, Денвер</td></tr>
+        <tr data-s="partners"><td><a href="#partner-live"><b>Harbor Lane</b></a></td><td><span class="badge badge-good">Активный</span></td><td class="muted">Первый заказ</td><td class="num">1</td><td>2 мар. 2027 г.</td><td class="num muted">Не известна</td><td>Денвер</td></tr>
+        <tr><td><a href="#partner"><b>Cedar &amp; Co</b></a></td><td><span class="badge">Неактивный</span></td><td><span class="badge badge-info">Постоянный</span></td><td class="num">2</td><td>8 ноя. 2026 г.</td><td class="num">830.00 CAD</td><td>Осенний пилот</td></tr>
+      </tbody></table></div>
+      <p class="hint">Активный: первая подтверждённая оплата хотя бы одного заказа была за последние 90 дней. Постоянный: два и более оплаченных заказа за всё время. Агентство из нескольких кампаний имеет одну запись.</p></div>
+  </div>
+  <div class="empty" data-s="partners-empty"><svg class="icon empty-art"><use href="#i-people"/></svg><strong>Партнёров пока нет</strong><p class="muted">Запись появится, когда вы подтвердите оплату первого заказа. Бесплатный прототип и пробное списание её не создают.</p><div class="empty-action"><a class="btn" href="#camps">К кампаниям</a></div></div>
+
+  <!-- Harbor Lane: кампания ещё идёт -->
+  <div class="stack" data-s="partner-live partner-del">
+    <div><a class="btn btn-quiet" href="#partners">Все партнёры</a></div>
+    <div class="obj-head"><div><h2>Harbor Lane</h2><div class="obj-meta"><span class="badge badge-good">Активный</span><span>Стратегия: <a href="#prog">FairBuild: агентства США</a></span><span>Кампания: <a href="#companies">Агентства Денвера</a></span></div></div>
+      <div class="obj-actions" data-s="partner-live"><button class="btn" type="button">Добавить заказ</button><a class="btn btn-danger" href="#partner-del">Удалить запись</a></div></div>
+    <div class="note warn" data-s="partner-del"><strong>Удалить запись Harbor Lane насовсем?</strong><br>Из записи пропадут 1 заказ, 1 оплата и затраты, и в результатах стратегии они больше не учтутся. Активных платящих партнёров станет 1 вместо 2.<br>Данные в кампании «Агентства Денвера» останутся до её обычной очистки с отметкой «Не учитывается в стратегии». Если агентство просило не писать, эта просьба останется в силе. Отменить удаление нельзя.<div class="row note-actions"><a class="btn btn-danger" href="#partner-gone">Удалить запись</a><a class="btn" href="#partner-live">Отмена</a></div></div>
+    <div class="card"><div class="card-head"><h2>Заказы и оплаты</h2></div><ul class="lines"><li><div class="grow"><strong>Калькулятор доставки для кафе</strong> <span class="badge">Платная работа</span><div class="muted">26 фев. 2027 г. · Оплата 700.00 USD, поступила 2 мар. 2027 г.</div></div><button class="btn" type="button">Добавить оплату</button></li></ul></div>
+    <div class="card"><div class="card-head"><h2>Затраты</h2><button class="btn" type="button">Посчитать задачу</button></div><p>Расходы 12.00 USD. Ваше время не записано, поэтому прибыль не известна.</p></div>
+  </div>
+
+  <!-- Cedar & Co: кампания очищена -->
+  <div class="stack" data-s="partner partner-add">
+    <div><a class="btn btn-quiet" href="#partners">Все партнёры</a></div>
+    <div class="obj-head"><div><h2>Cedar &amp; Co</h2><div class="obj-meta"><span class="badge">Неактивный</span><span class="badge badge-info">Постоянный</span><span class="badge badge-warn">Попросили не писать</span><span>Стратегия: <a href="#prog">FairBuild: агентства США</a></span></div></div>
+      <div class="obj-actions"><a class="btn" href="#partner-add">Добавить заказ</a><button class="btn btn-danger" type="button">Удалить запись</button></div></div>
+    <p class="hint">Кампания «Осенний пилот» очищена 2 мар. 2027 г. Контакты, письма, ответы и связи с почтой удалены.</p>
+    <div class="card" data-s="partner-add"><div class="card-head"><h2>Новый заказ</h2></div><div class="form"><div class="fields"><label class="field"><span class="field-label">Что заказали</span><input class="input" value="Калькулятор стоимости"></label><label class="field"><span class="field-label">Вид заказа</span><select class="input"><option>Платная работа</option><option>Бесплатная проба</option><option>Наше исправление</option></select></label><label class="field"><span class="field-label">Заказано</span><input class="input" type="date" value="2027-03-18"></label><label class="field"><span class="field-label">Сумма</span><input class="input" value="800"></label><label class="field"><span class="field-label">Валюта</span><input class="input" value="CAD"></label><label class="field"><span class="field-label">Поступило</span><input class="input" type="date" value="2027-03-19"></label></div><p class="hint">Заказ учтётся в результатах стратегии, и партнёр снова станет активным. Итоги закрытой кампании «Осенний пилот» не изменятся.</p><div class="row end"><a class="btn" href="#partner">Отмена</a><a class="btn btn-primary" href="#partner">Сохранить</a></div></div></div>
+    <div class="card"><div class="card-head"><h2>Заказы и оплаты</h2></div><ul class="lines">
+      <li><div class="grow"><strong>Форма расчёта доставки</strong> <span class="badge">Платная работа</span><div class="muted">8 ноя. 2026 г. · Оплата 750.00 CAD, поступила 8 ноя. 2026 г.</div></div><button class="btn" type="button">Добавить оплату</button></li>
+      <li><div class="grow"><strong>Исправление формы заявки</strong> <span class="badge">Наше исправление</span> <span class="muted">Не считается заказом</span><div class="muted">28 окт. 2026 г.</div></div></li>
+      <li><div class="grow"><strong>Форма заявки для клиента</strong> <span class="badge">Платная работа</span><div class="muted">20 окт. 2026 г. · Оплата 500.00 CAD, поступила 21 окт. 2026 г.</div></div><button class="btn" type="button">Добавить оплату</button></li>
+    </ul></div>
+    <div class="card"><div class="card-head"><h2>Затраты</h2><button class="btn" type="button">Посчитать задачу</button></div><div class="table-wrap"><table class="table"><thead><tr><th>Задача</th><th class="num">Без вашего времени</th><th class="num">Ваше время</th><th class="num">С вашим временем</th></tr></thead><tbody><tr><td>Форма расчёта доставки</td><td class="num">740.00 CAD</td><td class="num">−240.00 CAD</td><td class="num"><b>500.00 CAD</b></td></tr><tr><td>Форма заявки для клиента</td><td class="num">490.00 CAD</td><td class="num">−160.00 CAD</td><td class="num"><b>330.00 CAD</b></td></tr></tbody></table></div><p class="hint">Прибыль на агентство: 830.00 CAD. Это ваш собственный расчёт. Счетов приложение не выставляет.</p></div>
+  </div>
+</section>
+
+<!-- ═════════ ЕЖЕНЕДЕЛЬНЫЙ ОБЗОР ═════════ -->
+<section class="page" data-s="@review">
+  <div class="page-head"><div><h1>На проверку</h1><p class="muted">FairBuild · Неделя за неделей</p></div></div>
+  <div class="obj-head"><div><h2>Неделя 8 мар. – 14 мар.</h2><p class="hint">Подсчитано приложением по отправленным публикациям, данным с сайтов и записям о компаниях.</p></div><div class="obj-actions"><button class="btn" type="button">Предыдущая неделя</button><button class="btn" type="button">Следующая неделя</button></div></div>
+
+  <div class="card">
+    <div class="card-head"><h2>Результаты стратегии</h2><span class="muted"><span data-s="week">FairBuild: агентства США</span><span data-s="week-none">Agency Partnerships</span><span data-s="week-owner">FairBuild: конференции</span></span></div>
+    <div class="stack gap3" data-s="week">
+      <dl class="weekly-totals"><div><dt>Активные платящие партнёры</dt><dd>2</dd><span class="muted">порог 3 · 90 дней</span></div><div><dt>Постоянные партнёры</dt><dd>2</dd><span class="up">+1 за неделю</span></div><div><dt>Оплаченные заказы</dt><dd>1</dd><span class="muted">за неделю</span></div><div><dt>Показы клиентам</dt><dd>1</dd><span class="muted">за неделю</span></div></dl>
+      <p class="hint">Стратегия оценивается по партнёрам и заказам. Срок «Агентств Чикаго» заканчивается 15 мар. 2027 г., задач пока нет.</p>
+      <div><a class="btn" href="#prog">Ход и экономика</a></div>
+    </div>
+    <div class="stack gap3" data-s="week-none"><p class="muted">Результатов пока нет: с основной стратегией не связана ни одна кампания. Посты ниже не показывают, работает ли она.</p><div><a class="btn btn-secondary" href="#start">Подготовить или связать кампанию</a></div></div>
+    <div class="stack gap3" data-s="week-owner"><p>«Агентства, пришедшие с конференций» <span class="badge">Проверяете вы</span></p><p class="hint">У этой стратегии нет кампании, поэтому приложение её результат не считает.</p></div>
+  </div>
+
+  <div class="card" data-s="week"><div class="card-head"><h2>Что сработало, а что нет</h2><div class="row"><span class="hint">написано ИИ 5 дней назад</span><button class="btn btn-quiet" type="button">Подготовить заново</button></div></div>
+    <div class="compare"><div><h3>Что сработало</h3><ul><li>Northfield Studio оплатило второй заказ и стало постоянным партнёром.</li><li>В Остине показ клиенту привёл к новой платной работе.</li></ul></div><div><h3>Что не сработало</h3><ul><li>Тот же повод в Чикаго пока не дал ни одной задачи.</li></ul></div></div>
+    <p class="hint">ИИ видел только числа и заголовки постов. Переписка с компаниями ему не передаётся.</p></div>
+
+  <div class="card" data-s="week"><div class="card-head"><h2>Одно изменение на следующую неделю</h2></div><p class="change-text">Спросить у Harbor Lane о следующей платной задаче, прежде чем писать новым агентствам.</p><p class="muted">Почему: до порога не хватает одного активного партнёра, а Harbor Lane уже заплатило один раз.</p><p class="hint">Предложено ИИ по цифрам выше; решение за вами.</p><div class="row"><button class="btn btn-primary" type="button">Принять на следующую неделю</button><button class="btn" type="button">Не это</button><button class="btn" type="button">Написать своё</button></div></div>
+
+  <div class="card"><div class="card-head"><h2>Публикации</h2><span class="badge">Вспомогательные сигналы</span></div><p class="hint">Посты в LinkedIn поддерживают доверие. По ним стратегия не оценивается.</p>
+    <dl class="weekly-totals"><div><dt>Отправлено постов</dt><dd>2</dd><span class="muted">норма 2</span></div><div><dt>Отправлено ответов</dt><dd>5</dd><span class="muted">норма 4</span></div><div><dt>Просмотры</dt><dd>640</dd><span class="up">норма 510</span></div><div><dt>Получено комментариев</dt><dd>3</dd><span class="muted">норма 3</span></div></dl>
+    <p class="hint">«Норма» — это средняя неделя этого продукта за предыдущие четыре недели.</p></div>
+</section>
+
+<!-- ═════════ ИССЛЕДОВАНИЯ ═════════ -->
+<section class="page" data-s="@research">
+  <div class="page-head"><div><h1>Исследования</h1><p class="muted">FairBuild · Вопросы о покупателях и ваши решения</p></div></div>
+  <div class="obj-head"><div><h2>В какой момент агентству нужна внешняя разработка?</h2><div class="obj-meta"><span>США, английский</span><span>Стратегия: <a href="#custom">FairBuild: агентства США</a></span></div></div><div class="obj-actions"><button class="btn" type="button">Изменить исследование</button></div></div>
+  <div class="tabs"><span class="tab">Вопросы</span><span class="tab">Ответы</span><span class="tab">Статистика</span><span class="tab active">Выводы</span></div>
+  <div class="card"><div class="card-head"><h2>Вывод · версия 2</h2><button class="btn btn-secondary" type="button">Создать кампанию из вывода</button></div><p>Проверить бесплатный прототип одной функции перед презентацией клиенту агентства.</p><p class="hint">Кампании на этом выводе: <a href="#close">Агентства Остина</a>, <a href="#camp">Агентства Чикаго</a>.</p></div>
+</section>
+
+</div></main>
+</div>
+</div>
+<script src="preview.js"></script>
+</body>
+</html>

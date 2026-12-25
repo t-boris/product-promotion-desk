@@ -3,11 +3,61 @@ import { CORRECT_ADDRESS, correctAddressNote, type AccountAddressOffer } from '.
 import type { Account, Channel, PlatformInfo } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Button, ErrorNote, Hint } from '../../ui'
-import { accountsFor } from './add-channel'
+import { accountsFor, type AccountChoices } from './add-channel'
 import { accountOptionLabel } from './model'
 
 export const MOVE_NOTE = 'The channel keeps its drafts, discussions and history. It goes back to setup: it is checked with the new account and waits for you to activate it, and a draft approved for the old account is approved again before it goes out.'
 export const ADDRESS_NOTE = 'The platform cannot tell whether this channel is the place of the account’s key (a newer Facebook Page has two numbers). If it is, use the account’s address below. The channel keeps its history; posts approved for the old address are approved again before they go out, and a post the platform already holds for its time goes out as planned.'
+
+/** One group of the list of accounts; a group with no account is not drawn. */
+function AccountGroup({ label, accounts, platforms }: { label: string; accounts: Account[]; platforms: PlatformInfo[] }) {
+  if (accounts.length === 0) return null
+  return (
+    <optgroup label={label}>
+      {accounts.map((a) => (
+        <option key={a.id} value={a.id}>
+          {accountOptionLabel(a, platforms)}
+        </option>
+      ))}
+    </optgroup>
+  )
+}
+
+interface MoveFormProps {
+  choices: AccountChoices
+  platforms: PlatformInfo[]
+  /** The account picked in the list, or empty. */
+  chosen: string
+  moving: { busy: boolean; error: string | null }
+  onChoose: (accountId: string) => void
+  onMove: (accountId: string) => void
+  onCancel: () => void
+}
+
+/** The list of the accounts that could serve the channel, and "Move channel". */
+function MoveForm({ choices: { mine, others }, platforms, chosen, moving, onChoose, onMove, onCancel }: MoveFormProps) {
+  // A choice made before is used only while it is still in the list (after a move it is the channel's own account).
+  const listed = [...mine, ...others]
+  const target = (listed.some((a) => a.id === chosen) ? chosen : listed[0]?.id) ?? ''
+  return (
+    <div className="stack" data-testid="channel-account-change">
+      <select className="input" value={target} onChange={(e) => onChoose(e.target.value)} aria-label="Account" data-testid="channel-account-select">
+        <AccountGroup label={others.length > 0 ? 'Used by this product' : 'Accounts'} accounts={mine} platforms={platforms} />
+        <AccountGroup label={mine.length > 0 ? 'Other accounts of the library' : 'Accounts'} accounts={others} platforms={platforms} />
+      </select>
+      <Hint>{MOVE_NOTE}</Hint>
+      <ErrorNote error={moving.error} />
+      <div className="row">
+        <Button variant="primary" onClick={() => onMove(target)} disabled={moving.busy || target === ''} data-testid="channel-move">
+          {moving.busy ? 'Moving…' : 'Move channel'}
+        </Button>
+        <Button onClick={onCancel} disabled={moving.busy} data-testid="channel-move-cancel">
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 /**
  * The channel's account, and "Change" when another account of the platform could serve it (a channel connected with the wrong login). The
@@ -37,43 +87,7 @@ export function ChannelAccount({ channel, account, accounts, platforms }: { chan
       </span>
     )
   }
-  // A choice made before is used only while it is still in the list (after a move it is the channel's own account).
-  const listed = [...mine, ...others]
-  const target = (listed.some((a) => a.id === chosen) ? chosen : listed[0]?.id) ?? ''
-  return (
-    <div className="stack" data-testid="channel-account-change">
-      <select className="input" value={target} onChange={(e) => setChosen(e.target.value)} aria-label="Account" data-testid="channel-account-select">
-        {mine.length > 0 && (
-          <optgroup label={others.length > 0 ? 'Used by this product' : 'Accounts'}>
-            {mine.map((a) => (
-              <option key={a.id} value={a.id}>
-                {accountOptionLabel(a, platforms)}
-              </option>
-            ))}
-          </optgroup>
-        )}
-        {others.length > 0 && (
-          <optgroup label={mine.length > 0 ? 'Other accounts of the library' : 'Accounts'}>
-            {others.map((a) => (
-              <option key={a.id} value={a.id}>
-                {accountOptionLabel(a, platforms)}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </select>
-      <Hint>{MOVE_NOTE}</Hint>
-      <ErrorNote error={moving.error} />
-      <div className="row">
-        <Button variant="primary" onClick={() => void move(target)} disabled={moving.busy || target === ''} data-testid="channel-move">
-          {moving.busy ? 'Moving…' : 'Move channel'}
-        </Button>
-        <Button onClick={() => setOpen(false)} disabled={moving.busy} data-testid="channel-move-cancel">
-          Cancel
-        </Button>
-      </div>
-    </div>
-  )
+  return <MoveForm choices={{ mine, others }} platforms={platforms} chosen={chosen} moving={moving} onChoose={setChosen} onMove={(accountId) => void move(accountId)} onCancel={() => setOpen(false)} />
 }
 
 /**

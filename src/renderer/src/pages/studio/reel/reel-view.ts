@@ -84,6 +84,8 @@ export const sceneList = (numbers: readonly number[]): string => `${numbers.leng
 export const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
 export const scenesOf = (reel: Reel): readonly ReelScene[] => reel.script?.scenes ?? []
+/** The first scene a visual is in. */
+export const sceneOfVisual = (reel: Reel, visual: Pick<ReelVisual, 'sceneIds'>): ReelScene | undefined => scenesOf(reel).find((scene) => visual.sceneIds.includes(scene.id))
 /** The numbers (from 1) of the scenes a visual is in. */
 export const sceneNumbers = (reel: Reel, ids: readonly string[]): number[] => scenesOf(reel).flatMap((scene, i) => (ids.includes(scene.id) ? [i + 1] : []))
 export const numbersOf = (scenes: readonly Pick<ReelScene, 'kind'>[], kind: SceneKind): number[] => scenes.flatMap((scene, i) => (scene.kind === kind ? [i + 1] : []))
@@ -114,29 +116,43 @@ export type Shown = 'ask' | 'visit' | 'visited' | 'script' | 'visuals' | 'approv
 export function shownOf(reel: Reel): Shown {
   switch (reel.stage) {
     case 'visit':
-      return reel.visit === null ? 'ask' : reel.visit.state === 'done' ? 'visited' : 'visit'
+      return shownOfVisit(reel.visit)
     case 'script':
       return reel.script === null || reel.scriptWork === 'writing' ? 'ask' : 'script'
     case 'visuals':
-      return reel.script === null ? 'ask' : 'visuals'
     case 'approval':
-      return reel.script === null ? 'ask' : 'approval'
+      return reel.script === null ? 'ask' : reel.stage
     case 'video':
-      return reel.making && reel.making.state !== 'done' ? 'making' : reel.video ? 'done' : 'making'
+      return isMade(reel) ? 'done' : 'making'
     default:
       return 'ask'
   }
 }
+function shownOfVisit(visit: ReelVisit | null): Shown {
+  if (visit === null) return 'ask'
+  return visit.state === 'done' ? 'visited' : 'visit'
+}
+/** The video is there, and it is not being made again. */
+const isMade = (reel: Reel): boolean => Boolean(reel.video) && (!reel.making || reel.making.state === 'done')
 
 /** What a stage is called in the list of the videos. */
 export const STAGE_NAME: Record<Reel['stage'], string> = { ask: 'Request', visit: 'Site', script: 'Script', visuals: 'Visuals', approval: 'Sign-off', video: 'Video' }
 
 // ───────────────────────────── the visit ─────────────────────────────
 
+export const visitSteps = (reel: Reel): readonly VisitStep[] => reel.visit?.steps ?? []
 export const doneSteps = (visit: ReelVisit): VisitStep[] => visit.steps.filter((step) => step.state === 'done')
 export const shotsOf = (visit: ReelVisit | null): VisitStep[] => (visit ? visit.steps.filter((step) => step.shot !== null && !step.shotRemoved) : [])
+/** The numbers of the scenes that show the screenshot of a step. */
+export const scenesOfShot = (reel: Reel, step: number): number[] =>
+  sceneNumbers(
+    reel,
+    reel.visuals.filter((visual) => visual.source === 'screenshot' && visual.shotStep === step).flatMap((visual) => visual.sceneIds)
+  )
 /** The recording the video can use: made, and not removed. */
 export const recordingOf = (reel: Reel) => (reel.visit?.recording && !reel.visit.recording.removed ? reel.visit.recording : null)
+/** The core approves a part of the recording only once the whole of it was looked at. */
+export const isUnwatched = (reel: Reel, visual: Pick<ReelVisual, 'source'>): boolean => visual.source === 'recording' && !recordingOf(reel)?.approvedAt
 /** Something of the site can go into the video: a change of the shape crops it. */
 export const hasSiteMaterial = (reel: Reel): boolean => shotsOf(reel.visit).length > 0 || recordingOf(reel) !== null
 /** The visit stopped before anything was captured (the site did not open): there is nothing to go on with. */
@@ -182,14 +198,22 @@ export interface PlanBlock {
 }
 export function planBlock(visuals: readonly ReelVisual[]): PlanBlock | null {
   for (const visual of visuals) {
-    if (visual.source === 'own') {
-      if (!visual.mediaId) return { before: 'Choose a picture for', name: visual.name, after: 'or another source.' }
-      if (visual.person === 'unknown') return { before: 'Say whether there is a real person in', name: visual.mediaName, after: '' }
-      if (visual.person === 'yes' && !visual.consentAt) return { before: 'Confirm the consent of the person in', name: visual.mediaName, after: 'or choose another source.' }
-    }
-    if (visual.source === 'ai' && visual.state === 'empty' && visual.problem) return { before: 'Change the description of', name: visual.name, after: '' }
-    if (visual.state === 'removed') return { before: 'Choose a replacement for', name: visual.name, after: '' }
+    const block = visualBlock(visual)
+    if (block) return block
   }
+  return null
+}
+function visualBlock(visual: ReelVisual): PlanBlock | null {
+  const own = visual.source === 'own' ? ownPictureBlock(visual) : null
+  if (own) return own
+  if (visual.source === 'ai' && visual.state === 'empty' && visual.problem) return { before: 'Change the description of', name: visual.name, after: '' }
+  if (visual.state === 'removed') return { before: 'Choose a replacement for', name: visual.name, after: '' }
+  return null
+}
+function ownPictureBlock(visual: ReelVisual): PlanBlock | null {
+  if (!visual.mediaId) return { before: 'Choose a picture for', name: visual.name, after: 'or another source.' }
+  if (visual.person === 'unknown') return { before: 'Say whether there is a real person in', name: visual.mediaName, after: '' }
+  if (visual.person === 'yes' && !visual.consentAt) return { before: 'Confirm the consent of the person in', name: visual.mediaName, after: 'or choose another source.' }
   return null
 }
 
@@ -233,11 +257,14 @@ export function lackOf(reel: Reel, services: ReelServicesView | undefined): Lack
 const dollars = (usd: number): string => (usd > 0 && usd < 0.01 ? 'less than $0.01' : `about $${usd.toFixed(2)}`)
 /** A price is an estimate, never exact; null is said in words. */
 export const priceText = (usd: number | null): string => (usd === null ? 'Cannot be estimated' : usd === 0 ? '$0' : dollars(usd))
-export function totalText(video: { usd: number | null } | null, voice: { usd: number | null } | null): string {
-  const known = (video?.usd ?? 0) + (voice?.usd ?? 0)
-  if (video && video.usd === null && voice && voice.usd === null) return 'Cannot be estimated'
-  if (video && video.usd === null) return known > 0 ? `$${known.toFixed(2)} and the price of the video` : 'Cannot be estimated'
-  if (voice && voice.usd === null) return known > 0 ? `$${known.toFixed(2)} and the price of the voice-over` : 'Cannot be estimated'
+/** A part of the price: null when the video does without it; its `usd` is null when it cannot be estimated. */
+type PricePart = { usd: number | null } | null
+const knownUsd = (part: PricePart): number => part?.usd ?? 0
+/** The price of both parts. With neither of them estimated nothing is known, and that is what is said. */
+export function totalText(video: PricePart, voice: PricePart): string {
+  const known = knownUsd(video) + knownUsd(voice)
+  if (video?.usd === null) return known > 0 ? `$${known.toFixed(2)} and the price of the video` : 'Cannot be estimated'
+  if (voice?.usd === null) return known > 0 ? `$${known.toFixed(2)} and the price of the voice-over` : 'Cannot be estimated'
   return priceText(known)
 }
 

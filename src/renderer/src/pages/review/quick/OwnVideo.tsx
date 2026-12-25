@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react'
+import { useState, type DragEvent, type ReactNode } from 'react'
 import type { Attachment, MediaItem, VideoCover } from '../../../../../shared/types'
 import { videoShapeHint, videoShapeLabel, videoShapeOf, type VideoShape } from '../../../../../shared/video-shape'
 import { call, useAction, useQuery } from '../../../hooks'
@@ -6,10 +6,10 @@ import { PlayableVideo } from '../../../pictures/PlayableVideo'
 import { frameBox } from '../../../pictures/video-frame'
 import { VideoTile } from '../../../pictures/VideoTile'
 import { Badge, Button, ErrorNote, Hint } from '../../../ui'
-import { toAttachment } from '../PostEditorParts'
 import { PostVideoCover } from '../PostVideoCover'
-import { addVideoFiles, useThumb, videoFilesOf } from '../useMedia'
-import { afterAdding, libraryVideos, notAVideo, videoDrop } from './own-files'
+import { useThumb } from '../useMedia'
+import { libraryVideos } from './own-files'
+import { useVideoIntake } from './use-own-video'
 import { videoNotes } from './video-notes'
 
 /** The height of the chosen video's frame; its width follows the video's shape (a 9:16 video is 160 wide). */
@@ -94,16 +94,50 @@ function VideoNotes({ platforms, reelOffered, story, shape }: { platforms: reado
   )
 }
 
-/**
- * The video of a quick post, instead of a picture: a Reel on Instagram, a video post (or a Reel) on Facebook, a video post on Threads. It comes from a
- * file (the dialog lists videos only), dropped from the Finder, or from the videos of the product's library; choosing one replaces the one before. A
- * video is added by its path: the application copies it from where it is (`media.pick`, `media.addPath`). What each ticked platform does
- * with it is said under it (`reelOffered`: a Reel can be chosen below; `story`: Instagram publishes it as a Story). `carried` are lines about a video
- * taken under "Own picture", which moved the post here: they are said here, where the owner now looks. The video plays where it is shown, its shape
- * is said from the size the library read from its header, and "Remove from the post" takes it out of the post (`onRemove`); the library keeps it.
- * Under the buttons stands its cover (`cover`, `onCover`): the frame the owner chose to be shown before the video plays.
- */
-export function OwnVideo(props: {
+/** Where another video comes from: the buttons, what is said under them (`children`), and the videos of the library once they are asked for. */
+function VideoSources({ actions, unused, onUse, disabled, children }: { actions: Omit<VideoActionsProps, 'library'>; /** The videos of the library that are not in the post. */ unused: MediaItem[]; onUse: (item: MediaItem) => void; disabled: boolean; children: ReactNode }) {
+  const [showLibrary, setShowLibrary] = useState(false)
+  const library = unused.length > 0 ? { count: unused.length, open: showLibrary, toggle: () => setShowLibrary(!showLibrary) } : null
+  return (
+    <>
+      {!disabled && <VideoActions {...actions} library={library} />}
+      {children}
+      {showLibrary && !disabled && unused.length > 0 && (
+        <div className="post-thumbs post-library" data-testid="quick-video-library-list">
+          {unused.map((item) => (
+            <LibraryVideo key={item.id} item={item} onUse={() => onUse(item)} />
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The library beside the chosen video: the video's own row, its shape (from the size read from its header), whether it is gone from there (`missing`), and the videos that are not in the post. */
+function libraryFacts(library: readonly MediaItem[] | undefined, video: Attachment | null): { row: MediaItem | undefined; shape: VideoShape | null; missing: boolean; unused: MediaItem[] } {
+  const unused = libraryVideos(library ?? [], video?.mediaId)
+  if (!video?.mediaId) return { row: undefined, shape: null, missing: false, unused }
+  const row = library?.find((item) => item.id === video.mediaId)
+  return { row, shape: row ? videoShapeOf(row.width, row.height) : null, missing: library !== undefined && row === undefined, unused }
+}
+
+/** Under the buttons: the cover of the chosen video, where the post can have one; with no video yet, what happens when one is made in the Studio. */
+function CoverOrStudio({ productId, video, row, shape, cover, onCover, onCreate, disabled }: Pick<OwnVideoProps, 'productId' | 'video' | 'onCover' | 'onCreate' | 'disabled'> & { row: MediaItem | undefined; shape: VideoShape | null; cover: VideoCover | null }) {
+  if (!video) return !disabled && onCreate ? <Hint>Making a video opens in the Studio. This post is kept, and you come back to it with the finished video.</Hint> : null
+  if (!onCover) return null
+  return <PostVideoCover productId={productId} video={video} bytes={row?.bytes} ratio={shape?.ratio ?? 9 / 16} cover={cover} onChange={onCover} disabled={disabled} />
+}
+
+/** "Show file" puts the video in the Finder (where Space plays it, and from where it can be posted by hand). */
+function useReveal(video: Attachment | null, canReveal: boolean): { action: VideoActionsProps['reveal']; error: string | null } {
+  const [reveal, revealing] = useAction(async (id: string) => {
+    await call('media.reveal', { id })
+  })
+  const mediaId = video?.mediaId
+  return { action: mediaId && canReveal ? { run: () => void reveal(mediaId), busy: revealing.busy } : null, error: revealing.error }
+}
+
+interface OwnVideoProps {
   productId: string
   video: Attachment | null
   platforms: readonly string[]
@@ -117,75 +151,47 @@ export function OwnVideo(props: {
   onCover?: (cover: VideoCover | null) => void
   /** Leaves for the Studio to make a video with the AI. */
   onCreate?: () => void
-}) {
-  const { productId, video, disabled, onChoose, onRemove } = props
+}
+
+/**
+ * The video of a quick post, instead of a picture: a Reel on Instagram, a video post (or a Reel) on Facebook, a video post on Threads. It comes from a
+ * file (the dialog lists videos only), dropped from the Finder, or from the videos of the product's library; choosing one replaces the one before. A
+ * video is added by its path: the application copies it from where it is (`media.pick`, `media.addPath`). What each ticked platform does
+ * with it is said under it (`reelOffered`: a Reel can be chosen below; `story`: Instagram publishes it as a Story). `carried` are lines about a video
+ * taken under "Own picture", which moved the post here: they are said here, where the owner now looks. The video plays where it is shown, its shape
+ * is said from the size the library read from its header, and "Remove from the post" takes it out of the post (`onRemove`); the library keeps it.
+ * Under the buttons stands its cover (`cover`, `onCover`): the frame the owner chose to be shown before the video plays.
+ */
+export function OwnVideo({ cover = null, ...props }: OwnVideoProps) {
+  const { productId, video, disabled, onCreate } = props
   const status = useQuery('media.status', {}, [])
   const library = useQuery('media.list', { productId }, ['media'])
-  const [showLibrary, setShowLibrary] = useState(false)
-  // Each line is said on its own, so each is read (and translated) whole.
-  const [notices, setNotices] = useState<string[]>(() => [...(props.carried ?? [])])
   const canPick = status.data?.canPick === true
-  /** Uses a file as the video, and says the rest; a file that is not a video is refused in words, whichever way it came in. */
-  const use = (item: MediaItem, told: string[] = []): void => {
-    const refusal = notAVideo(item)
-    if (refusal === null) onChoose(toAttachment(item))
-    setNotices(refusal === null ? told : afterAdding(false, [refusal], told))
+  const intake = useVideoIntake({ productId, canPick, carried: props.carried, onChoose: props.onChoose })
+  const reveal = useReveal(video, status.data?.canReveal === true)
+  const { row, shape, missing, unused } = libraryFacts(library.data, video)
+  const remove = (): void => {
+    intake.clearNotices()
+    props.onRemove()
   }
-  const [pick, picking] = useAction(async () => {
-    setNotices([])
-    const items = await call('media.pick', { productId, only: 'video' })
-    // The dialog of videos takes one file.
-    if (items.length > 0) use(items[0])
-  })
-  const [add, adding] = useAction(async (file: File, told: string[]) => {
-    const { items, refused } = await addVideoFiles(productId, [file], canPick ? 'Choose a video…' : null)
-    if (items.length > 0) use(items[0], told)
-    else setNotices(afterAdding(false, refused, told))
-  })
-  // "Show file" puts the video in the Finder (where Space plays it, and from where it can be posted by hand).
-  const [reveal, revealing] = useAction(async (id: string) => {
-    await call('media.reveal', { id })
-  })
-  const onFiles = (files: FileList): void => {
-    const { take, notices: told } = videoDrop(files.length, videoFilesOf(files))
-    setNotices(take === null ? told : [])
-    if (take !== null) void add(take, told)
-  }
-  const unused = libraryVideos(library.data ?? [], video?.mediaId)
-  const row = video?.mediaId ? library.data?.find((item) => item.id === video.mediaId) : undefined
-  const inLibrary = video?.mediaId ? row !== undefined : true
-  const shape = row ? videoShapeOf(row.width, row.height) : null
-  const actions: VideoActionsProps = {
-    pick: canPick ? { run: () => void pick(), busy: picking.busy || adding.busy } : null,
-    reveal: video?.mediaId && status.data?.canReveal === true ? { run: () => void reveal(video.mediaId as string), busy: revealing.busy } : null,
-    library: unused.length > 0 ? { count: unused.length, open: showLibrary, toggle: () => setShowLibrary(!showLibrary) } : null,
-    create: props.onCreate ?? null,
-    remove: video
-      ? () => {
-          setNotices([])
-          onRemove()
-        }
-      : null
+  const actions = {
+    pick: canPick ? { run: intake.pick, busy: intake.busy } : null,
+    reveal: reveal.action,
+    create: onCreate,
+    remove: video ? remove : null
   }
 
   return (
     <div className="quick-own" data-testid="quick-own-video">
-      <VideoDropzone video={video} item={row} shape={shape} cover={props.cover ?? null} disabled={disabled} canPick={canPick} onFiles={onFiles} />
-      {!disabled && <VideoActions {...actions} />}
-      {!disabled && !video && props.onCreate && <Hint>Making a video opens in the Studio. This post is kept, and you come back to it with the finished video.</Hint>}
-      {video && props.onCover && <PostVideoCover productId={productId} video={video} bytes={row?.bytes} ratio={shape?.ratio ?? 9 / 16} cover={props.cover ?? null} onChange={props.onCover} disabled={disabled} />}
-      {adding.busy && <Hint>Adding the video…</Hint>}
-      {showLibrary && !disabled && unused.length > 0 && (
-        <div className="post-thumbs post-library" data-testid="quick-video-library-list">
-          {unused.map((item) => (
-            <LibraryVideo key={item.id} item={item} onUse={() => use(item)} />
-          ))}
-        </div>
-      )}
+      <VideoDropzone video={video} item={row} shape={shape} cover={cover} disabled={disabled} canPick={canPick} onFiles={intake.drop} />
+      <VideoSources actions={actions} unused={unused} onUse={intake.use} disabled={disabled}>
+        <CoverOrStudio productId={productId} video={video} row={row} shape={shape} cover={cover} onCover={props.onCover} onCreate={onCreate} disabled={disabled} />
+        {intake.adding && <Hint>Adding the video…</Hint>}
+      </VideoSources>
       <VideoNotes platforms={props.platforms} reelOffered={props.reelOffered} story={props.story} shape={shape} />
-      {video && !inLibrary && library.data !== undefined && <Badge tone="warn">This video is not in the library any more.</Badge>}
-      <ErrorNote error={picking.error ?? adding.error ?? revealing.error} />
-      {notices.map((line) => (
+      {missing && <Badge tone="warn">This video is not in the library any more.</Badge>}
+      <ErrorNote error={intake.error ?? reveal.error} />
+      {intake.notices.map((line) => (
         <ErrorNote key={line} error={line} />
       ))}
     </div>

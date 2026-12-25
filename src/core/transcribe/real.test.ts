@@ -36,7 +36,7 @@ describe.skipIf(!models || !spoken)('a real recording through the service', () =
   it('transcribes Russian speech with times, detects the language, and says nobody speaks in a clip without speech', async () => {
     const service = begin()
     expect(service.state()).toMatchObject({ available: true, model: { at: 'ready' } })
-    const item = await world.core.services.media!.addFile(world.product.id, spoken as string, 'spoken.mov', 'picked', '')
+    const item = await world.core.services.media!.addFile(spoken as string, { productId: world.product.id, name: 'spoken.mov', origin: 'picked', description: '' })
     const started = Date.now()
     service.request({ mediaId: item.id })
     await service.idle()
@@ -49,7 +49,7 @@ describe.skipIf(!models || !spoken)('a real recording through the service', () =
     expect(readdirSync(join(dataDir, 'tmp', 'transcribe'))).toEqual([])
 
     if (silent) {
-      const quiet = await world.core.services.media!.addFile(world.product.id, silent, 'silent.mp4', 'picked', '')
+      const quiet = await world.core.services.media!.addFile(silent, { productId: world.product.id, name: 'silent.mp4', origin: 'picked', description: '' })
       service.request({ mediaId: quiet.id })
       await service.idle()
       console.log(JSON.stringify(service.get(quiet.id)))

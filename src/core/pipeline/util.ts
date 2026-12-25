@@ -2,6 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
+import { ApiError } from '../../shared/api'
 
 export const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
@@ -18,6 +19,11 @@ export function sha256OfFile(path: string): Promise<string> {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** The record itself no longer exists (it was deleted meanwhile): the one failure a clean-up after it may expect. */
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'not_found'
 }
 
 /** Lower-cases and strips the "u/" / "@" decorations so "u/Brand_Account" equals "brand_account". */

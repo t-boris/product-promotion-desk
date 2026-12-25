@@ -31,6 +31,27 @@ function decodeURIComponentSafe(word: string): string {
   }
 }
 
+function webAddress(address: string): URL | null {
+  try {
+    const url = new URL(address)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
+
+function isIdentityHost(hostname: string): boolean {
+  const first = hostname.split('.')[0]?.toLowerCase() ?? ''
+  return hostname.includes('.') && IDENTITY_HOSTS.includes(first)
+}
+
+/** Whether one key and value of a query ask for a sign-in, a sign-out or a switch. */
+function asksForSession(key: string, value: string): boolean {
+  const name = key.toLowerCase()
+  if (ACTION_WORDS.has(name) && /^(?:1|true|yes)?$/i.test(value)) return true
+  return ACTION_KEYS.includes(name) && ACTION_WORDS.has(normalize(value))
+}
+
 /**
  * Whether the address is one a person uses to sign in, sign out or change account: a path segment that is such a word (`/login`, `/accounts/logout/`,
  * `/logout.php`, `/i/flow/login`, `/oauth/authorize`), a query that asks for it (`?logout=1`, `?action=logout`), and, for a page (not a background
@@ -38,23 +59,10 @@ function decodeURIComponentSafe(word: string): string {
  * `/logins-report`) are not matched, and a bare `/auth` is not either: sites poll it for a token all the time.
  */
 export function isSessionAddress(address: string, use: AddressUse = 'page'): boolean {
-  let url: URL
-  try {
-    url = new URL(address)
-  } catch {
-    return false
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
-  if (use === 'page') {
-    const first = url.hostname.split('.')[0]?.toLowerCase() ?? ''
-    if (url.hostname.includes('.') && IDENTITY_HOSTS.includes(first)) return true
-  }
+  const url = webAddress(address)
+  if (!url) return false
+  if (use === 'page' && isIdentityHost(url.hostname)) return true
   const segments = url.pathname.split('/').filter((segment) => segment !== '')
   if (segments.some((segment) => WORDS.has(normalize(segment)))) return true
-  for (const [key, value] of url.searchParams) {
-    const name = key.toLowerCase()
-    if (ACTION_WORDS.has(name) && /^(?:1|true|yes)?$/i.test(value)) return true
-    if (ACTION_KEYS.includes(name) && ACTION_WORDS.has(normalize(value))) return true
-  }
-  return false
+  return [...url.searchParams].some(([key, value]) => asksForSession(key, value))
 }

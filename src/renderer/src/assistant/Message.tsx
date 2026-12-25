@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useState } from 'react'
 import { ASSISTANT_SCREENS, CARD_LIMITS, termKey, type AssistantCard, type AssistantImprovement, type AssistantMessage, type AssistantWhere, type SearchEnd, type SearchSummary, type SummaryPoint, type TaughtTerm } from '../../../shared/assistant'
 import { MIN_DECISIVE_STORIES, type AssumptionState } from '../../../shared/research'
 import type { Product } from '../../../shared/types'
@@ -14,42 +14,80 @@ export interface MessageActions {
   run: (work: () => Promise<unknown>) => void
 }
 
+function Failed({ productId, message, actions }: { productId: string; message: AssistantMessage; actions: MessageActions }) {
+  const summing = message.kind === 'summary'
+  return (
+    <div className="error-note" role="alert" data-testid="assistant-failed">
+      <p><strong>{summing ? 'The search has ended, but it could not be summed up.' : 'The assistant could not answer.'}</strong></p>
+      <p>{message.error}</p>
+      <p>{summing ? 'The stories are saved in the study.' : 'Your message is kept.'}</p>
+      {!message.forgotten && <div className="row"><Button disabled={actions.busy} onClick={() => actions.run(() => call('assistant.retry', { productId, messageId: message.id }))} data-testid="assistant-retry">Retry</Button><a href="#/settings">Open the AI settings</a></div>}
+    </div>
+  )
+}
+
+/** What the message says: the owner's words, the state of an answer on its way, a proposal, a summary or the assistant's words. */
+function Body({ product, message, actions, current }: { product: Product; message: AssistantMessage; actions: MessageActions; current: boolean }) {
+  if (message.role === 'owner') return <div className="assist-mine" translate="no">{message.body}</div>
+  if (message.status === 'waiting') {
+    return <p className="row muted" role="status"><span className="ai-ring" aria-hidden="true" /><span>{message.kind === 'summary' ? 'Summing up the search…' : 'The assistant is thinking…'}</span></p>
+  }
+  if (message.status === 'failed') return <Failed productId={product.id} message={message} actions={actions} />
+  if (message.proposal) return <Proposal product={product} message={message} current={current} />
+  if (message.summary) return <Summary summary={message.summary} program={message.program} />
+  return (
+    <div className="assist-say" translate="no">
+      {message.body.split('\n\n').map((part, index) => <p key={index}>{part}</p>)}
+      {message.question && !message.check && <p><strong>{message.question}</strong></p>}
+    </div>
+  )
+}
+
+/** What a message that still counts carries under its words: a study to create, an improvement to download, the way to a screen. */
+function Attachments({ productId, message, actions }: { productId: string; message: AssistantMessage; actions: MessageActions }) {
+  return (
+    <>
+      {message.card && <StudyCard productId={productId} card={message.card} actions={actions} />}
+      {message.improvement && <Improvement productId={productId} messageId={message.id} item={message.improvement} />}
+      {message.kind === 'text' && message.where && message.where !== 'research' && <WhereButton where={message.where} />}
+    </>
+  )
+}
+
+/** The quick answers, and "Not now" under the leading proposal. */
+function Answers({ productId, message, actions, current }: { productId: string; message: AssistantMessage; actions: MessageActions; current: boolean }) {
+  return (
+    <>
+      {message.picks.length > 0 && <div className="assist-picks">{message.picks.map((pick) => <Button key={pick} disabled={actions.busy} onClick={() => actions.say(pick)} data-testid="assistant-pick"><span translate="no">{pick}</span></Button>)}</div>}
+      {current && <div><Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.notNow', { productId, proposalId: message.id }))} data-testid="assistant-not-now">Not now</Button></div>}
+    </>
+  )
+}
+
+/** What the owner's answer to a knowledge check showed. */
+function Checked({ checked }: { checked: NonNullable<AssistantMessage['checked']> }) {
+  return <p className="muted small" data-testid="assistant-checked"><span>{checked.remembered ? 'Noted: you remember this' : 'Noted: worth repeating'}</span>: <span translate="no">{checked.term}</span></p>
+}
+
+function messageClass(message: AssistantMessage, marked: boolean): string {
+  return `assist-message${message.role === 'owner' ? ' from-owner' : ''}${message.forgotten ? ' forgotten' : ''}${marked ? ' marked' : ''}`
+}
+
 /** One message of the conversation. `last` shows the quick answers while nothing was said after it; `current` is the leading proposal. */
 export function Message({ product, message, actions, current, last, marked }: {
   product: Product; message: AssistantMessage; actions: MessageActions; current: boolean; last: boolean; marked: boolean
 }) {
   const productId = product.id
-  const body = message.role === 'owner' ? <div className="assist-mine" translate="no">{message.body}</div>
-    : message.status === 'waiting' ? (
-      <p className="row muted" role="status"><span className="ai-ring" aria-hidden="true" /><span>{message.kind === 'summary' ? 'Summing up the search…' : 'The assistant is thinking…'}</span></p>
-    ) : message.status === 'failed' ? (
-      <div className="error-note" role="alert" data-testid="assistant-failed">
-        <p><strong>{message.kind === 'summary' ? 'The search has ended, but it could not be summed up.' : 'The assistant could not answer.'}</strong></p>
-        <p>{message.error}</p>
-        <p>{message.kind === 'summary' ? 'The stories are saved in the study.' : 'Your message is kept.'}</p>
-        {!message.forgotten && <div className="row"><Button disabled={actions.busy} onClick={() => actions.run(() => call('assistant.retry', { productId, messageId: message.id }))} data-testid="assistant-retry">Retry</Button><a href="#/settings">Open the AI settings</a></div>}
-      </div>
-    ) : message.proposal ? <Proposal product={product} message={message} current={current} />
-    : message.summary ? <Summary summary={message.summary} program={message.program} />
-    : (
-      <div className="assist-say" translate="no">
-        {message.body.split('\n\n').map((part, index) => <p key={index}>{part}</p>)}
-        {message.question && !message.check && <p><strong>{message.question}</strong></p>}
-      </div>
-    )
   const live = !message.forgotten && message.status === 'done'
-  const picks = live && message.picks.length > 0 && last && !message.setAside
+  const answerable = live && last
   return (
-    <div className={`assist-message${message.role === 'owner' ? ' from-owner' : ''}${message.forgotten ? ' forgotten' : ''}${marked ? ' marked' : ''}`} data-message={message.id} data-testid={`assistant-message-${message.kind}`}>
-      {body}
+    <div className={messageClass(message, marked)} data-message={message.id} data-testid={`assistant-message-${message.kind}`}>
+      <Body product={product} message={message} actions={actions} current={current} />
       {message.status === 'done' && message.terms.map((item) => <Term key={item.term} productId={productId} item={item} actions={actions} live={live} />)}
-      {message.checked && <p className="muted small" data-testid="assistant-checked"><span>{message.checked.remembered ? 'Noted: you remember this' : 'Noted: worth repeating'}</span>: <span translate="no">{message.checked.term}</span></p>}
-      {message.check && <Check productId={productId} message={message} actions={actions} live={live && last} />}
-      {live && message.card && <StudyCard productId={productId} card={message.card} actions={actions} />}
-      {live && message.improvement && <Improvement productId={productId} messageId={message.id} item={message.improvement} />}
-      {live && message.kind === 'text' && message.where && message.where !== 'research' && <WhereButton where={message.where} />}
-      {picks && <div className="assist-picks">{message.picks.map((pick) => <Button key={pick} disabled={actions.busy} onClick={() => actions.say(pick)} data-testid="assistant-pick"><span translate="no">{pick}</span></Button>)}</div>}
-      {current && last && live && !message.setAside && <div><Button variant="quiet" disabled={actions.busy} onClick={() => actions.run(() => call('assistant.notNow', { productId: productId, proposalId: message.id }))} data-testid="assistant-not-now">Not now</Button></div>}
+      {message.checked && <Checked checked={message.checked} />}
+      {message.check && <Check productId={productId} message={message} actions={actions} live={answerable} />}
+      {live && <Attachments productId={productId} message={message} actions={actions} />}
+      {answerable && !message.setAside && <Answers productId={productId} message={message} actions={actions} current={current} />}
       {message.forgotten && <span className="hint" data-testid="assistant-forgotten">Forgotten: the AI no longer gets this message.</span>}
     </div>
   )
@@ -260,21 +298,68 @@ function unjudged(stories: number, cited: number): string {
   return cited ? 'too few of the stories speak for it.' : 'the stories of the study have not been compared with it yet.'
 }
 
-/** What an ended search gave: the numbers are the program's, the words are the AI's, and every point leads to its stories. */
-function Summary({ summary, program }: { summary: SearchSummary; program: boolean }) {
-  const { studyId, judgement, next } = summary
-  const end = ENDS[summary.end]
-  // One number per story through the whole message, so the same story is the same link everywhere.
-  const order = [...new Set([...summary.learned, ...summary.early, ...(judgement ? [judgement] : [])].flatMap((point) => point.stories))]
-  const links = (stories: string[]): ReactNode => stories.length > 0 && (
-    <span className="assist-stories"> {stories.map((id) => <Fragment key={id}><a href={storyHref(studyId, id)} data-testid="assistant-story"><span>story</span> {order.indexOf(id) + 1}</a> </Fragment>)}</span>
+/** The stories of the study a summary may link to. One number per story through the whole message, so the same story is the same link everywhere. */
+interface StoryRefs {
+  studyId: string
+  order: string[]
+}
+
+function storyRefs({ studyId, learned, early, judgement }: SearchSummary): StoryRefs {
+  return { studyId, order: [...new Set([...learned, ...early, ...(judgement ? [judgement] : [])].flatMap((point) => point.stories))] }
+}
+
+function StoryLinks({ stories, refs }: { stories: string[]; refs: StoryRefs }) {
+  if (stories.length === 0) return null
+  return (
+    <span className="assist-stories"> {stories.map((id) => <Fragment key={id}><a href={storyHref(refs.studyId, id)} data-testid="assistant-story"><span>story</span> {refs.order.indexOf(id) + 1}</a> </Fragment>)}</span>
   )
-  const points = (list: SummaryPoint[]): ReactNode => <ul>{list.map((point) => <li key={point.text}><span translate="no">{point.text}</span>{links(point.stories)}</li>)}</ul>
+}
+
+function Points({ points, refs }: { points: SummaryPoint[]; refs: StoryRefs }) {
+  return <ul>{points.map((point) => <li key={point.text}><span translate="no">{point.text}</span><StoryLinks stories={point.stories} refs={refs} /></li>)}</ul>
+}
+
+/** What the stories support, and what too few of them do. The program's own summary does not judge that nothing was learned. */
+function Learned({ summary, program, refs }: { summary: SearchSummary; program: boolean; refs: StoryRefs }) {
+  return (
+    <>
+      {summary.learned.length > 0 && <><p><strong>What we learned</strong></p><Points points={summary.learned} refs={refs} /></>}
+      {!program && summary.learned.length === 0 && <><p><strong>What we learned</strong></p><p>Nothing firm yet: no point is supported by enough stories.</p></>}
+      {summary.early.length > 0 && <><p><strong>What it is too early to believe</strong></p><Points points={summary.early} refs={refs} /></>}
+    </>
+  )
+}
+
+/** The owner's own condition for changing their mind, held against the stories. */
+function Judgement({ judgement, stories, refs }: { judgement: NonNullable<SearchSummary['judgement']>; stories: number; refs: StoryRefs }) {
+  return (
+    <div className={`assist-judge ${judgement.value}`} data-testid="assistant-judgement">
+      <div className="row"><strong>What would change your mind</strong><Badge tone={judgement.value === 'met' ? 'warn' : 'neutral'}>{JUDGEMENTS[judgement.value]}</Badge></div>
+      <p className="muted" translate="no">«{judgement.condition}»</p>
+      <p><span>Basis</span>: {judgement.text ? <span translate="no">{judgement.text}</span> : <span>{unjudged(stories, judgement.stories.length)}</span>}<StoryLinks stories={judgement.stories} refs={refs} /></p>
+    </div>
+  )
+}
+
+/** What can be done after a search, the recommended step first. */
+function NextSteps({ studyId, next }: { studyId: string; next: SearchSummary['next'] }) {
   const steps = [
     { id: 'customers', label: 'Ask customers', href: customersHref(studyId) },
     { id: 'more', label: 'Search for more', href: searchPlanHref(studyId) },
     { id: 'decision', label: 'Record the decision', href: researchHref(studyId, 'conclusions') }
   ].sort((a, b) => Number(b.id === next) - Number(a.id === next))
+  return (
+    <div className="assist-picks">
+      {steps.map((step) => <a key={step.id} className={`btn${step.id === next ? ' btn-primary' : ''}`} href={step.href} data-testid={`assistant-step-${step.id}`}>{step.label}</a>)}
+    </div>
+  )
+}
+
+/** What an ended search gave: the numbers are the program's, the words are the AI's, and every point leads to its stories. */
+function Summary({ summary, program }: { summary: SearchSummary; program: boolean }) {
+  const { judgement } = summary
+  const end = ENDS[summary.end]
+  const refs = storyRefs(summary)
   return (
     <div className="assist-say" data-testid="assistant-summary">
       <p><strong>{end.title}</strong></p>
@@ -283,9 +368,7 @@ function Summary({ summary, program }: { summary: SearchSummary; program: boolea
       {summary.customers > 0 && <p><span>Customer answers, separately</span>: {summary.customers}. <span>You entered them, no link proves them, and they are not added to the stories.</span></p>}
       {end.text && <p>{end.text}</p>}
       {summary.detail && <p>{summary.detail}</p>}
-      {summary.learned.length > 0 && <><p><strong>What we learned</strong></p>{points(summary.learned)}</>}
-      {!program && summary.learned.length === 0 && <><p><strong>What we learned</strong></p><p>Nothing firm yet: no point is supported by enough stories.</p></>}
-      {summary.early.length > 0 && <><p><strong>What it is too early to believe</strong></p>{points(summary.early)}</>}
+      <Learned summary={summary} program={program} refs={refs} />
       {summary.assumptions.length > 0 && (
         <Disclosure title="Assumptions when the search ended" aside={String(summary.assumptions.length)}>
           <ul>{summary.assumptions.map((item) => (
@@ -293,19 +376,11 @@ function Summary({ summary, program }: { summary: SearchSummary; program: boolea
           ))}</ul>
         </Disclosure>
       )}
-      {judgement && (
-        <div className={`assist-judge ${judgement.value}`} data-testid="assistant-judgement">
-          <div className="row"><strong>What would change your mind</strong><Badge tone={judgement.value === 'met' ? 'warn' : 'neutral'}>{JUDGEMENTS[judgement.value]}</Badge></div>
-          <p className="muted" translate="no">«{judgement.condition}»</p>
-          <p><span>Basis</span>: {judgement.text ? <span translate="no">{judgement.text}</span> : <span>{unjudged(summary.stories, judgement.stories.length)}</span>}{links(judgement.stories)}</p>
-        </div>
-      )}
+      {judgement && <Judgement judgement={judgement} stories={summary.stories} refs={refs} />}
       <p><strong>What I would do</strong></p>
       {summary.recommendation ? <p translate="no">{summary.recommendation} {summary.reason}</p> : <p>{end.tip}</p>}
-      {next === 'outside' && <WhereButton where={summary.where} primary />}
-      <div className="assist-picks">
-        {steps.map((step) => <a key={step.id} className={`btn${step.id === next ? ' btn-primary' : ''}`} href={step.href} data-testid={`assistant-step-${step.id}`}>{step.label}</a>)}
-      </div>
+      {summary.next === 'outside' && <WhereButton where={summary.where} primary />}
+      <NextSteps studyId={summary.studyId} next={summary.next} />
     </div>
   )
 }

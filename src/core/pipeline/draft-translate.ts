@@ -6,9 +6,8 @@ import { readyEngine } from '../assist/gate'
 import { askWithRepair, fence, isRecord, type Parsed } from '../assist/kit'
 import type { Core } from '../core'
 import { AiError, type AiTask } from '../ports'
+import { assertReadWhole, draftFormOf, MAX_FORM_TEXT, MAX_FORM_TITLE } from './draft-form'
 
-const MAX_TEXT = 20_000
-const MAX_TITLE = 300
 const TIMEOUT_MS = 3 * 60_000
 
 export interface TranslateForm {
@@ -19,6 +18,12 @@ export interface TranslateForm {
 /** The web addresses of a text, as written. */
 export function addressesIn(text: string): string[] {
   return [...new Set(text.match(/https?:\/\/[^\s<>()[\]"']+/gi) ?? [])].map((url) => url.replace(/[.,;:!?]+$/, ''))
+}
+
+/** The web addresses of `text` that `other` does not have. */
+export function addressesOnlyIn(text: string, other: string): string[] {
+  const known = addressesIn(other)
+  return addressesIn(text).filter((url) => !known.includes(url))
 }
 
 export function translatePrompt(form: TranslateForm, language: ReadingLanguage): AiTask {
@@ -44,26 +49,30 @@ export function readTranslation(raw: unknown, form: TranslateForm): Parsed<Trans
   if (!isRecord(raw) || typeof raw.text !== 'string') return { ok: false, error: 'The answer must be a JSON object with "title" and "text".' }
   const text = raw.text.trim()
   const title = form.title.trim() === '' ? '' : (typeof raw.title === 'string' ? raw.title : '').replace(/\s+/g, ' ').trim()
-  if (form.text.trim() !== '' && text === '') return { ok: false, error: '"text" must hold the translated text.' }
-  if (form.title.trim() !== '' && title === '') return { ok: false, error: '"title" must hold the translated title.' }
-  if (text.length > MAX_TEXT || title.length > MAX_TITLE) return { ok: false, error: `The translation is too long (the text up to ${MAX_TEXT} characters, the title up to ${MAX_TITLE}).` }
-  const before = addressesIn(`${form.title}\n${form.text}`)
-  const after = addressesIn(`${title}\n${text}`)
-  const lost = before.filter((url) => !after.includes(url))
-  const added = after.filter((url) => !before.includes(url))
-  if (lost.length > 0) return { ok: false, error: `Keep every web address exactly as written. Missing or changed: ${lost.slice(0, 3).join(', ')}` }
-  if (added.length > 0) return { ok: false, error: `Add no web address. Not in the post: ${added.slice(0, 3).join(', ')}` }
-  return { ok: true, value: { title, text } }
+  const problem = translationProblem(form, { title, text })
+  return problem === null ? { ok: true, value: { title, text } } : { ok: false, error: problem }
+}
+
+/** Why a translation cannot stand for the post: a part is missing, it is too long, or its web addresses are not those of the post. Null when it can. */
+function translationProblem(form: TranslateForm, translated: TranslateForm): string | null {
+  if (form.text.trim() !== '' && translated.text === '') return '"text" must hold the translated text.'
+  if (form.title.trim() !== '' && translated.title === '') return '"title" must hold the translated title.'
+  if (translated.text.length > MAX_FORM_TEXT || translated.title.length > MAX_FORM_TITLE) return `The translation is too long (the text up to ${MAX_FORM_TEXT} characters, the title up to ${MAX_FORM_TITLE}).`
+  const before = `${form.title}\n${form.text}`
+  const after = `${translated.title}\n${translated.text}`
+  const lost = addressesOnlyIn(before, after)
+  if (lost.length > 0) return `Keep every web address exactly as written. Missing or changed: ${lost.slice(0, 3).join(', ')}`
+  const added = addressesOnlyIn(after, before)
+  if (added.length > 0) return `Add no web address. Not in the post: ${added.slice(0, 3).join(', ')}`
+  return null
 }
 
 export async function translateDraft(core: Core, args: { form: TranslateForm; language: string }): Promise<TranslateForm> {
-  const form = args.form as unknown
-  if (!isRecord(form) || typeof form.title !== 'string' || typeof form.text !== 'string') throw new ApiError('invalid_input', 'The draft is missing its title and text.')
+  const input: TranslateForm = draftFormOf(args.form)
   const language = readingLanguage(args.language)
   if (!language) throw new ApiError('invalid_input', 'Choose a language from the list.')
-  const input: TranslateForm = { title: form.title, text: form.text }
   if (input.text.trim() === '' && input.title.trim() === '') throw new ApiError('invalid_input', 'There is nothing to translate yet.')
-  if (input.text.length > MAX_TEXT || input.title.length > MAX_TITLE) throw new ApiError('invalid_input', `The draft is too long for the AI to read whole (the text up to ${MAX_TEXT} characters, the title up to ${MAX_TITLE}).`)
+  assertReadWhole(input)
   const engine = await readyEngine(core)
   try {
     return await askWithRepair(engine, translatePrompt(input, language), (raw) => readTranslation(raw, input), {})

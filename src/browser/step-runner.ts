@@ -6,6 +6,7 @@
 // how a mouse press, a key or a file reaches the page, so that is all a driver has to say. The host check, the vocabulary of the steps and
 // their wording are in one place.
 
+import { noteProblem } from '../shared/problems'
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { PageStep, PageStepResult } from '../core/ports'
@@ -80,62 +81,88 @@ function wrongHost(host: string): PageStepResult {
   return { status: 'wrong_host', detail: `The page is ${host ? `on ${host}` : 'not loaded'}, which is not a page of this platform, so nothing was done.` }
 }
 
+const done = (detail: string): PageStepResult => ({ status: 'done', detail })
+const refused = (detail: string): PageStepResult => ({ status: 'refused', detail })
+const notFound = (detail: string): PageStepResult => ({ status: 'not_found', detail })
+const isGone = (ref: string): string => `There is no element ${ref} on the page now: it changed since the snapshot.`
+
+type StepOf<Kind extends PageStep['do']> = Extract<PageStep, { do: Kind }>
+
+/** The host of an address; '' when there is no page yet. */
+const hostOf = (address: string): string => (URL.canParse(address) ? new URL(address).hostname.toLowerCase() : '')
+
 export async function runPageStep(driver: StepDriver, step: PageStep, hosts: string[], alive?: () => void): Promise<PageStepResult> {
-  let host = ''
-  try {
-    host = new URL(driver.currentUrl()).hostname.toLowerCase()
-  } catch {
-    // No page yet.
-  }
+  const host = hostOf(driver.currentUrl())
   if (!hosts.some((domain) => host === domain || host.endsWith(`.${domain}`))) return wrongHost(host)
 
-  if (step.do === 'key') {
-    await driver.focus()
-    await driver.pressKey(step.key)
-    await settle()
-    return { status: 'done', detail: `Pressed ${step.key}.` }
-  }
-
-  if (step.do === 'scroll') return scrollPage(driver, step.direction, step.amount, alive, step.dialog === true)
-
-  if (step.do === 'upload') {
-    try {
-      await putFile(driver, fileInputByRefScript(step.ref), [step.path, ...(step.also ?? [])], step.ref)
-    } catch (error) {
-      return { status: 'refused', detail: `${step.ref} did not take the file (${error instanceof Error ? error.message : String(error)}).` }
-    }
-    await settle()
-    return { status: 'done', detail: `Put the file into ${step.ref}.` }
-  }
+  if (step.do === 'key') return pressKey(driver, step.key)
+  if (step.do === 'scroll') return scrollPage(driver, step, alive)
+  if (step.do === 'upload') return uploadInto(driver, step)
 
   const located = await driver.read<LocatedElement>(locateScript(step.ref))
-  if (!located.ok) return { status: 'not_found', detail: `There is no element ${step.ref} on the page now: it changed since the snapshot.` }
+  if (!located.ok) return notFound(isGone(step.ref))
+  if (step.do === 'hover') return hoverOver(driver, step.ref, located, alive)
+  if (step.do === 'click') return pressElement(driver, step, located, alive)
+  if (step.do === 'select') return chooseIn(driver, step, located, alive)
+  return typeInto(driver, step, located, hosts, alive)
+}
 
-  if (step.do === 'hover') {
-    const aimed = await pointAt(driver, step.ref, located, alive, true)
-    if (aimed.kind === 'gone') return { status: 'not_found', detail: `There is no element ${step.ref} on the page now: it changed since the snapshot.` }
-    if (aimed.kind === 'moving') return { status: 'not_found', detail: `${step.ref} kept moving, so the pointer could not rest on it. Nothing was pressed.` }
-    return { status: 'done', detail: aimed.kind === 'at' ? `The pointer rests on ${step.ref}.` : `The pointer could not rest on ${step.ref} (something covers it).` }
+async function pressKey(driver: StepDriver, key: StepOf<'key'>['key']): Promise<PageStepResult> {
+  await driver.focus()
+  await driver.pressKey(key)
+  await settle()
+  return done(`Pressed ${key}.`)
+}
+
+async function uploadInto(driver: StepDriver, step: StepOf<'upload'>): Promise<PageStepResult> {
+  try {
+    await putFile(driver, fileInputByRefScript(step.ref), [step.path, ...(step.also ?? [])], step.ref)
+  } catch (error) {
+    return refused(`${step.ref} did not take the file (${error instanceof Error ? error.message : String(error)}).`)
   }
+  await settle()
+  return done(`Put the file into ${step.ref}.`)
+}
 
-  if (step.do === 'click') {
-    if (located.disabled) return { status: 'refused', detail: `${step.ref} is disabled.` }
-    const how = await clickElement(driver, step.ref, located, alive, step.still === true)
-    // Nothing was pressed when the element left the page or kept moving while the pointer was aimed at it: `not_found`, so a caller may try again.
-    // `refused` is what is left: a press that was made and not seen, and a script click that did not take; it does not say that nothing happened.
-    if (how === 'gone') return { status: 'not_found', detail: `There is no element ${step.ref} on the page now: it changed since the snapshot. Nothing was pressed.` }
-    if (how === 'moving') return { status: 'not_found', detail: step.still === true ? `${step.ref} is not under the pointer any more (the page moved it). Nothing was pressed.` : `${step.ref} kept moving. Nothing was pressed.` }
-    return how === null ? { status: 'refused', detail: `${step.ref} could not be clicked.` } : { status: 'done', detail: `Clicked ${step.ref} ${how}.` }
-  }
+async function hoverOver(driver: StepDriver, ref: string, located: LocatedElement, alive?: () => void): Promise<PageStepResult> {
+  const aimed = await pointAt(driver, ref, located, alive, true)
+  if (aimed.kind === 'gone') return notFound(isGone(ref))
+  if (aimed.kind === 'moving') return notFound(`${ref} kept moving, so the pointer could not rest on it. Nothing was pressed.`)
+  return done(aimed.kind === 'at' ? `The pointer rests on ${ref}.` : `The pointer could not rest on ${ref} (something covers it).`)
+}
 
-  if (step.do === 'select') {
-    const chosen = await driver.read<ActionResult>(selectOptionScript(step.ref, step.text))
-    await settle()
-    if (chosen.ok) return { status: 'done', detail: `Chose an option in ${step.ref}.` }
-    if (chosen.reason !== 'not_a_list') return { status: 'refused', detail: chosen.reason === 'no_such_option' ? `${step.ref} has no option like that.` : `${step.ref} cannot be chosen from (${chosen.reason ?? 'unknown'}).` }
-    return chooseInDropDown(driver, step.ref, step.text, located, alive)
-  }
+async function pressElement(driver: StepDriver, step: StepOf<'click'>, located: LocatedElement, alive?: () => void): Promise<PageStepResult> {
+  const { ref } = step
+  if (located.disabled) return refused(`${ref} is disabled.`)
+  const how = await clickElement(driver, ref, located, alive, step.still === true)
+  // Nothing was pressed when the element left the page or kept moving while the pointer was aimed at it: `not_found`, so a caller may try again.
+  // `refused` is what is left: a press that was made and not seen, and a script click that did not take; it does not say that nothing happened.
+  if (how === 'gone') return notFound(`${isGone(ref)} Nothing was pressed.`)
+  if (how === 'moving') return notFound(step.still === true ? `${ref} is not under the pointer any more (the page moved it). Nothing was pressed.` : `${ref} kept moving. Nothing was pressed.`)
+  return how === null ? refused(`${ref} could not be clicked.`) : done(`Clicked ${ref} ${how}.`)
+}
 
+async function chooseIn(driver: StepDriver, step: StepOf<'select'>, located: LocatedElement, alive?: () => void): Promise<PageStepResult> {
+  const chosen = await driver.read<ActionResult>(selectOptionScript(step.ref, step.text))
+  await settle()
+  if (chosen.ok) return done(`Chose an option in ${step.ref}.`)
+  if (chosen.reason === 'not_a_list') return chooseInDropDown(driver, step.ref, step.text, located, alive)
+  return refused(chosen.reason === 'no_such_option' ? `${step.ref} has no option like that.` : `${step.ref} cannot be chosen from (${chosen.reason ?? 'unknown'}).`)
+}
+
+/** What the page says right before a character is typed: whether it is still a page of the platform and the cursor is in the element. */
+type TypingGuard = ActionResult & { host?: string }
+
+function notTyped(ref: string, guard: TypingGuard): PageStepResult {
+  if (guard.reason === 'wrong_host') return wrongHost(guard.host ?? '')
+  if (guard.reason === 'not_found') return notFound(isGone(ref))
+  return refused(`The cursor is not in ${ref}, so nothing was typed.`)
+}
+
+/** Whether the field holds the text now. */
+const holdsText = async (driver: StepDriver, step: StepOf<'type'>): Promise<boolean> => (await driver.read<ActionResult>(typedScript(step.ref, step.text))).ok
+
+async function typeInto(driver: StepDriver, step: StepOf<'type'>, located: LocatedElement, hosts: string[], alive?: () => void): Promise<PageStepResult> {
   // Rich contenteditable editors (Instagram/Facebook/Threads Lexical, Draft.js, Slate) and multi-line textareas
   // often need a real trusted pointer/mouse click to activate their internal React/editor selection before typing.
   // Enable Blink focus emulation first so the click delivers real trusted focus/focusin events.
@@ -144,45 +171,48 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
     await clickElement(driver, step.ref, located, alive)
   }
   const prepared = await driver.read<ActionResult>(prepareTypingScript(step.ref))
-  if (!prepared.ok) return { status: 'refused', detail: prepared.reason === 'disabled' ? `${step.ref} is disabled.` : `${step.ref} does not take text.` }
+  if (!prepared.ok) return refused(prepared.reason === 'disabled' ? `${step.ref} is disabled.` : `${step.ref} does not take text.`)
   await driver.focus()
   // The window was given focus after the element was prepared, and an earlier host check is a moment old: before a single character is typed (a
   // password among them) the page itself says it is still this platform's and that the cursor is in this element.
-  const guard = await driver.read<ActionResult & { host?: string }>(typingGuardScript(step.ref, hosts))
-  if (!guard.ok) {
-    if (guard.reason === 'wrong_host') return wrongHost(guard.host ?? '')
-    if (guard.reason === 'not_found') return { status: 'not_found', detail: `There is no element ${step.ref} on the page now: it changed since the snapshot.` }
-    return { status: 'refused', detail: `The cursor is not in ${step.ref}, so nothing was typed.` }
-  }
+  const guard = await driver.read<TypingGuard>(typingGuardScript(step.ref, hosts))
+  if (!guard.ok) return notTyped(step.ref, guard)
   await driver.insertText(step.text)
-  if (!(await driver.read<ActionResult>(typedScript(step.ref, step.text))).ok) {
-    // Rich editors like Instagram's Lexical caption box can ignore bulk insertText() when state is out of sync;
-    // try trusted CDP key events and script paste/beforeinput fallbacks before refusing.
-    if (driver.typeKeys) {
-      if (located.editable) {
-        await clickElement(driver, step.ref, located, alive)
-      }
-      await driver.read<ActionResult>(prepareTypingScript(step.ref))
-      const retryGuard = await driver.read<ActionResult & { host?: string }>(typingGuardScript(step.ref, hosts))
-      if (retryGuard.ok) {
-        try {
-          await driver.typeKeys(step.text)
-          if ((await driver.read<ActionResult>(typedScript(step.ref, step.text))).ok) {
-            await settle()
-            return { status: 'done', detail: `Typed into ${step.ref} with keystrokes.` }
-          }
-        } catch {
-          // Fall through to script fallback if the debugger cannot attach or keystroke dispatch fails.
-        }
-      }
-    }
-    const fallback = await driver.read<ActionResult>(setValueScript(step.ref, step.text))
-    if (!fallback.ok) return { status: 'refused', detail: `${step.ref} did not take the text${fallback.reason ? ` (${fallback.reason})` : ''}.` }
+  if (await holdsText(driver, step)) {
     await settle()
-    return { status: 'done', detail: `Typed into ${step.ref} by script (real typing did not take).` }
+    return done(`Typed into ${step.ref}.`)
   }
+  // Rich editors like Instagram's Lexical caption box can ignore bulk insertText() when state is out of sync;
+  // try trusted CDP key events and script paste/beforeinput fallbacks before refusing.
+  if (await typeWithKeys(driver, step, located, hosts, alive)) {
+    await settle()
+    return done(`Typed into ${step.ref} with keystrokes.`)
+  }
+  return typeByScript(driver, step)
+}
+
+/** Types the text key by key, where the back end can; false when the field does not hold the text afterwards. */
+async function typeWithKeys(driver: StepDriver, step: StepOf<'type'>, located: LocatedElement, hosts: string[], alive?: () => void): Promise<boolean> {
+  if (!driver.typeKeys) return false
+  if (located.editable) await clickElement(driver, step.ref, located, alive)
+  await driver.read<ActionResult>(prepareTypingScript(step.ref))
+  const guard = await driver.read<TypingGuard>(typingGuardScript(step.ref, hosts))
+  if (!guard.ok) return false
+  try {
+    await driver.typeKeys(step.text)
+    return await holdsText(driver, step)
+  } catch (error) {
+    // The debugger cannot attach or a keystroke was not taken: the script types instead.
+    noteProblem('browser', 'Typing with keystrokes failed, so a script types', error)
+    return false
+  }
+}
+
+async function typeByScript(driver: StepDriver, step: StepOf<'type'>): Promise<PageStepResult> {
+  const fallback = await driver.read<ActionResult>(setValueScript(step.ref, step.text))
+  if (!fallback.ok) return refused(`${step.ref} did not take the text${fallback.reason ? ` (${fallback.reason})` : ''}.`)
   await settle()
-  return { status: 'done', detail: `Typed into ${step.ref}.` }
+  return done(`Typed into ${step.ref} by script (real typing did not take).`)
 }
 
 /** How close, in pixels, the pointer has to be to a point to be taken as being on it already, and how far an element may drift between two looks. */
@@ -190,12 +220,29 @@ const ON_POINT_PX = 3
 /** How many times the pointer is aimed again when the page moves the element while the pointer is on its way. */
 const MAX_AIMS = 3
 
+interface Point {
+  x: number
+  y: number
+}
+/** An element with a point where a press reaches it. */
+type Reachable = LocatedElement & Point
+
+const isReachable = (where: LocatedElement): where is Reachable => where.hit === true && where.x !== undefined && where.y !== undefined
+
+const isNear = (a: Point, b: Point): boolean => Math.abs(a.x - b.x) <= ON_POINT_PX && Math.abs(a.y - b.y) <= ON_POINT_PX
+
+/** Whether the pointer is on the point already. */
+async function pointerIsOn(driver: StepDriver, point: Point): Promise<boolean> {
+  const { x, y } = await driver.read<{ x: number | null; y: number | null }>(cursorAtScript())
+  return typeof x === 'number' && typeof y === 'number' && isNear({ x, y }, point)
+}
+
 /**
  * Where the pointer ends up on an element. `at`: it rests on it, and `where` is where the element was found by the last look (taken after the
  * pointer arrived, so it is what a press would meet). `covered`: the element has a point, but something else is on it (the press falls back to
  * the page's own event on this very element). `moving`: the page kept moving the element, so no press was aimed. `gone`: it is not on the page now.
  */
-type Aim = { kind: 'at'; where: LocatedElement & { x: number; y: number } } | { kind: 'covered'; where: LocatedElement } | { kind: 'moving' } | { kind: 'gone' }
+type Aim = { kind: 'at'; where: Reachable } | { kind: 'covered'; where: LocatedElement } | { kind: 'moving' } | { kind: 'gone' }
 
 /**
  * The wheel brings the element onto the screen when it is off it, the pointer glides to it (the owner sees a dot follow it) and rests on it
@@ -205,41 +252,41 @@ type Aim = { kind: 'at'; where: LocatedElement & { x: number; y: number } } | { 
  * put under the old point.
  */
 async function pointAt(driver: StepDriver, ref: string, located: LocatedElement, alive: (() => void) | undefined, rest: boolean): Promise<Aim> {
-  let where = located
+  let found = located
   for (let attempt = 0; attempt < MAX_AIMS; attempt++) {
-    if (where.inView === false) where = (await scrollTo(driver, ref, where, alive)) ?? where
-    // In the window, but under something (a box with its own scroll, a header): the browser's own scroll-to is tried before a script is.
-    else if (!where.hit) {
-      await driver.read<ActionResult>(scrollIntoViewScript(ref))
-      const moved = await driver.read<LocatedElement>(locateScript(ref))
-      if (moved.ok) where = moved
-    }
-    if (!where.hit || where.x === undefined || where.y === undefined) return { kind: 'covered', where }
-    const { x, y } = where
-    const here = await driver.read<{ x: number | null; y: number | null }>(cursorAtScript())
-    const already = typeof here.x === 'number' && typeof here.y === 'number' && Math.abs(here.x - x) <= ON_POINT_PX && Math.abs(here.y - y) <= ON_POINT_PX
-    if (!already) {
-      alive?.()
-      await driver.focus()
-      await glideTo(driver, x, y, alive)
-      // The pointer rests on the control before the press: a person reads it, and a page may show a hover state or a tooltip first.
-      if (rest) await pacing.sleep(Math.round(between(180, 420)))
-    }
+    const where = await bringIntoReach(driver, ref, found, alive)
+    if (!isReachable(where)) return { kind: 'covered', where }
+    await takePointerTo(driver, where, rest, alive)
     alive?.()
     const fresh = await driver.read<LocatedElement>(locateScript(ref))
     if (!fresh.ok) return { kind: 'gone' }
-    if (fresh.inView === false) {
-      where = fresh
-      continue
+    // Off the screen now: it is brought back and aimed at again.
+    if (fresh.inView !== false) {
+      if (!isReachable(fresh)) return { kind: 'covered', where: fresh }
+      if (isNear(fresh, where)) return { kind: 'at', where: fresh }
     }
-    if (fresh.hit && fresh.x !== undefined && fresh.y !== undefined) {
-      if (Math.abs(fresh.x - x) <= ON_POINT_PX && Math.abs(fresh.y - y) <= ON_POINT_PX) return { kind: 'at', where: { ...fresh, x: fresh.x, y: fresh.y } }
-      where = fresh
-      continue
-    }
-    return { kind: 'covered', where: fresh }
+    found = fresh
   }
   return { kind: 'moving' }
+}
+
+async function takePointerTo(driver: StepDriver, point: Point, rest: boolean, alive?: () => void): Promise<void> {
+  if (await pointerIsOn(driver, point)) return
+  alive?.()
+  await driver.focus()
+  await glideTo(driver, point.x, point.y, alive)
+  // The pointer rests on the control before the press: a person reads it, and a page may show a hover state or a tooltip first.
+  if (rest) await pacing.sleep(Math.round(between(180, 420)))
+}
+
+/** The element where a press can reach it, as far as scrolling helps. */
+async function bringIntoReach(driver: StepDriver, ref: string, where: LocatedElement, alive?: () => void): Promise<LocatedElement> {
+  if (where.inView === false) return (await scrollTo(driver, ref, where, alive)) ?? where
+  if (where.hit) return where
+  // In the window, but under something (a box with its own scroll, a header): the browser's own scroll-to is tried before a script is.
+  await driver.read<ActionResult>(scrollIntoViewScript(ref))
+  const moved = await driver.read<LocatedElement>(locateScript(ref))
+  return moved.ok ? moved : where
 }
 
 /**
@@ -247,10 +294,8 @@ async function pointAt(driver: StepDriver, ref: string, located: LocatedElement,
  * element the page covers still goes to the page's own event on it, as with any click; one that has left the point is not pressed.
  */
 async function stillAt(driver: StepDriver, located: LocatedElement): Promise<Aim> {
-  if (!located.hit || located.x === undefined || located.y === undefined) return { kind: 'covered', where: located }
-  const here = await driver.read<{ x: number | null; y: number | null }>(cursorAtScript())
-  const on = typeof here.x === 'number' && typeof here.y === 'number' && Math.abs(here.x - located.x) <= ON_POINT_PX && Math.abs(here.y - located.y) <= ON_POINT_PX
-  return on ? { kind: 'at', where: { ...located, x: located.x, y: located.y } } : { kind: 'moving' }
+  if (!isReachable(located)) return { kind: 'covered', where: located }
+  return (await pointerIsOn(driver, located)) ? { kind: 'at', where: located } : { kind: 'moving' }
 }
 
 /**
@@ -350,16 +395,22 @@ async function scrollTo(driver: StepDriver, ref: string, from: LocatedElement, a
   return current
 }
 
+/** The middle of the list that scrolls in the open dialog; null when there is none in the window. A point from a page is not trusted either. */
+async function dialogPoint(driver: StepDriver, vw: number, vh: number): Promise<Point | null> {
+  const box = await driver.read<{ ok: boolean; x?: number; y?: number } | undefined>(dialogScrollPointScript())
+  if (box?.ok !== true || typeof box.x !== 'number' || typeof box.y !== 'number') return null
+  const inWindow = box.x >= 0 && box.x <= vw && box.y >= 0 && box.y <= vh
+  return inWindow ? { x: Math.round(box.x), y: Math.round(box.y) } : null
+}
+
 /** A scroll the AI asked for: most of a screen (or half) down or up, over the middle of the page (or over the list of the open dialog, when `dialog` asks), and where the page is afterwards. */
-async function scrollPage(driver: StepDriver, direction: 'down' | 'up', amount: 'screen' | 'half', alive?: () => void, dialog = false): Promise<PageStepResult> {
+async function scrollPage(driver: StepDriver, { direction, amount, dialog }: StepOf<'scroll'>, alive?: () => void): Promise<PageStepResult> {
   const probe = await driver.read<ScrollState>(scrollStateScript(400, 300))
   const vw = clampWindow(probe.vw, 800)
   const vh = clampWindow(probe.vh, 600)
   // A list of people scrolls in a box of the open dialog, which need not lie under the middle of the window: the wheel is turned over that box.
-  const box = dialog ? await driver.read<{ ok: boolean; x?: number; y?: number } | undefined>(dialogScrollPointScript()) : undefined
-  const over = box?.ok === true && typeof box.x === 'number' && typeof box.y === 'number' && box.x >= 0 && box.x <= vw && box.y >= 0 && box.y <= vh ? { x: Math.round(box.x), y: Math.round(box.y) } : null
-  const x = over?.x ?? Math.round(vw / 2)
-  const y = over?.y ?? Math.round(vh / 2)
+  const over = dialog === true ? await dialogPoint(driver, vw, vh) : null
+  const { x, y } = over ?? { x: Math.round(vw / 2), y: Math.round(vh / 2) }
   const before = await driver.read<ScrollState>(scrollStateScript(x, y))
   await driver.focus()
   await glideTo(driver, x, y, alive)
@@ -367,29 +418,35 @@ async function scrollPage(driver: StepDriver, direction: 'down' | 'up', amount: 
   await turnWheel(driver, x, y, direction === 'down' ? distance : -distance, alive)
   await settle()
   const after = await driver.read<ScrollState>(scrollStateScript(x, y))
-  return { status: 'done', detail: scrolled(direction, before, after) }
+  return done(scrolled(direction, before, after))
+}
+
+/** How far down the page (or the box under the pointer) is, in words. */
+function scrollPlace(top: number, max: number, inner: boolean | undefined): string {
+  if (max <= 0) return 'The page has nothing more to scroll to.'
+  return `It is now ${Math.round((top / max) * 100)}% of the way down${inner ? ' (the box under the pointer, not the whole page)' : ''}.`
 }
 
 /** What a scroll did, in words: how far down the page (or the box under the pointer) now is, and whether there is more in that direction. */
 function scrolled(direction: 'down' | 'up', before: ScrollState, after: ScrollState): string {
   const max = after.max ?? 0
   const top = after.top ?? 0
-  const where = max <= 0 ? 'The page has nothing more to scroll to.' : `It is now ${Math.round((top / max) * 100)}% of the way down${after.inner ? ' (the box under the pointer, not the whole page)' : ''}.`
-  if ((before.top ?? 0) === top) return `The page did not move: it is already at the ${direction === 'down' ? 'bottom' : 'top'}. ${where}`
-  const more = direction === 'down' ? max - top > 4 : top > 4
-  return `${where} ${more ? `There is more ${direction === 'down' ? 'below' : 'above'}.` : `This is the ${direction === 'down' ? 'bottom' : 'top'}.`}`
+  const where = scrollPlace(top, max, after.inner)
+  const ahead = direction === 'down' ? { left: max - top, side: 'below', end: 'bottom' } : { left: top, side: 'above', end: 'top' }
+  if ((before.top ?? 0) === top) return `The page did not move: it is already at the ${ahead.end}. ${where}`
+  return `${where} ${ahead.left > 4 ? `There is more ${ahead.side}.` : `This is the ${ahead.end}.`}`
 }
 
 /** A drop-down that is not a plain list (Facebook's birthday lists): open it, click the option with this text, as a person would. */
 async function chooseInDropDown(driver: StepDriver, ref: string, text: string, located: LocatedElement, alive?: () => void): Promise<PageStepResult> {
-  if (located.disabled) return { status: 'refused', detail: `${ref} is disabled.` }
-  if ((await clickElement(driver, ref, located, alive)) === null) return { status: 'refused', detail: `${ref} could not be opened.` }
+  if (located.disabled) return refused(`${ref} is disabled.`)
+  if ((await clickElement(driver, ref, located, alive)) === null) return refused(`${ref} could not be opened.`)
   const found = await driver.read<{ ok: boolean; reason?: string; ref?: string; options?: string[] }>(markOptionScript(ref, text))
   if (!found.ok || !found.ref) {
     const offered = found.options && found.options.length > 0 ? ` It offers: ${found.options.join(', ')}.` : ''
-    return { status: 'refused', detail: found.reason === 'no_options' ? `${ref} showed no options after it was opened.` : `${ref} has no option like that.${offered}` }
+    return refused(found.reason === 'no_options' ? `${ref} showed no options after it was opened.` : `${ref} has no option like that.${offered}`)
   }
   const option = await driver.read<LocatedElement>(locateScript(found.ref))
-  if (!option.ok || (await clickElement(driver, found.ref, option, alive)) === null) return { status: 'refused', detail: `The option in ${ref} could not be clicked.` }
-  return { status: 'done', detail: `Chose an option in ${ref}.` }
+  if (!option.ok || (await clickElement(driver, found.ref, option, alive)) === null) return refused(`The option in ${ref} could not be clicked.`)
+  return done(`Chose an option in ${ref}.`)
 }

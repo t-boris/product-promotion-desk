@@ -1,9 +1,28 @@
-// Persistence for accounts and channels. Rows are mapped by the shared mappers in ../repos.
+// Persistence for accounts and channels. Rows are mapped by the shared mappers in ../repos. Mailboxes and profiles have stores of their own, which are
+// reached through this one.
 
-import type { Account, AccountAccess, Profile, ProfileKind, AccountRole, Mailbox, MailboxImapStatus, ProfileFields, ProfileGender, ProfileStatus, AccountStatus, Capability, Channel, ChannelMode, ChannelPlan, ChannelSettings, ChannelStatus } from '../../shared/types'
+import type { Account, AccountAccess, Profile, AccountRole, Mailbox, MailboxImapStatus, AccountStatus, Capability, Channel, ChannelMode, ChannelPlan, ChannelSettings, ChannelStatus } from '../../shared/types'
 import { newId, toJson, type Db } from '../db/database'
 import type { Clock } from '../ports'
-import { mapMailbox, type Repos } from '../repos'
+import type { Repos } from '../repos'
+import { MailboxStore, type MailboxImapSettings, type MailFilter, type NewMailMessage, type StoredMailRow } from './mailbox-store'
+import { ProfileStore, type NewProfile, type ProfileData, type StoredProfile } from './profile-store'
+
+export type { StoredMailRow } from './mailbox-store'
+
+/** An account to be written down: what it is and how it is worked. Null is what is not known or not used. */
+export interface NewAccount {
+  productId: string | null
+  platform: string
+  label: string
+  role: AccountRole | null
+  email: string | null
+  mailboxId: string | null
+  profileId: string | null
+  viaAccountId: string | null
+  access: AccountAccess
+  kind: string | null
+}
 
 export interface NewChannel {
   productId: string
@@ -37,16 +56,69 @@ export interface ChannelPatch {
   nextCheckAt?: string
 }
 
+/** The account and address a channel is put on. */
+export interface ChannelPlace {
+  accountId: string
+  connectorId: string
+  target: string
+  url: string
+  capabilities: Capability[]
+  status: ChannelStatus
+  statusDetail: string
+  baselineDoneAt?: null
+  inboxBaselineDoneAt?: null
+  /** Forgets what the scheduler noted about the channel's old account (a problem it would resume the channel after). */
+  forgetSchedule?: true
+}
+
+type PatchValues = Required<ChannelPatch>
+
+const asIs = (value: unknown): unknown => value
+const asFlag = (value: boolean): number => (value ? 1 : 0)
+
+/** The column each field of a patch is kept in, and how its value is written there. */
+const CHANNEL_COLUMNS: { [K in keyof PatchValues]: { column: string; stored: (value: PatchValues[K]) => unknown } } = {
+  connectorId: { column: 'connector_id', stored: asIs },
+  url: { column: 'url', stored: asIs },
+  mode: { column: 'mode', stored: asIs },
+  settings: { column: 'settings_json', stored: toJson },
+  capabilities: { column: 'capabilities_json', stored: toJson },
+  status: { column: 'status', stored: asIs },
+  statusDetail: { column: 'status_detail', stored: (detail) => detail.slice(0, 500) },
+  plan: { column: 'plan_json', stored: (plan) => (plan === null ? null : toJson(plan)) },
+  reads: { column: 'reads', stored: asFlag },
+  target: { column: 'target', stored: asIs },
+  name: { column: 'name', stored: asIs },
+  starredAt: { column: 'starred_at', stored: asIs },
+  overviewHidden: { column: 'overview_hidden', stored: asFlag },
+  nextCheckAt: { column: 'next_check_at', stored: asIs }
+}
+
+/** The change of one column, or nothing when the patch leaves the field out. */
+function columnChange<K extends keyof ChannelPatch>(patch: ChannelPatch, field: K): { column: string; value: unknown }[] {
+  const value = patch[field]
+  if (value === undefined) return []
+  const kept: { column: string; stored: (value: PatchValues[K]) => unknown } = CHANNEL_COLUMNS[field]
+  return [{ column: kept.column, value: kept.stored(value as PatchValues[K]) }]
+}
+
 export class ChannelsStore {
+  private readonly mail: MailboxStore
+  private readonly profiles: ProfileStore
+
   constructor(
     private readonly db: Db,
     private readonly clock: Clock,
     private readonly repos: Repos
-  ) {}
+  ) {
+    this.mail = new MailboxStore(db, clock)
+    this.profiles = new ProfileStore(db, clock)
+  }
 
   // ───────────── accounts ─────────────
 
-  insertAccount(productId: string | null, platform: string, label: string, role: AccountRole | null = null, email: string | null = null, mailboxId: string | null = null, profileId: string | null = null, viaAccountId: string | null = null, access: AccountAccess = 'browser', kind: string | null = null): Account {
+  insertAccount(account: NewAccount): Account {
+    const { productId, platform, label, role, email, mailboxId, profileId, viaAccountId, access, kind } = account
     const id = newId()
     // The prefix makes the browser session persistent: cookies survive restarts.
     const partition = `persist:ppd-account-${id}`
@@ -100,94 +172,6 @@ export class ChannelsStore {
     return this.repos.account(id)
   }
 
-  listMailboxes(hasPassword: (id: string) => boolean = () => false, hasWebPassword: (id: string) => boolean = () => false): Mailbox[] {
-    return (this.db.prepare('SELECT * FROM mailboxes ORDER BY created_at, rowid').all() as Record<string, unknown>[]).map((row) =>
-      mapMailbox(row, hasPassword(row.id as string), hasWebPassword(row.id as string))
-    )
-  }
-
-  insertMailbox(address: string, hasPassword: (id: string) => boolean = () => false, hasWebPassword: (id: string) => boolean = () => false): Mailbox {
-    const id = newId()
-    this.db.prepare("INSERT INTO mailboxes (id, address, kind, created_at) VALUES (?, ?, 'existing', ?)").run(id, address, this.clock.now().toISOString())
-    return this.listMailboxes(hasPassword, hasWebPassword).find((m) => m.id === id) as Mailbox
-  }
-
-  updateMailboxImap(
-    id: string,
-    patch: { host: string | null; port: number; secure: boolean; user: string | null; webmailUrl: string | null; status: MailboxImapStatus; error: string | null }
-  ): void {
-    this.db
-      .prepare('UPDATE mailboxes SET imap_host = ?, imap_port = ?, imap_secure = ?, imap_user = ?, webmail_url = ?, imap_status = ?, imap_error = ? WHERE id = ?')
-      .run(patch.host, patch.port, patch.secure ? 1 : 0, patch.user, patch.webmailUrl, patch.status, patch.error, id)
-  }
-
-  setMailboxImapStatus(id: string, status: MailboxImapStatus, error: string | null, syncedAt?: string): void {
-    if (syncedAt !== undefined) {
-      this.db.prepare('UPDATE mailboxes SET imap_status = ?, imap_error = ?, last_synced_at = ? WHERE id = ?').run(status, error, syncedAt, id)
-    } else {
-      this.db.prepare('UPDATE mailboxes SET imap_status = ?, imap_error = ? WHERE id = ?').run(status, error, id)
-    }
-  }
-
-  /** The addresses already given to accounts stay; only the link to the base mailbox is cut. */
-  deleteMailbox(id: string): void {
-    this.db.prepare('UPDATE accounts SET mailbox_id = NULL WHERE mailbox_id = ?').run(id)
-    this.db.prepare('DELETE FROM mail_messages WHERE mailbox_id = ?').run(id)
-    this.db.prepare('DELETE FROM mailboxes WHERE id = ?').run(id)
-  }
-
-  // ───────────── mail messages (header-only index, REQ-013, DEC-100) ─────────────
-
-  latestMailboxUid(mailboxId: string): number | null {
-    const row = this.db.prepare('SELECT MAX(uid) AS uid FROM mail_messages WHERE mailbox_id = ?').get(mailboxId) as { uid: number | null } | undefined
-    return typeof row?.uid === 'number' ? row.uid : null
-  }
-
-  upsertMailMessage(msg: {
-    mailboxId: string
-    uid: number
-    messageId: string | null
-    fromAddress: string
-    toAddress: string
-    subject: string
-    preview: string
-    receivedAt: string
-    unread: boolean
-    fetchedAt: string
-  }): boolean {
-    const info = this.db
-      .prepare(
-        `INSERT INTO mail_messages (id, mailbox_id, uid, message_id, from_address, to_address, subject, preview, received_at, unread, fetched_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (mailbox_id, uid) DO NOTHING`
-      )
-      .run(newId(), msg.mailboxId, msg.uid, msg.messageId, msg.fromAddress, msg.toAddress, msg.subject, msg.preview, msg.receivedAt, msg.unread ? 1 : 0, msg.fetchedAt)
-    return info.changes === 1
-  }
-
-  listMailMessages(filter: { mailboxId?: string; unreadOnly?: boolean; limit: number }): StoredMailRow[] {
-    const where: string[] = []
-    const params: (string | number)[] = []
-    if (filter.mailboxId) {
-      where.push('mailbox_id = ?')
-      params.push(filter.mailboxId)
-    }
-    if (filter.unreadOnly) where.push('unread = 1')
-    const sql = `SELECT * FROM mail_messages${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY received_at DESC, uid DESC LIMIT ?`
-    return (this.db.prepare(sql).all(...params, filter.limit) as Record<string, unknown>[]).map(mapMailRow)
-  }
-
-  getMailMessage(id: string): StoredMailRow | null {
-    const row = this.db.prepare('SELECT * FROM mail_messages WHERE id = ?').get(id) as Record<string, unknown> | undefined
-    return row ? mapMailRow(row) : null
-  }
-
-  setMailUnread(id: string, unread: boolean): StoredMailRow | null {
-    const info = this.db.prepare('UPDATE mail_messages SET unread = ? WHERE id = ?').run(unread ? 1 : 0, id)
-    if (info.changes === 0) return null
-    return this.getMailMessage(id)
-  }
-
   /** The name the account signs in with; not a secret (the password is only in the vault). */
   setLoginName(id: string, loginName: string | null): Account {
     this.db.prepare('UPDATE accounts SET login_name = ? WHERE id = ?').run(loginName, id)
@@ -204,127 +188,69 @@ export class ChannelsStore {
     this.db.prepare('UPDATE accounts SET last_login_attempt_at = ? WHERE id = ?').run(at, id)
   }
 
-  // ───────────── profiles (DEC-019) ─────────────
+  // ───────────── mailboxes and their messages ─────────────
 
-  private readProfile(row: Record<string, unknown>): { profile: Profile; pictureFile: string | null; coverFile: string | null } {
-    const pictureFile = (row.picture_file as string | null) ?? null
-    const coverFile = (row.cover_file as string | null) ?? null
-    const json = <T>(text: unknown, fallback: T): T => {
-      try {
-        return JSON.parse(String(text || '')) as T
-      } catch {
-        return fallback
-      }
-    }
-    return {
-      pictureFile,
-      coverFile,
-      profile: {
-        id: String(row.id),
-        kind: row.kind === 'business' ? 'business' : 'personal',
-        label: String(row.label),
-        productId: (row.product_id as string | null) ?? null,
-        role: row.role_name ? { name: String(row.role_name), voice: String(row.role_voice ?? '') } : null,
-        platforms: json<string[]>(row.platforms_json, []),
-        purpose: String(row.purpose),
-        strategy: String(row.strategy),
-        firstName: String(row.first_name),
-        lastName: String(row.last_name),
-        displayName: String(row.display_name),
-        username: String(row.username),
-        birthDate: String(row.birth_date),
-        gender: row.gender as ProfileGender,
-        place: String(row.place),
-        about: String(row.about),
-        website: String(row.website),
-        pictureIdea: String(row.picture_idea),
-        coverIdea: String(row.cover_idea ?? ''),
-        reasons: json<Profile['reasons']>(row.reasons_json, {}),
-        hasPicture: pictureFile !== null,
-        hasCover: coverFile !== null,
-        status: row.status as ProfileStatus,
-        createdAt: String(row.created_at),
-        updatedAt: String(row.updated_at)
-      }
-    }
+  listMailboxes(hasPassword?: (id: string) => boolean, hasWebPassword?: (id: string) => boolean): Mailbox[] {
+    return this.mail.listMailboxes(hasPassword, hasWebPassword)
   }
 
+  insertMailbox(address: string, hasPassword?: (id: string) => boolean, hasWebPassword?: (id: string) => boolean): Mailbox {
+    return this.mail.insertMailbox(address, hasPassword, hasWebPassword)
+  }
+
+  updateMailboxImap(id: string, patch: MailboxImapSettings): void {
+    this.mail.updateMailboxImap(id, patch)
+  }
+
+  setMailboxImapStatus(id: string, status: MailboxImapStatus, error: string | null, syncedAt?: string): void {
+    this.mail.setMailboxImapStatus(id, status, error, syncedAt)
+  }
+
+  deleteMailbox(id: string): void {
+    this.mail.deleteMailbox(id)
+  }
+
+  latestMailboxUid(mailboxId: string): number | null {
+    return this.mail.latestMailboxUid(mailboxId)
+  }
+
+  upsertMailMessage(msg: NewMailMessage): boolean {
+    return this.mail.upsertMailMessage(msg)
+  }
+
+  listMailMessages(filter: MailFilter): StoredMailRow[] {
+    return this.mail.listMailMessages(filter)
+  }
+
+  getMailMessage(id: string): StoredMailRow | null {
+    return this.mail.getMailMessage(id)
+  }
+
+  setMailUnread(id: string, unread: boolean): StoredMailRow | null {
+    return this.mail.setMailUnread(id, unread)
+  }
+
+  // ───────────── profiles (DEC-019) ─────────────
+
   /** A profile and the names of its picture and cover files, or null when there is none with this id. */
-  profile(id: string): { profile: Profile; pictureFile: string | null; coverFile: string | null } | null {
-    const row = this.db.prepare('SELECT * FROM profiles WHERE id = ?').get(id) as Record<string, unknown> | undefined
-    return row ? this.readProfile(row) : null
+  profile(id: string): StoredProfile | null {
+    return this.profiles.profile(id)
   }
 
   listProfiles(): Profile[] {
-    return (this.db.prepare('SELECT * FROM profiles ORDER BY created_at').all() as Record<string, unknown>[]).map((row) => this.readProfile(row).profile)
+    return this.profiles.listProfiles()
   }
 
-  /** A new, empty profile: the owner names it; the person or brand identity is proposed afterwards. */
-  insertProfile(data: { kind: ProfileKind; label: string; productId: string | null; platforms: string[]; purpose: string }): Profile {
-    const id = newId()
-    const now = this.clock.now().toISOString()
-    this.db
-      .prepare("INSERT INTO profiles (id, kind, label, product_id, platforms_json, purpose, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'proposed', ?, ?)")
-      .run(id, data.kind, data.label, data.productId, JSON.stringify(data.platforms), data.purpose, now, now)
-    return (this.profile(id) as { profile: Profile }).profile
+  insertProfile(data: NewProfile): Profile {
+    return this.profiles.insertProfile(data)
   }
 
-  saveProfile(
-    id: string,
-    data: {
-      kind: ProfileKind
-      label: string
-      productId: string | null
-      role: AccountRole | null
-      platforms: string[]
-      purpose: string
-      strategy: string
-      fields: ProfileFields
-      reasons: Profile['reasons']
-      status: ProfileStatus
-      pictureFile: string | null
-      coverFile?: string | null
-    }
-  ): Profile {
-    const f = data.fields
-    const coverFile = data.coverFile === undefined ? (this.profile(id)?.coverFile ?? null) : data.coverFile
-    this.db
-      .prepare(
-        `UPDATE profiles SET kind = ?, label = ?, product_id = ?, role_name = ?, role_voice = ?, platforms_json = ?, purpose = ?, strategy = ?, first_name = ?, last_name = ?, display_name = ?, username = ?,
-           birth_date = ?, gender = ?, place = ?, about = ?, website = ?, picture_idea = ?, cover_idea = ?, reasons_json = ?, picture_file = ?, cover_file = ?, status = ?, updated_at = ? WHERE id = ?`
-      )
-      .run(
-        data.kind,
-        data.label,
-        data.productId,
-        data.role?.name ?? null,
-        data.role?.voice ?? null,
-        JSON.stringify(data.platforms),
-        data.purpose,
-        data.strategy,
-        f.firstName,
-        f.lastName,
-        f.displayName,
-        f.username,
-        f.birthDate,
-        f.gender,
-        f.place,
-        f.about,
-        f.website,
-        f.pictureIdea,
-        f.coverIdea ?? '',
-        JSON.stringify(data.reasons),
-        data.pictureFile,
-        coverFile,
-        data.status,
-        this.clock.now().toISOString(),
-        id
-      )
-    return (this.profile(id) as { profile: Profile }).profile
+  saveProfile(id: string, data: ProfileData): Profile {
+    return this.profiles.saveProfile(id, data)
   }
 
   deleteProfile(id: string): void {
-    this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id)
+    this.profiles.deleteProfile(id)
   }
 
   /** The logins that belong to a profile: at most one per platform. */
@@ -420,27 +346,11 @@ export class ChannelsStore {
   }
 
   updateChannel(id: string, patch: ChannelPatch): Channel {
-    const sets: string[] = []
-    const values: unknown[] = []
-    const add = (column: string, value: unknown): void => {
-      sets.push(`${column} = ?`)
-      values.push(value)
+    const changes = (Object.keys(CHANNEL_COLUMNS) as (keyof ChannelPatch)[]).flatMap((field) => columnChange(patch, field))
+    if (changes.length > 0) {
+      const sets = changes.map(({ column }) => `${column} = ?`).join(', ')
+      this.db.prepare(`UPDATE channels SET ${sets} WHERE id = ?`).run(...changes.map(({ value }) => value), id)
     }
-    if (patch.connectorId !== undefined) add('connector_id', patch.connectorId)
-    if (patch.url !== undefined) add('url', patch.url)
-    if (patch.mode !== undefined) add('mode', patch.mode)
-    if (patch.settings !== undefined) add('settings_json', toJson(patch.settings))
-    if (patch.capabilities !== undefined) add('capabilities_json', toJson(patch.capabilities))
-    if (patch.status !== undefined) add('status', patch.status)
-    if (patch.statusDetail !== undefined) add('status_detail', patch.statusDetail.slice(0, 500))
-    if (patch.plan !== undefined) add('plan_json', patch.plan === null ? null : toJson(patch.plan))
-    if (patch.reads !== undefined) add('reads', patch.reads ? 1 : 0)
-    if (patch.target !== undefined) add('target', patch.target)
-    if (patch.name !== undefined) add('name', patch.name)
-    if (patch.starredAt !== undefined) add('starred_at', patch.starredAt)
-    if (patch.overviewHidden !== undefined) add('overview_hidden', patch.overviewHidden ? 1 : 0)
-    if (patch.nextCheckAt !== undefined) add('next_check_at', patch.nextCheckAt)
-    if (sets.length > 0) this.db.prepare(`UPDATE channels SET ${sets.join(', ')} WHERE id = ?`).run(...values, id)
     return this.repos.channel(id)
   }
 
@@ -448,22 +358,7 @@ export class ChannelsStore {
    * Puts a channel on another account or address (`ChannelService.setAccount`, `useAccountAddress`). Only the channel's row changes: its discussions,
    * drafts, sends and plan are tied to its id and stay. `baselineDoneAt: null` makes the next read a first look again.
    */
-  relocateChannel(
-    id: string,
-    place: {
-      accountId: string
-      connectorId: string
-      target: string
-      url: string
-      capabilities: Capability[]
-      status: ChannelStatus
-      statusDetail: string
-      baselineDoneAt?: null
-      inboxBaselineDoneAt?: null
-      /** Forgets what the scheduler noted about the channel's old account (a problem it would resume the channel after). */
-      forgetSchedule?: true
-    }
-  ): Channel {
+  relocateChannel(id: string, place: ChannelPlace): Channel {
     const resets = `${place.baselineDoneAt === null ? ', baseline_done_at = NULL' : ''}${place.inboxBaselineDoneAt === null ? ', inbox_baseline_done_at = NULL' : ''}`
     this.db.transaction(() => {
       this.db
@@ -505,35 +400,5 @@ export class ChannelsStore {
       )
       .get(channelId) as { n: number }
     return row.n
-  }
-}
-
-export interface StoredMailRow {
-  id: string
-  mailboxId: string
-  uid: number
-  messageId: string | null
-  fromAddress: string
-  toAddress: string
-  subject: string
-  preview: string
-  receivedAt: string
-  unread: boolean
-  fetchedAt: string
-}
-
-function mapMailRow(r: Record<string, unknown>): StoredMailRow {
-  return {
-    id: r.id as string,
-    mailboxId: r.mailbox_id as string,
-    uid: Number(r.uid),
-    messageId: (r.message_id as string | null) ?? null,
-    fromAddress: String(r.from_address ?? ''),
-    toAddress: String(r.to_address ?? ''),
-    subject: String(r.subject ?? ''),
-    preview: String(r.preview ?? ''),
-    receivedAt: String(r.received_at ?? ''),
-    unread: Boolean(r.unread),
-    fetchedAt: String(r.fetched_at ?? '')
   }
 }

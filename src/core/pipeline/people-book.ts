@@ -15,35 +15,15 @@
 //  - `updated_at` is the owner's last edit and is never moved here; the list is ordered by `last_seen_at`;
 //  - nothing here asks the AI, and the owner's notes are not read here at all.
 
-import type Database from 'better-sqlite3'
-import { INTERACTION_KINDS, MAX_HANDLE, MAX_INTERACTION_TEXT, PLATFORM_ROBOTS, handleKey, namesNobody, profileUrlOf, type InteractionKind } from '../../shared/people'
+import { PLATFORM_ROBOTS, handleKey, profileUrlOf } from '../../shared/people'
 import type { Channel, Id } from '../../shared/types'
-import { oneLine } from '../assist/kit'
 import type { Core } from '../core'
-import { newId, type Db } from '../db/database'
+import type { Db } from '../db/database'
+import { MeetingWriter, isoOr, preparedOnce, type Entry, type Meeting, type SqlStatements, type Written } from './people-meetings'
 import { FlowStore } from './store'
 import { normalizeIdentity, sha256 } from './util'
 
-type Statement = Database.Statement<unknown[]>
-
-/** Something a person did, as it was read. */
-export interface Meeting {
-  /** The platform of the channel it was read in. */
-  platform: string
-  /** The author as the site shows them: "@clay", "moon_reader", a name. */
-  handle: string
-  /** The address of their profile when the reader knows it; otherwise it is made from the platform and the handle where that can be done. */
-  profileUrl?: string
-  kind: InteractionKind
-  channelId: Id | null
-  /** When it happened (ISO), or when it was read if the site did not say. */
-  at: string
-  url: string
-  postTitle: string
-  text: string
-  /** Names what was read, the same at every reading of it; unique within the product. */
-  sourceKey: string
-}
+export type { Meeting } from './people-meetings'
 
 export interface FollowerHandle {
   handle: string
@@ -53,43 +33,19 @@ export interface FollowerHandle {
 /** The channel a follow or a like was read through. */
 export type BookChannel = Pick<Channel, 'id' | 'productId' | 'platform'>
 
-const MAX_TITLE = 200
-const MAX_URL = 1000
-
-/** An entry whose key may need the person it turned out to be (a follow is one per person and channel, a like one per person and post). */
-interface Entry extends Omit<Meeting, 'sourceKey'> {
-  /** Given the entry the meeting was met as (the name), not the person it is kept on: so the key is the same before and after a join. */
-  sourceKey: string | ((nameId: Id) => string)
-}
-
-interface Written {
-  /** Meetings added, or named more exactly (a comment that turned out to be an answer to the owner). */
-  changed: number
-  /** The entry each meeting was met as (the name found by platform and handle), in order; null for an entry that was skipped. */
-  names: (Id | null)[]
-  /** The person each meeting is kept on: the name itself, or the person it is joined to. */
-  persons: (Id | null)[]
-}
-
 export class PeopleBook {
-  private readonly statements = new Map<string, Statement>()
+  private readonly sql: SqlStatements
+  private readonly writer: MeetingWriter
   private held = 0
   private dirty = false
 
-  constructor(private readonly core: Core) {}
+  constructor(private readonly core: Core) {
+    this.sql = preparedOnce(core.db)
+    this.writer = new MeetingWriter(core, this.sql)
+  }
 
   private get db(): Db {
     return this.core.db
-  }
-
-  /** Statements are prepared once: a first filling writes tens of thousands of rows through the same few. */
-  private sql(text: string): Statement {
-    let statement = this.statements.get(text)
-    if (!statement) {
-      statement = this.db.prepare(text)
-      this.statements.set(text, statement)
-    }
-    return statement
   }
 
   // ───────────── telling the screens ─────────────
@@ -217,78 +173,11 @@ export class PeopleBook {
     return changed
   }
 
-  /** The one writer. Runs inside the caller's transaction. */
+  /** The one way anything is written of what was read, with the numbers of the people counted again. Runs inside the caller's transaction. */
   private write(productId: Id, entries: readonly Entry[]): Written {
-    const own = this.ownIdentities(productId)
-    const now = this.core.clock.now().toISOString()
-    const byKey = new Map<string, { id: Id; root: Id; hasProfile: boolean }>()
-    const affected = new Set<Id>()
-    const names: (Id | null)[] = []
-    const persons: (Id | null)[] = []
-    let changed = 0
-
-    const same = this.sql(
-      `SELECT id, profile_url, merged_into FROM people WHERE product_id = ? AND platform = ? AND handle_key = ?
-        ORDER BY (removed_at IS NULL) DESC, (origin = 'owner') DESC, rowid LIMIT 1`
-    )
-    const unplaced = this.sql("SELECT id, profile_url, merged_into FROM people WHERE product_id = ? AND platform = '' AND handle_key = ? AND removed_at IS NULL LIMIT 2")
-    const addPerson = this.sql(
-      `INSERT INTO people (id, product_id, handle, platform, origin, handle_key, profile_url, created_at, updated_at) VALUES (?, ?, ?, ?, 'app', ?, ?, ?, ?)`
-    )
-    const setProfile = this.sql("UPDATE people SET profile_url = ? WHERE id = ? AND profile_url = ''")
-    // A meeting read again is left as it is, but for one thing: a comment that the inbox later showed to be an answer to the owner or a mention is named so.
-    const addMeeting = this.sql(
-      `INSERT INTO people_interactions (person_id, met_as, product_id, kind, channel_id, at, url, post_title, text, source_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (product_id, source_key) DO UPDATE SET kind = excluded.kind
-         WHERE people_interactions.kind = 'comment' AND excluded.kind IN ('reply', 'mention')`
-    )
-    const holder = this.sql('SELECT person_id FROM people_interactions WHERE product_id = ? AND source_key = ?')
-
-    for (const entry of entries) {
-      const key = handleKey(entry.handle)
-      if (key === '' || namesNobody(entry.handle) || own.has(key) || own.has(normalizeIdentity(entry.handle)) || !INTERACTION_KINDS.includes(entry.kind)) {
-        names.push(null)
-        persons.push(null)
-        continue
-      }
-      const cacheKey = `${entry.platform}\n${key}`
-      let person = byKey.get(cacheKey)
-      if (!person) {
-        let row = same.get(productId, entry.platform, key) as { id: Id; profile_url: string; merged_into: Id | null } | undefined
-        if (!row && entry.platform !== '') {
-          const loose = unplaced.all(productId, key) as { id: Id; profile_url: string; merged_into: Id | null }[]
-          if (loose.length === 1) row = loose[0]
-        }
-        // A name joined to another person: the meeting is that person's, met as this name.
-        if (row) person = { id: row.id, root: row.merged_into ?? row.id, hasProfile: row.profile_url !== '' }
-        else {
-          const id = newId()
-          const profile = cleanUrl(entry.profileUrl) || profileUrlOf(entry.platform, entry.handle)
-          addPerson.run(id, productId, oneLine(entry.handle, MAX_HANDLE), entry.platform, key, profile, now, now)
-          person = { id, root: id, hasProfile: profile !== '' }
-        }
-        byKey.set(cacheKey, person)
-      }
-      if (!person.hasProfile) {
-        const profile = cleanUrl(entry.profileUrl) || profileUrlOf(entry.platform, entry.handle)
-        if (profile !== '') {
-          setProfile.run(profile, person.id)
-          person.hasProfile = true
-        }
-      }
-      names.push(person.id)
-      persons.push(person.root)
-      const sourceKey = typeof entry.sourceKey === 'function' ? entry.sourceKey(person.id) : entry.sourceKey
-      const info = addMeeting.run(person.root, person.id, productId, entry.kind, entry.channelId, isoOr(entry.at, now), cleanUrl(entry.url), oneLine(entry.postTitle, MAX_TITLE), oneLine(entry.text, MAX_INTERACTION_TEXT), sourceKey)
-      if (info.changes > 0) {
-        changed += 1
-        // The meeting may be kept on another row than the one found now (a person the owner deleted and typed again): that row's numbers are the ones to count.
-        const kept = holder.get(productId, sourceKey) as { person_id: Id } | undefined
-        affected.add(kept?.person_id ?? person.root)
-      }
-    }
-    this.recount(affected)
-    return { changed, names, persons }
+    const written = this.writer.write(productId, this.ownIdentities(productId), entries)
+    this.recount(written.affected)
+    return written
   }
 
   /**
@@ -399,16 +288,4 @@ export class PeopleBook {
     })()
     return wrong.length
   }
-}
-
-/** A time as the list compares it (ISO, UTC); what cannot be read as a time becomes `fallback`. */
-function isoOr(value: string | null | undefined, fallback: string): string {
-  const ms = Date.parse(value ?? '')
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : fallback
-}
-
-/** An address is kept only when it is a web address; anything else a page gave is dropped. */
-function cleanUrl(value: string | undefined): string {
-  const text = (value ?? '').trim()
-  return /^https?:\/\//i.test(text) && text.length <= MAX_URL ? text : ''
 }

@@ -37,7 +37,6 @@ import {
   handleKey,
   profileUrlOf,
   type InteractionKind,
-  type PeopleCounts,
   type PeoplePage,
   type PeoplePageQuery,
   type Permission,
@@ -54,9 +53,9 @@ import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId } from '../db/database'
 import type { PeopleBook } from './people-book'
+import { FOLD, ORDER, allOf, chosenChips, countChips, likeOf, meetingScope, peopleScope, searchWords, type Bindable } from './people-query'
 
 type Row = Record<string, unknown>
-type Bindable = string | number | null
 
 const mapPerson = (r: Row): Person => ({
   id: r.id as string,
@@ -95,23 +94,48 @@ const mapInteraction = (r: Row): PersonInteraction => ({
   platform: (r.channel_platform as string | null) ?? (r.person_platform as string)
 })
 
-/** The name of the SQL function that lowers the case of any script: SQLite's own LIKE and lower() know only ASCII, and the owner's notes may be in any language. */
-const FOLD = 'people_fold'
-const DAY_MS = 24 * 60 * 60 * 1000
 const DETAIL_INTERACTIONS = 50
 
-const ORDER: Record<NonNullable<PeoplePageQuery['sort']>, string> = {
-  // The latest met first; a person the application never met stands where the owner's last edit puts them.
-  last: 'COALESCE(p.last_seen_at, p.updated_at) DESC, p.rowid DESC',
-  times: 'p.times DESC, COALESCE(p.last_seen_at, p.updated_at) DESC, p.rowid DESC',
-  // The latest newcomers first.
-  first: 'COALESCE(p.first_seen_at, p.created_at) DESC, p.rowid DESC',
-  name: 'p.handle_key ASC, p.rowid ASC'
+const wholeNumber = (value: unknown, fallback: number, min: number, max: number): number => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback)
+
+/** The words the owner may write about any person, as an UPDATE sets them; `ownerValues` gives them in this order. */
+const SET_OWNER_FIELDS = 'where_met = ?, note = ?, owed = ?, testimonial = ?, testimonial_source = ?, permission = ?, updated_at = ?'
+const ownerValues = (f: PersonFields, now: string): Bindable[] => [f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, now]
+
+const lineOf = (value: unknown, max: number): string => oneLine(typeof value === 'string' ? value : '', max)
+const textOf = (value: unknown, max: number): string => (typeof value === 'string' ? plainText(value, max) : '')
+
+/** The address where a testimonial was said, or empty. */
+function checkedSource(raw: unknown): string {
+  const source = lineOf(raw, MAX_SOURCE)
+  if (source === '') return ''
+  try {
+    const url = new URL(source)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('not a web address')
+    return url.toString()
+  } catch {
+    throw new ApiError('invalid_input', 'Where they said it must be a web address (https://…), or empty.')
+  }
 }
 
-const MARK: Record<NonNullable<PeoplePageQuery['mark']>, string> = { notes: "p.note <> ''", owed: "p.owed <> ''", testimonials: "p.testimonial <> ''", mine: "p.origin = 'owner'" }
-
-const wholeNumber = (value: unknown, fallback: number, min: number, max: number): number => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback)
+/** What the owner typed about a person, cut to size and checked. */
+function checkedFields(raw: Partial<PersonFields>): PersonFields {
+  const handle = lineOf(raw.handle, MAX_HANDLE)
+  if (handle === '') throw new ApiError('invalid_input', 'Say who it is: a name or a handle.')
+  const testimonial = textOf(raw.testimonial, MAX_TESTIMONIAL)
+  const testimonialSource = checkedSource(raw.testimonialSource)
+  return {
+    handle,
+    platform: lineOf(raw.platform, 40),
+    where: lineOf(raw.where, MAX_WHERE),
+    note: textOf(raw.note, MAX_NOTE),
+    owed: lineOf(raw.owed, MAX_OWED),
+    testimonial,
+    testimonialSource,
+    // A permission belongs to words: without a testimonial there is nothing to permit.
+    permission: testimonial === '' ? 'none' : (PERMISSIONS.find((p) => p === raw.permission) ?? 'none')
+  }
+}
 
 export class People {
   constructor(
@@ -136,81 +160,19 @@ export class People {
     const limit = wholeNumber(args.limit, PEOPLE_PAGE_DEFAULT, 1, maxLimit)
     const offset = wholeNumber(args.offset, 0, 0, Number.MAX_SAFE_INTEGER)
 
-    // A meeting that counts: in the chosen channel, in the chosen period, and (for a kind) of that kind.
-    const meetWhere: string[] = ['i.person_id = p.id']
-    const meetParams: Bindable[] = []
-    if (typeof args.channelId === 'string' && args.channelId !== '') {
-      meetWhere.push('i.channel_id = ?')
-      meetParams.push(args.channelId)
-    }
-    if (typeof args.sinceDays === 'number' && Number.isFinite(args.sinceDays) && args.sinceDays > 0) {
-      meetWhere.push('i.at >= ?')
-      meetParams.push(new Date(this.core.clock.now().getTime() - args.sinceDays * DAY_MS).toISOString())
-    }
-    const met = (kinds: readonly InteractionKind[] | null): { sql: string; params: Bindable[] } => ({
-      sql: `EXISTS (SELECT 1 FROM people_interactions i WHERE ${meetWhere.join(' AND ')}${kinds ? ` AND i.kind IN (${kinds.map(() => '?').join(',')})` : ''})`,
-      params: [...meetParams, ...(kinds ?? [])]
-    })
+    const db = this.core.db
 
-    // A joined name is never a row of the list: the person it is joined to is, and is found by it.
-    const where: string[] = ['p.product_id = ?', 'p.removed_at IS NULL', 'p.merged_into IS NULL']
-    const params: Bindable[] = [product.id]
-    const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
-    if (query !== '') {
-      const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-      where.push(
-        `(${FOLD}(p.handle || char(10) || p.where_met || char(10) || p.note || char(10) || p.owed || char(10) || p.testimonial) LIKE ? ESCAPE '\\'
-          OR EXISTS (SELECT 1 FROM people n WHERE n.product_id = p.product_id AND n.merged_into = p.id AND ${FOLD}(n.handle) LIKE ? ESCAPE '\\'))`
-      )
-      params.push(like, like)
-    }
-    if (typeof args.platform === 'string' && args.platform !== '') {
-      where.push('(p.platform = ? OR EXISTS (SELECT 1 FROM people n WHERE n.product_id = p.product_id AND n.merged_into = p.id AND n.platform = ?))')
-      params.push(args.platform, args.platform)
-    }
-    if (meetParams.length > 0) {
-      const any = met(null)
-      where.push(any.sql)
-      params.push(...any.params)
-    }
-
-    // The chips: counted under the search, the platform, the channel and the period only.
-    const countSql: string[] = ['COUNT(*) AS n_all']
-    const countParams: Bindable[] = []
-    for (const kind of INTERACTION_KINDS) {
-      const one = met([kind])
-      countSql.push(`COALESCE(SUM(${one.sql}), 0) AS n_${kind}`)
-      countParams.push(...one.params)
-    }
-    for (const [mark, sql] of Object.entries(MARK)) countSql.push(`COALESCE(SUM(${sql}), 0) AS n_${mark}`)
-    const counted = this.core.db.prepare(`SELECT ${countSql.join(', ')} FROM people p WHERE ${where.join(' AND ')}`).get(...countParams, ...params) as Record<string, number>
-    const counts: PeopleCounts = {
-      all: counted.n_all,
-      comment: counted.n_comment,
-      reply: counted.n_reply,
-      mention: counted.n_mention,
-      follow: counted.n_follow,
-      like: counted.n_like,
-      notes: counted.n_notes,
-      owed: counted.n_owed,
-      testimonials: counted.n_testimonials,
-      mine: counted.n_mine
-    }
+    const meeting = meetingScope(args, this.core.clock)
+    const scope = peopleScope(product.id, args, meeting)
+    const counts = countChips(db, scope, meeting)
 
     // The list: the same, narrowed by the chips that are chosen.
-    const kinds = Array.isArray(args.kinds) ? INTERACTION_KINDS.filter((kind) => args.kinds?.includes(kind)) : []
-    if (kinds.length > 0) {
-      const some = met(kinds)
-      where.push(some.sql)
-      params.push(...some.params)
-    }
-    if (typeof args.follows === 'boolean') where.push(`p.follows = ${args.follows ? 1 : 0}`)
-    if (args.mark && MARK[args.mark]) where.push(MARK[args.mark])
-    const narrowed = kinds.length > 0 || typeof args.follows === 'boolean' || Boolean(args.mark && MARK[args.mark])
-    const total = narrowed ? (this.core.db.prepare(`SELECT COUNT(*) AS n FROM people p WHERE ${where.join(' AND ')}`).get(...params) as { n: number }).n : counts.all
+    const chosen = chosenChips(args, meeting)
+    const listed = allOf([...scope, ...chosen])
+    const total = chosen.length > 0 ? (db.prepare(`SELECT COUNT(*) AS n FROM people p WHERE ${listed.sql}`).get(...listed.params) as { n: number }).n : counts.all
     const order = ORDER[args.sort && ORDER[args.sort] ? args.sort : 'last']
-    const rows = this.core.db.prepare(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as Row[]
-    const platforms = (this.core.db.prepare("SELECT DISTINCT platform FROM people WHERE product_id = ? AND removed_at IS NULL AND platform <> '' ORDER BY platform").all(product.id) as { platform: string }[]).map((r) => r.platform)
+    const rows = db.prepare(`SELECT p.* FROM people p WHERE ${listed.sql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...listed.params, limit, offset) as Row[]
+    const platforms = (db.prepare("SELECT DISTINCT platform FROM people WHERE product_id = ? AND removed_at IS NULL AND platform <> '' ORDER BY platform").all(product.id) as { platform: string }[]).map((r) => r.platform)
     return { total, people: this.withNames(rows.map(mapPerson)), counts, platforms }
   }
 
@@ -266,102 +228,78 @@ export class People {
     return { total, interactions: rows.map(mapInteraction) }
   }
 
-  private fields(raw: Partial<PersonFields>): PersonFields {
-    const text = (value: unknown, max: number): string => (typeof value === 'string' ? plainText(value, max) : '')
-    const handle = oneLine(typeof raw.handle === 'string' ? raw.handle : '', MAX_HANDLE)
-    if (handle === '') throw new ApiError('invalid_input', 'Say who it is: a name or a handle.')
-    const permission = PERMISSIONS.find((p) => p === raw.permission) ?? 'none'
-    const testimonial = text(raw.testimonial, MAX_TESTIMONIAL)
-    let source = oneLine(typeof raw.testimonialSource === 'string' ? raw.testimonialSource : '', MAX_SOURCE)
-    if (source !== '') {
-      try {
-        const url = new URL(source)
-        if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('not a web address')
-        source = url.toString()
-      } catch {
-        throw new ApiError('invalid_input', 'Where they said it must be a web address (https://…), or empty.')
-      }
-    }
-    return {
-      handle,
-      platform: oneLine(typeof raw.platform === 'string' ? raw.platform : '', 40),
-      where: oneLine(typeof raw.where === 'string' ? raw.where : '', MAX_WHERE),
-      note: text(raw.note, MAX_NOTE),
-      owed: oneLine(typeof raw.owed === 'string' ? raw.owed : '', MAX_OWED),
-      testimonial,
-      testimonialSource: source,
-      // A permission belongs to words: without a testimonial there is nothing to permit.
-      permission: testimonial === '' ? 'none' : permission
-    }
-  }
-
   /**
    * Adds a person by the owner's hand (no id) or changes one. Of a person the application met, only the owner's fields change: the handle and the platform
    * are what the site says.
    */
   save(args: { productId: Id; id?: Id | null } & Partial<PersonFields>): Person {
     const product = found(() => this.core.repos.product(requireText(args.productId, 'The product')), 'The product')
-    const db = this.core.db
     const now = this.core.clock.now().toISOString()
     // A joined name's id means the person it is joined to.
-    let id = args.id ? (((this.core.db.prepare('SELECT merged_into FROM people WHERE id = ?').get(args.id) as { merged_into: Id | null } | undefined)?.merged_into ?? args.id) as Id) : null
-    const ownerFields = 'where_met = ?, note = ?, owed = ?, testimonial = ?, testimonial_source = ?, permission = ?, updated_at = ?'
-    // The day the owner first wrote about a person stays that day.
-    const written = (f: PersonFields): number => (f.note !== '' || f.owed !== '' || f.testimonial !== '' ? 1 : 0)
-    db.transaction(() => {
-      if (id) {
-        const row = db.prepare('SELECT product_id, origin, handle, platform FROM people WHERE id = ? AND removed_at IS NULL').get(id) as { product_id: Id; origin: string; handle: string; platform: string } | undefined
-        if (!row || row.product_id !== product.id) throw new ApiError('not_found', 'That person is not kept any more.')
-        if (row.origin === 'app') {
-          const f = this.fields({ ...args, handle: row.handle, platform: row.platform })
-          db.prepare(`UPDATE people SET ${ownerFields}, owner_at = CASE WHEN ? THEN COALESCE(owner_at, ?) ELSE owner_at END WHERE id = ?`).run(f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, now, written(f), now, id)
-        } else {
-          const f = this.fields(args)
-          // The profile's address follows the handle the owner typed until the application has met the person: then the site's own stands.
-          db.prepare(`UPDATE people SET handle = ?, platform = ?, handle_key = ?, profile_url = CASE WHEN times = 0 THEN ? ELSE profile_url END, ${ownerFields} WHERE id = ?`).run(
-            f.handle,
-            f.platform,
-            handleKey(f.handle),
-            profileUrlOf(f.platform, f.handle),
-            f.where,
-            f.note,
-            f.owed,
-            f.testimonial,
-            f.testimonialSource,
-            f.permission,
-            now,
-            id
-          )
-        }
-        return
-      }
-      const f = this.fields(args)
-      const count = (db.prepare("SELECT COUNT(*) AS n FROM people WHERE product_id = ? AND origin = 'owner' AND removed_at IS NULL AND merged_into IS NULL").get(product.id) as { n: number }).n
-      if (count >= MAX_PEOPLE) throw new ApiError('invalid_state', `A product keeps at most ${MAX_PEOPLE} people added by hand. Delete one first.`)
-      const key = handleKey(f.handle)
-      // Somebody the application met already (shown or hidden) is the same person: no second row is made.
-      const met = f.platform === '' ? undefined : (db.prepare("SELECT id, merged_into FROM people WHERE product_id = ? AND platform = ? AND handle_key = ? AND (origin = 'app' OR removed_at IS NOT NULL OR merged_into IS NOT NULL) ORDER BY (removed_at IS NULL) DESC, rowid LIMIT 1").get(product.id, f.platform, key) as { id: Id; merged_into: Id | null } | undefined)
-      if (met?.merged_into) {
-        // The handle is a name of a person already: that person takes the owner's words and comes back, with all their names, if they were hidden.
-        id = met.merged_into
-        db.prepare(`UPDATE people SET origin = 'owner', removed_at = NULL, owner_at = COALESCE(owner_at, ?), ${ownerFields} WHERE id = ?`).run(now, f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, now, id)
-        db.prepare('UPDATE people SET removed_at = NULL WHERE merged_into = ?').run(id)
-        return
-      }
-      if (met) {
-        id = met.id
-        db.prepare(`UPDATE people SET handle = ?, origin = 'owner', removed_at = NULL, owner_at = COALESCE(owner_at, ?), ${ownerFields} WHERE id = ?`).run(f.handle, now, f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, now, id)
-        return
-      }
-      id = newId()
-      db.prepare(
-        `INSERT INTO people (id, product_id, handle, platform, where_met, note, owed, testimonial, testimonial_source, permission, origin, handle_key, profile_url, owner_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?, ?, ?, ?)`
-      ).run(id, product.id, f.handle, f.platform, f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, key, profileUrlOf(f.platform, f.handle), now, now, now)
+    const id = args.id ? ((this.core.db.prepare('SELECT merged_into FROM people WHERE id = ?').get(args.id) as { merged_into: Id | null } | undefined)?.merged_into ?? args.id) : null
+    const savedId = this.core.db.transaction(() => {
+      if (!id) return this.add(product.id, args, now)
+      this.change(product.id, id, args, now)
+      return id
     })()
     // The goal's count is listed with the product; the list of people has a scope of its own.
     this.core.events.changed('products', 'people')
-    return this.person(id as Id)
+    return this.person(savedId)
+  }
+
+  private change(productId: Id, id: Id, raw: Partial<PersonFields>, now: string): void {
+    const db = this.core.db
+    const row = db.prepare('SELECT product_id, origin, handle, platform FROM people WHERE id = ? AND removed_at IS NULL').get(id) as { product_id: Id; origin: string; handle: string; platform: string } | undefined
+    if (!row || row.product_id !== productId) throw new ApiError('not_found', 'That person is not kept any more.')
+    if (row.origin === 'app') {
+      const f = checkedFields({ ...raw, handle: row.handle, platform: row.platform })
+      // The day the owner first wrote about a person stays that day.
+      const written = f.note !== '' || f.owed !== '' || f.testimonial !== '' ? 1 : 0
+      db.prepare(`UPDATE people SET ${SET_OWNER_FIELDS}, owner_at = CASE WHEN ? THEN COALESCE(owner_at, ?) ELSE owner_at END WHERE id = ?`).run(...ownerValues(f, now), written, now, id)
+      return
+    }
+    const f = checkedFields(raw)
+    // The profile's address follows the handle the owner typed until the application has met the person: then the site's own stands.
+    db.prepare(`UPDATE people SET handle = ?, platform = ?, handle_key = ?, profile_url = CASE WHEN times = 0 THEN ? ELSE profile_url END, ${SET_OWNER_FIELDS} WHERE id = ?`).run(
+      f.handle,
+      f.platform,
+      handleKey(f.handle),
+      profileUrlOf(f.platform, f.handle),
+      ...ownerValues(f, now),
+      id
+    )
+  }
+
+  /** Adds a person by the owner's hand, or makes the one the application met already the owner's. Returns whose entry it is. */
+  private add(productId: Id, raw: Partial<PersonFields>, now: string): Id {
+    const db = this.core.db
+    const f = checkedFields(raw)
+    const count = (db.prepare("SELECT COUNT(*) AS n FROM people WHERE product_id = ? AND origin = 'owner' AND removed_at IS NULL AND merged_into IS NULL").get(productId) as { n: number }).n
+    if (count >= MAX_PEOPLE) throw new ApiError('invalid_state', `A product keeps at most ${MAX_PEOPLE} people added by hand. Delete one first.`)
+    const known = this.takeOver(productId, f, now)
+    if (known) return known
+    const id = newId()
+    db.prepare(
+      `INSERT INTO people (id, product_id, handle, platform, where_met, note, owed, testimonial, testimonial_source, permission, origin, handle_key, profile_url, owner_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?, ?, ?, ?)`
+    ).run(id, productId, f.handle, f.platform, f.where, f.note, f.owed, f.testimonial, f.testimonialSource, f.permission, handleKey(f.handle), profileUrlOf(f.platform, f.handle), now, now, now)
+    return id
+  }
+
+  /** Somebody the application met already (shown or hidden) is the same person: they become the owner's and no second row is made. Null when nobody is. */
+  private takeOver(productId: Id, f: PersonFields, now: string): Id | null {
+    if (f.platform === '') return null
+    const db = this.core.db
+    const met = db.prepare("SELECT id, merged_into FROM people WHERE product_id = ? AND platform = ? AND handle_key = ? AND (origin = 'app' OR removed_at IS NOT NULL OR merged_into IS NOT NULL) ORDER BY (removed_at IS NULL) DESC, rowid LIMIT 1").get(productId, f.platform, handleKey(f.handle)) as { id: Id; merged_into: Id | null } | undefined
+    if (!met) return null
+    if (met.merged_into) {
+      // The handle is a name of a person already: that person takes the owner's words and comes back, with all their names, if they were hidden.
+      db.prepare(`UPDATE people SET origin = 'owner', removed_at = NULL, owner_at = COALESCE(owner_at, ?), ${SET_OWNER_FIELDS} WHERE id = ?`).run(now, ...ownerValues(f, now), met.merged_into)
+      db.prepare('UPDATE people SET removed_at = NULL WHERE merged_into = ?').run(met.merged_into)
+      return met.merged_into
+    }
+    db.prepare(`UPDATE people SET handle = ?, origin = 'owner', removed_at = NULL, owner_at = COALESCE(owner_at, ?), ${SET_OWNER_FIELDS} WHERE id = ?`).run(f.handle, now, ...ownerValues(f, now), met.id)
+    return met.id
   }
 
   /**
@@ -459,9 +397,9 @@ export class People {
     const limit = wholeNumber(args.limit, JOIN_CANDIDATES_MAX, 1, JOIN_CANDIDATES_MAX)
     const where = ['p.product_id = ?', 'p.id <> ?', 'p.removed_at IS NULL', 'p.merged_into IS NULL']
     const params: Bindable[] = [person.product_id as string, person.id as string]
-    const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+    const query = searchWords(args.query)
     if (query !== '') {
-      const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+      const like = likeOf(query)
       where.push(`(${FOLD}(p.handle) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM people n WHERE n.product_id = p.product_id AND n.merged_into = p.id AND ${FOLD}(n.handle) LIKE ? ESCAPE '\\'))`)
       params.push(like, like)
     }

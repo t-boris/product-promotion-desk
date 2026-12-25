@@ -58,28 +58,37 @@ export async function handleMcpMessage(host: McpToolHost, message: unknown): Pro
 
   switch (method) {
     case 'initialize':
-      return ok({
-        protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : MCP_PROTOCOL_VERSION,
-        capabilities: { tools: {} },
-        serverInfo: { name: 'ppd', version: '1' },
-        instructions: host.instructions
-      })
+      return ok(serverDescription(host, params))
     case 'ping':
       return ok({})
     case 'tools/list':
       return ok({ tools: host.tools })
-    case 'tools/call': {
-      const name = typeof params.name === 'string' ? params.name : ''
-      const args = isRecord(params.arguments) ? params.arguments : {}
-      if (!host.tools.some((tool) => tool.name === name)) return ok(toolResult({ text: `There is no tool called "${name}".`, isError: true }))
-      try {
-        return ok(toolResult(await host.call(name, args)))
-      } catch (error) {
-        return ok(toolResult({ text: `The tool failed: ${error instanceof Error ? error.message : String(error)}`, isError: true }))
-      }
-    }
+    case 'tools/call':
+      return ok(toolResult(await callTool(host, params)))
     default:
       return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }
+  }
+}
+
+/** The answer to `initialize`: the version the client named is taken as it is. */
+function serverDescription(host: McpToolHost, params: Record<string, unknown>): Record<string, unknown> {
+  return {
+    protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : MCP_PROTOCOL_VERSION,
+    capabilities: { tools: {} },
+    serverInfo: { name: 'ppd', version: '1' },
+    instructions: host.instructions
+  }
+}
+
+/** Runs the tool a `tools/call` names; an unknown tool and one that throws are answered in words the AI can read. */
+async function callTool(host: McpToolHost, params: Record<string, unknown>): Promise<McpToolResult> {
+  const name = typeof params.name === 'string' ? params.name : ''
+  const args = isRecord(params.arguments) ? params.arguments : {}
+  if (!host.tools.some((tool) => tool.name === name)) return { text: `There is no tool called "${name}".`, isError: true }
+  try {
+    return await host.call(name, args)
+  } catch (error) {
+    return { text: `The tool failed: ${error instanceof Error ? error.message : String(error)}`, isError: true }
   }
 }
 

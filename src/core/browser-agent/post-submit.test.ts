@@ -88,51 +88,60 @@ describe('what the site says that makes publishing unwise', () => {
   })
 })
 
+/** A page as far as the script looks at it: elements that answer `querySelectorAll`, and shadow roots that have their own. */
+interface Node {
+  tag: string
+  type?: string
+  value?: string
+  editable?: boolean
+  text?: string
+  ref?: string
+  role?: string
+  shadow?: Node[]
+  /** The `type` attribute as written, when it differs from the `type` property a browser resolves from it. */
+  attribute?: string
+  name?: string
+  /** The document of a same-origin frame; `blocked` is a frame of another origin: the browser lets a script in neither way. */
+  frame?: Node[]
+  blocked?: boolean
+  /** An element with no box on the page (display: none): a browser answers `getClientRects()` with nothing for it. */
+  hidden?: boolean
+}
+
+const attributeOf = (n: Node, name: string): string | null => {
+  if (name === 'type') return n.attribute ?? n.type ?? null
+  return name === 'data-ppd-ref' ? (n.ref ?? null) : null
+}
+
+const isTextPlace = (n: Node): boolean => ['input', 'textarea'].includes(n.tag) || n.editable === true || n.role === 'textbox'
+
+const selected = (list: Node[], selector: string): Node[] => {
+  if (selector === '*') return list
+  return selector.startsWith('iframe') ? list.filter((n) => n.tag === 'iframe') : list.filter(isTextPlace)
+}
+
+const pageOf = (nodes: Node[]): unknown => ({ querySelectorAll: (selector: string) => selected(nodes, selector).map(toElement) })
+
+const toElement = (n: Node): unknown => ({
+  tagName: n.tag.toUpperCase(),
+  value: n.value,
+  isContentEditable: n.editable === true,
+  innerText: n.text,
+  textContent: n.text,
+  // The property, as a browser resolves it: an input without a type, or with one it does not know, is a text input.
+  type: n.tag === 'input' ? (n.type ?? 'text') : undefined,
+  name: n.name ?? '',
+  id: '',
+  getClientRects: () => (n.hidden === true ? [] : [{}]),
+  getAttribute: (name: string) => attributeOf(n, name),
+  shadowRoot: n.shadow ? pageOf(n.shadow) : null,
+  get contentDocument(): unknown {
+    if (n.blocked) throw new Error('Blocked a frame from accessing a cross-origin frame.')
+    return n.frame ? pageOf(n.frame) : null
+  }
+})
+
 describe('reading what the form holds', () => {
-  /** A page as far as the script looks at it: elements that answer `querySelectorAll`, and shadow roots that have their own. */
-  interface Node {
-    tag: string
-    type?: string
-    value?: string
-    editable?: boolean
-    text?: string
-    ref?: string
-    role?: string
-    shadow?: Node[]
-    /** The `type` attribute as written, when it differs from the `type` property a browser resolves from it. */
-    attribute?: string
-    name?: string
-    /** The document of a same-origin frame; `blocked` is a frame of another origin: the browser lets a script in neither way. */
-    frame?: Node[]
-    blocked?: boolean
-    /** An element with no box on the page (display: none): a browser answers `getClientRects()` with nothing for it. */
-    hidden?: boolean
-  }
-  const pageOf = (nodes: Node[]) => {
-    const toElement = (n: Node): unknown => ({
-      tagName: n.tag.toUpperCase(),
-      value: n.value,
-      isContentEditable: n.editable === true,
-      innerText: n.text,
-      textContent: n.text,
-      // The property, as a browser resolves it: an input without a type, or with one it does not know, is a text input.
-      type: n.tag === 'input' ? (n.type ?? 'text') : undefined,
-      name: n.name ?? '',
-      id: '',
-      getClientRects: () => (n.hidden === true ? [] : [{}]),
-      getAttribute: (name: string) => (name === 'type' ? (n.attribute ?? n.type ?? null) : name === 'data-ppd-ref' ? (n.ref ?? null) : null),
-      shadowRoot: n.shadow ? rootOf(n.shadow) : null,
-      get contentDocument(): unknown {
-        if (n.blocked) throw new Error('Blocked a frame from accessing a cross-origin frame.')
-        return n.frame ? rootOf(n.frame) : null
-      }
-    })
-    const matches = (n: Node): boolean => ['input', 'textarea'].includes(n.tag) || n.editable === true || n.role === 'textbox'
-    const rootOf = (list: Node[]): unknown => ({
-      querySelectorAll: (selector: string) => (selector === '*' ? list.map(toElement) : selector.startsWith('iframe') ? list.filter((n) => n.tag === 'iframe').map(toElement) : list.filter(matches).map(toElement))
-    })
-    return rootOf(nodes)
-  }
   const readFull = (nodes: Node[]) => parseHeldText(new Function('document', `return ${formTextScript()}`)(pageOf(nodes)))
   const read = (nodes: Node[]) => readFull(nodes)?.map(({ ref, text }) => ({ ref, text })) ?? null
 

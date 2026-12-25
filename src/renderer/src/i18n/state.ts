@@ -1,4 +1,5 @@
 // Pure reactive language state (zero transport/window side effects at import time, safe in Node tests).
+import { remember } from '../remember'
 import { useCallback, useSyncExternalStore } from 'react'
 import { DEFAULT_LANGUAGE, languageFromSettings, languageOf, localeTagOf, type UiLanguage } from '../../../shared/language'
 import { translateText } from '../../../shared/i18n'
@@ -18,12 +19,7 @@ export function readLanguageHint(): UiLanguage {
 }
 
 export function writeLanguageHint(lang: UiLanguage): void {
-  try {
-    if (typeof localStorage === 'undefined') return
-    localStorage.setItem(HINT_KEY, lang)
-  } catch {
-    // The hint only avoids a flash on the next start.
-  }
+  if (typeof localStorage !== 'undefined') remember(() => localStorage, HINT_KEY, lang)
 }
 
 function applyDocumentLanguage(lang: UiLanguage): void {

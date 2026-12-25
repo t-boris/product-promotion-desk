@@ -6,6 +6,7 @@ import { hasInstagramMediaOptions, instagramMediaFitProblems } from '../../share
 import type { Channel } from '../../shared/types'
 import { reelProblem } from '../../shared/video-as'
 import type { Core } from '../core'
+import type { Connector } from '../ports'
 import { pictureFitProblems } from './picture-fit'
 
 export type Executor = 'connector' | 'ai_browser'
@@ -32,6 +33,46 @@ export function flairProblem(draft: FlairedPost, ways: SendWays): string | null 
  */
 export const scheduledByOwner = (opp: { scheduledAt: string | null }): boolean => opp.scheduledAt !== null
 
+/** Whether a post to the channel may be a Reel: its connector publishes one (asked wherever a draft is stored for a channel, and by the screen through `sendWays`). */
+export const takesReel = (core: Core, channel: Pick<Channel, 'reads'> & { connectorId?: string }): boolean => sendWays(core, undefined, channel).reels === true
+
+/** Whether a post to the channel supports Instagram API media options (Stories, alt text, people tags — DEC-097). */
+export const takesInstagramMedia = (core: Core, channel: Pick<Channel, 'reads'> & { connectorId?: string }): boolean => sendWays(core, undefined, channel).instagramMedia === true
+
+interface SendAsked {
+  automatic: boolean
+  approvedBy: string
+  scheduled?: boolean
+}
+
+const connectorOf = (core: Core, channel?: { connectorId?: string }): Connector | undefined => (channel?.connectorId ? core.connectors.get(channel.connectorId) : undefined)
+
+/** A channel that works through its platform's API has one way, its connector, for everything it sends (DEC-055). */
+function apiWays(core: Core, connector: Connector): SendWays {
+  return {
+    aiBrowser: false,
+    api: true,
+    publicFiles: core.services.publicFiles?.ready() === true,
+    ...(connector.reels ? { reels: true } : {}),
+    ...(connector.videoCover ? { videoCover: true } : {}),
+    ...(connector.instagramMedia ? { instagramMedia: true } : {})
+  }
+}
+
+/** Whether sends to the channel go through the AI browser at all: there is no other way for it, or the owner chose it in the settings; and the build has it. */
+const goesByAiBrowser = (core: Core, noConnector: boolean): boolean => (noConnector || core.settings.app().publishWith === 'ai_browser') && core.services.postMissions !== undefined
+
+/** Whether the send is the owner's own: approved by them, and pressed by them or given a time by them. */
+const isOwnersSend = (send: SendAsked): boolean => send.approvedBy === 'user' && (!send.automatic || send.scheduled === true)
+
+/** Why the selected AI engine cannot carry a send to a channel that has no other way, or null. */
+function browserEngineProblem(core: Core): string | null {
+  const engine = core.engines.selected()
+  if (!engine) return 'No AI engine is selected. The AI works the browser for this channel: choose Claude Code in Settings (AI engine), or use “Copy post” and publish it by hand.'
+  if (!engine.supportsAgent) return `${engine.label} cannot work the browser. The AI works the browser for this channel: choose Claude Code or Codex in Settings (AI engine), or use “Copy post” and publish it by hand.`
+  return null
+}
+
 /**
  * Whether the AI browser may carry a send. It does when the owner chose it in the settings, or the channel is one the application does not read
  * (Instagram, Facebook, Threads...: no connector can post to it, so there is nothing to choose, DEC-035), the build has it, and the send is the
@@ -40,38 +81,15 @@ export const scheduledByOwner = (opp: { scheduledAt: string | null }): boolean =
  * Without `send` (the approval, before anyone presses anything) the question is whether it could, if the owner presses Send. For a channel with
  * no connector the engine is asked too: any engine that can work the browser may carry the send (the owner's decision of 2026-11-20), and the owner is told at the approval when the selected one cannot.
  */
-/** Whether a post to the channel may be a Reel: its connector publishes one (asked wherever a draft is stored for a channel, and by the screen through `sendWays`). */
-export const takesReel = (core: Core, channel: Pick<Channel, 'reads'> & { connectorId?: string }): boolean => sendWays(core, undefined, channel).reels === true
-
-/** Whether a post to the channel supports Instagram API media options (Stories, alt text, people tags — DEC-097). */
-export const takesInstagramMedia = (core: Core, channel: Pick<Channel, 'reads'> & { connectorId?: string }): boolean => sendWays(core, undefined, channel).instagramMedia === true
-
-export function sendWays(core: Core, send?: { automatic: boolean; approvedBy: string; scheduled?: boolean }, channel?: Pick<Channel, 'reads'> & { connectorId?: string }): SendWays {
-  // A channel that works through its platform's API has one way, its connector, for everything it sends (DEC-055).
-  const connector = channel?.connectorId ? core.connectors.get(channel.connectorId) : undefined
-  if (connector?.api) {
-    return {
-      aiBrowser: false,
-      api: true,
-      publicFiles: core.services.publicFiles?.ready() === true,
-      ...(connector.reels ? { reels: true } : {}),
-      ...(connector.videoCover ? { videoCover: true } : {}),
-      ...(connector.instagramMedia ? { instagramMedia: true } : {})
-    }
-  }
+export function sendWays(core: Core, send?: SendAsked, channel?: Pick<Channel, 'reads'> & { connectorId?: string }): SendWays {
+  const connector = connectorOf(core, channel)
+  if (connector?.api) return apiWays(core, connector)
   const noConnector = channel !== undefined && !channel.reads
   const only = noConnector ? { noConnector: true } : {}
-  const chosen = (noConnector || core.settings.app().publishWith === 'ai_browser') && core.services.postMissions !== undefined
-  if (!chosen) return { aiBrowser: false, ...only }
-  const ownerScheduled = send?.scheduled === true && send.approvedBy === 'user'
-  if (send && ((send.automatic && !ownerScheduled) || send.approvedBy !== 'user')) return { aiBrowser: false, unattended: true, ...only }
-  if (noConnector) {
-    const engine = core.engines.selected()
-    if (!engine) return { aiBrowser: false, noConnector: true, engineProblem: 'No AI engine is selected. The AI works the browser for this channel: choose Claude Code in Settings (AI engine), or use “Copy post” and publish it by hand.' }
-    if (!engine.supportsAgent) {
-      return { aiBrowser: false, noConnector: true, engineProblem: `${engine.label} cannot work the browser. The AI works the browser for this channel: choose Claude Code or Codex in Settings (AI engine), or use “Copy post” and publish it by hand.` }
-    }
-  }
+  if (!goesByAiBrowser(core, noConnector)) return { aiBrowser: false, ...only }
+  if (send && !isOwnersSend(send)) return { aiBrowser: false, unattended: true, ...only }
+  const engineProblem = noConnector ? browserEngineProblem(core) : null
+  if (engineProblem !== null) return { aiBrowser: false, ...only, engineProblem }
   return { aiBrowser: true, ...only }
 }
 

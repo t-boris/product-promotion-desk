@@ -9,31 +9,11 @@ import type * as JSXDevRuntime from 'react/jsx-dev-runtime'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { translateText } from '../shared/i18n'
-import type { AnalysisStory, AnalysisView, Evidence, ResearchDraftTarget, ResearchLinkedThreadStatus, ResearchSample, SearchView, StudyDetail } from '../shared/research'
-import type { AiTaskState, Product } from '../shared/types'
+import type { ResearchDraftTarget } from '../shared/research'
+import type { Product } from '../shared/types'
 import type * as Hooks from '../renderer/src/hooks'
 import type { ResearchPage as ResearchPageComponent } from '../renderer/src/pages/Research'
-
-type Handler = { onClick?: (event: unknown) => unknown; onChange?: (event: unknown) => unknown; onSubmit?: (event: unknown) => unknown; disabled: boolean }
-
-const shared = vi.hoisted(() => ({
-  seen: new Map<string, number>(),
-  store: new Map<string, unknown>(),
-  handlers: new Map<string, Handler[]>(),
-  forms: [] as ((event: unknown) => unknown)[],
-  answers: {} as Record<string, { data?: unknown; error?: string }>,
-  reloads: [] as string[]
-}))
-
-function capture(type: unknown, props: Record<string, unknown> | null): void {
-  if (typeof type !== 'string' || !props) return
-  if (type === 'form' && typeof props.onSubmit === 'function') shared.forms.push(props.onSubmit as (event: unknown) => unknown)
-  const id = props['data-testid']
-  if (typeof id !== 'string') return
-  const handler: Handler = { disabled: props.disabled === true }
-  for (const name of ['onClick', 'onChange', 'onSubmit'] as const) if (typeof props[name] === 'function') handler[name] = props[name] as (event: unknown) => unknown
-  shared.handlers.set(id, [...(shared.handlers.get(id) ?? []), handler])
-}
+import { analysisOf, answer, callsOf, capture, held, hold, invoke, NOW, ref, results, searchView, settle, shared, story, study, target, task, thread } from './research-screen-fixture'
 
 vi.mock('react', async (original) => {
   const real = await original<typeof React>()
@@ -85,29 +65,6 @@ vi.mock('../renderer/src/hooks', async (original) => {
 vi.mock('../renderer/src/use-hash', () => ({ useHash: () => window.location.hash }))
 vi.mock('../renderer/src/product-context', () => ({ useCurrentProduct: () => ({ current: { id: 'p', name: 'VIVAA' } as Product, loading: false, error: null }) }))
 
-// ───────────── the bridge to the core: every call is recorded; an action that starts the AI can be held open ─────────────
-
-type Reply = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } }
-const held = new Map<string, (reply: Reply) => void>()
-const results = new Map<string, unknown>()
-const invoke = vi.fn((method: string, _args: unknown): Promise<Reply> => {
-  if (held.has(method)) return new Promise((resolve) => held.set(method, resolve))
-  return Promise.resolve({ ok: true, result: results.get(method) })
-})
-/** Keeps the next call of `method` unanswered until the returned function is called with its result. */
-function hold(method: string): (result: unknown) => Promise<void> {
-  held.set(method, () => undefined)
-  return async (result) => {
-    held.get(method)!({ ok: true, result })
-    held.delete(method)
-    await settle()
-  }
-}
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0))
-}
-const callsOf = (method: string): unknown[] => invoke.mock.calls.filter(([name]) => name === method).map(([, args]) => args)
-
 let ResearchPage: typeof ResearchPageComponent
 beforeAll(async () => {
   vi.stubGlobal('window', { ppd: { invoke, onEvent: () => () => {} }, location: { search: '', hash: '' } })
@@ -147,74 +104,6 @@ const submit = (id: string): unknown => {
 }
 const disabled = (id: string, index = 0): boolean => shared.handlers.get(id)![index]!.disabled
 const count = (markup: string, part: string): number => markup.split(part).length - 1
-
-// ───────────── fixtures ─────────────
-
-const NOW = '2026-12-17T10:00:00.000Z'
-const study: StudyDetail = {
-  id: 's', productId: 'p', question: 'What was difficult?', version: 1,
-  audience: '', geography: 'Miami', language: 'en', period: '', hypothesis: '', pendingDecision: '', changeCondition: '',
-  stage: 'summary', paused: false, newReplies: 1, summaryVersion: null, summaryStale: false,
-  createdAt: NOW, updatedAt: NOW, history: [{ version: 1, question: 'What was difficult?', createdAt: NOW }], scheduledPosts: []
-}
-const source = (id: string, over: Partial<Evidence> = {}): Evidence => ({
-  id, studyId: 's', url: `https://reddit.com/comments/${id}`, origin: 'community', channel: 'r/Miami', title: `Story ${id}`, publishedAt: '2025-08-02T10:00:00.000Z',
-  summary: `Summary ${id}`, relevance: 'Describes an actual payment', region: 'Miami', situation: 'Home party', difficulty: '', action: '', outcome: '', spending: 'Paid $150',
-  quote: '', included: true, source: 'verifiable', unverifiableAt: null, counts: true, corrected: [],
-  firstSeenAt: NOW, lastSeenAt: NOW, updatedAt: NOW, ...over
-})
-const story = (id: string, over: Partial<AnalysisStory> = {}, evidence: Partial<Evidence> = {}): AnalysisStory => ({
-  evidence: source(id, evidence), questionVersion: 1, labelled: true, payment: 'paid', price: null, scenario: 'purchase', theme: 'Cleanup',
-  reviews: { situation: 'unconfirmed', difficulty: 'unconfirmed', action: 'unconfirmed', outcome: 'unconfirmed',
-    spending: 'unconfirmed', payment: 'unconfirmed', price: 'unconfirmed', scenario: 'unconfirmed', theme: 'unconfirmed' },
-  stances: [], ...over
-})
-const none = { evidenceIds: [], unconfirmed: 0, unconfirmedLabels: 0 }
-const sampleOf = (stories: AnalysisStory[]): ResearchSample => {
-  const all = { evidenceIds: stories.map((item) => item.evidence.id), unconfirmed: stories.length, unconfirmedLabels: stories.length * 9 }
-  return {
-    stories: all, threads: [], messages: [], found: all, replies: none, manual: none,
-    payment: { paid: all, willing: none, free: none, no_data: none },
-    scenarios: { purchase: all, alternative: none, search: none, other: none },
-    regions: [], unknownDate: none, unknownPrice: none, unknownMessages: none, pendingLabels: none, earliestDate: null, latestDate: null
-  }
-}
-const analysisOf = (stories: AnalysisStory[], over: Partial<AnalysisView> = {}): AnalysisView => ({
-  current: { questionVersion: 1, stories, sample: sampleOf(stories), themes: [], assumptions: [], collectionIssues: [] },
-  snapshots: [], decisions: [], metrics: { correctedLabels: 0, labelCorrectionEvents: 0, decisionCorrections: 0, correctedConclusions: 0 }, ...over
-})
-const target: ResearchDraftTarget = {
-  channelId: 'c1', platform: 'reddit', target: 'r/Miami', destination: 'https://www.reddit.com/r/Miami/',
-  accountId: 'a1', author: 'maria', identity: 'maria', role: 'Founder', profileKind: 'personal',
-  disclosure: 'Disclosure: I am affiliated with VIVAA.', key: 'k1'
-}
-const thread: ResearchLinkedThreadStatus = {
-  id: 'lt1', questionVersion: 1, target, externalId: 't3_abc', url: 'https://reddit.com/comments/abc',
-  provenance: 'owner_link', originalAuthorMatches: true, verifiedAt: NOW, threadState: 'verifiable', removedAt: null,
-  lastRunAt: null, lastSuccessAt: null, lastError: null, lastErrorKind: null, incompleteLastRead: false, newReplies: 0, uniqueMessages: 0,
-  activeMessages: 0, deletedMessages: 0, ownMessages: 0, storyCount: 0, authorCurrent: true, canClarify: true, canClarifyReason: null, stories: []
-}
-const searchView = (over: Partial<SearchView> = {}): SearchView => ({
-  version: 1, running: false, runId: null, channels: [],
-  plan: { phrases: ['party cleanup'], period: '', language: '', web: true, channelIds: [], links: [] }, results: [], ...over
-})
-const task = (title: string): AiTaskState => ({
-  id: 't1', title, engineLabel: 'Claude Code', subject: 's', startedAt: new Date().toISOString(), finishedAt: null, status: 'running', lines: ['Reading the stories'], error: null
-})
-function answer(stories: AnalysisStory[] = [story('a'), story('b')], over: Record<string, { data?: unknown; error?: string }> = {}): void {
-  shared.answers = {
-    'research.list': { data: [study] },
-    'research.get': { data: study },
-    'research.analysis': { data: analysisOf(stories) },
-    'research.evidence': { data: { items: stories.map((item) => item.evidence), conclusions: [] } },
-    'research.replies': { data: { threads: [thread], manualLinks: [], manualChannels: [], clarificationSuggestion: '' } },
-    'research.questions': { data: { questionVersion: 1, targets: [target], drafts: [], threads: [], suggestion: { title: 'Title', text: 'Text' } } },
-    'research.search': { data: searchView() },
-    'ai.activity': { data: [] },
-    ...over
-  }
-}
-const ref = { productId: 'p', studyId: 's' }
 
 // ───────────── the screen ─────────────
 

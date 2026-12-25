@@ -4,8 +4,9 @@
 // mailbox locks are opened read-only so nothing in the owner's mailbox is ever deleted or altered,
 // and only plain-text content is returned (never raw HTML rendered into the app).
 
-import { ImapFlow } from 'imapflow'
-import { simpleParser, type AddressObject } from 'mailparser'
+import { noteProblem } from '../shared/problems'
+import { ImapFlow, type FetchMessageObject, type MessageEnvelopeObject } from 'imapflow'
+import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
 import type { ImapConfig, MailPort, RemoteMailBody, RemoteMailHeader } from '../core/ports'
 
 const CONNECT_TIMEOUT_MS = 15_000
@@ -70,61 +71,96 @@ function isGmailHost(host: string): boolean {
   return lower === 'imap.gmail.com' || lower === 'imap.googlemail.com'
 }
 
+type Mailbox = Pick<ImapConfig, 'host' | 'port' | 'user'>
+
+/** What a failure of the library says, taken apart: the server's own words, its code, and the library's. */
+interface ImapFailure {
+  authenticationFailed: boolean
+  serverText: string
+  serverCode: string
+  code: string
+  message: string
+  /** Everything said, to look for known words in. */
+  combined: string
+  /** The most telling part, shown to the owner in brackets. */
+  detail: string
+}
+
+function readFailure(error: unknown): ImapFailure {
+  const e = (error && typeof error === 'object' ? error : {}) as ImapFlowErrorLike
+  const serverText = asNonEmptyString(e.responseText) || asNonEmptyString(e.response)
+  const serverCode = asNonEmptyString(e.serverResponseCode).toUpperCase()
+  const message = error instanceof Error ? error.message.trim() : asNonEmptyString(e.message) || String(error ?? '').trim()
+  return {
+    authenticationFailed: e.authenticationFailed === true,
+    serverText,
+    serverCode,
+    code: asNonEmptyString(e.code).toUpperCase(),
+    message,
+    combined: `${serverCode} ${serverText} ${message}`,
+    detail: serverText || (serverCode ? `[${serverCode}]` : '') || message
+  }
+}
+
+/** The failures with a known way out, the most particular first: the first that fits is told. */
+const KNOWN_FAILURES: { fits: (failure: ImapFailure) => boolean; advice: (detail: string, mailbox: Mailbox) => string }[] = [
+  {
+    fits: ({ combined }) => /application[- ]specific password|app[- ]?password/i.test(combined),
+    advice: (detail, { user }) => `Server rejected login (${detail}). Create a 16-character App Password under 2-Step Verification → App Passwords for ${user} (do not use your regular account password).`
+  },
+  {
+    fits: ({ serverCode, combined }) => serverCode === 'WEBALERT' || /log in via your web browser|web login required|displayunlockcaptcha|unlockcaptcha/i.test(combined),
+    advice: (detail, { user }) => `Google blocked IMAP login until you verify in a browser (${detail}). Open this mailbox in Chrome, sign in as ${user}, approve any Google security prompt, then retry.`
+  },
+  {
+    fits: ({ combined }) => /imap.*disabled|not enabled for imap|disabled for your domain|imap access is not enabled/i.test(combined),
+    advice: (detail, { user }) => `IMAP access is disabled for ${user} (${detail}). Turn on IMAP in Gmail Settings → Forwarding and POP/IMAP (or Google Workspace admin), then retry.`
+  },
+  {
+    fits: ({ combined }) => /too many simultaneous connections/i.test(combined),
+    advice: (detail, { user }) => `Mail server refused the connection (${detail}). Close other mail apps connected to ${user} or wait a minute and retry.`
+  },
+  {
+    fits: ({ authenticationFailed, serverCode, combined }) =>
+      authenticationFailed || serverCode === 'AUTHENTICATIONFAILED' || /invalid credentials|authentication failed|login failed|auth(?:entication)?\s+error/i.test(combined),
+    advice: (detail, { host, user }) =>
+      isGmailHost(host)
+        ? `Gmail rejected login for ${user} (${detail}). Verify that: (1) you created a 16-character App Password while signed into ${user} specifically (not another Google account), (2) you did not paste your regular Gmail password, and (3) the e-mail address has no typo.`
+        : `Authentication failed for ${user} on ${host} (${detail}). Check the IMAP username and app password.`
+  },
+  {
+    fits: ({ code }) => code === 'ENOTFOUND',
+    advice: (_detail, { host }) => `Could not find IMAP server "${host}". Check the IMAP server hostname.`
+  },
+  {
+    fits: ({ code }) => code === 'ECONNREFUSED',
+    advice: (_detail, { host, port }) => `Connection refused by ${host}:${port}. Check the IMAP server and port (usually 993 with TLS/SSL).`
+  },
+  {
+    fits: ({ code, message }) => code === 'ETIMEDOUT' || /timeout/i.test(message),
+    advice: (_detail, { host, port }) => `Timed out connecting to ${host}:${port}. Check your internet connection, VPN, or firewall.`
+  }
+]
+
+/** A failure nothing particular is known about, in the server's words where it said any. */
+function unknownFailure({ serverText, serverCode, message }: ImapFailure, { host, port }: Mailbox): string {
+  if (serverText) {
+    const codePrefix = serverCode && !serverText.toUpperCase().includes(serverCode) ? ` [${serverCode}]` : ''
+    return `IMAP server rejected request${codePrefix}: ${serverText}`
+  }
+  if (serverCode) return `IMAP server error [${serverCode}] on ${host}.`
+  return message || `Could not connect to ${host}:${port}.`
+}
+
 /**
  * Turns imapflow's generic `Error("Command failed")` into the actual IMAP server reason
  * (`responseText` / `response` / `serverResponseCode`) plus plain next-step guidance.
  * Never includes credentials or raw commands.
  */
-export function describeImapError(error: unknown, config: Pick<ImapConfig, 'host' | 'port' | 'user'>): string {
-  const e = (error && typeof error === 'object' ? error : {}) as ImapFlowErrorLike
-  const responseText = asNonEmptyString(e.responseText)
-  const responseStr = asNonEmptyString(e.response)
-  const serverText = responseText || responseStr
-  const serverCode = asNonEmptyString(e.serverResponseCode).toUpperCase()
-  const code = asNonEmptyString(e.code).toUpperCase()
-  const msg = error instanceof Error ? error.message.trim() : asNonEmptyString(e.message) || String(error ?? '').trim()
-  const combined = `${serverCode} ${serverText} ${msg}`
-  const detail = serverText || (serverCode ? `[${serverCode}]` : '') || msg
-
-  if (/application[- ]specific password|app[- ]?password/i.test(combined)) {
-    return `Server rejected login (${detail}). Create a 16-character App Password under 2-Step Verification → App Passwords for ${config.user} (do not use your regular account password).`
-  }
-  if (serverCode === 'WEBALERT' || /log in via your web browser|web login required|displayunlockcaptcha|unlockcaptcha/i.test(combined)) {
-    return `Google blocked IMAP login until you verify in a browser (${detail}). Open this mailbox in Chrome, sign in as ${config.user}, approve any Google security prompt, then retry.`
-  }
-  if (/imap.*disabled|not enabled for imap|disabled for your domain|imap access is not enabled/i.test(combined)) {
-    return `IMAP access is disabled for ${config.user} (${detail}). Turn on IMAP in Gmail Settings → Forwarding and POP/IMAP (or Google Workspace admin), then retry.`
-  }
-  if (/too many simultaneous connections/i.test(combined)) {
-    return `Mail server refused the connection (${detail}). Close other mail apps connected to ${config.user} or wait a minute and retry.`
-  }
-  if (
-    e.authenticationFailed === true ||
-    serverCode === 'AUTHENTICATIONFAILED' ||
-    /invalid credentials|authentication failed|login failed|auth(?:entication)?\s+error/i.test(combined)
-  ) {
-    if (isGmailHost(config.host)) {
-      return `Gmail rejected login for ${config.user} (${detail}). Verify that: (1) you created a 16-character App Password while signed into ${config.user} specifically (not another Google account), (2) you did not paste your regular Gmail password, and (3) the e-mail address has no typo.`
-    }
-    return `Authentication failed for ${config.user} on ${config.host} (${detail}). Check the IMAP username and app password.`
-  }
-  if (code === 'ENOTFOUND') {
-    return `Could not find IMAP server "${config.host}". Check the IMAP server hostname.`
-  }
-  if (code === 'ECONNREFUSED') {
-    return `Connection refused by ${config.host}:${config.port}. Check the IMAP server and port (usually 993 with TLS/SSL).`
-  }
-  if (code === 'ETIMEDOUT' || /timeout/i.test(msg)) {
-    return `Timed out connecting to ${config.host}:${config.port}. Check your internet connection, VPN, or firewall.`
-  }
-  if (serverText) {
-    const codePrefix = serverCode && !serverText.toUpperCase().includes(serverCode) ? ` [${serverCode}]` : ''
-    return `IMAP server rejected request${codePrefix}: ${serverText}`
-  }
-  if (serverCode) {
-    return `IMAP server error [${serverCode}] on ${config.host}.`
-  }
-  return msg || `Could not connect to ${config.host}:${config.port}.`
+export function describeImapError(error: unknown, config: Mailbox): string {
+  const failure = readFailure(error)
+  const known = KNOWN_FAILURES.find(({ fits }) => fits(failure))
+  return known ? known.advice(failure.detail, config) : unknownFailure(failure, config)
 }
 
 function makeClient(config: ImapConfig): ImapFlow {
@@ -147,8 +183,9 @@ async function withClient<T>(config: ImapConfig, fn: (client: ImapFlow) => Promi
   } catch (error) {
     try {
       client.close()
-    } catch {
-      // already closed
+    } catch (closeError) {
+      // Usually already closed.
+      noteProblem('mail', 'The connection to the mailbox was not closed cleanly', closeError)
     }
     throw new Error(describeImapError(error, config), { cause: error })
   }
@@ -160,10 +197,86 @@ async function withClient<T>(config: ImapConfig, fn: (client: ImapFlow) => Promi
     await client.logout().catch(() => {
       try {
         client.close()
-      } catch {
-        // already closed
+      } catch (closeError) {
+        // Usually already closed.
+        noteProblem('mail', 'The connection to the mailbox was not closed cleanly', closeError)
       }
     })
+  }
+}
+
+/** Runs `fn` with the inbox open for reading only. */
+async function withInbox<T>(config: ImapConfig, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+  return withClient(config, async (client) => {
+    const lock = await client.getMailboxLock('INBOX', { readOnly: true })
+    try {
+      return await fn(client)
+    } finally {
+      lock.release()
+    }
+  })
+}
+
+function messagesIn(mailbox: ImapFlow['mailbox']): number {
+  return mailbox && typeof mailbox !== 'boolean' ? mailbox.exists : 0
+}
+
+function plainTextOf(letter: ParsedMail): string {
+  return letter.text?.trim() || (typeof letter.html === 'string' ? htmlToPlain(letter.html) : '')
+}
+
+/** The first of the dates that is one, else now. */
+function firstDate(...dates: (Date | string | undefined)[]): Date {
+  return dates.find((date) => date instanceof Date) ?? new Date()
+}
+
+type HeaderFacts = Pick<RemoteMailHeader, 'messageId' | 'from' | 'to' | 'subject' | 'previewSource'>
+
+/** Takes the preview, and what the envelope did not say, from the beginning of the letter. */
+async function completeFromLetter(facts: HeaderFacts, source: Buffer): Promise<void> {
+  try {
+    const letter = await simpleParser(source)
+    facts.previewSource = plainTextOf(letter)
+    if (facts.to.length === 0) facts.to = addressList(letter.to)
+    if (!facts.from) facts.from = addressList(letter.from)[0] ?? ''
+    if (!facts.subject && letter.subject) facts.subject = letter.subject
+    if (!facts.messageId && letter.messageId) facts.messageId = letter.messageId
+  } catch (error) {
+    // What the envelope says is still valid: only the first 8 KB of the letter are read here, and they may end anywhere.
+    noteProblem('mail', 'The beginning of a letter could not be read', error)
+  }
+}
+
+async function headerOf(msg: FetchMessageObject): Promise<RemoteMailHeader> {
+  const envelope: MessageEnvelopeObject = msg.envelope ?? {}
+  const facts: HeaderFacts = {
+    messageId: envelope.messageId ?? null,
+    from: envelopeAddresses(envelope.from)[0] ?? '',
+    to: envelopeAddresses(envelope.to),
+    subject: envelope.subject ?? '',
+    previewSource: ''
+  }
+  if (msg.source) await completeFromLetter(facts, msg.source)
+  return {
+    ...facts,
+    uid: msg.uid,
+    messageId: facts.messageId ? facts.messageId.trim() : null,
+    subject: facts.subject.trim() || '(no subject)',
+    receivedAt: firstDate(msg.internalDate, envelope.date).toISOString(),
+    seen: msg.flags?.has('\\Seen') === true
+  }
+}
+
+function bodyOf(msg: FetchMessageObject, letter: ParsedMail): RemoteMailBody {
+  const envelope: MessageEnvelopeObject = msg.envelope ?? {}
+  const recipients = addressList(letter.to)
+  return {
+    uid: msg.uid,
+    subject: letter.subject?.trim() || envelope.subject?.trim() || '(no subject)',
+    from: addressList(letter.from)[0] ?? envelopeAddresses(envelope.from)[0] ?? '',
+    to: recipients.length > 0 ? recipients : envelopeAddresses(envelope.to),
+    receivedAt: firstDate(msg.internalDate, letter.date).toISOString(),
+    text: plainTextOf(letter)
   }
 }
 
@@ -177,77 +290,29 @@ export class ImapMailClient implements MailPort {
 
   async fetchHeaders(config: ImapConfig, options: { limit: number; sinceUid?: number }): Promise<RemoteMailHeader[]> {
     const limit = Math.max(1, Math.min(options.limit, 100))
-    return withClient(config, async (client) => {
-      const lock = await client.getMailboxLock('INBOX', { readOnly: true })
-      try {
-        const mailbox = client.mailbox
-        const total = mailbox && typeof mailbox !== 'boolean' ? mailbox.exists : 0
-        if (total === 0) return []
+    return withInbox(config, async (client) => {
+      const total = messagesIn(client.mailbox)
+      if (total === 0) return []
 
-        const sinceUid = typeof options.sinceUid === 'number' && options.sinceUid > 0 ? options.sinceUid : null
-        const useUid = sinceUid !== null
-        const range = sinceUid !== null ? `${sinceUid + 1}:*` : `${Math.max(1, total - limit + 1)}:*`
-        const headers: RemoteMailHeader[] = []
+      const sinceUid = typeof options.sinceUid === 'number' && options.sinceUid > 0 ? options.sinceUid : null
+      const useUid = sinceUid !== null
+      const range = sinceUid !== null ? `${sinceUid + 1}:*` : `${Math.max(1, total - limit + 1)}:*`
+      const headers: RemoteMailHeader[] = []
 
-        for await (const msg of client.fetch(range, { uid: true, envelope: true, flags: true, internalDate: true, source: { start: 0, maxLength: 8192 } }, { uid: useUid })) {
-          if (sinceUid !== null && msg.uid <= sinceUid) continue
-          let previewSource = ''
-          let to = envelopeAddresses(msg.envelope?.to)
-          let from = envelopeAddresses(msg.envelope?.from)[0] ?? ''
-          let subject = msg.envelope?.subject ?? ''
-          let messageId = msg.envelope?.messageId ?? null
-          if (msg.source) {
-            try {
-              const parsed = await simpleParser(msg.source)
-              previewSource = parsed.text?.trim() || (typeof parsed.html === 'string' ? htmlToPlain(parsed.html) : '')
-              if (to.length === 0) to = addressList(parsed.to)
-              if (!from) from = addressList(parsed.from)[0] ?? ''
-              if (!subject && parsed.subject) subject = parsed.subject
-              if (!messageId && parsed.messageId) messageId = parsed.messageId
-            } catch {
-              // Envelope metadata is still valid if snippet parsing fails on a truncated 8 KB slice.
-            }
-          }
-          const received = msg.internalDate instanceof Date ? msg.internalDate : msg.envelope?.date instanceof Date ? msg.envelope.date : new Date()
-          headers.push({
-            uid: msg.uid,
-            messageId: messageId ? messageId.trim() : null,
-            from,
-            to,
-            subject: subject.trim() || '(no subject)',
-            previewSource,
-            receivedAt: received.toISOString(),
-            seen: msg.flags?.has('\\Seen') === true
-          })
-          if (headers.length >= limit) break
-        }
-        return headers
-      } finally {
-        lock.release()
+      for await (const msg of client.fetch(range, { uid: true, envelope: true, flags: true, internalDate: true, source: { start: 0, maxLength: 8192 } }, { uid: useUid })) {
+        if (sinceUid !== null && msg.uid <= sinceUid) continue
+        headers.push(await headerOf(msg))
+        if (headers.length >= limit) break
       }
+      return headers
     })
   }
 
   async fetchBody(config: ImapConfig, uid: number): Promise<RemoteMailBody | null> {
-    return withClient(config, async (client) => {
-      const lock = await client.getMailboxLock('INBOX', { readOnly: true })
-      try {
-        const msg = await client.fetchOne(String(uid), { uid: true, envelope: true, internalDate: true, source: true }, { uid: true })
-        if (!msg || !msg.source) return null
-        const parsed = await simpleParser(msg.source)
-        const text = parsed.text?.trim() || (typeof parsed.html === 'string' ? htmlToPlain(parsed.html) : '')
-        const received = msg.internalDate instanceof Date ? msg.internalDate : parsed.date instanceof Date ? parsed.date : new Date()
-        return {
-          uid: msg.uid,
-          subject: parsed.subject?.trim() || msg.envelope?.subject?.trim() || '(no subject)',
-          from: addressList(parsed.from)[0] ?? envelopeAddresses(msg.envelope?.from)[0] ?? '',
-          to: addressList(parsed.to).length > 0 ? addressList(parsed.to) : envelopeAddresses(msg.envelope?.to),
-          receivedAt: received.toISOString(),
-          text
-        }
-      } finally {
-        lock.release()
-      }
+    return withInbox(config, async (client) => {
+      const msg = await client.fetchOne(String(uid), { uid: true, envelope: true, internalDate: true, source: true }, { uid: true })
+      if (!msg || !msg.source) return null
+      return bodyOf(msg, await simpleParser(msg.source))
     })
   }
 }

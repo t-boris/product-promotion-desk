@@ -1,7 +1,7 @@
 import { LeadCard } from '../assistant/LeadCard'
 import { useMemo, useState } from 'react'
-import { overviewSuggestions } from '../../../shared/overview-suggestions'
-import type { Product } from '../../../shared/types'
+import { overviewSuggestions, type Suggestion } from '../../../shared/overview-suggestions'
+import type { Channel, Id, OverviewView, Product, ResultsView } from '../../../shared/types'
 import { ColumnChart } from '../charts/ColumnChart'
 import { FunnelBars } from '../charts/FunnelBars'
 import { LineChart } from '../charts/LineChart'
@@ -12,7 +12,7 @@ import { FixList } from './inbox/FixList'
 import { fixItemsFor } from './inbox/inbox-groups'
 import { ChannelsCard } from './overview/ChannelsCard'
 import { unusedNoteCount } from './overview/overview-data'
-import { useOverviewData } from './overview/useOverviewData'
+import { useOverviewData, type OverviewData } from './overview/useOverviewData'
 import { Suggestions } from './overview/Suggestions'
 import { ProductScreen } from './ProductScreen'
 import { ConversionsNote } from './results/ConversionsNote'
@@ -55,39 +55,39 @@ export function OverviewPage() {
   )
 }
 
-function OverviewBody({ product, days }: { product: Product; days: number }) {
-  const { view, channels, days: dayList, metric, lines, error: overviewError } = useOverviewData(product.id, days)
-  const results = useQuery('results.get', { productId: product.id }, ['results', 'products', 'channels'])
-  const notes = useQuery('updates.list', { productId: product.id }, ['products', 'opportunities'])
-  const accounts = useQuery('accounts.list', undefined, ['accounts'])
-  const [refreshAll, refreshing] = useAction(async () => {
+/** Reads the metrics of every channel again, one after another. */
+function useRefreshAll(results: ResultsView | undefined): { refreshAll: () => void; busy: boolean; error: string | null } {
+  const [refreshAll, { busy, error }] = useAction(async () => {
     // A channel the app does not read has nothing to refresh, and one that cannot be refreshed must not stop the others (DEC-034).
-    for (const entry of results.data?.channels ?? []) if (entry.channel.reads) await call('results.refresh', { channelId: entry.channel.id })
+    for (const entry of results?.channels ?? []) if (entry.channel.reads) await call('results.refresh', { channelId: entry.channel.id })
   })
+  return { refreshAll: () => void refreshAll(), busy, error }
+}
 
-  const suggestions = useMemo(() => (view ? overviewSuggestions({ overview: view, channels, unusedNotes: unusedNoteCount(notes.data ?? []), now: new Date() }) : []), [view, channels, notes.data])
-  const problems = view ? fixItemsFor(view.attention, product.id, { channels, accounts: accounts.data ?? [] }) : []
+/** What the AI suggests doing next for the product, worked out from its numbers and the owner's notes that no post has used. */
+function useSuggestions(productId: Id, view: OverviewView | undefined, channels: Channel[]): Suggestion[] {
+  const notes = useQuery('updates.list', { productId }, ['products', 'opportunities'])
+  return useMemo(() => (view ? overviewSuggestions({ overview: view, channels, unusedNotes: unusedNoteCount(notes.data ?? []), now: new Date() }) : []), [view, channels, notes.data])
+}
 
-  const error = overviewError ?? results.error
+function OverviewBody({ product, days }: { product: Product; days: number }) {
+  const overview = useOverviewData(product.id, days)
+  const { view, channels } = overview
+  const results = useQuery('results.get', { productId: product.id }, ['results', 'products', 'channels'])
+  const suggestions = useSuggestions(product.id, view, channels)
+  const accounts = useQuery('accounts.list', undefined, ['accounts'])
+  const refreshing = useRefreshAll(results.data)
+
+  const error = overview.error ?? results.error
   if (!view) return error ? <ErrorNote error={error} /> : <Loading what="Loading overview" />
-  const noChannels = view.channels.length === 0
+  const problems = fixItemsFor(view.attention, product.id, { channels, accounts: accounts.data ?? [] })
 
   return (
     <div className="overview" data-testid="overview">
       <LeadCard productId={product.id} />
       <ErrorNote error={error} />
-      {noChannels ? (
-        <EmptyState
-          art="channel"
-          title="No channels for this product yet"
-          action={
-            <a className="btn" href={productHref(product.id, 'channels')} data-testid="results-channels-link">
-              Connect a channel
-            </a>
-          }
-        >
-          The path from found to sent, the metrics of each channel and the AI's suggestions appear here once a channel is connected.
-        </EmptyState>
+      {view.channels.length === 0 ? (
+        <NoChannels productId={product.id} />
       ) : (
         <>
           <div className="ov-grid">
@@ -100,36 +100,64 @@ function OverviewBody({ product, days }: { product: Product; days: number }) {
             </Card>
           </div>
 
-          <ChannelsCard key={product.id} productId={product.id} channels={view.channels} lines={lines} days={view.days} details={channels} />
-
-          <div className="ov-grid">
-            <Card title="What went out each day">
-              {view.activity.some((day) => day.posts + day.replies > 0) ? <ColumnChart days={view.activity} /> : <p className="muted">Nothing was sent in this period.</p>}
-            </Card>
-            <Card title={metric ? `${metric.label} over time` : 'A metric over time'}>
-              {metric ? <LineChart days={dayList} series={metric.lines} unit={metric.label} /> : <p className="muted" data-testid="overview-no-history">No metric has two days of readings in this period yet. The platforms give metrics when they are read; “All metrics” below reads them now.</p>}
-            </Card>
-          </div>
-
+          <ChannelsCard key={product.id} productId={product.id} channels={view.channels} lines={overview.lines} days={view.days} details={channels} />
+          <OverTime view={view} days={overview.days} metric={overview.metric} />
           {problems.length > 0 && <FixList items={problems} channels={channels} products={[product]} />}
-
-          <Disclosure title="All metrics" testId="overview-all-metrics">
-            <ErrorNote error={refreshing.error} />
-            <div className="ov-metrics">
-              <div>
-                <Button onClick={() => void refreshAll()} disabled={refreshing.busy || (results.data?.channels.length ?? 0) === 0} data-testid="refresh-all">
-                  {refreshing.busy ? 'Refreshing…' : 'Refresh all'}
-                </Button>
-              </div>
-              {(results.data?.channels ?? []).map((entry) => (
-                <MetricsCard key={entry.channel.id} entry={entry} />
-              ))}
-            </div>
-          </Disclosure>
+          <AllMetrics results={results.data} refreshing={refreshing} />
         </>
       )}
       <GoalsCard goals={results.data?.goals ?? []} />
       <ConversionsNote productId={product.id} />
     </div>
+  )
+}
+
+function NoChannels({ productId }: { productId: Id }) {
+  return (
+    <EmptyState
+      art="channel"
+      title="No channels for this product yet"
+      action={
+        <a className="btn" href={productHref(productId, 'channels')} data-testid="results-channels-link">
+          Connect a channel
+        </a>
+      }
+    >
+      The path from found to sent, the metrics of each channel and the AI's suggestions appear here once a channel is connected.
+    </EmptyState>
+  )
+}
+
+/** What went out each day, beside one metric over the same days. */
+function OverTime({ view, days, metric }: { view: OverviewView } & Pick<OverviewData, 'days' | 'metric'>) {
+  return (
+    <div className="ov-grid">
+      <Card title="What went out each day">
+        {view.activity.some((day) => day.posts + day.replies > 0) ? <ColumnChart days={view.activity} /> : <p className="muted">Nothing was sent in this period.</p>}
+      </Card>
+      <Card title={metric ? `${metric.label} over time` : 'A metric over time'}>
+        {metric ? <LineChart days={days} series={metric.lines} unit={metric.label} /> : <p className="muted" data-testid="overview-no-history">No metric has two days of readings in this period yet. The platforms give metrics when they are read; “All metrics” below reads them now.</p>}
+      </Card>
+    </div>
+  )
+}
+
+/** Every metric of every channel, and the button that reads them again. */
+function AllMetrics({ results, refreshing }: { results: ResultsView | undefined; refreshing: ReturnType<typeof useRefreshAll> }) {
+  const channels = results?.channels ?? []
+  return (
+    <Disclosure title="All metrics" testId="overview-all-metrics">
+      <ErrorNote error={refreshing.error} />
+      <div className="ov-metrics">
+        <div>
+          <Button onClick={refreshing.refreshAll} disabled={refreshing.busy || channels.length === 0} data-testid="refresh-all">
+            {refreshing.busy ? 'Refreshing…' : 'Refresh all'}
+          </Button>
+        </div>
+        {channels.map((entry) => (
+          <MetricsCard key={entry.channel.id} entry={entry} />
+        ))}
+      </div>
+    </Disclosure>
   )
 }

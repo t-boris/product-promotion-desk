@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { PlatformInfo } from '../../../../shared/types'
+import type { Account, PlatformInfo, Profile } from '../../../../shared/types'
 import { Badge } from '../../ui'
 import { OTHER_LOGINS, accountKey, accountRow, personaRow, profileKey, type AccountGroup, type RowTone } from './accounts-groups'
 
@@ -36,74 +36,98 @@ export function AccountsList({
   const now = new Date()
   return (
     <div className="accounts-list" role="listbox" aria-label="Accounts" ref={list} data-testid="account-list">
-      {groups.map((group) => {
-        const profile = group.profile
-        const persona = profile ? personaRow(profile, group.accounts.length, now) : null
-        return (
-          <div key={group.id} className="accounts-group" role="group" aria-label={profile ? profile.label : OTHER_LOGINS} data-testid={`accounts-group-${profile?.id ?? 'other'}`}>
-            {profile && persona ? (
-              <button
-                type="button"
-                role="option"
-                aria-selected={selectedKey === profileKey(profile.id)}
-                tabIndex={tabKey === profileKey(profile.id) ? 0 : -1}
-                className={`accounts-row persona${selectedKey === profileKey(profile.id) ? ' selected' : ''}`}
-                onClick={() => onSelect(profileKey(profile.id))}
-                data-testid={`profile-row-${profile.id}`}
-                data-state={persona.state}
-              >
-                <span className="accounts-row-top">
-                  <span className="accounts-row-title">{persona.title}</span>
-                  <Badge tone={profile.kind === 'business' ? 'info' : 'neutral'}>{profile.kind === 'business' ? 'Business' : 'Personal'}</Badge>
-                  {/* Only a proposal waiting for the owner is a tag; a new or an approved profile is a dot and its word. */}
-                  {persona.state === 'proposed' && <Badge tone="warn">Proposed</Badge>}
-                </span>
-                <span className="accounts-row-line">{persona.line}</span>
-                <span className="accounts-row-line">
-                  {persona.accounts}
-                  {persona.state !== 'proposed' && (
-                    <>
-                      {' · '}
-                      <span className="dot-line">
-                        <span className={dotClass(persona.tone)} aria-hidden="true" />
-                        {persona.state === 'approved' ? 'Approved' : 'New'}
-                      </span>
-                    </>
-                  )}
-                </span>
-              </button>
-            ) : (
-              <div className="accounts-group-head" aria-hidden="true">
-                {OTHER_LOGINS}
-              </div>
-            )}
-            {group.accounts.map((account) => {
-              const row = accountRow(account, platforms)
-              const selected = selectedKey === accountKey(account.id)
-              return (
-                <button
-                  key={account.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  tabIndex={tabKey === accountKey(account.id) ? 0 : -1}
-                  className={`accounts-row login${profile ? ' under' : ''}${selected ? ' selected' : ''}`}
-                  onClick={() => onSelect(accountKey(account.id))}
-                  data-testid={`account-row-${account.id}`}
-                >
-                  <span className="accounts-row-title">{row.title}</span>
-                  <span className="accounts-row-line">
-                    <span className="dot-line">
-                      <span className={dotClass(row.tone)} aria-hidden="true" />
-                      {row.line}
-                    </span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        )
-      })}
+      {groups.map((group) => (
+        <GroupRows key={group.id} group={group} platforms={platforms} now={now} choice={{ selectedKey, tabKey, onSelect }} />
+      ))}
     </div>
+  )
+}
+
+/** Which row is chosen, which one the Tab key reaches, and what a press on a row does. */
+interface RowChoice {
+  selectedKey: string | null
+  tabKey: string | null
+  onSelect: (key: string) => void
+}
+
+/** A person with their logins beneath, or the logins of nobody. */
+function GroupRows({ group, platforms, now, choice }: { group: AccountGroup; platforms: PlatformInfo[]; now: Date; choice: RowChoice }) {
+  const { profile, accounts } = group
+  return (
+    <div className="accounts-group" role="group" aria-label={profile ? profile.label : OTHER_LOGINS} data-testid={`accounts-group-${profile?.id ?? 'other'}`}>
+      {profile ? (
+        <ProfileRow profile={profile} accounts={accounts.length} now={now} choice={choice} />
+      ) : (
+        <div className="accounts-group-head" aria-hidden="true">
+          {OTHER_LOGINS}
+        </div>
+      )}
+      {accounts.map((account) => (
+        <LoginRow key={account.id} account={account} platforms={platforms} under={profile !== null} choice={choice} />
+      ))}
+    </div>
+  )
+}
+
+function ProfileRow({ profile, accounts, now, choice }: { profile: Profile; accounts: number; now: Date; choice: RowChoice }) {
+  const persona = personaRow(profile, accounts, now)
+  const key = profileKey(profile.id)
+  const selected = choice.selectedKey === key
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      tabIndex={choice.tabKey === key ? 0 : -1}
+      className={`accounts-row persona${selected ? ' selected' : ''}`}
+      onClick={() => choice.onSelect(key)}
+      data-testid={`profile-row-${profile.id}`}
+      data-state={persona.state}
+    >
+      <span className="accounts-row-top">
+        <span className="accounts-row-title">{persona.title}</span>
+        <Badge tone={profile.kind === 'business' ? 'info' : 'neutral'}>{profile.kind === 'business' ? 'Business' : 'Personal'}</Badge>
+        {/* Only a proposal waiting for the owner is a tag; a new or an approved profile is a dot and its word. */}
+        {persona.state === 'proposed' && <Badge tone="warn">Proposed</Badge>}
+      </span>
+      <span className="accounts-row-line">{persona.line}</span>
+      <span className="accounts-row-line">
+        {persona.accounts}
+        {persona.state !== 'proposed' && (
+          <>
+            {' · '}
+            <span className="dot-line">
+              <span className={dotClass(persona.tone)} aria-hidden="true" />
+              {persona.state === 'approved' ? 'Approved' : 'New'}
+            </span>
+          </>
+        )}
+      </span>
+    </button>
+  )
+}
+
+function LoginRow({ account, platforms, under, choice }: { account: Account; platforms: PlatformInfo[]; /** It stands beneath its person. */ under: boolean; choice: RowChoice }) {
+  const row = accountRow(account, platforms)
+  const key = accountKey(account.id)
+  const selected = choice.selectedKey === key
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      tabIndex={choice.tabKey === key ? 0 : -1}
+      className={`accounts-row login${under ? ' under' : ''}${selected ? ' selected' : ''}`}
+      onClick={() => choice.onSelect(key)}
+      data-testid={`account-row-${account.id}`}
+    >
+      <span className="accounts-row-title">{row.title}</span>
+      <span className="accounts-row-line">
+        <span className="dot-line">
+          <span className={dotClass(row.tone)} aria-hidden="true" />
+          {row.line}
+        </span>
+      </span>
+    </button>
   )
 }

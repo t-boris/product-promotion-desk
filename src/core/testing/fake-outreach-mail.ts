@@ -4,6 +4,21 @@ import { MailError, type MailArea, type MailItem, type MailLogin, type MailQuery
 
 export interface FakeMessage extends MailItem { area: MailArea | 'trash' }
 
+/** "All mail" of Gmail holds the sent letters and the drafts too, but not the trash. */
+const inArea = (m: FakeMessage, area: MailArea): boolean => (area === 'all' ? m.area === 'all' || m.area === 'sent' || m.area === 'drafts' : m.area === area)
+
+const inTime = (m: FakeMessage, q: MailQuery): boolean => (!q.since || m.at >= q.since) && (!q.before || m.at <= q.before)
+
+/** Whether an address is the one searched for: `want` is a domain (with or without its @), a whole address, or the beginning of one. */
+function fits(address: string, want: string): boolean {
+  if (want.startsWith('@') || (!want.includes('@') && want.includes('.'))) return address.endsWith(`@${want.replace('@', '')}`)
+  return want.includes('@') ? address === want : address.startsWith(want)
+}
+
+/** A search names threads, senders, recipients or letters; one of them is enough. */
+const isAskedFor = (m: FakeMessage, q: MailQuery): boolean =>
+  Boolean(q.threads?.includes(m.threadId ?? '') || q.from?.some((w) => fits(m.from, w)) || q.to?.some((w) => [...m.to, ...m.cc].some((a) => fits(a, w))) || q.messageIds?.includes(m.messageId ?? ''))
+
 export class FakeOutreachMail implements OutreachMailPort {
   messages: FakeMessage[] = []
   /** The account the provider lets in, whatever was asked for. */
@@ -53,30 +68,33 @@ export class FakeOutreachMail implements OutreachMailPort {
     if (this.refusesPassword) throw new MailError('access', 'Gmail did not accept the sign-in. Check the account and its app password.')
     return work({
       account: this.letsIn ?? login.user, missing: this.missing,
-      find: async (q) => {
-        this.calls.find += 1
-        this.asked.push(q)
-        await this.onFind?.(q)
-        this.broken('find', false)
-        const fits = (address: string, want: string): boolean => (want.startsWith('@') || (!want.includes('@') && want.includes('.')) ? address.endsWith(`@${want.replace('@', '')}`) : want.includes('@') ? address === want : address.startsWith(want))
-        return this.messages.filter((m) => (q.area === 'all' ? m.area === 'all' || m.area === 'sent' || m.area === 'drafts' : m.area === q.area)).filter((m) => (!q.since || m.at >= q.since) && (!q.before || m.at <= q.before))
-          .filter((m) => q.threads?.includes(m.threadId ?? '') || q.from?.some((w) => fits(m.from, w)) || q.to?.some((w) => [...m.to, ...m.cc].some((a) => fits(a, w))) || q.messageIds?.includes(m.messageId ?? ''))
-          .map(({ area: _area, ...m }) => ({ ...m, text: q.text ? m.text : '' }))
-      },
-      addDraft: async (d: NewDraft) => {
-        this.calls.addDraft += 1
-        this.broken('addDraft', false)
-        const thread = this.messages.find((m) => m.messageId === d.inReplyTo)?.threadId
-        // Gmail breaks long lines of a letter; the application must not take that for an edit.
-        this.put('drafts', { messageId: d.messageId, inReplyTo: d.inReplyTo ?? null, references: d.references ?? [], from: d.from, fromName: d.fromName, to: [d.to], subject: d.subject, text: d.text.replace(/(.{60,72}) /g, '$1\r\n'), ...(thread ? { threadId: thread } : {}) })
-        this.broken('addDraft', true)
-      },
-      removeDraft: async (uid) => {
-        this.calls.removeDraft += 1
-        const draft = this.messages.find((m) => m.uid === uid && m.area === 'drafts')
-        if (!draft) throw new Error('A message that is no draft was to be removed')
-        draft.area = 'trash'
-      }
+      find: (query) => this.search(query),
+      addDraft: (draft) => this.keepDraft(draft),
+      removeDraft: (uid) => this.trashDraft(uid)
     })
+  }
+
+  private async search(q: MailQuery): Promise<MailItem[]> {
+    this.calls.find += 1
+    this.asked.push(q)
+    await this.onFind?.(q)
+    this.broken('find', false)
+    return this.messages.filter((m) => inArea(m, q.area) && inTime(m, q) && isAskedFor(m, q)).map(({ area: _area, ...m }) => ({ ...m, text: q.text ? m.text : '' }))
+  }
+
+  private async keepDraft(d: NewDraft): Promise<void> {
+    this.calls.addDraft += 1
+    this.broken('addDraft', false)
+    const thread = this.messages.find((m) => m.messageId === d.inReplyTo)?.threadId
+    // Gmail breaks long lines of a letter; the application must not take that for an edit.
+    this.put('drafts', { messageId: d.messageId, inReplyTo: d.inReplyTo ?? null, references: d.references ?? [], from: d.from, fromName: d.fromName, to: [d.to], subject: d.subject, text: d.text.replace(/(.{60,72}) /g, '$1\r\n'), ...(thread ? { threadId: thread } : {}) })
+    this.broken('addDraft', true)
+  }
+
+  private async trashDraft(uid: number): Promise<void> {
+    this.calls.removeDraft += 1
+    const draft = this.messages.find((m) => m.uid === uid && m.area === 'drafts')
+    if (!draft) throw new Error('A message that is no draft was to be removed')
+    draft.area = 'trash'
   }
 }

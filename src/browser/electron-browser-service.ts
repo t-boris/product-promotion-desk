@@ -4,13 +4,16 @@ import { ControlledSession } from '../core/browser-session'
 import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVerifier, VisitPage, VisitWindow } from '../core/ports'
 import { ElectronRawPage, type AgentSurface } from './agent-page'
 import { openAgentWindow } from './agent-window'
+import { watchInstagramPublishes } from './instagram-publish-note'
+import { OwnerWindows } from './owner-windows'
 import { pageReadingScript, type PageReading } from './page-scripts'
 import { PageRecorder } from './page-recorder'
 import { addressOf, forgetReports, saveReport } from './page-report'
 import { isSessionAddress } from '../core/session-address'
 import { cleanUserAgent, normalizeBrowserUrl, persistentPartition, siteOrigins, visitPartition } from './targets'
-import { UserBrowserWindow } from './user-window'
 import { ElectronVisitPage } from './visit-page'
+
+export { describeInstagramPublishRequest } from './instagram-publish-note'
 
 /** Size of the hidden agent window: sites lay out and test visibility against a real viewport, not 0 x 0. */
 const AGENT_VIEWPORT = { width: 1280, height: 900 }
@@ -20,10 +23,8 @@ interface AccountBrowser {
   /** The AI's pages that are open now: one for each running task and each call, every one with a window of its own. They share the account's session. */
   agentPages: Set<ElectronRawPage>
   partition: string
-  /** The owner's windows on the account's session (DEC-038): any number, none of them takes anything from the AI. */
-  userWindows: Set<UserBrowserWindow>
-  /** The one the owner used last: "Use the page I'm on" reads it. */
-  lastUsed: UserBrowserWindow | null
+  /** The owner's windows on the account's session (DEC-038). */
+  windows: OwnerWindows
   recorder: PageRecorder
 }
 
@@ -33,94 +34,16 @@ interface RequestDetails {
   method: string
   resourceType?: string
   webContentsId?: number
-  uploadData?: { bytes?: Buffer }[]
-}
-
-/**
- * Extracts purely structural Instagram publish metadata (path, optional GraphQL friendly name, and numeric caption
- * character length — NEVER the caption text or any token/cookie) from a POST body so we can distinguish client-side
- * empty captions from server-side caption stripping.
- */
-export function describeInstagramPublishRequest(url: string, method: string, uploadData?: { bytes?: Buffer }[]): string | null {
-  if (method.toUpperCase() !== 'POST') return null
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return null
-  }
-  const host = parsed.hostname.toLowerCase()
-  if (host !== 'instagram.com' && !host.endsWith('.instagram.com')) return null
-  const path = parsed.pathname
-  const isConfigure = /\/api\/v1\/(?:media\/configure|web\/create)\b/i.test(path)
-  const isGraphql = /^\/(?:api\/)?graphql\b/i.test(path)
-  if (!isConfigure && !isGraphql) return null
-
-  const raw = (uploadData ?? [])
-    .map((part) => (part.bytes ? part.bytes.toString('utf8') : ''))
-    .join('')
-    .slice(0, 65_536)
-
-  const findCaptionLen = (obj: unknown, depth = 0): number | null => {
-    if (depth > 8 || obj === null || typeof obj !== 'object') return null
-    if (Array.isArray(obj)) {
-      for (const item of obj) {
-        const hit = findCaptionLen(item, depth + 1)
-        if (hit !== null) return hit
-      }
-      return null
-    }
-    const rec = obj as Record<string, unknown>
-    for (const key of ['caption', 'caption_text']) {
-      if (typeof rec[key] === 'string') return rec[key].length
-    }
-    for (const val of Object.values(rec)) {
-      const hit = findCaptionLen(val, depth + 1)
-      if (hit !== null) return hit
-    }
-    return null
-  }
-
-  let friendly: string | null = null
-  let captionLen: number | null = null
-  const trimmed = raw.trim()
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try {
-      captionLen = findCaptionLen(JSON.parse(trimmed))
-    } catch {
-      // Fall through to form/regex parsing below.
-    }
-  }
-  if (captionLen === null && trimmed.length > 0) {
-    try {
-      const params = new URLSearchParams(trimmed)
-      friendly = params.get('fb_api_req_friendly_name')
-      const direct = params.get('caption') ?? params.get('caption_text')
-      if (direct !== null) {
-        captionLen = direct.length
-      } else {
-        const vars = params.get('variables')
-        if (vars) {
-          try {
-            captionLen = findCaptionLen(JSON.parse(vars))
-          } catch {
-            // Ignore malformed JSON variables.
-          }
-        }
-      }
-    } catch {
-      // Ignore malformed form bodies.
-    }
-  }
-  if (isGraphql && captionLen === null && (!friendly || !/(?:create|publish|configure|share|upload|media)/i.test(friendly))) {
-    return null
-  }
-  const safeFriendly = friendly ? ` friendly=${friendly.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)}` : ''
-  return `POST ${host}${path}${safeFriendly} captionLen=${captionLen === null ? 'missing' : captionLen}`
 }
 
 /** The kinds of request an owner's window makes in the background that can sign an account out or in (a fetch, a form post, a beacon). */
 const BACKGROUND_KINDS = new Set(['xhr', 'ping', 'other', 'subFrame'])
+
+/** What can be read on the page; empty where the page did not answer. */
+async function readPage(contents: WebContents): Promise<PageReading> {
+  const reading = (await contents.executeJavaScript(pageReadingScript()).catch(() => null)) as PageReading | null
+  return { title: reading?.title ?? '', alerts: reading?.alerts ?? [], text: reading?.text ?? '' }
+}
 
 /**
  * Electron implementation of the browser service (REQ-002, REQ-004, DEC-038).
@@ -156,9 +79,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
   /** Updates the toolbar language of every open account browser window live. */
   refreshLanguage(): void {
     const language = this.options.getLanguage?.() ?? 'en'
-    for (const entry of this.accounts.values()) {
-      for (const win of entry.userWindows) win.setLanguage(language)
-    }
+    for (const entry of this.accounts.values()) entry.windows.setLanguage(language)
   }
 
   session(account: Account): BrowserSession {
@@ -172,8 +93,9 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     const entry: AccountBrowser = {
       partition,
       agentPages: new Set(),
-      userWindows: new Set(),
-      lastUsed: null,
+      windows: new OwnerWindows(() => {
+        if (this.accounts.get(account.id) === entry) this.onUserWindowChange?.(account.id, 'closed')
+      }),
       recorder: new PageRecorder(
         () => Date.now(),
         () => this.pageHost(entry),
@@ -219,37 +141,21 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     const target = normalizeBrowserUrl(url ?? this.latestAgent(entry)?.currentUrl() ?? '')
     const tabId = `account-${account.id}`
 
-    const same = [...entry.userWindows].find((window) => window.focusAddress(target))
-    if (same) {
-      entry.lastUsed = same
-      return { tabId }
-    }
+    if (entry.windows.focusAddress(target)) return { tabId }
 
     this.configureSession(entry.partition)
-    const first = this.openWindows(entry) === 0
-    const window: UserBrowserWindow = new UserBrowserWindow({
+    const first = !entry.windows.anyOpen()
+    entry.windows.open({
       account: { label: account.label, identity: account.identity },
       partition: entry.partition,
       url: target,
       language: this.options.getLanguage?.() ?? 'en',
       onAddress: (address) => this.ownerAddress(entry, address, 'page'),
-      onTabCreated: (contents) => this.watchConsole(contents, entry.recorder),
-      onFocused: () => void (entry.lastUsed = window),
-      onClosed: () => {
-        entry.userWindows.delete(window)
-        if (entry.lastUsed === window) entry.lastUsed = null
-        if (this.openWindows(entry) === 0 && this.accounts.get(account.id) === entry) this.onUserWindowChange?.(account.id, 'closed')
-      }
+      onTabCreated: (contents) => this.watchConsole(contents, entry.recorder)
     })
-    entry.userWindows.add(window)
-    entry.lastUsed = window
     this.owners.set(entry.partition, entry)
     if (first) this.onUserWindowChange?.(account.id, 'opened')
     return { tabId }
-  }
-
-  private openWindows(entry: AccountBrowser): number {
-    return [...entry.userWindows].filter((window) => !window.isClosed()).length
   }
 
   /**
@@ -260,17 +166,9 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     if (isSessionAddress(address, use)) entry.session.noteIdentityActivity()
   }
 
-  /** The window of the owner's that was used last and is still open. */
-  private ownerWindow(entry: AccountBrowser | undefined): UserBrowserWindow | null {
-    if (!entry) return null
-    const open = [...entry.userWindows].filter((window) => !window.isClosed() && !window.siteContents().isDestroyed())
-    if (entry.lastUsed && open.includes(entry.lastUsed)) return entry.lastUsed
-    return open.at(-1) ?? null
-  }
-
   /** The page the account is on now: the owner's window used last while one is open, else the page the AI works in (none when it is idle). */
   private livePage(entry: AccountBrowser): { contents: WebContents; where: PageReport['where'] } | null {
-    const window = this.ownerWindow(entry)
+    const window = entry.windows.current()
     if (window) return { contents: window.siteContents(), where: 'owner_window' }
     const contents = this.latestAgent(entry)?.existingContents()
     return contents ? { contents, where: 'app_page' } : null
@@ -298,19 +196,20 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     const page = entry ? this.livePage(entry) : null
     if (!entry || !page) return null
     const { contents, where } = page
-    const reading = (await contents.executeJavaScript(pageReadingScript()).catch(() => null)) as PageReading | null
+    const reading = await readPage(contents)
     const image = await contents.capturePage().catch(() => null)
-    const png = image && !image.isEmpty() ? image.toPNG() : null
+    const drawn = image && !image.isEmpty() ? image : null
+    const png = drawn ? drawn.toPNG() : null
     const report: PageReport = {
       takenAt: new Date().toISOString(),
       where,
       address: addressOf(contents.getURL()),
-      title: reading?.title ?? '',
-      alerts: reading?.alerts ?? [],
-      text: reading?.text ?? '',
+      title: reading.title,
+      alerts: reading.alerts,
+      text: reading.text,
       requests: entry.recorder.recentRequests(),
       consoleErrors: entry.recorder.consoleErrors(),
-      screenshot: png && image ? image.resize({ width: Math.min(image.getSize().width, 1000) }).toDataURL() : null,
+      screenshot: drawn ? drawn.resize({ width: Math.min(drawn.getSize().width, 1000) }).toDataURL() : null,
       savedAs: null
     }
     if (this.options.diagnosticsDir) report.savedAs = await saveReport(this.options.diagnosticsDir, account.id, report, png)
@@ -322,7 +221,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
    * the page. Null when no window is open. Windows are tracked by focus, so there is always one page the owner is on, and `tabs` stays unset.
    */
   async ownerPage(account: Account): Promise<OwnerPage | null> {
-    const window = this.ownerWindow(this.accounts.get(account.id))
+    const window = this.accounts.get(account.id)?.windows.current()
     if (!window) return null
     const contents = window.siteContents()
     return { url: contents.getURL(), title: contents.getTitle() }
@@ -330,13 +229,12 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
 
   /** True while at least one window of the owner's on this account is open. */
   hasUserWindow(account: Account): boolean {
-    const entry = this.accounts.get(account.id)
-    return entry !== undefined && this.openWindows(entry) > 0
+    return this.accounts.get(account.id)?.windows.anyOpen() ?? false
   }
 
   /** Brings the owner's window used last to the front. False when none is open. */
   showUserWindow(account: Account): boolean {
-    const window = this.ownerWindow(this.accounts.get(account.id))
+    const window = this.accounts.get(account.id)?.windows.current()
     if (!window) return false
     window.focus()
     return true
@@ -344,7 +242,7 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
 
   /** Closes every window of the owner's on the account, without a prompt. */
   closeUserWindow(account: Account): void {
-    for (const window of [...(this.accounts.get(account.id)?.userWindows ?? [])]) window.destroy()
+    this.accounts.get(account.id)?.windows.closeAll()
   }
 
   /** Lets go of the account's windows and the AI's pages without erasing its session (the account moves to the other browser, DEC-026). */
@@ -435,22 +333,10 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     // Also a notification (it cannot change a request): what the owner's windows ask the site for in the background, so a sign-out or an
     // account switch that is a request and not a page is seen as well (DEC-038). The AI's own page is not listened to.
     ses.webRequest.onSendHeaders((details: RequestDetails) => this.ownerRequest(partition, details))
-    // Read-only structural diagnostics for Instagram publish POSTs (only numeric captionLen, never user text).
-    if (typeof ses.webRequest.onBeforeRequest === 'function') {
-      ses.webRequest.onBeforeRequest(
-        { urls: ['https://*.instagram.com/api/v1/media/configure/*', 'https://*.instagram.com/api/v1/web/create/*', 'https://*.instagram.com/api/graphql*', 'https://*.instagram.com/graphql*'] },
-        (details: RequestDetails, callback: (resp: Record<string, unknown>) => void) => {
-          try {
-            const note = describeInstagramPublishRequest(details.url, details.method, details.uploadData)
-            const accountId = note ? this.accountIdForPartition(partition) : null
-            if (note && accountId) this.onPageNote?.(accountId, note)
-          } catch {
-            // Never block or interfere with network requests.
-          }
-          callback({})
-        }
-      )
-    }
+    watchInstagramPublishes(ses, (note) => {
+      const accountId = this.accountIdForPartition(partition)
+      if (accountId) this.onPageNote?.(accountId, note)
+    })
   }
 
   private accountIdForPartition(partition: string): string | null {
@@ -463,7 +349,6 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
   private ownerRequest(partition: string, details: RequestDetails): void {
     const entry = this.owners.get(partition)
     if (!entry || details.webContentsId === undefined || !BACKGROUND_KINDS.has(details.resourceType ?? '')) return
-    const ownerWindow = [...entry.userWindows].some((window) => !window.isClosed() && !window.siteContents().isDestroyed() && window.siteContents().id === details.webContentsId)
-    if (ownerWindow) this.ownerAddress(entry, details.url, 'request')
+    if (entry.windows.shows(details.webContentsId)) this.ownerAddress(entry, details.url, 'request')
   }
 }

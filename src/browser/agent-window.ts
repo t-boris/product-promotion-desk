@@ -1,7 +1,7 @@
 // The window the AI's page lives in: one page, out of the owner's sight until it is shown to them. Used by the pages of accounts and by the visit to a
 // website for a video, which differ in size and in what the page may do.
 
-import { BaseWindow, WebContentsView, type BaseWindowConstructorOptions, type WebPreferences } from 'electron'
+import { BaseWindow, WebContentsView, type BaseWindowConstructorOptions, type WebContents, type WebPreferences } from 'electron'
 import type { AgentSurface } from './agent-page'
 
 /**
@@ -52,6 +52,49 @@ export interface AgentWindowOptions {
 }
 
 /**
+ * If the window was previously ghosted and re-revealed, macOS AppKit can drop a same-tick setOpacity(1); this re-asserts opacity 1 (and focus if lost)
+ * a tick later, so the window can never stay invisible.
+ */
+function assertSeen(win: BaseWindow, contents: WebContents, focus: boolean): void {
+  if (win.isDestroyed()) return
+  const stuckHidden = typeof win.getOpacity === 'function' && win.getOpacity() < 1
+  if (stuckHidden) win.setOpacity(1)
+  const needsFocus = focus && (stuckHidden || (typeof win.isFocused === 'function' && !win.isFocused()))
+  if (needsFocus && !contents.isDestroyed()) {
+    win.moveTop()
+    win.focus()
+    contents.focus()
+  }
+}
+
+/** One thing to do a moment later: asking again replaces what was waiting. */
+function laterOnce(): { ask(run: () => void, ms: number): void; cancel(): void } {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const cancel = (): void => {
+    if (timer) clearTimeout(timer)
+    timer = null
+  }
+  const ask = (run: () => void, ms: number): void => {
+    cancel()
+    timer = setTimeout(() => {
+      timer = null
+      run()
+    }, ms)
+    timer.unref?.()
+  }
+  return { ask, cancel }
+}
+
+/** What the page may not do: make a sound, open windows, or leave the web. */
+function restrict(contents: WebContents): void {
+  contents.setAudioMuted(true)
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  contents.on('will-navigate', (event, url) => {
+    if (!/^https?:\/\//.test(url)) event.preventDefault()
+  })
+}
+
+/**
  * A page in a window of its own that starts out of sight (`ghost`). BaseWindow (not BrowserWindow) keeps it out of
  * BrowserWindow.getAllWindows(), which the main process uses to tell whether an application window is open.
  */
@@ -73,22 +116,16 @@ export function openAgentWindow(options: AgentWindowOptions): AgentSurface {
   if (!options.visible) hide()
 
   const contents = view.webContents
-  let revealTimer: ReturnType<typeof setTimeout> | null = null
+  const check = laterOnce()
   const dispose = (): void => {
-    if (revealTimer) {
-      clearTimeout(revealTimer)
-      revealTimer = null
-    }
+    check.cancel()
     if (!contents.isDestroyed()) contents.close()
     if (!win.isDestroyed()) win.destroy()
   }
   // The owner may close the window they watch the AI in: it only goes out of sight (it keeps drawing), the page and the AI's work go on.
   win.on('close', (event: { preventDefault(): void }) => {
     event.preventDefault()
-    if (revealTimer) {
-      clearTimeout(revealTimer)
-      revealTimer = null
-    }
+    check.cancel()
     hide()
   })
   const reveal = (focus: boolean, what?: string): void => {
@@ -98,28 +135,9 @@ export function openAgentWindow(options: AgentWindowOptions): AgentSurface {
     options.onSeen?.(true)
     seen(win, focus)
     if (focus && !contents.isDestroyed()) contents.focus()
-    // If the window was previously ghosted and re-revealed, macOS AppKit can drop a same-tick setOpacity(1);
-    // re-assert opacity 1 (and focus if lost) after a tick so the window can never stay invisible.
-    if (revealTimer) clearTimeout(revealTimer)
-    revealTimer = setTimeout(() => {
-      revealTimer = null
-      if (win.isDestroyed()) return
-      const stuckHidden = typeof win.getOpacity === 'function' && win.getOpacity() < 1
-      if (stuckHidden) win.setOpacity(1)
-      const needsFocus = focus && (stuckHidden || (typeof win.isFocused === 'function' && !win.isFocused()))
-      if (needsFocus && !contents.isDestroyed()) {
-        win.moveTop()
-        win.focus()
-        contents.focus()
-      }
-    }, 60)
-    revealTimer.unref?.()
+    check.ask(() => assertSeen(win, contents, focus), 60)
   }
-  contents.setAudioMuted(true)
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  contents.on('will-navigate', (event, url) => {
-    if (!/^https?:\/\//.test(url)) event.preventDefault()
-  })
+  restrict(contents)
   // A crashed page is dropped; the next operation creates a fresh one.
   contents.on('render-process-gone', dispose)
   return { contents, dispose, reveal }

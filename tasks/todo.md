@@ -2749,3 +2749,16 @@ Order that is held everywhere: request -> (site) -> script -> visuals -> sign-of
 - [x] AI video 173 of 179: a real public site (Wikipedia) was walked and recorded out of sight with both engines, 1080 x 1920; a step that cannot be done ends the visit with its reason and keeps the recording. The colours of screenshots in the finished video are right (BT.709).
 - [x] Customer research 15 of 15.
 - [ ] Left for the owner: real notifications, real Gmail, the eye and the ear on a finished video, open decisions, a whole paid video.
+
+## Code quality: the 63 batches (1.14.3, 2026-12-24)
+
+- [x] Batches 1-11: failures that were swallowed are said in the log; an unreadable password file is kept aside instead of being overwritten.
+- [x] Batches 12-63: functions, classes, files, nesting and parameters brought under the limits, one owner per file, each group compared with the version before by a second reader.
+
+### Review
+- By MarkView's own count 1868 -> 35. What is left: 3 previews of a feature another session is making, 1 preview script, 3 files marked by how often they change, about 20 places where the tool misreads a quote, a backtick or `//` inside a regular expression or a text, and a few flat tables.
+- The tests keep their names and count. Every screen was opened in 1.14.2 and in the new build on the same copy of the data (425 views): the same texts and controls, no error.
+- Not tried live after the split: a real publication, a real letter, a paid video. They are covered by tests and by the comparison only.
+- Fixed on the way: "Prepare a post that answers it" stayed off when the words loaded before the channels.
+- [ ] `tasks/suspected-bugs.md`: old suspicions, to be reproduced and fixed.
+- [ ] Install with the owner at the Mac (Keychain asks after every install).

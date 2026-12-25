@@ -1,9 +1,7 @@
-import { useCallback, useLayoutEffect, useState } from 'react'
+import { useCallback, useLayoutEffect, useState, type ComponentProps } from 'react'
 import { platformLabel } from '../../../../shared/post-format'
-import type { Id, PostGroupCard, PostGroupOutcome, PostGroupResult, PostVersion } from '../../../../shared/types'
-import { call } from '../../hooks'
-import { channelHref } from '../../route'
-import { Badge, Button, Card, ConfirmAction, ErrorNote, Field, Hint, formatTime, useMainVariant } from '../../ui'
+import type { Id, PostGroupCard, PostVersion } from '../../../../shared/types'
+import { Badge, Button, Card, ConfirmAction, ErrorNote, Hint, formatTime, useMainVariant } from '../../ui'
 import { LOCKED_STATES } from './labels'
 import {
   BUSY_WORD,
@@ -12,40 +10,26 @@ import {
   channelCount,
   groupMain,
   groupRemovalQuestion,
-  groupScheduleHint,
-  groupScheduleReason,
   groupStamp,
   groupTitle,
   hasWarnings,
-  missingSlotChannels,
   openVersions,
   reasonBeside,
   resultsHeadline,
-  scheduleAllBlocker,
-  scheduleAllLabel,
   sendAllLabel,
   sendBlocker,
-  seenOf,
-  spreadBlocker,
-  spreadPartialNote,
-  spreadSlotsLabel,
   startOverQuestion,
   stepBlocker,
   stepLabel,
   versionLabel,
   wayLine,
-  type GroupStep,
-  type ReportedStep
+  type GroupMain,
+  type GroupState
 } from './post-group'
+import { PostGroupSchedule } from './PostGroupSchedule'
 import { removalWords } from './removal-words'
 import { ReviewCard } from './ReviewCard'
-
-/** What a step reported, kept with the group as it was when it reported (`groupStamp`): once a version changes the report is about a group that no longer is. */
-interface Report {
-  step: ReportedStep
-  results: PostGroupResult[]
-  stamp: string
-}
+import { useGroupSteps, type GroupSteps, type Report } from './use-group-steps'
 
 /**
  * "One post, several channels" (DEC-032): the groups of the product, each as a card with its steps and, under it, its versions as ordinary
@@ -68,9 +52,8 @@ export function PostGroupSection({ groups, error, isOwner, onMainAction }: { gro
 
 export function PostGroupBox({ card, primaryAction, onMainAction }: { card: PostGroupCard; primaryAction: boolean; onMainAction: (id: Id, offering: boolean) => void }) {
   const { group, versions } = card
-  const [work, setWork] = useState<{ step: GroupStep | null; error: string | null }>({ step: null, error: null })
-  const [report, setReport] = useState<Report | null>(null)
-  const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<Id>>(() => new Set())
+  const steps = useGroupSteps(group.id, versions)
+  const { unsavedIds, onDirty } = useUnsavedVersions()
   const [scheduleAt, setScheduleAt] = useState('')
   const resting = useMainVariant()
 
@@ -81,152 +64,21 @@ export function PostGroupBox({ card, primaryAction, onMainAction }: { card: Post
     return () => onMainAction(group.id, false)
   }, [group.id, offers, onMainAction])
 
-  // The versions are ordinary cards that own their editors; each says when it holds changes that are not saved.
-  const onDirty = useCallback((id: Id, on: boolean) => {
-    setUnsavedIds((prev) => {
-      if (prev.has(id) === on) return prev
-      const next = new Set(prev)
-      if (on) next.add(id)
-      else next.delete(id)
-      return next
-    })
-  }, [])
-
-  const working = work.step !== null
-  const state = { working, unsaved: versions.filter((v) => unsavedIds.has(v.card.opportunity.id)).map((v) => versionLabel(v.card)) }
-  const approveBlock = stepBlocker(state)
-  const sendBlock = sendBlocker(versions, state)
-  const scheduleBlock = scheduleAllBlocker(versions, state, scheduleAt)
-  const spreadBlock = spreadBlocker(versions, state)
-  const scheduleReason = groupScheduleReason(scheduleBlock, spreadBlock)
-  const missingSlots = missingSlotChannels(versions)
-  const partialSlotsNote = spreadPartialNote(versions)
-  const reason = reasonBeside(approveBlock, sendBlock)
-  const open = openVersions(versions)
-  const filled = primaryAction && resting === 'primary'
-  // The group deletes as a post does: the same word.
-  const removal = removalWords('standalone').label
-  const stamp = groupStamp(versions)
-
-  /** One step of the group: its words while it runs, its report when it is done, its refusal when it failed. The rest of the screen stays usable. */
-  async function run(step: GroupStep, doStep: () => Promise<PostGroupOutcome | null>): Promise<void> {
-    setWork({ step, error: null })
-    setReport(null)
-    try {
-      const outcome = await doStep()
-      if (outcome && step !== 'remove') setReport({ step, results: outcome.results, stamp: groupStamp(outcome.card.versions) })
-      setWork({ step: null, error: null })
-    } catch (e) {
-      setWork({ step: null, error: e instanceof Error ? e.message : String(e) })
-    }
-  }
-  const adapt = (): Promise<void> => run('adapt', () => call('postGroups.adapt', { id: group.id }))
-  const startOver = (opportunityId: Id): Promise<void> => run('adapt', () => call('postGroups.adapt', { id: group.id, opportunityIds: [opportunityId], force: true }))
-  // What the owner approves or schedules is what is on the screen: the draft of each version as these cards show it.
-  const approve = (): Promise<void> => run('approve', () => call('postGroups.approve', { id: group.id, seen: seenOf(versions) }))
-  const scheduleAll = (): Promise<void> => run('schedule', () => call('postGroups.schedule', { id: group.id, at: new Date(scheduleAt).toISOString(), seen: seenOf(versions) }))
-  const spreadSlots = (): Promise<void> => run('spread', () => call('postGroups.enqueue', { id: group.id, seen: seenOf(versions) }))
-  const send = (): Promise<void> => run('send', () => call('postGroups.sendAll', { id: group.id }))
-  const remove = (): Promise<void> =>
-    run('remove', async () => {
-      await call('postGroups.remove', { id: group.id })
-      return null
-    })
-
-  const approveButton = (
-    <Button variant={main === 'approve' && filled ? 'primary' : 'secondary'} onClick={() => void approve()} disabled={working || approveBlock !== null} data-testid="group-approve">
-      {work.step === 'approve' ? BUSY_WORD.approve : approveAllLabel(versions)}
-    </Button>
-  )
-  const sendButton = (
-    <Button variant={main === 'send' && filled ? 'primary' : 'secondary'} onClick={() => void send()} disabled={working || sendBlock !== null} data-testid="group-send">
-      {work.step === 'send' ? BUSY_WORD.send : sendAllLabel(versions)}
-    </Button>
-  )
+  const working = steps.running !== null
+  const state: GroupState = { working, unsaved: versions.filter((v) => unsavedIds.has(v.card.opportunity.id)).map((v) => versionLabel(v.card)) }
 
   return (
     <div className="post-group" data-testid={`post-group-${group.id}`}>
       <Card className="post-group-card">
-        <div className="post-group-head">
-          <div className="post-group-title">
-            <strong data-testid="group-title">{groupTitle(group)}</strong>
-            <Badge tone="info">{channelCount(versions.length)}</Badge>
-          </div>
-          <span className="post-group-when">{formatTime(group.createdAt)}</span>
-        </div>
+        <GroupHead card={card} />
         <div className="review-body">
-          {work.step !== null && (
-            <p className="hint strong group-step" role="status" data-testid="group-step">
-              {stepLabel(work.step, versions)}
-            </p>
-          )}
-          <ErrorNote error={work.error} />
-          {report?.stamp === stamp && <GroupReport report={report} />}
+          <GroupProgress steps={steps} versions={versions} />
           {main === null ? (
             <Hint data-testid="group-done">Nothing is left to approve or send here.</Hint>
           ) : (
             <>
-              <div className="schedule group-schedule" data-testid="group-schedule">
-                <Field label="Schedule approved versions" hint={groupScheduleHint(versions)}>
-                  <div className="schedule-row">
-                    <input
-                      className="input schedule-input"
-                      type="datetime-local"
-                      value={scheduleAt}
-                      onChange={(e) => setScheduleAt(e.target.value)}
-                      disabled={working}
-                      data-testid="group-schedule-input"
-                    />
-                    <Button variant="secondary" onClick={() => void scheduleAll()} disabled={working || scheduleBlock !== null} data-testid="group-schedule-all">
-                      {work.step === 'schedule' ? BUSY_WORD.schedule : scheduleAllLabel(versions)}
-                    </Button>
-                    <Button variant="secondary" onClick={() => void spreadSlots()} disabled={working || spreadBlock !== null} data-testid="group-spread-slots">
-                      {work.step === 'spread' ? BUSY_WORD.spread : spreadSlotsLabel(versions)}
-                    </Button>
-                  </div>
-                </Field>
-                {scheduleReason && (
-                  <div className="muted small" data-testid="group-schedule-reason">
-                    {scheduleReason}
-                  </div>
-                )}
-                {missingSlots.length > 0 && (
-                  <div className="muted small group-missing-slots" data-testid="group-missing-slots">
-                    {partialSlotsNote && <span>{partialSlotsNote} </span>}
-                    {missingSlots.map((ch, idx) => (
-                      <span key={ch.channelId}>
-                        {idx > 0 ? ' · ' : ''}
-                        <a href={channelHref(ch.channelId, 'settings')}>Add posting times for {ch.label}</a>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="review-actions" data-testid="group-buttons">
-                <div className="review-actions-main">
-                  {reason && (
-                    <span className="muted small" data-testid="group-reason">
-                      {reason}
-                    </span>
-                  )}
-                  <Button variant="secondary" icon="sparkles" onClick={() => void adapt()} disabled={working || approveBlock !== null} data-testid="group-adapt">
-                    {work.step === 'adapt' ? BUSY_WORD.adapt : 'Adapt with AI'}
-                  </Button>
-                  {main === 'approve' ? (
-                    <>
-                      {sendButton}
-                      {approveButton}
-                    </>
-                  ) : (
-                    sendButton
-                  )}
-                </div>
-                {open.length > 0 && (
-                  <div className="review-actions-side">
-                    <ConfirmAction label={removal} variant="quiet" className="danger" question={groupRemovalQuestion} confirmLabel={removal} onConfirm={remove} disabled={working} testId="group-delete" confirmTestId="group-delete-confirm" />
-                  </div>
-                )}
-              </div>
+              <PostGroupSchedule versions={versions} state={state} steps={steps} scheduleAt={scheduleAt} onScheduleAt={setScheduleAt} />
+              <GroupButtons versions={versions} state={state} steps={steps} main={main} filled={primaryAction && resting === 'primary'} />
             </>
           )}
         </div>
@@ -241,10 +93,98 @@ export function PostGroupBox({ card, primaryAction, onMainAction }: { card: Post
             onDirty={onDirty}
             frozen={working}
             tags={<VersionTags version={version} />}
-            notes={<VersionNotes version={version} disabled={working} onStartOver={() => void startOver(version.card.opportunity.id)} />}
+            notes={<VersionNotes version={version} disabled={working} onStartOver={() => void steps.startOver(version.card.opportunity.id)} />}
           />
         ))}
       </div>
+    </div>
+  )
+}
+
+/** The name of the group, how many channels it goes to, and when it was made. */
+function GroupHead({ card }: { card: PostGroupCard }) {
+  return (
+    <div className="post-group-head">
+      <div className="post-group-title">
+        <strong data-testid="group-title">{groupTitle(card.group)}</strong>
+        <Badge tone="info">{channelCount(card.versions.length)}</Badge>
+      </div>
+      <span className="post-group-when">{formatTime(card.group.createdAt)}</span>
+    </div>
+  )
+}
+
+/** The versions are ordinary cards that own their editors; each says when it holds changes that are not saved. */
+function useUnsavedVersions(): { unsavedIds: ReadonlySet<Id>; onDirty: (id: Id, on: boolean) => void } {
+  const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<Id>>(() => new Set())
+  const onDirty = useCallback((id: Id, on: boolean) => {
+    setUnsavedIds((prev) => {
+      if (prev.has(id) === on) return prev
+      const next = new Set(prev)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  return { unsavedIds, onDirty }
+}
+
+/** The step that is running, in words; why the last one failed; and what the last one reported, while the group is still as it left it. */
+function GroupProgress({ steps, versions }: { steps: GroupSteps; versions: readonly PostVersion[] }) {
+  const { running, error, report } = steps
+  return (
+    <>
+      {running !== null && (
+        <p className="hint strong group-step" role="status" data-testid="group-step">
+          {stepLabel(running, versions)}
+        </p>
+      )}
+      <ErrorNote error={error} />
+      {report?.stamp === groupStamp(versions) && <GroupReport report={report} />}
+    </>
+  )
+}
+
+/** The button of one step of the group; while that step runs, the button says so. */
+function StepButton({ step, running, label, ...button }: { step: GroupMain | 'adapt'; running: GroupSteps['running']; label: string } & Omit<ComponentProps<typeof Button>, 'children'>) {
+  return <Button {...button}>{running === step ? BUSY_WORD[step] : label}</Button>
+}
+
+/** The buttons of the group: "Adapt with AI", "Send all now", "Approve all" while something waits for it, and "Delete". `filled`: the main one is the screen's filled button. */
+function GroupButtons({ versions, state, steps, main, filled }: { versions: readonly PostVersion[]; state: GroupState; steps: GroupSteps; main: GroupMain; filled: boolean }) {
+  const approveBlock = stepBlocker(state)
+  const sendBlock = sendBlocker(versions, state)
+  const reason = reasonBeside(approveBlock, sendBlock)
+  // The group deletes as a post does: the same word.
+  const removal = removalWords('standalone').label
+  const variantOf = (action: GroupMain): 'primary' | 'secondary' => (main === action && filled ? 'primary' : 'secondary')
+
+  const sendButton = (
+    <StepButton step="send" running={steps.running} label={sendAllLabel(versions)} variant={variantOf('send')} onClick={() => void steps.send()} disabled={state.working || sendBlock !== null} data-testid="group-send" />
+  )
+  return (
+    <div className="review-actions" data-testid="group-buttons">
+      <div className="review-actions-main">
+        {reason && (
+          <span className="muted small" data-testid="group-reason">
+            {reason}
+          </span>
+        )}
+        <StepButton step="adapt" running={steps.running} label="Adapt with AI" variant="secondary" icon="sparkles" onClick={() => void steps.adapt()} disabled={state.working || approveBlock !== null} data-testid="group-adapt" />
+        {main === 'approve' ? (
+          <>
+            {sendButton}
+            <StepButton step="approve" running={steps.running} label={approveAllLabel(versions)} variant={variantOf('approve')} onClick={() => void steps.approve()} disabled={state.working || approveBlock !== null} data-testid="group-approve" />
+          </>
+        ) : (
+          sendButton
+        )}
+      </div>
+      {openVersions(versions).length > 0 && (
+        <div className="review-actions-side">
+          <ConfirmAction label={removal} variant="quiet" className="danger" question={groupRemovalQuestion} confirmLabel={removal} onConfirm={steps.remove} disabled={state.working} testId="group-delete" confirmTestId="group-delete-confirm" />
+        </div>
+      )}
     </div>
   )
 }

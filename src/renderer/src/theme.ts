@@ -4,6 +4,8 @@
 // the core, so the last confirmed value is also kept in the browser's own storage as a hint: it is applied at once when the script starts,
 // then the core is asked and the page follows what it says (and again on every change of the settings, from this window, another window or
 // the web access). With no storage, or no answer yet, the page follows macOS and stands still, which is how the application always looked.
+import { noteProblem } from '../../shared/problems'
+import { remember } from './remember'
 import { useSyncExternalStore } from 'react'
 import { animationStateOf, appearanceOf, applyThemeAttributes, type AnimationState, type AppearanceSettings } from '../../shared/themes'
 import { transport } from './transport'
@@ -38,11 +40,7 @@ function readHint(): AppearanceSettings {
 }
 
 function writeHint(settings: AppearanceSettings): void {
-  try {
-    localStorage.setItem(HINT_KEY, JSON.stringify(settings))
-  } catch {
-    // The hint only saves a flash on the next start.
-  }
+  remember(() => localStorage, HINT_KEY, JSON.stringify(settings))
 }
 
 function show(settings: AppearanceSettings): void {
@@ -68,8 +66,9 @@ export function adoptSettings(settings: unknown): void {
 export async function refreshAppearance(): Promise<void> {
   try {
     adoptSettings(await transport.invoke('app.settings.get', undefined))
-  } catch {
+  } catch (error) {
     // The core did not answer: what is shown stays.
+    noteProblem('window', 'The appearance was not read again', error)
   }
 }
 

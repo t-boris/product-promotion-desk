@@ -13,18 +13,15 @@ export function listHistory(core: Core, limit?: number): HistoryEntry[] {
   const size = Math.min(Math.max(Math.trunc(limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT)
   const rows = core.db.prepare('SELECT * FROM send_actions ORDER BY attempted_at DESC, rowid DESC LIMIT ?').all(size) as Record<string, unknown>[]
   const entries: HistoryEntry[] = []
+  const labels = new Map(core.repos.listAccounts().map((account) => [account.id, account.label]))
   for (const row of rows) {
     const action = mapAction(row)
     try {
       const opportunity = core.repos.opportunity(action.opportunityId)
       const draft = core.repos.draft(action.draftId)
       const channel = core.repos.channel(opportunity.channelId)
-      let accountLabel = '(removed account)'
-      try {
-        accountLabel = core.repos.account(action.accountId).label
-      } catch {
-        // The account was removed after the send; the row stays as evidence.
-      }
+      // An account removed after the send leaves the row as evidence.
+      const accountLabel = labels.get(action.accountId) ?? '(removed account)'
       entries.push({ action, opportunity, draft, channelTarget: channelDisplayName(channel), accountLabel })
     } catch (error) {
       core.log.warn('history', `Skipped action ${action.id}: ${error instanceof Error ? error.message : String(error)}`)

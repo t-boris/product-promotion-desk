@@ -219,6 +219,12 @@ function cleanPermalink(raw: string | null, baseHost: string): string | null {
   }
 }
 
+/** The address of the matched post, or the page it was seen on under an id made of its text when the post shows no usable link. */
+function publishedRef(hit: BrowserPostHit, destination: string, baseHost: string): PublishedRef {
+  const permalink = cleanPermalink(hit.permalink, baseHost)
+  return { url: permalink ?? destination, externalId: permalink ?? fallbackExternalId(baseHost, destination, hit.matchedNeedle) }
+}
+
 /**
  * Evaluates candidate post hits from a browser profile/feed page against `floorMs` (earliest valid creation time).
  * Rejects any hit with an explicit timestamp older than `floorMs`; accepts fresh timestamped matches, or
@@ -242,28 +248,21 @@ export function pickFreshBrowserPost(
     const exactMs = hit.isoTimes.map(parseExactTimestampMs).filter((ms): ms is number => ms !== null)
     if (exactMs.length > 0) {
       if (Math.min(...exactMs) < floorMs) continue
-      const url = cleanPermalink(hit.permalink, baseHost) ?? destination
-      const externalId = cleanPermalink(hit.permalink, baseHost) ?? fallbackExternalId(baseHost, destination, hit.matchedNeedle)
-      return { url, externalId }
+      return publishedRef(hit, destination, baseHost)
     }
 
     // 2) Full date+time labels ("November 29 at 2:24 AM", "Today at 2:24 AM") are also authoritative.
     const labelMs = hit.timeLabels.map((lbl) => parseLabelTimestampMs(lbl, now)).filter((ms): ms is number => ms !== null)
     if (labelMs.length > 0) {
       if (Math.min(...labelMs) < floorMs) continue
-      const url = cleanPermalink(hit.permalink, baseHost) ?? destination
-      const externalId = cleanPermalink(hit.permalink, baseHost) ?? fallbackExternalId(baseHost, destination, hit.matchedNeedle)
-      return { url, externalId }
+      return publishedRef(hit, destination, baseHost)
     }
 
     // 3) Relative timestamps ("Just now", "2m", "1h", "Yesterday", "3d").
     const ages = hit.timeLabels.map(parseRelativeAgeSeconds).filter((sec): sec is number => sec !== null)
     if (ages.length > 0) {
-      const freshest = Math.min(...ages)
-      if (freshest > maxAgeSec) continue
-      const url = cleanPermalink(hit.permalink, baseHost) ?? destination
-      const externalId = cleanPermalink(hit.permalink, baseHost) ?? fallbackExternalId(baseHost, destination, hit.matchedNeedle)
-      return { url, externalId }
+      if (Math.min(...ages) > maxAgeSec) continue
+      return publishedRef(hit, destination, baseHost)
     }
 
     // 4) Obfuscated timestamps (common on desktop Facebook): allow a top-3 match with zero older-date markers
@@ -271,9 +270,7 @@ export function pickFreshBrowserPost(
     const ageMs = nowMs - floorMs
     const strongEnough = hit.matchedNeedle.length >= 20 ? ageMs <= 12 * 3600_000 : hit.matchedNeedle.length >= 12 && ageMs <= 30 * 60_000
     if (hit.index < 3 && strongEnough && !hasOlderDateMarker(hit.timeLabels, now)) {
-      const url = cleanPermalink(hit.permalink, baseHost) ?? destination
-      const externalId = cleanPermalink(hit.permalink, baseHost) ?? fallbackExternalId(baseHost, destination, hit.matchedNeedle)
-      return { url, externalId }
+      return publishedRef(hit, destination, baseHost)
     }
   }
   return null

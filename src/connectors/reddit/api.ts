@@ -25,6 +25,7 @@ import {
   type RedditInboxEntry,
   type RedditPost
 } from './mapping'
+import { MoreCommentsReading, POST_ID } from './more-comments'
 
 function isRedditUrl(url: string): boolean {
   try {
@@ -43,7 +44,6 @@ export async function ensureRedditOrigin(page: BrowserPage, fallbackUrl: string)
 export type ApiOutcome<T> = { ok: true; value: T } | { ok: false; status: number; reason: string }
 
 const USERNAME = /^[A-Za-z0-9_-]{3,20}$/
-const POST_ID = /^[a-z0-9]{1,12}$/i
 const SUBREDDIT_NAME = /^[A-Za-z0-9_]{2,21}$/
 
 /** Longest stretch of a site's own words that is shown: it ends up in the owner's table, the log and, for a refused ability, a prompt. */
@@ -165,54 +165,19 @@ export class RedditApi {
    * 100 ids, and an id the site leaves out of its answer is not asked for again and does not make the read incomplete.
    */
   async expandMore(postFullname: string, moreIds: string[], postPermalink: string, maxRequests = 3, strict = false): Promise<MappedComments> {
-    const out: MappedComments = { comments: [], moreIds: [], removedIds: [], skipped: 0, incomplete: false }
-    const removed = new Set<string>()
-    const delivered = new Set<string>()
-    const unique = [...new Set(moreIds)]
-    const pending = unique.filter((id) => POST_ID.test(id))
-    if (pending.length < unique.length) out.incomplete = true // ids that cannot be requested at all
-    for (let call = 0; call < maxRequests && pending.length > 0; call += 1) {
-      const batch = pending.splice(0, 100)
+    const reading = new MoreCommentsReading(moreIds, strict)
+    for (let call = 0; call < maxRequests && reading.hasPending; call += 1) {
+      const batch = reading.nextBatch()
       const res = await this.get(
         `/api/morechildren.json?api_type=json&raw_json=1&link_id=${postFullname}&children=${batch.join(',')}`
       )
       if (res.status !== 200) {
-        pending.unshift(...batch) // not read: must stay visible as unread
+        reading.putBack(batch)
         break
       }
-      const mapped = mapMoreChildren(res.json, postPermalink, strict)
-      if (mapped.incomplete) out.incomplete = true
-      for (const id of mapped.removedIds) {
-        if (!removed.has(id)) {
-          removed.add(id)
-          out.removedIds.push(id)
-        }
-        delivered.add(id.replace(/^t1_/, ''))
-      }
-      out.skipped += mapped.skipped
-      if (!strict) {
-        out.comments.push(...mapped.comments)
-        pending.push(...mapped.moreIds.filter((id) => POST_ID.test(id)))
-        continue
-      }
-      for (const comment of mapped.comments) {
-        const prior = out.comments.findIndex((item) => item.externalId === comment.externalId)
-        if (prior >= 0) out.comments[prior] = comment
-        else out.comments.push(comment)
-        delivered.add(comment.externalId.replace(/^t1_/, ''))
-      }
-      if (mapped.moreIds.some((id) => !POST_ID.test(id))) out.incomplete = true
-      // A successful response may silently omit requested IDs. Retry missing IDs
-      // within the existing request budget, retaining every unaccounted-for ID.
-      const unread = [...batch, ...mapped.moreIds].filter((id) => POST_ID.test(id) && !delivered.has(id))
-      pending.push(...unread)
-      const remaining = [...new Set(pending)].filter((id) => !delivered.has(id))
-      pending.splice(0, pending.length, ...remaining)
+      reading.take(batch, mapMoreChildren(res.json, postPermalink, strict))
     }
-    out.moreIds = pending
-    if (pending.length > 0) out.incomplete = true
-    if (strict) out.comments = out.comments.filter((comment) => !removed.has(comment.externalId))
-    return out
+    return reading.result()
   }
 
   /**

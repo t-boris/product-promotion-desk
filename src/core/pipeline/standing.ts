@@ -2,9 +2,9 @@
 // from what the site showed a moment after the press, so it has to look again. Only a platform whose connector can read it is checked
 // (`Connector.readStanding`); a read that fails or cannot tell changes nothing but the time of the look.
 
-import type { Id, PostStanding, SendAction } from '../../shared/types'
+import type { CommunityNotice, Id, PostStanding, SendAction } from '../../shared/types'
 import type { Core } from '../core'
-import { TakeoverError } from '../ports'
+import { TakeoverError, type StandingReading } from '../ports'
 import type { StandingChange } from '../services'
 import type { FlowStore } from './store'
 import { STANDING_WINDOW_MS } from '../../shared/standing'
@@ -36,6 +36,12 @@ export function standingDue(action: SendAction, nowMs: number): boolean {
 /** Whether a change of standing is worth telling the owner: a post that was taken down, or one that came back. */
 export function worthTelling(from: PostStanding | null, to: PostStanding): boolean {
   return to === 'removed' || (from === 'removed' && to === 'live')
+}
+
+/** The community's words belong to a removal: a post that is up again has none, and a look that could not read them keeps what was read before. */
+function noticeToKeep(action: SendAction, reading: StandingReading): CommunityNotice | null {
+  if (reading.state !== 'removed') return null
+  return reading.notice ?? (action.standing === 'removed' ? action.standingNotice : null)
 }
 
 export class StandingChecks {
@@ -73,23 +79,15 @@ export class StandingChecks {
     try {
       reading = await connector.readStanding(ctx, { externalId: action.resultExternalId as string, url: action.resultUrl })
     } catch (error) {
-      // The owner took the browser: it is looked at again later, and nothing was wrong.
-      if (error instanceof TakeoverError) return null
-      if (!this.failureLogged.has(action.id)) {
-        this.failureLogged.add(action.id)
-        this.core.log.warn('standing', `Could not look at the post again (${errorMessage(error)}); it is tried again later.`, opp.channelId)
-      }
-      this.store.saveStanding(action.id, action.standing, action.standingNote, action.standingNotice, looked)
+      this.noteFailedLook(action, opp.channelId, error, looked)
       return null
     }
     this.failureLogged.delete(action.id)
     if (reading === null) {
-      this.store.saveStanding(action.id, action.standing, action.standingNote, action.standingNotice, looked)
+      this.keepStanding(action, looked)
       return null
     }
-    // The community's words belong to a removal: a post that is up again has none, and a look that could not read them keeps what was read before.
-    const notice = reading.state === 'removed' ? (reading.notice ?? (action.standing === 'removed' ? action.standingNotice : null)) : null
-    this.store.saveStanding(action.id, reading.state, reading.note, notice, looked)
+    this.store.saveStanding(action.id, reading.state, reading.note, noticeToKeep(action, reading), looked)
     if (reading.state === action.standing) return null
     this.core.log[reading.state === 'removed' ? 'warn' : 'info']('standing', `${channel.target}: ${reading.note}${action.resultUrl ? ` ${action.resultUrl}` : ''}`, opp.channelId)
     // The card and the list show the standing, so they are told; the owner is told only of what matters.
@@ -97,5 +95,21 @@ export class StandingChecks {
     return worthTelling(action.standing, reading.state)
       ? { actionId: action.id, channelId: opp.channelId, where: channel.target, url: action.resultUrl, from: action.standing, to: reading.state, note: reading.note }
       : null
+  }
+
+  /** A look that ended in an error says nothing of the post; the log is told once, until a look works again. */
+  private noteFailedLook(action: SendAction, channelId: Id, error: unknown, looked: string): void {
+    // The owner took the browser: it is looked at again later, and nothing was wrong.
+    if (error instanceof TakeoverError) return
+    if (!this.failureLogged.has(action.id)) {
+      this.failureLogged.add(action.id)
+      this.core.log.warn('standing', `Could not look at the post again (${errorMessage(error)}); it is tried again later.`, channelId)
+    }
+    this.keepStanding(action, looked)
+  }
+
+  /** Only the time of the look is written: what was known of the post stays. */
+  private keepStanding(action: SendAction, looked: string): void {
+    this.store.saveStanding(action.id, action.standing, action.standingNote, action.standingNotice, looked)
   }
 }

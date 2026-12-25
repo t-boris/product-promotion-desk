@@ -15,6 +15,39 @@ function browserStorage(): PrefsStorage | undefined {
   }
 }
 
+/** Above the tiles: which channels are drawn, with how many each choice leaves, and in what order. */
+function TileChoice({ prefs, counts, onChoose }: { prefs: OverviewPrefs; counts: Record<OverviewFilter, number>; onChoose: (patch: Partial<OverviewPrefs>) => void }) {
+  return (
+    <>
+      <SegmentedControl<OverviewFilter>
+        label="Which channels"
+        name="overview-channels-filter"
+        testIdPrefix="overview-filter-"
+        value={prefs.filter}
+        onChange={(filter) => onChoose({ filter })}
+        options={OVERVIEW_FILTERS.map((value) => ({
+          value,
+          label: (
+            <>
+              {FILTER_LABEL[value]} {counts[value]}
+            </>
+          )
+        }))}
+      />
+      <label className="ov-sort">
+        <span className="muted">Sort:</span>
+        <select className="input" aria-label="Sort channels" value={prefs.sort} onChange={(e) => onChoose({ sort: e.target.value as OverviewSort })} data-testid="overview-sort">
+          {OVERVIEW_SORTS.map((value) => (
+            <option key={value} value={value}>
+              {SORT_LABEL[value]}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  )
+}
+
 /**
  * The Overview's channels: the tiles, with what the owner chose to see of them. A filter (all, the owner's own pages, the places only
  * watched) and a sort stand above the tiles and are remembered for the product; a star puts a channel first and "hide" takes it off the
@@ -36,39 +69,7 @@ export function ChannelsCard({ productId, channels, lines, days, details }: { pr
   const counts = filterCounts(shown)
   const tiles = sortTiles(filterTiles(shown, prefs.filter), prefs.sort, lines)
   return (
-    <Card
-      title="Channels"
-      className="ov-channels"
-      actions={
-        <>
-          <SegmentedControl<OverviewFilter>
-            label="Which channels"
-            name="overview-channels-filter"
-            testIdPrefix="overview-filter-"
-            value={prefs.filter}
-            onChange={(filter) => choose({ filter })}
-            options={OVERVIEW_FILTERS.map((value) => ({
-              value,
-              label: (
-                <>
-                  {FILTER_LABEL[value]} {counts[value]}
-                </>
-              )
-            }))}
-          />
-          <label className="ov-sort">
-            <span className="muted">Sort:</span>
-            <select className="input" aria-label="Sort channels" value={prefs.sort} onChange={(e) => choose({ sort: e.target.value as OverviewSort })} data-testid="overview-sort">
-              {OVERVIEW_SORTS.map((value) => (
-                <option key={value} value={value}>
-                  {SORT_LABEL[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </>
-      }
-    >
+    <Card title="Channels" className="ov-channels" actions={<TileChoice prefs={prefs} counts={counts} onChoose={choose} />}>
       <ErrorNote error={changing.error} />
       <ChannelTiles
         channels={tiles}

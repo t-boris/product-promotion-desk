@@ -285,28 +285,31 @@
 
   // ───────── Request, with the optional website ─────────
   // site: undefined (not used), 'on', 'bad' (address not valid), 'noshape' (shape not chosen), 'used' (visit finished)
-  const ask = (o) => {
-    const open = o.site && o.site !== 'used'
-    const busy = o.mode === 'busy'
-    const siteBox = o.site === 'used'
-      ? `<div class="site-box"><div class="row between"><span class="row">${icon('globe')}<b>vivaa.party</b><span class="muted">скриншоты, запись экрана и описание шагов</span></span>${go('site-done', 'Посмотреть', 'btn-quiet')}</div></div>`
-      : `<div class="site-box ${open ? 'open' : ''}"><label class="check"><input type="checkbox" ${open ? 'checked' : ''} data-go="${open ? 'ask' : 'site-ask'}"><span><b>Сначала зайти на сайт</b> <span class="muted">· по желанию</span></span></label>${open ? `
-        <label class="field"><span class="field-label">Адрес сайта</span><input class="input ${o.site === 'bad' ? 'invalid' : ''}" value="${o.site === 'bad' ? 'сайт vivaa' : 'https://vivaa.party'}">${o.site === 'bad' ? '<span class="hint bad" role="alert">Это не похоже на адрес сайта. Пример: https://vivaa.party</span>' : ''}</label>
+  const siteOpen = (site) => Boolean(site) && site !== 'used'
+  /** The address and the plan, shown once the website stage is turned on. */
+  const siteForm = (bad) => `
+        <label class="field"><span class="field-label">Адрес сайта</span><input class="input ${bad ? 'invalid' : ''}" value="${bad ? 'сайт vivaa' : 'https://vivaa.party'}">${bad ? '<span class="hint bad" role="alert">Это не похоже на адрес сайта. Пример: https://vivaa.party</span>' : ''}</label>
         ${field('Что там сделать', '<textarea class="input" rows="4">Открой главную, потом «Услуги». Нажми «Выбрать дату», покажи календарь и отправь пробную заявку.</textarea>')}
         <p class="hint">ИИ откроет настоящий сайт, выполнит шаги, сделает скриншоты и запишет экран. Сценарий будет основан на увиденном.</p>
-        <p class="hint">Перед покупкой, публикацией, удалением или отправкой формы ИИ остановится и спросит вас. Если нужен вход, вы войдёте сами.</p>` : '<span class="hint">ИИ выполнит там ваши шаги, сделает скриншоты, запишет экран и напишет сценарий по увиденному.</span>'}</div>`
-    const action = busy ? `<p class="row muted" role="status">${ring}ИИ пишет сценарий…</p><div class="row end">${go('ask', 'Остановить')}</div>`
-      : open ? `<div class="row end">${o.site === 'on' ? go('site-consent', 'Зайти на сайт…', 'btn-primary', 'globe') : btn('Зайти на сайт…', 'btn-primary', 'disabled')}</div>`
-      : `<div class="row end">${go('script-busy', o.mode === 'error' ? 'Попробовать ещё раз' : 'Написать сценарий', 'btn-primary', 'sparkles')}</div>`
-    const picker = shapePicker(o.site === 'used' ? 'after' : o.site === 'noshape' ? 'none' : open ? 'visit' : '')
-    return process(open ? 0 : 1, `${o.post ? '<div class="note">Открыто из нового поста для Instagram. Его подпись сохранена: готовое видео можно будет вставить туда одним нажатием.</div>' : ''}
+        <p class="hint">Перед покупкой, публикацией, удалением или отправкой формы ИИ остановится и спросит вас. Если нужен вход, вы войдёте сами.</p>`
+  const siteBox = (site) => {
+    if (site === 'used') return `<div class="site-box"><div class="row between"><span class="row">${icon('globe')}<b>vivaa.party</b><span class="muted">скриншоты, запись экрана и описание шагов</span></span>${go('site-done', 'Посмотреть', 'btn-quiet')}</div></div>`
+    const open = siteOpen(site)
+    return `<div class="site-box ${open ? 'open' : ''}"><label class="check"><input type="checkbox" ${open ? 'checked' : ''} data-go="${open ? 'ask' : 'site-ask'}"><span><b>Сначала зайти на сайт</b> <span class="muted">· по желанию</span></span></label>${open ? siteForm(site === 'bad') : '<span class="hint">ИИ выполнит там ваши шаги, сделает скриншоты, запишет экран и напишет сценарий по увиденному.</span>'}</div>`
+  }
+  const askAction = (o) => {
+    if (o.mode === 'busy') return `<p class="row muted" role="status">${ring}ИИ пишет сценарий…</p><div class="row end">${go('ask', 'Остановить')}</div>`
+    if (siteOpen(o.site)) return `<div class="row end">${o.site === 'on' ? go('site-consent', 'Зайти на сайт…', 'btn-primary', 'globe') : btn('Зайти на сайт…', 'btn-primary', 'disabled')}</div>`
+    return `<div class="row end">${go('script-busy', o.mode === 'error' ? 'Попробовать ещё раз' : 'Написать сценарий', 'btn-primary', 'sparkles')}</div>`
+  }
+  const PICKER_MODES = { used: 'after', noshape: 'none', on: 'visit', bad: 'visit' }
+  const ask = (o) => process(siteOpen(o.site) ? 0 : 1, `${o.post ? '<div class="note">Открыто из нового поста для Instagram. Его подпись сохранена: готовое видео можно будет вставить туда одним нажатием.</div>' : ''}
     ${o.mode === 'error' ? '<div class="error-note"><b>Не удалось написать сценарий.</b><p>Codex не ответил вовремя. Ваш запрос, материалы с сайта и настройки сохранены.</p></div>' : ''}
     <section class="card stack start-form"><h2>О чём видео</h2>
-    ${field('Опишите видео', `<textarea class="input" rows="4" ${busy ? 'disabled' : ''}>День рождения дома глазами мамы: утром приезжает команда VIVAA, вечером дом снова чистый. Спокойный тон.</textarea>`)}
+    ${field('Опишите видео', `<textarea class="input" rows="4" ${o.mode === 'busy' ? 'disabled' : ''}>День рождения дома глазами мамы: утром приезжает команда VIVAA, вечером дом снова чистый. Спокойный тон.</textarea>`)}
     ${o.post ? '' : '<label class="check"><input type="checkbox" checked>Взять идею, выбранный угол и материал сессии (3)</label>'}
-    ${picker}${siteBox}${voiceFields()}
-    <p class="hint">Ролик длится до 30 секунд. В нём будут голос за кадром и субтитры, без фоновой музыки.</p>${action}</section>`, { post: o.post, nosite: !o.site, noshape: o.site === 'noshape' })
-  }
+    ${shapePicker(PICKER_MODES[o.site] || '')}${siteBox(o.site)}${voiceFields()}
+    <p class="hint">Ролик длится до 30 секунд. В нём будут голос за кадром и субтитры, без фоновой музыки.</p>${askAction(o)}</section>`, { post: o.post, nosite: !o.site, noshape: o.site === 'noshape' })
 
   // ───────── 1. Website visit ─────────
   const consent = () => modal('Codex прочитает страницы сайта', kv([
@@ -324,29 +327,56 @@
     nologin: { n: 2, mark: 'Нет входа', why: 'Для календаря нужен аккаунт, вход не выполнен.', title: 'Шаг 3 не выполнен: вы не вошли в аккаунт.', retry: 'site-login', next: 'script-partial' },
     halted: { n: 2, mark: 'Остановлено', why: 'Вы остановили ИИ до конца шага.', title: 'Шаг 3 не выполнен: вы остановили ИИ.', retry: 'site-visit', next: 'script-partial' }
   }
+  const isRunning = (mode) => mode === 'visit' || mode === 'resumed'
+  // State of each step in a visit that has not stopped.
+  const VISIT_STATES = {
+    visit: ['ok', 'ok', 'busy', 'wait'],
+    resumed: ['ok', 'ok', 'busy', 'wait'],
+    login: ['ok', 'ok', 'hold', 'wait'],
+    action: ['ok', 'ok', 'ok', 'hold'],
+    error: ['bad', 'skip', 'skip', 'skip']
+  }
+  const haltStates = (halt) => VISITS.map((v, i) => (i < halt.n ? 'ok' : i === halt.n ? 'bad' : 'skip'))
+  const haltNote = (halt) => `<div class="note warn"><b>${halt.title}</b><p>ИИ остановился и ждёт вас. Сохранены ${halt.n} скриншота, запись экрана ${clock(seconds(VISITS.slice(0, halt.n)))} и описание выполненных шагов. Если продолжить с ними, в сценарии не будет того, чего ИИ не увидел.</p><div class="row">${go(halt.next, 'Продолжить с тем, что снято', 'btn-primary', 'sparkles')}${go(halt.retry, 'Повторить шаг ' + (halt.n + 1))}${go('script-nosite', 'Написать сценарий без сайта')}</div></div>`
+  // What is said above the steps of a visit that has not stopped.
+  const VISIT_NOTES = {
+    visit: '',
+    resumed: '<div class="note good"><b>Вы вошли, ИИ продолжает с шага 3.</b><p>Запись экрана снова идёт. Ввода пароля нет ни в ней, ни на скриншотах.</p></div>',
+    login: `<div class="note warn"><b>Сайт просит войти в аккаунт.</b><p>Войдите сами в открытом окне. ИИ не видит пароль, а его ввод не попадает ни в запись экрана, ни в скриншоты. После входа ИИ продолжит с этого шага.</p><div class="row">${btn('Открыть окно для входа', 'btn-primary')}${go('site-resumed', 'Я вошёл, продолжить')}${go('site-nologin', 'Не входить', 'btn-quiet')}</div></div>`,
+    action: `<div class="note warn"><b>ИИ ждёт вашего решения: шаг 4, отправка формы.</b><p>Следующее нажатие отправит настоящую заявку на vivaa.party. Если вы откажете, форма не будет отправлена и визит остановится на этом шаге.</p><div class="row">${go('site-refused', 'Не разрешать', 'btn-primary')}${go('site-done', 'Разрешить отправку')}</div></div>`,
+    error: `<div class="error-note"><b>Шаг 1 не выполнен: сайт не открылся.</b><p>vivaa.party не ответил за 30 секунд. Снять ничего не удалось. Ваш запрос и план сохранены.</p><div class="row">${go('site-visit', 'Повторить шаг 1', 'btn-primary')}${go('site-ask', 'Изменить адрес или план')}${go('script-nosite', 'Написать сценарий без сайта')}</div></div>`
+  }
+  const visitStep = (v, i, state, mode) => {
+    const halt = STOPS[mode]
+    const mark = { ok: badge('Готово', 'good'), busy: badge('Выполняется', 'info'), hold: badge('Ждёт вас', 'warn'), bad: badge(halt ? halt.mark : 'Не удалось', mode === 'refused' ? 'warn' : 'bad'), wait: badge('В очереди'), skip: badge('Не выполнялся') }[state]
+    const words = { ok: v.saw, busy: 'ИИ нажимает кнопку и ждёт страницу…', hold: mode === 'login' ? 'Нужен вход в аккаунт.' : 'Форма открыта. Следующее нажатие её отправит.', bad: halt ? halt.why : 'Страница не загрузилась.', wait: '', skip: '' }[state]
+    return `<div class="scene-line">${state === 'ok' ? shot(i, 84) : ''}<div class="grow"><b>${i + 1}. ${v.plan}</b><div class="${state === 'bad' ? 'hint bad' : 'muted'}">${words}</div></div>${mark}</div>`
+  }
+  /** The recording made before the visit stopped. */
+  const haltedRec = (halt) => {
+    const made = VISITS.slice(0, halt.n)
+    return `<section class="card stack"><div class="row between"><h2>Запись до остановки</h2><span class="muted">${clock(seconds(made))}</span></div>${recPlayer({ steps: made.map((v, i) => i), end: seconds(made), at: halt.n - 1 })}<p class="hint">В ролик попадёт только то, что вы потом одобрите.</p></section>`
+  }
+  /** What the browser window shows: its address and its page. */
+  const browserPage = (mode) => {
+    if (mode === 'error') return ['vivaa.party', '<span class="over">Страница не загрузилась</span>']
+    if (mode === 'login') return ['vivaa.party/vhod', loginPage()]
+    const now = mode === 'action' ? 3 : 2
+    return [VISITS[now].url, page(now, 'Страница: ' + VISITS[now].plan, cursor(now))]
+  }
+  const recState = (mode) => {
+    if (isRunning(mode)) return '<span class="rec-state" role="status"><span class="dot rec"></span>Запись экрана 0:16</span>'
+    return mode === 'error' ? '' : `<span class="rec-state muted">${icon('pause')}Запись на паузе</span>`
+  }
+  const browserCard = (mode) => {
+    const [address, view] = browserPage(mode)
+    const width = boxWidth(380, SHAPES[captured].w, SHAPES[captured].h) + 2
+    return `<section class="card stack"><div class="row between"><h2>Что видит ИИ</h2>${recState(mode)}</div><div class="browser" style="width:${width}px"><div class="browser-bar">${icon('globe')}<span>${address}</span></div>${rawFrame(view, 380)}</div><p class="hint">Окно открыто в форме ${captured}.${isWide() ? '' : ' Сайт показал мобильную версию.'}</p>${isRunning(mode) ? `<div class="row between"><span class="hint">Скриншоты и запись сохраняются сразу.</span>${go('site-halted', 'Остановить')}</div>` : ''}</section>`
+  }
   const visit = (mode) => {
     const halt = STOPS[mode]
-    const running = mode === 'visit' || mode === 'resumed'
-    const states = halt ? VISITS.map((v, i) => (i < halt.n ? 'ok' : i === halt.n ? 'bad' : 'skip')) : { visit: ['ok', 'ok', 'busy', 'wait'], resumed: ['ok', 'ok', 'busy', 'wait'], login: ['ok', 'ok', 'hold', 'wait'], action: ['ok', 'ok', 'ok', 'hold'], error: ['bad', 'skip', 'skip', 'skip'] }[mode]
-    const now = mode === 'action' ? 3 : 2
-    const top = halt ? `<div class="note warn"><b>${halt.title}</b><p>ИИ остановился и ждёт вас. Сохранены ${halt.n} скриншота, запись экрана ${clock(seconds(VISITS.slice(0, halt.n)))} и описание выполненных шагов. Если продолжить с ними, в сценарии не будет того, чего ИИ не увидел.</p><div class="row">${go(halt.next, 'Продолжить с тем, что снято', 'btn-primary', 'sparkles')}${go(halt.retry, 'Повторить шаг ' + (halt.n + 1))}${go('script-nosite', 'Написать сценарий без сайта')}</div></div>` : {
-      visit: '',
-      resumed: '<div class="note good"><b>Вы вошли, ИИ продолжает с шага 3.</b><p>Запись экрана снова идёт. Ввода пароля нет ни в ней, ни на скриншотах.</p></div>',
-      login: `<div class="note warn"><b>Сайт просит войти в аккаунт.</b><p>Войдите сами в открытом окне. ИИ не видит пароль, а его ввод не попадает ни в запись экрана, ни в скриншоты. После входа ИИ продолжит с этого шага.</p><div class="row">${btn('Открыть окно для входа', 'btn-primary')}${go('site-resumed', 'Я вошёл, продолжить')}${go('site-nologin', 'Не входить', 'btn-quiet')}</div></div>`,
-      action: `<div class="note warn"><b>ИИ ждёт вашего решения: шаг 4, отправка формы.</b><p>Следующее нажатие отправит настоящую заявку на vivaa.party. Если вы откажете, форма не будет отправлена и визит остановится на этом шаге.</p><div class="row">${go('site-refused', 'Не разрешать', 'btn-primary')}${go('site-done', 'Разрешить отправку')}</div></div>`,
-      error: `<div class="error-note"><b>Шаг 1 не выполнен: сайт не открылся.</b><p>vivaa.party не ответил за 30 секунд. Снять ничего не удалось. Ваш запрос и план сохранены.</p><div class="row">${go('site-visit', 'Повторить шаг 1', 'btn-primary')}${go('site-ask', 'Изменить адрес или план')}${go('script-nosite', 'Написать сценарий без сайта')}</div></div>`
-    }[mode]
-    const marks = { ok: badge('Готово', 'good'), busy: badge('Выполняется', 'info'), hold: badge('Ждёт вас', 'warn'), bad: badge(halt ? halt.mark : 'Не удалось', mode === 'refused' ? 'warn' : 'bad'), wait: badge('В очереди'), skip: badge('Не выполнялся') }
-    const words = { busy: 'ИИ нажимает кнопку и ждёт страницу…', hold: mode === 'login' ? 'Нужен вход в аккаунт.' : 'Форма открыта. Следующее нажатие её отправит.', bad: halt ? halt.why : 'Страница не загрузилась.', wait: '', skip: '' }
-    const view = mode === 'error' ? rawFrame('<span class="over">Страница не загрузилась</span>', 380)
-      : mode === 'login' ? rawFrame(loginPage(), 380)
-      : rawFrame(page(now, 'Страница: ' + VISITS[now].plan, cursor(now)), 380)
-    const recState = running ? '<span class="rec-state" role="status"><span class="dot rec"></span>Запись экрана 0:16</span>' : mode === 'error' ? '' : `<span class="rec-state muted">${icon('pause')}Запись на паузе</span>`
-    const width = boxWidth(380, SHAPES[captured].w, SHAPES[captured].h) + 2
-    const side = halt
-      ? `<section class="card stack"><div class="row between"><h2>Запись до остановки</h2><span class="muted">${clock(seconds(VISITS.slice(0, halt.n)))}</span></div>${recPlayer({ steps: VISITS.slice(0, halt.n).map((v, i) => i), end: seconds(VISITS.slice(0, halt.n)), at: halt.n - 1 })}<p class="hint">В ролик попадёт только то, что вы потом одобрите.</p></section>`
-      : `<section class="card stack"><div class="row between"><h2>Что видит ИИ</h2>${recState}</div><div class="browser" style="width:${width}px"><div class="browser-bar">${icon('globe')}<span>${mode === 'login' ? 'vivaa.party/vhod' : mode === 'error' ? 'vivaa.party' : VISITS[now].url}</span></div>${view}</div><p class="hint">Окно открыто в форме ${captured}.${isWide() ? '' : ' Сайт показал мобильную версию.'}</p>${running ? `<div class="row between"><span class="hint">Скриншоты и запись сохраняются сразу.</span>${go('site-halted', 'Остановить')}</div>` : ''}</section>`
-    return process(0, `${top}<div class="site-pair"><section class="card"><div class="card-head"><h2>Шаги на сайте</h2>${running ? `<span class="row muted" role="status">${ring}Шаг 3 из 4</span>` : ''}</div><div class="rows">${VISITS.map((v, i) => `<div class="scene-line">${states[i] === 'ok' ? shot(i, 84) : ''}<div class="grow"><b>${i + 1}. ${v.plan}</b><div class="${states[i] === 'bad' ? 'hint bad' : 'muted'}">${states[i] === 'ok' ? v.saw : words[states[i]]}</div></div>${marks[states[i]]}</div>`).join('')}</div></section>${side}</div>`)
+    const states = halt ? haltStates(halt) : VISIT_STATES[mode]
+    return process(0, `${halt ? haltNote(halt) : VISIT_NOTES[mode]}<div class="site-pair"><section class="card"><div class="card-head"><h2>Шаги на сайте</h2>${isRunning(mode) ? `<span class="row muted" role="status">${ring}Шаг 3 из 4</span>` : ''}</div><div class="rows">${VISITS.map((v, i) => visitStep(v, i, states[i], mode)).join('')}</div></section>${halt ? haltedRec(halt) : browserCard(mode)}</div>`)
   }
   const siteDone = () => process(0, `<div class="note good"><b>ИИ выполнил все 4 шага на vivaa.party.</b><p>Заявка отправлена с вашего разрешения. Проверьте, что ИИ увидел: по этому будет написан сценарий.</p></div>
     <div class="site-pair"><section class="card stack"><div class="row between"><h2>Запись экрана</h2><span class="muted">${clock(REC_LENGTH)}</span></div>${recPlayer({})}<p class="hint">Её можно вставить в ролик отдельной сценой.</p></section>
@@ -355,22 +385,38 @@
     <div class="foot"><span class="grow hint">В ролик попадёт только то, что вы одобрите. Скриншоты и фрагменты записи с личными данными вы сможете удалить на этапе визуалов.</span>${go('site-consent', 'Зайти ещё раз…')}${go('script-busy', 'Написать сценарий', 'btn-primary', 'sparkles')}</div>`)
 
   // ───────── 2. Script ─────────
-  const script = (o) => {
-    const lock = o.rewriting ? 'disabled' : ''
+  const scriptScenes = (o) => {
     const base = o.nosite ? [SCENES[0], SCENES[1], SCENES[2], SCENE_NO_SITE, SCENES[5]] : o.partial ? SCENES.filter((s) => !s.rec) : film
-    const scenes = base.map((s, i) => (o.long && i === 2 ? Object.assign({}, s, { d: 12 }) : s))
+    return base.map((s, i) => (o.long && i === 2 ? Object.assign({}, s, { d: 12 }) : s))
+  }
+  /** What the script is based on. */
+  const scriptNote = (o) => {
+    if (o.nosite) return ''
+    if (siteFilm()) return '<div class="note"><b>Ролик целиком из материалов сайта: видеосервис и его ключ не нужны.</b><p>Скриншоты движутся только за счёт кадра, поэтому сцены 1 и 2 похожи на слайды. Если добавить сцену, которую надо оживить, понадобятся видеосервис и ключ. Озвучка нужна в любом случае.</p></div>'
+    if (o.partial) return `<div class="note warn"><b>Сценарий написан по 2 выполненным шагам из 4.</b><p>Календарь и форму заявки ИИ не увидел, поэтому в сценарии их нет.</p><div class="row">${go('site-nologin', 'Вернуться к визиту')}</div></div>`
+    return `<div class="note"><b>Сценарий написан по увиденному на vivaa.party.</b><p>Сцена 4 показывает скриншот без изменений, движется только кадр. Сцена 5 — сама запись экрана.</p><div class="row">${go('site-done', 'Открыть материалы с сайта')}</div></div>`
+  }
+  const scriptScene = (s, i, o) => {
+    const lock = o.rewriting ? 'disabled' : ''
+    const source = s.shot ? badge('Скриншот', 'info') : s.rec ? badge('Запись экрана', 'info') : ''
+    return `<div class="scene"><div class="stack tight scene-no"><b>Сцена ${i + 1}</b><label class="stack tight"><span class="muted">Секунд</span><input class="input ${o.long && i === 2 ? 'invalid' : ''}" value="${s.d}" inputmode="numeric" ${lock}></label>${source}</div>
+        ${[['Что видно', s.see], ['Что происходит', s.act], ['Голос и субтитры', s.say]].map((f) => field(f[0], `<textarea class="input" ${lock}>${f[1]}</textarea>`)).join('')}</div>`
+  }
+  const rewriteBox = (rewriting) => `<section class="card stack"><h2>Попросить ИИ изменить</h2><textarea class="input" aria-label="Что изменить в сценарии" placeholder="Например: короче начало, теплее последняя фраза">${rewriting ? 'Сделай последнюю фразу теплее' : ''}</textarea>${rewriting ? `<p class="row muted" role="status">${ring}ИИ меняет сценарий…</p>` : go('script-change', 'Изменить с ИИ', 'btn-secondary', 'sparkles')}</section>`
+  const scriptFoot = (o, total) => {
+    const hint = o.long ? `Сценарий длиннее 30 секунд на ${total - 30} с. Сократите сцены или попросите ИИ сделать его короче.` : siteFilm() ? 'После принятия нужно одобрить скриншоты и запись экрана.' : 'После принятия можно готовить персонажей и фоны.'
+    const next = siteFilm() ? 'approve-site' : o.nosite ? 'plan-nosite' : 'plan'
+    return `<div class="foot"><span class="grow ${o.long ? 'hint bad' : 'hint'}">${hint}</span>${o.long || o.rewriting ? btn('Принять сценарий', 'btn-primary', 'disabled') : go(next, 'Принять сценарий', 'btn-primary')}</div>`
+  }
+  const script = (o) => {
+    const scenes = scriptScenes(o)
     const total = scenes.reduce((n, s) => n + s.d, 0)
-    const note = o.nosite ? ''
-      : siteFilm() ? '<div class="note"><b>Ролик целиком из материалов сайта: видеосервис и его ключ не нужны.</b><p>Скриншоты движутся только за счёт кадра, поэтому сцены 1 и 2 похожи на слайды. Если добавить сцену, которую надо оживить, понадобятся видеосервис и ключ. Озвучка нужна в любом случае.</p></div>'
-      : o.partial ? `<div class="note warn"><b>Сценарий написан по 2 выполненным шагам из 4.</b><p>Календарь и форму заявки ИИ не увидел, поэтому в сценарии их нет.</p><div class="row">${go('site-nologin', 'Вернуться к визиту')}</div></div>`
-      : `<div class="note"><b>Сценарий написан по увиденному на vivaa.party.</b><p>Сцена 4 показывает скриншот без изменений, движется только кадр. Сцена 5 — сама запись экрана.</p><div class="row">${go('site-done', 'Открыть материалы с сайта')}</div></div>`
-    return process(1, `${note}<div class="with-side"><section class="card"><div class="card-head"><h2>Сценарий</h2><span class="${o.long ? 'hint bad' : 'muted'}"><b>${total}</b> из 30 с</span></div>
+    return process(1, `${scriptNote(o)}<div class="with-side"><section class="card"><div class="card-head"><h2>Сценарий</h2><span class="${o.long ? 'hint bad' : 'muted'}"><b>${total}</b> из 30 с</span></div>
       <div class="length ${o.long ? 'over' : ''}" aria-hidden="true">${scenes.map((s) => `<i style="flex:${s.d}"></i>`).join('')}${o.long ? '' : `<i class="rest" style="flex:${30 - total}"></i>`}</div>
-      <div class="rows">${scenes.map((s, i) => `<div class="scene"><div class="stack tight scene-no"><b>Сцена ${i + 1}</b><label class="stack tight"><span class="muted">Секунд</span><input class="input ${o.long && i === 2 ? 'invalid' : ''}" value="${s.d}" inputmode="numeric" ${lock}></label>${s.shot ? badge('Скриншот', 'info') : s.rec ? badge('Запись экрана', 'info') : ''}</div>
-        ${[['Что видно', s.see], ['Что происходит', s.act], ['Голос и субтитры', s.say]].map((f) => field(f[0], `<textarea class="input" ${lock}>${f[1]}</textarea>`)).join('')}</div>`).join('')}</div></section>
-      <aside class="stack"><section class="card stack"><h2>Попросить ИИ изменить</h2><textarea class="input" aria-label="Что изменить в сценарии" placeholder="Например: короче начало, теплее последняя фраза">${o.rewriting ? 'Сделай последнюю фразу теплее' : ''}</textarea>${o.rewriting ? `<p class="row muted" role="status">${ring}ИИ меняет сценарий…</p>` : go('script-change', 'Изменить с ИИ', 'btn-secondary', 'sparkles')}</section>
+      <div class="rows">${scenes.map((s, i) => scriptScene(s, i, o)).join('')}</div></section>
+      <aside class="stack">${rewriteBox(o.rewriting)}
       <section class="card stack"><h2>Голос и форма</h2>${shapePicker(o.nosite ? '' : 'after')}${voiceFields(o.novoice)}<p class="hint">Голос и субтитры используют одни и те же слова. До согласования они никуда не отправляются для озвучки.</p></section></aside></div>
-      <div class="foot"><span class="grow ${o.long ? 'hint bad' : 'hint'}">${o.long ? `Сценарий длиннее 30 секунд на ${total - 30} с. Сократите сцены или попросите ИИ сделать его короче.` : siteFilm() ? 'После принятия нужно одобрить скриншоты и запись экрана.' : 'После принятия можно готовить персонажей и фоны.'}</span>${o.long || o.rewriting ? btn('Принять сценарий', 'btn-primary', 'disabled') : go(siteFilm() ? 'approve-site' : o.nosite ? 'plan-nosite' : 'plan', 'Принять сценарий', 'btn-primary')}</div>`, { nosite: o.nosite })
+      ${scriptFoot(o, total)}`, { nosite: o.nosite })
   }
   /** Opened from the menu without a new shape, this state shows an example of one. */
   const shapeScript = () => {
@@ -383,48 +429,78 @@
   btn('Не менять форму', '', `data-shape="${captured}" data-go="script"`) + btn('Снять заново…', '', `data-shape="${shape}" data-cap="${shape}" data-go="site-consent"`) + btn('Оставить с обрезкой', 'btn-primary', `data-shape="${shape}" data-go="script"`), true)
 
   // ───────── 3. Visuals ─────────
+  /** Consent of the real person on the owner's own image. */
+  const personConsent = (unconfirmed) => `<div class="stack tight"><label class="check"><input type="checkbox" ${unconfirmed ? '' : 'checked'} data-go="${unconfirmed ? 'plan' : 'plan-person'}">Это я, или человек дал согласие на это видео</label><span class="hint ${unconfirmed ? 'bad' : ''}">${unconfirmed ? 'Без подтверждения фото не будет отправлено ни одному ИИ-сервису.' : 'Подтверждение сохранено вместе с фото для этого видео.'}</span></div>`
+  const ownImage = (v, unconfirmed) => `<div class="origin">${box(sourceArt(v), 72, 1, 1)}<div><b>${v.own}</b><div class="muted">Из материала сессии. Исходный файл не изменится.</div></div>${btn('Добавить ещё…')}</div>
+      <div class="field"><span class="field-label">На изображении есть реальный человек?</span><div class="segmented" role="group" aria-label="Есть ли реальный человек на ${v.own}"><button type="button" class="seg ${v.person ? '' : 'on'}" data-source>Нет</button><button type="button" class="seg ${v.person ? 'on' : ''}" data-source>Да</button></div></div>
+      ${v.person ? personConsent(unconfirmed) : ''}`
+  /** What is chosen about the visual once its source is known: a fragment, a screenshot or a description. */
+  const planDetail = (v, famous) => {
+    if (v.rec) return `<div class="rec-choice">${clip(260)}${clipEditor(12)}</div>`
+    if (v.shot) return `${shotPicker()}${shotMove(false, 'Карточка «Помощь на празднике»')}<p class="hint">Сам скриншот не меняется, текст и кнопки остаются точными. Движение добавит сборка на этом Mac, без видеосервиса и без оплаты.</p>`
+    return `<label class="field"><span class="field-label">${v.own ? 'Что изменить' : 'Описание'}</span><input class="input ${famous ? 'invalid' : ''}" value="${famous ? 'Точь-в-точь как известная певица' : v.ask}">${famous ? '<span class="hint bad" role="alert">Образ известного человека использовать нельзя. Опишите вымышленного персонажа: возраст, волосы, одежду.</span>' : ''}</label>`
+  }
+  const SOURCES = ['Создать с ИИ', 'Из моих изображений', 'Скриншот сайта', 'Запись экрана']
+  /** Place of the visual's source in SOURCES. */
+  const sourceOf = (v) => (v.own ? 1 : v.shot ? 2 : v.rec ? 3 : 0)
   const planRow = (v, i, mode) => {
     const nosite = mode === 'nosite'
-    const famous = mode === 'famous' && i === 1
-    const unconfirmed = mode === 'person' && v.person
-    const source = v.own ? 1 : v.shot ? 2 : v.rec ? 3 : 0
-    const sources = ['Создать с ИИ', 'Из моих изображений'].concat(nosite ? [] : ['Скриншот сайта', 'Запись экрана'])
-    const own = v.own ? `<div class="origin">${box(sourceArt(v), 72, 1, 1)}<div><b>${v.own}</b><div class="muted">Из материала сессии. Исходный файл не изменится.</div></div>${btn('Добавить ещё…')}</div>
-      <div class="field"><span class="field-label">На изображении есть реальный человек?</span><div class="segmented" role="group" aria-label="Есть ли реальный человек на ${v.own}"><button type="button" class="seg ${v.person ? '' : 'on'}" data-source>Нет</button><button type="button" class="seg ${v.person ? 'on' : ''}" data-source>Да</button></div></div>
-      ${v.person ? `<div class="stack tight"><label class="check"><input type="checkbox" ${unconfirmed ? '' : 'checked'} data-go="${unconfirmed ? 'plan' : 'plan-person'}">Это я, или человек дал согласие на это видео</label><span class="hint ${unconfirmed ? 'bad' : ''}">${unconfirmed ? 'Без подтверждения фото не будет отправлено ни одному ИИ-сервису.' : 'Подтверждение сохранено вместе с фото для этого видео.'}</span></div>` : ''}` : ''
-    const detail = v.rec ? `<div class="rec-choice">${clip(260)}${clipEditor(12)}</div>`
-      : v.shot ? `${shotPicker()}${shotMove(false, 'Карточка «Помощь на празднике»')}<p class="hint">Сам скриншот не меняется, текст и кнопки остаются точными. Движение добавит сборка на этом Mac, без видеосервиса и без оплаты.</p>`
-      : `<label class="field"><span class="field-label">${v.own ? 'Что изменить' : 'Описание'}</span><input class="input ${famous ? 'invalid' : ''}" value="${famous ? 'Точь-в-точь как известная певица' : v.ask}">${famous ? '<span class="hint bad" role="alert">Образ известного человека использовать нельзя. Опишите вымышленного персонажа: возраст, волосы, одежду.</span>' : ''}</label>`
-    return `<div class="plan-row"><div><b>${v.name}</b><div class="muted">${v.kind} · ${nosite ? v.alone : v.scenes}</div></div><div class="stack"><div class="segmented" role="group" aria-label="Откуда взять: ${v.name}">${sources.map((x, n) => `<button type="button" class="seg ${n === source ? 'on' : ''}" data-source>${x}</button>`).join('')}</div>${own}${detail}</div></div>`
+    const sources = nosite ? SOURCES.slice(0, 2) : SOURCES
+    const own = v.own ? ownImage(v, mode === 'person' && v.person) : ''
+    return `<div class="plan-row"><div><b>${v.name}</b><div class="muted">${v.kind} · ${nosite ? v.alone : v.scenes}</div></div><div class="stack"><div class="segmented" role="group" aria-label="Откуда взять: ${v.name}">${sources.map((x, n) => `<button type="button" class="seg ${n === sourceOf(v) ? 'on' : ''}" data-source>${x}</button>`).join('')}</div>${own}${planDetail(v, mode === 'famous' && i === 1)}</div></div>`
   }
   const plan = (mode) => {
     const list = mode === 'nosite' ? VISUALS.slice(0, 5) : VISUALS
     const stopped = mode === 'person' ? 'Подтвердите согласие человека на anna.jpg или выберите другой источник.' : mode === 'famous' ? 'Измените описание визуала «Помощница VIVAA».' : ''
     return process(2, `<section class="card"><div class="card-head"><h2>Что понадобится для ролика</h2><span class="muted">Визуалов из сценария: ${list.length}</span></div><div class="rows">${list.map((v, i) => planRow(v, i, mode)).join('')}</div></section><div class="foot"><span class="grow hint ${stopped ? 'bad' : ''}">${stopped || `Визуалы готовятся в форме ${shape}. Платный видеосервис на этом этапе не используется.`}</span>${stopped ? btn('Подготовить визуалы', 'btn-primary', 'disabled') : go('visuals-busy', 'Подготовить визуалы', 'btn-primary', 'sparkles')}</div>`, { nosite: mode === 'nosite' })
   }
+  // Said in the empty frame of a visual that has no picture yet.
+  const NO_PICTURE = { busy: `${ring}Рисуется…`, queue: 'Ожидает', fail: 'Нет изображения' }
+  const visualPicture = (i, state, editing) => {
+    const v = VISUALS[i]
+    if (NO_PICTURE[state]) return frame(`<span class="over">${NO_PICTURE[state]}</span>`, 210)
+    if (state === 'gone') return rawFrame(`<span class="over">${v.rec ? 'Запись удалена' : 'Скриншот удалён'}</span>`, 210)
+    if (v.rec) return clip(210, editing)
+    return v.shot ? siteFrame(visualArt(i), 210) : cropFrame(visualArt(i), 210)
+  }
+  const visualStatus = (v, state) => ({ ok: badge('Одобрено', 'good'), wait: badge('Ждёт вас', 'warn'), busy: badge('Готовится', 'info'), queue: badge('В очереди'), fail: badge('Не удалось', 'bad'), gone: badge(v.rec ? 'Удалена' : 'Удалён', 'warn') })[state]
+  /** The buttons that depend on the source: take another one, and get rid of this one. */
+  const sourceButtons = (v) => {
+    if (v.rec) return { change: go('visual-rec', 'Другой фрагмент'), drop: go('rec-cut', 'Вырезать…', 'btn-quiet') }
+    if (v.shot) return { change: go('plan', 'Другой скриншот'), drop: deleteShot(USED) }
+    return { change: go('visual-edit', 'Изменить'), drop: btn('Заменить своим…', 'btn-quiet') }
+  }
+  const visualActions = (v, state) => {
+    const { change, drop } = sourceButtons(v)
+    return {
+      ok: btn('Снять одобрение', 'btn-quiet') + change,
+      wait: go('visuals-ok', 'Одобрить', 'btn-secondary') + change + drop,
+      gone: go('plan', 'Выбрать замену', 'btn-secondary'),
+      fail: go('visuals-busy', 'Попробовать ещё раз') + btn('Взять своё…')
+    }[state] || ''
+  }
+  const visualOrigin = (v, state) => {
+    if (state === 'queue' || state === 'gone' || !v.own) return ''
+    return `<div class="origin">${box(sourceArt(v), 48, 1, 1)}<span class="muted">Исходник ${v.own} не изменён${v.person ? '. Согласие подтверждено' : ''}</span></div>`
+  }
+  /** How website material is used, and what to look for in it before approving. */
+  const siteHints = (v, state) => {
+    if (state === 'gone' || !(v.shot || v.rec)) return ''
+    const check = v.rec ? 'Посмотрите запись целиком ниже: в ней не должно быть личных данных.' : 'Если на скриншоте есть личные данные, удалите его.'
+    return `<p class="hint">${isCut() ? `Снято в ${captured}: в форме ${shape} останется светлая часть. ` : ''}${v.rec ? 'В видеосервис запись не отправляется.' : 'Скриншот не меняется, кадр только приближается. В видеосервис он не отправляется.'}</p>${state === 'wait' ? `<p class="hint warn">${check}</p>` : ''}`
+  }
+  const visualProblem = (v, state) => {
+    if (state === 'gone') return `<p class="hint warn">${v.rec ? 'Для сцены 5' : 'Файл и описание шага удалены с этого Mac. Для сцены 4'} нужна замена.</p>`
+    return state === 'fail' ? '<p class="hint bad">Движок не вернул изображение. Остальные визуалы сохранены.</p>' : ''
+  }
+  const visualEditor = (v) => v.rec ? `${clipEditor(17)}<p class="hint">Новый фрагмент нужно одобрить заново.</p><div class="row">${go('visuals', 'Взять этот фрагмент', 'btn-primary')}${go('visuals', 'Отмена')}</div>`
+    : `${field('Что изменить', '<textarea class="input">Платье светлее, волосы собраны</textarea>', 'Изменится только этот визуал.')}<div class="row">${go('visual-redraw', 'Изменить с ИИ', 'btn-primary', 'sparkles')}${go('visuals', 'Отмена')}</div>`
   const visualCard = (i, state, editing) => {
     const v = VISUALS[i]
-    const site = v.shot || v.rec
-    const status = { ok: badge('Одобрено', 'good'), wait: badge('Ждёт вас', 'warn'), busy: badge('Готовится', 'info'), queue: badge('В очереди'), fail: badge('Не удалось', 'bad'), gone: badge(v.rec ? 'Удалена' : 'Удалён', 'warn') }[state]
-    const pic = state === 'busy' ? frame(`<span class="over">${ring}Рисуется…</span>`, 210)
-      : state === 'queue' ? frame('<span class="over">Ожидает</span>', 210)
-      : state === 'fail' ? frame('<span class="over">Нет изображения</span>', 210)
-      : state === 'gone' ? rawFrame(`<span class="over">${v.rec ? 'Запись удалена' : 'Скриншот удалён'}</span>`, 210)
-      : v.rec ? clip(210, editing) : v.shot ? siteFrame(visualArt(i), 210) : cropFrame(visualArt(i), 210)
-    const change = v.rec ? go('visual-rec', 'Другой фрагмент') : v.shot ? go('plan', 'Другой скриншот') : go('visual-edit', 'Изменить')
-    const drop = v.shot ? deleteShot(USED) : v.rec ? go('rec-cut', 'Вырезать…', 'btn-quiet') : btn('Заменить своим…', 'btn-quiet')
-    const actions = state === 'ok' ? btn('Снять одобрение', 'btn-quiet') + change
-      : state === 'wait' ? go('visuals-ok', 'Одобрить', 'btn-secondary') + change + drop
-      : state === 'gone' ? go('plan', 'Выбрать замену', 'btn-secondary')
-      : state === 'fail' ? go('visuals-busy', 'Попробовать ещё раз') + btn('Взять своё…') : ''
-    const origin = state === 'queue' || state === 'gone' ? '' : v.own ? `<div class="origin">${box(sourceArt(v), 48, 1, 1)}<span class="muted">Исходник ${v.own} не изменён${v.person ? '. Согласие подтверждено' : ''}</span></div>` : ''
-    const made = v.own ? 'на основе вашего изображения' : site ? 'снято на vivaa.party' : 'создано ИИ'
-    const siteHints = site && state !== 'gone' ? `<p class="hint">${isCut() ? `Снято в ${captured}: в форме ${shape} останется светлая часть. ` : ''}${v.rec ? 'В видеосервис запись не отправляется.' : 'Скриншот не меняется, кадр только приближается. В видеосервис он не отправляется.'}</p>${state === 'wait' ? `<p class="hint warn">${v.rec ? 'Посмотрите запись целиком ниже: в ней не должно быть личных данных.' : 'Если на скриншоте есть личные данные, удалите его.'}</p>` : ''}` : ''
-    const edit = v.rec ? `${clipEditor(17)}<p class="hint">Новый фрагмент нужно одобрить заново.</p><div class="row">${go('visuals', 'Взять этот фрагмент', 'btn-primary')}${go('visuals', 'Отмена')}</div>`
-      : `${field('Что изменить', '<textarea class="input">Платье светлее, волосы собраны</textarea>', 'Изменится только этот визуал.')}<div class="row">${go('visual-redraw', 'Изменить с ИИ', 'btn-primary', 'sparkles')}${go('visuals', 'Отмена')}</div>`
-    return `<article class="card visual ${editing ? 'sel' : ''}"><div class="pic">${pic}</div><div class="row between"><h3>${v.name}</h3>${status}</div><p class="muted">${v.kind} · ${v.scenes} · ${made}</p>
-      ${origin}${siteHints}${state === 'gone' ? `<p class="hint warn">${v.rec ? 'Для сцены 5' : 'Файл и описание шага удалены с этого Mac. Для сцены 4'} нужна замена.</p>` : ''}${state === 'fail' ? '<p class="hint bad">Движок не вернул изображение. Остальные визуалы сохранены.</p>' : ''}
-      ${editing ? edit : `<div class="row">${actions}</div>`}</article>`
+    const made = v.own ? 'на основе вашего изображения' : v.shot || v.rec ? 'снято на vivaa.party' : 'создано ИИ'
+    return `<article class="card visual ${editing ? 'sel' : ''}"><div class="pic">${visualPicture(i, state, editing)}</div><div class="row between"><h3>${v.name}</h3>${visualStatus(v, state)}</div><p class="muted">${v.kind} · ${v.scenes} · ${made}</p>
+      ${visualOrigin(v, state)}${siteHints(v, state)}${visualProblem(v, state)}
+      ${editing ? visualEditor(v) : `<div class="row">${visualActions(v, state)}</div>`}</article>`
   }
   const siteShots = (usedGone) => `<section class="card"><div class="card-head"><h2>Все скриншоты с сайта</h2><span class="muted">Удаление стирает файл и описание шага</span></div><p class="hint">Личные данные приложение само не ищет: проверьте скриншоты и удалите лишние.</p><div class="shots" style="margin-top:12px">${VISITS.map((v, n) => {
     const used = n === USED
@@ -460,38 +536,56 @@
     novoice: ['Не выбран сервис озвучки.', 'Озвучка обязательна, поэтому видео без неё не создаётся и платная генерация не начнётся. Сценарий и визуалы сохранены.', 'voice-none', 'Открыть настройки'],
     novoicekey: [`Для озвучки нет рабочего ключа: ${VOICE}.`, 'Озвучка обязательна для любого ролика, поэтому видео без неё не создаётся и платная генерация не начнётся. Ключ видеосервиса для озвучки не используется.', 'voice-key', 'Ввести ключ озвучки']
   }
-  const approval = (mode) => {
-    const missing = mode === 'blocked'
-    const changed = mode === 'changed'
+  /** What stands in the way of the video, or what has been agreed. `only`: the whole video is website material. */
+  const approvalNote = (mode, only) => {
     const lack = LACKS[mode]
+    if (mode === 'blocked') return `<div class="note warn"><b>Не одобрено: «Двор с аркой», «Услуги на сайте» и запись «Выбор даты на сайте».</b><p>Скриншоты и записи экрана одобряются так же, как остальные визуалы. Пока одобрено не всё, видео создать нельзя.</p><div class="row">${go('visuals', 'Открыть визуалы')}</div></div>`
+    if (mode === 'changed') return '<div class="note warn"><b>После согласования изменились слова сцены 6.</b><p>Проверьте сценарий и визуалы и согласуйте их ещё раз. То же нужно после удаления скриншота или фрагмента записи. Готовая раньше версия видео сохранена.</p></div>'
+    if (lack) return `<div class="note warn"><b>${lack[0]}</b><p>${lack[1]}</p><div class="row">${go(lack[2], lack[3], 'btn-primary')}${mode === 'added' ? go('approve-site', 'Убрать сцену 5') : ''}</div></div>`
+    if (mode === 'approved') return `<div class="note good"><b>Сценарий и все визуалы согласованы вами.</b><p>${only ? 'Видеосервис для этого ролика не нужен. В сервис озвучки пока ничего не отправлено.' : 'Ни в видеосервис, ни в сервис озвучки пока ничего не отправлено.'}</p></div>`
+    return only ? '<div class="note"><b>Видеосервис и его ключ не нужны.</b><p>Все сцены сделаны из материалов сайта, ролик соберёт этот Mac. Платной будет только озвучка.</p></div>' : ''
+  }
+  const videoService = (mode, only) => {
+    if (only) return 'Не нужен'
+    if (mode === 'noservice' || mode === 'added') return 'Не выбран'
+    return 'Google Veo' + (mode === 'nokey' ? ', нет ключа' : '')
+  }
+  const voiceService = (mode) => (mode === 'novoice' ? 'Сервис не выбран' : `Русский, Мария<div class="muted">${VOICE}${mode === 'novoicekey' ? ', нет ключа' : ''}</div>`)
+  const approvalMark = (missing) => (missing ? badge('Не одобрено', 'warn') : badge('Одобрено', 'good'))
+  const cutHint = () => (isCut() ? ' В ролике останется светлая часть кадра.' : '')
+  const REC_BUTTONS = `<div class="row">${go('rec-cut', 'Вырезать фрагмент…', 'btn-quiet')}${go('rec-delete', 'Удалить запись…', 'btn-quiet')}</div>`
+  const siteMaterial = () => `<section class="card stack"><div class="row between"><h2>Скриншоты · сцены 1 и 2</h2>${approvalMark(false)}</div><div class="mini">${[0, 1].map((n) => `<div>${siteFrame(page(n, VISITS[n].plan), 170)}<span>${film[n].see}</span>${deleteShot(n)}</div>`).join('')}</div><p class="hint">Без изменений, движется только кадр.${cutHint()}</p></section>
+        <section class="card stack"><div class="row between"><h2>Запись · сцены 3 и 4</h2>${approvalMark(false)}</div>${recPlayer({ steps: [2, 3], start: 14, end: 27, height: 260 })}<p class="hint">Показывается сама запись.${cutHint()}</p>${REC_BUTTONS}</section>
+        ${film === MIXED_SCENES ? `<section class="card stack"><div class="row between"><h2>Новая · сцена 5</h2>${approvalMark(false)}</div>${frame(sceneArt(4), 170)}<p class="hint">Это изображение оживляет видеосервис. Показать его неподвижным с одним движением кадра нельзя: так можно только со скриншотами сайта.</p></section>` : ''}`
+  /** `blocked`: some of the visuals still wait for the owner. */
+  const visualMaterial = (blocked) => {
+    const mark = (i) => approvalMark(blocked && WAITING[i] !== 'ok')
+    return `<section class="card stack"><div class="row between"><h2>Визуалы</h2>${go('visuals-ok', 'Изменить')}</div><div class="mini">${VISUALS.slice(0, 5).map((v, i) => `<div>${frame(visualArt(i), 96)}<span>${v.name}</span>${mark(i)}</div>`).join('')}</div></section>
+        <section class="card stack"><div class="row between"><h2>Скриншот · сцена 4</h2>${mark(5)}</div>${siteFrame(visualArt(5), 260)}<p class="hint">Без изменений, с приближением кадра.${cutHint()}</p><div class="row">${deleteShot(USED, 'Удалить скриншот…')}</div></section>
+        <section class="card stack"><div class="row between"><h2>Запись экрана · сцена 5</h2>${mark(6)}</div>${clip(260)}${cutHint() ? `<p class="hint">${cutHint()}</p>` : ''}${REC_BUTTONS}</section>`
+  }
+  const approvalHint = (mode, only) => {
+    if (mode === 'blocked') return 'Согласование станет доступно, когда одобрены все визуалы.'
+    if (mode === 'approved') return only ? 'Перед отправкой вы увидите цену озвучки и её получателя.' : 'Перед отправкой вы увидите цену и получателей отдельно для видео и озвучки.'
+    if (LACKS[mode]) return only ? 'Видеосервис для этого ролика не нужен, но озвучка обязательна.' : 'Готовить сценарий и визуалы можно и сейчас. Для этого ролика нужны оба сервиса с рабочими ключами.'
+    return 'Согласие относится к сценарию, визуалам, скриншотам и записи, которые показаны здесь.'
+  }
+  /** `end`: ending of the preview states of a video made of website material. */
+  const approvalButton = (mode, end) => {
+    if (mode === 'blocked') return btn('Согласовать сценарий и визуалы', 'btn-primary', 'disabled')
+    if (LACKS[mode]) return btn('Создать видео…', 'btn-primary', 'disabled')
+    if (mode === 'approved') return go('confirm' + end, 'Создать видео…', 'btn-primary')
+    return go('approved' + end, 'Согласовать сценарий и визуалы', 'btn-primary')
+  }
+  const approvalScene = (s, i, changed) => `<div class="scene-read"><span class="muted">${i + 1} · ${s.d} с</span><div class="stack tight"><div>${s.see}. ${s.act}.</div><div class="said">${changed && i === 5 ? 'После праздника уберём всё сами. Напишите нам, и вместе выберем дату. ' + badge('Изменено', 'warn') : s.say}</div></div></div>`
+  const approval = (mode) => {
     const only = film === SITE_SCENES
     const end = siteFilm() ? '-site' : ''
-    const isMissing = (i) => missing && WAITING[i] !== 'ok'
-    const mark = (bad) => (bad ? badge('Не одобрено', 'warn') : badge('Одобрено', 'good'))
-    const top = missing ? `<div class="note warn"><b>Не одобрено: «Двор с аркой», «Услуги на сайте» и запись «Выбор даты на сайте».</b><p>Скриншоты и записи экрана одобряются так же, как остальные визуалы. Пока одобрено не всё, видео создать нельзя.</p><div class="row">${go('visuals', 'Открыть визуалы')}</div></div>`
-      : changed ? '<div class="note warn"><b>После согласования изменились слова сцены 6.</b><p>Проверьте сценарий и визуалы и согласуйте их ещё раз. То же нужно после удаления скриншота или фрагмента записи. Готовая раньше версия видео сохранена.</p></div>'
-      : lack ? `<div class="note warn"><b>${lack[0]}</b><p>${lack[1]}</p><div class="row">${go(lack[2], lack[3], 'btn-primary')}${mode === 'added' ? go('approve-site', 'Убрать сцену 5') : ''}</div></div>`
-      : mode === 'approved' ? `<div class="note good"><b>Сценарий и все визуалы согласованы вами.</b><p>${only ? 'Видеосервис для этого ролика не нужен. В сервис озвучки пока ничего не отправлено.' : 'Ни в видеосервис, ни в сервис озвучки пока ничего не отправлено.'}</p></div>`
-      : only ? '<div class="note"><b>Видеосервис и его ключ не нужны.</b><p>Все сцены сделаны из материалов сайта, ролик соберёт этот Mac. Платной будет только озвучка.</p></div>' : ''
-    const voice = mode === 'novoice' ? 'Сервис не выбран' : `Русский, Мария<div class="muted">${VOICE}${mode === 'novoicekey' ? ', нет ключа' : ''}</div>`
-    const service = only ? 'Не нужен' : mode === 'noservice' || mode === 'added' ? 'Не выбран' : 'Google Veo' + (mode === 'nokey' ? ', нет ключа' : '')
-    const cutHint = isCut() ? ' В ролике останется светлая часть кадра.' : ''
-    const recButtons = `<div class="row">${go('rec-cut', 'Вырезать фрагмент…', 'btn-quiet')}${go('rec-delete', 'Удалить запись…', 'btn-quiet')}</div>`
-    const material = siteFilm()
-      ? `<section class="card stack"><div class="row between"><h2>Скриншоты · сцены 1 и 2</h2>${mark(false)}</div><div class="mini">${[0, 1].map((n) => `<div>${siteFrame(page(n, VISITS[n].plan), 170)}<span>${film[n].see}</span>${deleteShot(n)}</div>`).join('')}</div><p class="hint">Без изменений, движется только кадр.${cutHint}</p></section>
-        <section class="card stack"><div class="row between"><h2>Запись · сцены 3 и 4</h2>${mark(false)}</div>${recPlayer({ steps: [2, 3], start: 14, end: 27, height: 260 })}<p class="hint">Показывается сама запись.${cutHint}</p>${recButtons}</section>
-        ${film === MIXED_SCENES ? `<section class="card stack"><div class="row between"><h2>Новая · сцена 5</h2>${mark(false)}</div>${frame(sceneArt(4), 170)}<p class="hint">Это изображение оживляет видеосервис. Показать его неподвижным с одним движением кадра нельзя: так можно только со скриншотами сайта.</p></section>` : ''}`
-      : `<section class="card stack"><div class="row between"><h2>Визуалы</h2>${go('visuals-ok', 'Изменить')}</div><div class="mini">${VISUALS.slice(0, 5).map((v, i) => `<div>${frame(visualArt(i), 96)}<span>${v.name}</span>${mark(isMissing(i))}</div>`).join('')}</div></section>
-        <section class="card stack"><div class="row between"><h2>Скриншот · сцена 4</h2>${mark(isMissing(5))}</div>${siteFrame(visualArt(5), 260)}<p class="hint">Без изменений, с приближением кадра.${cutHint}</p><div class="row">${deleteShot(USED, 'Удалить скриншот…')}</div></section>
-        <section class="card stack"><div class="row between"><h2>Запись экрана · сцена 5</h2>${mark(isMissing(6))}</div>${clip(260)}${cutHint ? `<p class="hint">${cutHint}</p>` : ''}${recButtons}</section>`
-    const hint = missing ? 'Согласование станет доступно, когда одобрены все визуалы.'
-      : mode === 'approved' ? (only ? 'Перед отправкой вы увидите цену озвучки и её получателя.' : 'Перед отправкой вы увидите цену и получателей отдельно для видео и озвучки.')
-      : lack ? (only ? 'Видеосервис для этого ролика не нужен, но озвучка обязательна.' : 'Готовить сценарий и визуалы можно и сейчас. Для этого ролика нужны оба сервиса с рабочими ключами.')
-      : 'Согласие относится к сценарию, визуалам, скриншотам и записи, которые показаны здесь.'
-    return process(3, `${top}<div class="with-side"><section class="card"><div class="card-head"><h2>Сценарий · ${filmLength()} с</h2>${go('script' + end, 'Изменить')}</div><div class="rows">${film.map((s, i) => `<div class="scene-read"><span class="muted">${i + 1} · ${s.d} с</span><div class="stack tight"><div>${s.see}. ${s.act}.</div><div class="said">${changed && i === 5 ? 'После праздника уберём всё сами. Напишите нам, и вместе выберем дату. ' + badge('Изменено', 'warn') : s.say}</div></div></div>`).join('')}</div></section>
-      <aside class="stack">${material}
-      <section class="card stack"><h2>Ролик</h2>${kv([['Форма', `${SHAPES[shape].name}, ${shape}${(SHAPES[shape].from && !only) || isCut() ? ', с обрезкой краёв' : ''}`], ['Видеосервис', service], ['Озвучка', voice], ['Субтитры', 'Те же слова'], ['Музыка', 'Нет']])}</section></aside></div>
-      <div class="foot"><span class="grow hint">${hint}</span>${missing ? btn('Согласовать сценарий и визуалы', 'btn-primary', 'disabled') : lack ? btn('Создать видео…', 'btn-primary', 'disabled') : mode === 'approved' ? go('confirm' + end, 'Создать видео…', 'btn-primary') : go('approved' + end, 'Согласовать сценарий и визуалы', 'btn-primary')}</div>`)
+    const cropNote = (SHAPES[shape].from && !only) || isCut() ? ', с обрезкой краёв' : ''
+    return process(3, `${approvalNote(mode, only)}<div class="with-side"><section class="card"><div class="card-head"><h2>Сценарий · ${filmLength()} с</h2>${go('script' + end, 'Изменить')}</div><div class="rows">${film.map((s, i) => approvalScene(s, i, mode === 'changed')).join('')}</div></section>
+      <aside class="stack">${siteFilm() ? siteMaterial() : visualMaterial(mode === 'blocked')}
+      <section class="card stack"><h2>Ролик</h2>${kv([['Форма', `${SHAPES[shape].name}, ${shape}${cropNote}`], ['Видеосервис', videoService(mode, only)], ['Озвучка', voiceService(mode)], ['Субтитры', 'Те же слова'], ['Музыка', 'Нет']])}</section></aside></div>
+      <div class="foot"><span class="grow hint">${approvalHint(mode, only)}</span>${approvalButton(mode, end)}</div>`)
   }
 
   // ───────── Confirmation of a paid generation: one block per service ─────────
@@ -533,25 +627,34 @@
   go('redo', 'Отмена') + go('redo-busy', 'Оплатить и переделать', 'btn-primary'))
 
   // ───────── 5. Video ─────────
+  // Why the video was not made, and what can be done about it.
+  const MAKING_NOTES = {
+    failed: `<div class="error-note"><b>Видео не создано: сервис не вернул сцену 3 вовремя.</b><p>Сценарий, визуалы, скриншот, запись экрана, озвучка и готовые сцены сохранены. Сервис мог взять плату за неудачную попытку.</p><div class="row">${go('retry', 'Повторить сцены 3 и 6…', 'btn-primary')}${go('approved', 'Вернуться к согласованию')}</div></div>`,
+    refused: `<div class="error-note"><b>Google Veo отказался создавать сцену 1.</b><p>Причина от сервиса: изображение «Анна, мама» не прошло его правила. Остальные сцены, озвучка, сценарий и визуалы сохранены.</p><div class="row">${go('visual-edit', 'Изменить визуал', 'btn-primary')}${go('approved', 'Вернуться к согласованию')}</div></div>`,
+    speechfail: `<div class="error-note"><b>Сцены готовы, но озвучка не создана.</b><p>${VOICE} не ответил вовремя. Сценарий, визуалы и все сцены сохранены, платить за них снова не нужно. Без озвучки ролик не собирается.</p><div class="row">${go('speech-retry', 'Повторить озвучку…', 'btn-primary')}${go('voice-ready', 'Открыть настройки озвучки')}</div></div>`,
+    speechno: `<div class="error-note"><b>${VOICE} отказался озвучивать сцену 6.</b><p>Причина от сервиса: текст не прошёл его правила. Все сцены и визуалы сохранены. После правки слов сценарий нужно согласовать снова.</p><div class="row">${go('script', 'Изменить слова', 'btn-primary')}${go('voice-ready', 'Открыть настройки озвучки')}</div></div>`,
+    asmfail: `<div class="error-note"><b>Сцены готовы, но собрать ролик не удалось.</b><p>На диске не хватило места. Все сцены, скриншот, запись экрана и озвучка сохранены: повторная сборка пройдёт на этом Mac и ничего не стоит.</p><div class="row">${go('assembling', 'Собрать ещё раз бесплатно', 'btn-primary')}</div></div>`
+  }
+  // Scenes of the animated video that are not all ready in this state.
+  const MAKING_SCENES = {
+    run: ['ok', 'ok', 'busy', 'ok', 'ok', 'wait'],
+    failed: ['ok', 'ok', 'bad', 'ok', 'ok', 'wait'],
+    refused: ['bad', 'ok', 'ok', 'ok', 'ok', 'ok']
+  }
+  const speechMark = (mode) => ({ run: badge('Создаётся', 'info'), speechfail: badge('Ошибка', 'bad'), speechno: badge('Отказ', 'bad') })[mode] || badge('Готова', 'good')
+  const assemblyMark = (mode) => ({ assembling: badge('Выполняется', 'info'), asmfail: badge('Ошибка', 'bad') })[mode] || badge('Ожидает')
+  const makingScene = (s, i, state, mode) => {
+    const picture = state === 'ok' ? sceneArt(i) : `<span class="over">${state === 'busy' ? ring : ''}</span>`
+    const maker = s.rec ? ' · запись экрана, без оплаты' : s.shot ? ' · скриншот, без оплаты' : ' · Google Veo'
+    const mark = { ok: badge('Готова', 'good'), busy: badge('Создаётся', 'info'), bad: badge('Ошибка', 'bad'), wait: badge(mode === 'failed' ? 'Не начата' : 'В очереди') }[state]
+    return `<div class="scene-line">${frame(picture, 72)}<div class="grow"><b>Сцена ${i + 1}</b><div class="muted">${s.see}${maker}</div></div>${mark}</div>`
+  }
   const making = (mode) => {
-    const rows = (siteFilm() ? null : { run: ['ok', 'ok', 'busy', 'ok', 'ok', 'wait'], failed: ['ok', 'ok', 'bad', 'ok', 'ok', 'wait'], refused: ['bad', 'ok', 'ok', 'ok', 'ok', 'ok'] }[mode]) || film.map(() => 'ok')
-    const speech = mode === 'run' ? 'busy' : mode === 'speechfail' || mode === 'speechno' ? 'bad' : 'ok'
+    const rows = (siteFilm() ? null : MAKING_SCENES[mode]) || film.map(() => 'ok')
     const count = `Готово ${rows.filter((r) => r === 'ok').length} из ${rows.length} сцен`
-    const top = {
-      failed: `<div class="error-note"><b>Видео не создано: сервис не вернул сцену 3 вовремя.</b><p>Сценарий, визуалы, скриншот, запись экрана, озвучка и готовые сцены сохранены. Сервис мог взять плату за неудачную попытку.</p><div class="row">${go('retry', 'Повторить сцены 3 и 6…', 'btn-primary')}${go('approved', 'Вернуться к согласованию')}</div></div>`,
-      refused: `<div class="error-note"><b>Google Veo отказался создавать сцену 1.</b><p>Причина от сервиса: изображение «Анна, мама» не прошло его правила. Остальные сцены, озвучка, сценарий и визуалы сохранены.</p><div class="row">${go('visual-edit', 'Изменить визуал', 'btn-primary')}${go('approved', 'Вернуться к согласованию')}</div></div>`,
-      speechfail: `<div class="error-note"><b>Сцены готовы, но озвучка не создана.</b><p>${VOICE} не ответил вовремя. Сценарий, визуалы и все сцены сохранены, платить за них снова не нужно. Без озвучки ролик не собирается.</p><div class="row">${go('speech-retry', 'Повторить озвучку…', 'btn-primary')}${go('voice-ready', 'Открыть настройки озвучки')}</div></div>`,
-      speechno: `<div class="error-note"><b>${VOICE} отказался озвучивать сцену 6.</b><p>Причина от сервиса: текст не прошёл его правила. Все сцены и визуалы сохранены. После правки слов сценарий нужно согласовать снова.</p><div class="row">${go('script', 'Изменить слова', 'btn-primary')}${go('voice-ready', 'Открыть настройки озвучки')}</div></div>`,
-      asmfail: `<div class="error-note"><b>Сцены готовы, но собрать ролик не удалось.</b><p>На диске не хватило места. Все сцены, скриншот, запись экрана и озвучка сохранены: повторная сборка пройдёт на этом Mac и ничего не стоит.</p><div class="row">${go('assembling', 'Собрать ещё раз бесплатно', 'btn-primary')}</div></div>`
-    }[mode] || ''
-    const title = mode === 'run' ? 'Создаём видео' : mode === 'assembling' ? 'Собираем ролик' : count
-    const status = mode === 'run' ? count : mode === 'assembling' ? 'Последний шаг' : ''
-    const last = mode === 'assembling' ? badge('Выполняется', 'info') : mode === 'asmfail' ? badge('Ошибка', 'bad') : badge('Ожидает')
-    const voiceMark = { ok: badge('Готова', 'good'), busy: badge('Создаётся', 'info'), bad: badge(mode === 'speechno' ? 'Отказ' : 'Ошибка', 'bad') }[speech]
-    return process(4, `${top}<section class="card"><div class="card-head"><h2>${title}</h2>${status ? `<span class="row muted" role="status">${ring}${status}</span>` : ''}</div>${status ? '<p class="hint">Можно уйти с этого экрана: видео останется в списке студии.</p>' : ''}<div class="rows">${film.map((s, i) => {
-      const state = rows[i]
-      return `<div class="scene-line">${state === 'ok' ? frame(sceneArt(i), 72) : frame(`<span class="over">${state === 'busy' ? ring : ''}</span>`, 72)}<div class="grow"><b>Сцена ${i + 1}</b><div class="muted">${s.see}${s.rec ? ' · запись экрана, без оплаты' : s.shot ? ' · скриншот, без оплаты' : ' · Google Veo'}</div></div>${{ ok: badge('Готова', 'good'), busy: badge('Создаётся', 'info'), bad: badge('Ошибка', 'bad'), wait: badge(mode === 'failed' ? 'Не начата' : 'В очереди') }[state]}</div>`
-    }).join('')}<div class="scene-line"><div class="grow"><b>Озвучка</b><div class="muted">Русский, Мария · ${VOICE}</div></div>${voiceMark}</div><div class="scene-line"><div class="grow"><b>Субтитры и сборка</b><div class="muted">Здесь же скриншот получает движение кадра. На этом Mac, без оплаты</div></div>${last}</div></div></section>`)
+    // Only a video that is still being made has a status beside its title.
+    const [title, status] = { run: ['Создаём видео', count], assembling: ['Собираем ролик', 'Последний шаг'] }[mode] || [count, '']
+    return process(4, `${MAKING_NOTES[mode] || ''}<section class="card"><div class="card-head"><h2>${title}</h2>${status ? `<span class="row muted" role="status">${ring}${status}</span>` : ''}</div>${status ? '<p class="hint">Можно уйти с этого экрана: видео останется в списке студии.</p>' : ''}<div class="rows">${film.map((s, i) => makingScene(s, i, rows[i], mode)).join('')}<div class="scene-line"><div class="grow"><b>Озвучка</b><div class="muted">Русский, Мария · ${VOICE}</div></div>${speechMark(mode)}</div><div class="scene-line"><div class="grow"><b>Субтитры и сборка</b><div class="muted">Здесь же скриншот получает движение кадра. На этом Mac, без оплаты</div></div>${assemblyMark(mode)}</div></div></section>`)
   }
   const playerInner = () => `<div class="${timer ? 'playing' : ''}" style="max-width:100%">${frame(sceneArt(at) + `<span class="sub"><span>${film[at].say}</span></span>`, 440)}</div><div class="player-bar"><button type="button" class="btn btn-quiet" data-play aria-label="${timer ? 'Пауза' : 'Смотреть'}">${icon(timer ? 'pause' : 'play')}</button><div class="length" aria-hidden="true">${film.map((s, i) => `<i class="${i <= at ? 'on' : ''}" style="flex:${s.d}"></i>`).join('')}</div><span class="muted">Сцена ${at + 1} из ${film.length}</span></div>`
   const versions = (n, before, after) => `<div class="stack"><p><b>Новая версия сцены ${n} готова.</b> Какую оставить в ролике?</p><div class="versions"><div>${frame(before, 170)}<span>Прежняя</span>${go('done', 'Вернуть прежнюю')}</div><div>${frame(after, 170)}<span>Новая ${badge('В ролике', 'info')}</span>${go('done', 'Оставить новую', 'btn-primary')}</div></div><p class="hint">Прежняя версия сохранится. Голос и субтитры в обеих одинаковые.</p></div>`
@@ -566,13 +669,30 @@
     if (mode === 'shot-edit') return `<div class="stack">${field('Что изменить в сцене 4', '<textarea class="input">Показать карточку крупнее и медленно вести кадр вниз</textarea>')}${shotPicker()}${shotMove(true, 'Карточка «Помощь на празднике», сверху вниз')}<p class="hint">Этот скриншот вы уже одобрили. Другой сначала нужно одобрить на этапе визуалов.</p><p class="hint">Содержимое скриншота не меняется. Видеосервис не используется, оплаты нет.</p><div class="row">${go('redo-shot-busy', 'Собрать заново бесплатно', 'btn-primary')}${go('visuals', 'Одобрить другой скриншот')}${go('done', 'Отмена')}</div></div>`
     return `<div class="stack">${mode === 'failed' ? '<div class="error-note"><b>Сцену переделать не удалось.</b><p>Сервис отклонил запрос. В ролике осталась прежняя версия.</p></div>' : ''}${field('Что изменить в сцене 3', '<textarea class="input">Детей трое, движения спокойнее</textarea>', 'Слова сцены останутся прежними. Чтобы изменить их, исправьте сценарий и согласуйте его снова.')}<div class="row">${go('redo-confirm', mode === 'failed' ? 'Попробовать ещё раз…' : 'Переделать сцену…', 'btn-primary')}${go('done', 'Отмена')}</div></div>`
   }
+  /** The scene being redone in this mode, or -1. */
+  const redoneScene = (mode) => {
+    if (!mode) return -1
+    if (mode.startsWith('rec')) return REC
+    return mode.startsWith('shot') ? SHOT : 2
+  }
+  const REDO_BUSY = ['busy', 'rec-busy', 'shot-busy']
+  // What a scene is made of: the words beside its length, and the state where it is redone.
+  const sceneSource = (s) => {
+    if (s.rec) return { words: ' · запись экрана', redo: 'redo-rec' }
+    return s.shot ? { words: ' · скриншот', redo: 'redo-shot' } : { words: '', redo: 'redo' }
+  }
+  const doneScene = (s, i, mode) => {
+    const redone = i === redoneScene(mode)
+    const { words, redo } = sceneSource(s)
+    const redoButton = redone ? '' : btn('Переделать', '', REDO_BUSY.includes(mode) ? 'disabled' : `data-go="${redo}"`)
+    return `<div><div class="scene-line ${redone ? 'sel' : ''}">${frame(sceneArt(i), 72)}<div class="grow"><b>Сцена ${i + 1}</b> <span class="muted">· ${s.d} с${words}</span><div class="muted">${s.see}</div></div>${btn('Смотреть', 'btn-quiet', `data-at="${i}"`)}${redoButton}</div>${redone ? `<div style="padding-top:12px">${redoBox(mode)}</div>` : ''}</div>`
+  }
+  const doneNote = () => `<div class="note good"><b>Видео готово и сохранено в библиотеке продукта.</b><p>${siteFilm() ? 'Видеосервис не использовался. ' : ''}Оно не опубликовано: для поста по-прежнему нужно ваше одобрение.</p></div>`
   const done = (mode, post) => {
-    const which = !mode ? -1 : mode.startsWith('rec') ? REC : mode.startsWith('shot') ? SHOT : 2
-    const busy = mode === 'busy' || mode === 'rec-busy' || mode === 'shot-busy'
-    if (mode) at = which
-    return process(4, `${mode ? '' : `<div class="note good"><b>Видео готово и сохранено в библиотеке продукта.</b><p>${siteFilm() ? 'Видеосервис не использовался. ' : ''}Оно не опубликовано: для поста по-прежнему нужно ваше одобрение.</p></div>`}<div class="video-pair"><section class="card player" id="player">${playerInner()}</section><div class="stack">
+    if (mode) at = redoneScene(mode)
+    return process(4, `${mode ? '' : doneNote()}<div class="video-pair"><section class="card player" id="player">${playerInner()}</section><div class="stack">
       <section class="card"><div class="card-head"><div><h2>${siteFilm() ? 'data-na-saite.mp4' : 'prazdnik-doma.mp4'}</h2><p class="muted">${filmLength()} с · ${shape} · ${SHAPES[shape].px}</p></div>${btn('Показать файл')}</div><div class="row">${post ? go('post-video', 'Вставить в пост', 'btn-primary') : go('post-new', 'Сделать пост с видео', mode ? '' : 'btn-primary')}</div></section>
-      <section class="card"><div class="card-head"><h2>Сцены</h2><span class="muted">Можно переделать одну</span></div><div class="rows">${film.map((s, i) => `<div><div class="scene-line ${i === which ? 'sel' : ''}">${frame(sceneArt(i), 72)}<div class="grow"><b>Сцена ${i + 1}</b> <span class="muted">· ${s.d} с${s.rec ? ' · запись экрана' : s.shot ? ' · скриншот' : ''}</span><div class="muted">${s.see}</div></div>${btn('Смотреть', 'btn-quiet', `data-at="${i}"`)}${i === which ? '' : btn('Переделать', '', busy ? 'disabled' : `data-go="${s.rec ? 'redo-rec' : s.shot ? 'redo-shot' : 'redo'}"`)}</div>${i === which ? `<div style="padding-top:12px">${redoBox(mode)}</div>` : ''}</div>`).join('')}</div></section></div></div>`, { post })
+      <section class="card"><div class="card-head"><h2>Сцены</h2><span class="muted">Можно переделать одну</span></div><div class="rows">${film.map((s, i) => doneScene(s, i, mode)).join('')}</div></section></div></div>`, { post })
   }
 
   // ───────── Post form ─────────

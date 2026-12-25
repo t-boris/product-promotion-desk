@@ -59,6 +59,73 @@ export function PersonNames({ names, knownPlatforms, asking = null, onChanged }:
   )
 }
 
+/** What joining the chosen entry does, asked once before it is done. */
+function JoinQuestion({ person, chosen, busy, knownPlatforms, onJoin, onBack }: { person: Person; chosen: Person; busy: boolean; knownPlatforms: KnownPlatforms; onJoin: () => void; onBack: () => void }) {
+  return (
+    <>
+      <p data-testid="person-join-question">{joinQuestion(person, chosen, knownPlatforms)}</p>
+      <div className="people-actions">
+        <Button variant="primary" onClick={onJoin} disabled={busy} data-testid="person-join-yes">
+          {busy ? 'Joining…' : 'Join'}
+        </Button>
+        <Button variant="quiet" onClick={onBack} disabled={busy} data-testid="person-join-back">
+          Cancel
+        </Button>
+      </div>
+    </>
+  )
+}
+
+/** One of the people offered: a press chooses them. */
+function JoinCandidate({ person, knownPlatforms, now, locale, onChoose }: { person: Person; knownPlatforms: KnownPlatforms; now: Date; locale: Locale; onChoose: (person: Person) => void }) {
+  return (
+    <button type="button" className="people-join-row" onClick={() => onChoose(person)} data-testid={`person-join-${person.id}`}>
+      <span className="people-join-who" data-no-i18n>
+        {person.handle}
+      </span>
+      {person.platform !== '' && (
+        <span className="muted" data-no-i18n>
+          {platformText(person.platform, knownPlatforms)}
+        </span>
+      )}
+      <span className="muted">{lastLine(person, now, locale)}</span>
+    </button>
+  )
+}
+
+/** The people the core offers for the words typed, or that there is nobody. */
+function JoinCandidates({ candidates, loading, knownPlatforms, now, locale, onChoose }: { candidates: readonly Person[]; loading: boolean; knownPlatforms: KnownPlatforms; now: Date; locale: Locale; onChoose: (person: Person) => void }) {
+  if (candidates.length === 0) return <Hint data-testid="person-join-none">Nobody found.</Hint>
+  return (
+    <ul className="people-join-list" aria-busy={loading} data-testid="person-join-list">
+      {candidates.map((one) => (
+        <li key={one.id}>
+          <JoinCandidate person={one} knownPlatforms={knownPlatforms} now={now} locale={locale} onChoose={onChoose} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+interface JoinPickerProps {
+  person: Person
+  query: string
+  /** The people the core offers; undefined until the first answer. */
+  candidates: readonly Person[] | undefined
+  loading: boolean
+  chosen: Person | null
+  /** The join is on its way. */
+  busy: boolean
+  error: string | null
+  knownPlatforms: KnownPlatforms
+  now: Date
+  locale: Locale
+  onQuery: (text: string) => void
+  onChoose: (person: Person | null) => void
+  onJoin: () => void
+  onCancel: () => void
+}
+
 /**
  * The picker of the other entry of one person, inside the panel: a search box and up to twenty people to choose from; once one is chosen, the
  * question that says what joining does, with Join and Cancel.
@@ -78,38 +145,11 @@ export function JoinPickerView({
   onChoose,
   onJoin,
   onCancel
-}: {
-  person: Person
-  query: string
-  /** The people the core offers; undefined until the first answer. */
-  candidates: readonly Person[] | undefined
-  loading: boolean
-  chosen: Person | null
-  /** The join is on its way. */
-  busy: boolean
-  error: string | null
-  knownPlatforms: KnownPlatforms
-  now: Date
-  locale: Locale
-  onQuery: (text: string) => void
-  onChoose: (person: Person | null) => void
-  onJoin: () => void
-  onCancel: () => void
-}) {
+}: JoinPickerProps) {
   return (
     <section className="people-join" aria-label="Same person as…" data-testid="person-join">
       {chosen ? (
-        <>
-          <p data-testid="person-join-question">{joinQuestion(person, chosen, knownPlatforms)}</p>
-          <div className="people-actions">
-            <Button variant="primary" onClick={onJoin} disabled={busy} data-testid="person-join-yes">
-              {busy ? 'Joining…' : 'Join'}
-            </Button>
-            <Button variant="quiet" onClick={() => onChoose(null)} disabled={busy} data-testid="person-join-back">
-              Cancel
-            </Button>
-          </div>
-        </>
+        <JoinQuestion person={person} chosen={chosen} busy={busy} knownPlatforms={knownPlatforms} onJoin={onJoin} onBack={() => onChoose(null)} />
       ) : (
         <>
           <div className="people-join-bar">
@@ -120,26 +160,8 @@ export function JoinPickerView({
           </div>
           {candidates === undefined ? (
             !error && <Hint>{loading ? 'Loading…' : ''}</Hint>
-          ) : candidates.length === 0 ? (
-            <Hint data-testid="person-join-none">Nobody found.</Hint>
           ) : (
-            <ul className="people-join-list" aria-busy={loading} data-testid="person-join-list">
-              {candidates.map((one) => (
-                <li key={one.id}>
-                  <button type="button" className="people-join-row" onClick={() => onChoose(one)} data-testid={`person-join-${one.id}`}>
-                    <span className="people-join-who" data-no-i18n>
-                      {one.handle}
-                    </span>
-                    {one.platform !== '' && (
-                      <span className="muted" data-no-i18n>
-                        {platformText(one.platform, knownPlatforms)}
-                      </span>
-                    )}
-                    <span className="muted">{lastLine(one, now, locale)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <JoinCandidates candidates={candidates} loading={loading} knownPlatforms={knownPlatforms} now={now} locale={locale} onChoose={onChoose} />
           )}
         </>
       )}

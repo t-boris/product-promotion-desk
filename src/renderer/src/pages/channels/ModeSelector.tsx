@@ -22,22 +22,27 @@ export function ModeSelector({ channel }: { channel: Channel }) {
   return (
     <Card title="What the app does here">
       <div className="mode-options" role="radiogroup" aria-label="Channel mode">
-        {MODE_OPTIONS.map((option) => {
-          const blocked = modeBlockedReason(channel, option.id)
-          const selected = channel.mode === option.id
-          return (
-            <label key={option.id} className={`mode-option ${selected ? 'selected' : ''} ${blocked ? 'blocked' : ''}`} data-testid={`mode-${option.id}`}>
-              <input type="radio" name={`mode-${channel.id}`} checked={selected} disabled={state.busy || (blocked !== null && !selected)} onChange={() => void setMode(option.id)} />
-              <span>
-                <strong>{option.label}</strong>
-                <span className="muted small mode-summary">{option.summary}</span>
-                {blocked && !selected && <span className="small mode-blocked">Not available: {blocked}</span>}
-              </span>
-            </label>
-          )
-        })}
+        {MODE_OPTIONS.map((option) => (
+          <ModeOption key={option.id} channel={channel} option={option} busy={state.busy} onChoose={() => void setMode(option.id)} />
+        ))}
       </div>
       <ErrorNote error={state.error} />
     </Card>
+  )
+}
+
+/** One mode as a row. The chosen one stays pressable even when it could not be chosen now; a blocked one says why. */
+function ModeOption({ channel, option, busy, onChoose }: { channel: Channel; option: (typeof MODE_OPTIONS)[number]; busy: boolean; onChoose: () => void }) {
+  const blocked = modeBlockedReason(channel, option.id)
+  const selected = channel.mode === option.id
+  return (
+    <label className={`mode-option ${selected ? 'selected' : ''} ${blocked ? 'blocked' : ''}`} data-testid={`mode-${option.id}`}>
+      <input type="radio" name={`mode-${channel.id}`} checked={selected} disabled={busy || (blocked !== null && !selected)} onChange={onChoose} />
+      <span>
+        <strong>{option.label}</strong>
+        <span className="muted small mode-summary">{option.summary}</span>
+        {blocked && !selected && <span className="small mode-blocked">Not available: {blocked}</span>}
+      </span>
+    </label>
   )
 }

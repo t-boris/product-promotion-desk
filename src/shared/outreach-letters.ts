@@ -1,6 +1,6 @@
 // What a letter must have and must not have before it becomes a draft (REQ-028, REQ-029, REQ-031, DEC-107). The rule about the postal address and the
 // wording of refusal is one for every country and every campaign and cannot be switched off. Passing says that they stand there, nothing about a law.
-import type { Brand, Company, Contact, LetterFact, LetterProblem, LetterVersion, Offer, SiteCheck } from './outreach'
+import type { Brand, Company, Contact, LetterFact, LetterProblem, LetterVersion, Material, Offer, SiteCheck } from './outreach'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase()
 export const holds = (body: string, part: string): boolean => part.trim() !== '' && flat(body).includes(flat(part))
@@ -89,7 +89,7 @@ export function letterEnd(brand: Brand): string {
 /** Puts back what a letter lacks, and takes out an address or signature used before. */
 export function withRequired(body: string, brand: Brand): string {
   let text = body
-  for (const old of brand.earlier) if (old.trim() && old.trim() !== brand.postal.trim() && old.trim() !== brand.signature.trim() && text.includes(old.trim())) text = text.replace(old.trim(), '')
+  for (const old of brand.earlier) if (isReplaced(old, brand) && text.includes(old.trim())) text = text.replace(old.trim(), '')
   text = text.replace(/\n{3,}/g, '\n\n').trim()
   for (const part of [brand.signature, brand.postal, brand.optOut]) if (part.trim() && !holds(text, part)) text = `${text}\n\n${part.trim()}`
   return text
@@ -105,81 +105,166 @@ export function checkOf(brand: Pick<Brand, 'checks'>, url: string, bySite: boole
   return newest(brand.checks.filter((k) => exact(k.url) === exact(url))) ?? newest(brand.checks.filter((k) => site(k.url) === site(url))) ?? (bySite ? newest(brand.checks.filter((k) => exact(k.url).split('/')[0] === exact(url).split('/')[0])) : null)
 }
 
+/** A letter under the check: `whole` is its subject and its text. */
+interface CheckedLetter {
+  subject: string
+  body: string
+  whole: string
+  c: LetterContext
+}
+
+/** Everything found in a letter, each once, in the order the checks stand here. */
 export function letterProblems(version: Pick<LetterVersion, 'subject' | 'body' | 'offerVersion'>, c: LetterContext): LetterProblem[] {
   const { body, subject } = version
-  const whole = `${subject}\n${body}`
+  const letter: CheckedLetter = { subject, body, whole: `${subject}\n${body}`, c }
+  const found = [
+    ...requiredParts(letter), ...variables(letter), ...unsaidPromises(letter), ...badLinks(letter), ...emptyDemos(letter),
+    ...otherCompanies(letter), ...unconfirmedFacts(letter), ...wrongGreeting(letter)
+  ]
+  return found.filter((p, i) => found.findIndex((q) => q.code === p.code && q.text === p.text) === i)
+}
+
+const problem = (code: LetterProblem['code'], text = ''): LetterProblem => ({ code, text })
+
+/** What every letter must have, and an address or a signature used before, which it must not. */
+function requiredParts({ subject, body, c }: CheckedLetter): LetterProblem[] {
   const problems: LetterProblem[] = []
-  const add = (code: LetterProblem['code'], text = ''): void => { if (!problems.some((p) => p.code === code && p.text === text)) problems.push({ code, text }) }
+  if (c.noContact) problems.push(problem('no_contact'))
+  if (!holds(body, c.brand.postal)) problems.push(problem(c.brand.postal.trim() ? 'postal_missing' : 'no_postal'))
+  if (!holds(body, c.brand.optOut)) problems.push(problem('opt_out_missing'))
+  for (const old of c.brand.earlier) if (standsOutdated(old, body, c.brand)) problems.push(problem('outdated', old.trim()))
+  if (!subject.trim() || /[\r\n]/.test(subject)) problems.push(problem('subject'))
+  if (!hasCheckedAddress(c.contact)) problems.push(problem('contact'))
+  return problems
+}
 
-  if (c.noContact) add('no_contact')
-  if (!c.brand.postal.trim()) add('no_postal')
-  else if (!holds(body, c.brand.postal)) add('postal_missing')
-  if (!holds(body, c.brand.optOut)) add('opt_out_missing')
-  for (const old of c.brand.earlier) if (old.trim() && old.trim() !== c.brand.postal.trim() && old.trim() !== c.brand.signature.trim() && holds(body, old) && !holds(c.brand.postal, old) && !holds(c.brand.signature, old)) add('outdated', old.trim())
-  if (!subject.trim() || /[\r\n]/.test(subject)) add('subject')
-  if (!c.contact || !c.contact.email || !c.contact.confirmedAt) add('contact')
+const hasCheckedAddress = (contact: Contact | null): boolean => Boolean(contact?.email && contact.confirmedAt)
 
-  for (const found of whole.match(VARIABLE) ?? []) add('variable', found)
+/** Whether an address or a signature of before is one no more: not empty and not the one in use. */
+const isReplaced = (old: string, brand: Brand): boolean => old.trim() !== '' && old.trim() !== brand.postal.trim() && old.trim() !== brand.signature.trim()
+const standsOutdated = (old: string, body: string, brand: Brand): boolean =>
+  isReplaced(old, brand) && holds(body, old) && !holds(brand.postal, old) && !holds(brand.signature, old)
+
+const variables = ({ whole }: CheckedLetter): LetterProblem[] => (whole.match(VARIABLE) ?? []).map((found) => problem('variable', found))
+
+/** A time, a price or a share the owner's own words do not hold. */
+function unsaidPromises({ whole, c }: CheckedLetter): LetterProblem[] {
   // The sender's own address and the refusal hold no promise of time or price; everything else must be said in the offer.
   const promised = c.facts.filter((f) => f.confirmed && f.source === 'owner').map((f) => f.text)
   const said = [c.offer?.confirmed, c.offer?.paid, ...promised].join('\n')
   const own = whole.replaceAll(c.brand.postal || '\u0000', '')
-  for (const found of own.match(TERM) ?? []) if (!termSaid(said, found)) add('term', found)
   const prices = new Set((said.match(PRICE) ?? []).map(priceKey))
-  for (const found of own.match(PRICE) ?? []) if (!prices.has(priceKey(found))) add('price', found.trim().replace(/[.,]+$/, ''))
   // A share is a claim about a result: it stands only where the owner's own words or a confirmed statement hold it.
   const known = [said, c.offer?.promise, c.offer?.includes, c.brand.description, c.company.signal, ...c.facts.filter((f) => f.confirmed).map((f) => f.text)].join('\n').replace(/\s+(?=%)/g, '')
-  for (const found of own.match(PERCENT) ?? []) if (!new RegExp(`(?<![\\d.,])${/\d[\d.,]*/.exec(found)![0].replace(/[.,]+$/, '').replace(/\./g, '\\.')}\\s?(?:%|percent|процент)`, 'i').test(known)) add('fact', found)
+  return [
+    ...(own.match(TERM) ?? []).filter((term) => !termSaid(said, term)).map((term) => problem('term', term)),
+    ...(own.match(PRICE) ?? []).filter((price) => !prices.has(priceKey(price))).map((price) => problem('price', price.trim().replace(/[.,]+$/, ''))),
+    ...(own.match(PERCENT) ?? []).filter((share) => !shareSaid(known, share)).map((share) => problem('fact', share))
+  ]
+}
 
+function shareSaid(known: string, share: string): boolean {
+  const amount = /\d[\d.,]*/.exec(share)![0].replace(/[.,]+$/, '').replace(/\./g, '\\.')
+  return new RegExp(`(?<![\\d.,])${amount}\\s?(?:%|percent|процент)`, 'i').test(known)
+}
+
+/** The links of a letter, each with the sender's own material it leads to. */
+function linksOf({ whole, c }: CheckedLetter): { url: string; material: Material | undefined }[] {
   const allowed = new Map(c.brand.materials.map((m) => [site(m.url), m]))
-  const simulation: string[] = []
-  for (const raw of whole.match(URLS) ?? []) {
+  return (whole.match(URLS) ?? []).map((raw) => {
     const url = raw.replace(/[.,;:!?)]+$/, '')
-    const material = allowed.get(site(url))
-    if (closedLink(url)) add('link', url)
-    else if (material?.kind === 'local') add('link', url)
-    else if (!material && site(url).split('/')[0] !== site(c.brand.site).split('/')[0]) { if (site(url).split('/')[0] !== c.company.domain) add('link', url) }
-    else {
-      if (material?.kind === 'simulation') simulation.push(url)
-      if (checkOf(c.brand, url, !material)?.result !== 'ok') add('link', url)
-    }
-  }
-  for (const found of whole.match(LOCAL_PATH) ?? []) add('link', found.trim())
-  for (const material of c.brand.materials) if (material.kind === 'local' && material.url && whole.includes(material.url)) add('link', material.url)
-  // A promise of a working demo needs a link to something that works: a simulation or no link at all does not do.
-  const works = c.brand.materials.some((m) => m.kind === 'working' && m.url && whole.toLowerCase().includes(site(m.url)))
-  if (!works) for (const found of whole.matchAll(DEMO)) if (!OFFERED.test(whole.slice(0, found.index))) add('demo', found[0])
-  if (simulation.length && !works) for (const found of whole.matchAll(new RegExp(READY, 'gi'))) if (!OFFERED.test(whole.slice(0, found.index))) add('demo', simulation[0]!)
+    return { url, material: allowed.get(site(url)) }
+  })
+}
 
-  const plain = ` ${flat(whole).replace(/[^\p{L}\p{N}&]+/gu, ' ')} `
-  const named = (name: string): boolean => name.trim().length > 2 && plain.includes(` ${flat(name).replace(/[^\p{L}\p{N}&]+/gu, ' ').trim()} `)
-  for (const other of c.others) if (flat(other.name) !== flat(c.company.name) && !flat(c.company.name).includes(flat(other.name)) && named(other.name)) add('company', other.name)
-  for (const fact of c.facts) if (!fact.confirmed && holds(whole, fact.text)) add('fact', fact.text)
-  const greeted = GREETING.exec(body.trim())?.[1]?.trim() ?? ''
-  if (greeted && c.contact && !/team|all|there|everyone|команд|коллег/i.test(greeted) && c.kind === 'first') {
-    const words = flat(c.contact.name).split(' ').filter((w) => w.length > 1)
-    const said = flat(greeted).replace(/\b(?:mr|ms|mrs|mx|dr)\.?\s/g, '').split(' ').filter((w) => w.length > 1)
-    if (!said.some((w) => words.includes(w)) && flat(greeted) !== flat(c.company.name)) add('name', greeted)
-    // A title states a gender nobody told the application: it stands only when the owner wrote it into the contact's name.
-    const title = /\b(mr|ms|mrs)\b/i.exec(greeted)?.[1]
-    if (title && !new RegExp(`\\b${title}\\b`, 'i').test(c.contact.name)) add('name', greeted)
-  }
+/** Whether a link leads the reader nowhere, or to a place that is neither the sender's nor the reader's own. */
+function isBadLink(url: string, material: Material | undefined, { brand, company }: LetterContext): boolean {
+  if (closedLink(url) || material?.kind === 'local') return true
+  const host = site(url).split('/')[0]
+  if (!material && host !== site(brand.site).split('/')[0]) return host !== company.domain
+  return checkOf(brand, url, !material)?.result !== 'ok'
+}
+
+function badLinks(letter: CheckedLetter): LetterProblem[] {
+  const { whole, c } = letter
+  const local = c.brand.materials.filter((m) => m.kind === 'local' && m.url && whole.includes(m.url))
+  return [
+    ...linksOf(letter).filter(({ url, material }) => isBadLink(url, material, c)).map(({ url }) => url),
+    ...(whole.match(LOCAL_PATH) ?? []).map((path) => path.trim()),
+    ...local.map((m) => m.url)
+  ].map((place) => problem('link', place))
+}
+
+/** A promise of a working demo needs a link to something that works: a simulation or no link at all does not do. */
+function emptyDemos(letter: CheckedLetter): LetterProblem[] {
+  const { whole, c } = letter
+  if (c.brand.materials.some((m) => m.kind === 'working' && m.url && whole.toLowerCase().includes(site(m.url)))) return []
+  const claims = (pattern: RegExp): string[] => [...whole.matchAll(pattern)].filter((m) => !OFFERED.test(whole.slice(0, m.index))).map((m) => m[0])
+  const problems = claims(DEMO).map((claim) => problem('demo', claim))
+  const simulation = linksOf(letter).find(({ url, material }) => material?.kind === 'simulation' && !closedLink(url))
+  if (simulation && claims(new RegExp(READY, 'gi')).length > 0) problems.push(problem('demo', simulation.url))
   return problems
 }
 
-/** Line by line: what stands in both texts, only in mine, only in the other. */
-export function difference(mine: string, other: string): { kind: 'same' | 'mine' | 'other'; text: string }[] {
-  const a = mine.trim().split(/\n+/).map((l) => l.trim()), b = other.trim().split(/\n+/).map((l) => l.trim())
+/** The name of another company of the campaign. */
+function otherCompanies({ whole, c }: CheckedLetter): LetterProblem[] {
+  const words = (text: string): string => flat(text).replace(/[^\p{L}\p{N}&]+/gu, ' ')
+  const plain = ` ${words(whole)} `
+  const isNamed = (name: string): boolean => name.trim().length > 2 && plain.includes(` ${words(name).trim()} `)
+  // The same company, or a name that is a part of this one's, is no other company.
+  return c.others.filter((other) => !flat(c.company.name).includes(flat(other.name)) && isNamed(other.name)).map((other) => problem('company', other.name))
+}
+
+const unconfirmedFacts = ({ whole, c }: CheckedLetter): LetterProblem[] =>
+  c.facts.filter((fact) => !fact.confirmed && holds(whole, fact.text)).map((fact) => problem('fact', fact.text))
+
+/** Whether a greeting names the contact or the company. */
+function greetsReader(greeted: string, contact: Contact, company: Company): boolean {
+  const longWords = (text: string): string[] => text.split(' ').filter((w) => w.length > 1)
+  const names = longWords(flat(contact.name))
+  const said = longWords(flat(greeted).replace(/\b(?:mr|ms|mrs|mx|dr)\.?\s/g, ''))
+  return said.some((w) => names.includes(w)) || flat(greeted) === flat(company.name)
+}
+
+/** A title states a gender nobody told the application: it stands only when the owner wrote it into the contact's name. */
+function hasGuessedTitle(greeted: string, contact: Contact): boolean {
+  const title = /\b(mr|ms|mrs)\b/i.exec(greeted)?.[1]
+  return title !== undefined && !new RegExp(`\\b${title}\\b`, 'i').test(contact.name)
+}
+
+/** A first letter that greets somebody else than the contact it goes to, or with a title nobody confirmed. */
+function wrongGreeting({ body, c }: CheckedLetter): LetterProblem[] {
+  const greeted = GREETING.exec(body.trim())?.[1]?.trim() ?? ''
+  if (!greeted || !c.contact || c.kind !== 'first' || /team|all|there|everyone|команд|коллег/i.test(greeted)) return []
+  return greetsReader(greeted, c.contact, c.company) && !hasGuessedTitle(greeted, c.contact) ? [] : [problem('name', greeted)]
+}
+
+/** For every pair of places in two lists: how many lines the rest of both have in common, in order. */
+function commonLines(a: string[], b: string[]): number[][] {
   const table = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
   for (let i = a.length - 1; i >= 0; i -= 1) for (let j = b.length - 1; j >= 0; j -= 1) table[i]![j] = a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!)
-  const lines: { kind: 'same' | 'mine' | 'other'; text: string }[] = []
+  return table
+}
+
+interface DifferenceLine {
+  kind: 'same' | 'mine' | 'other'
+  text: string
+}
+
+/** Line by line: what stands in both texts, only in mine, only in the other. */
+export function difference(mine: string, other: string): DifferenceLine[] {
+  const linesOf = (text: string): string[] => text.trim().split(/\n+/).map((l) => l.trim())
+  const a = linesOf(mine), b = linesOf(other)
+  const common = commonLines(a, b)
+  const lines: DifferenceLine[] = []
   let i = 0, j = 0
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) { lines.push({ kind: 'same', text: a[i]! }); i += 1; j += 1 }
-    else if (i < a.length && (j >= b.length || table[i + 1]![j]! >= table[i]![j + 1]!)) { lines.push({ kind: 'mine', text: a[i]! }); i += 1 }
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { lines.push({ kind: 'same', text: a[i]! }); i += 1; j += 1 }
+    else if (common[i + 1]![j]! >= common[i]![j + 1]!) { lines.push({ kind: 'mine', text: a[i]! }); i += 1 }
     else { lines.push({ kind: 'other', text: b[j]! }); j += 1 }
   }
-  return lines
+  const rest = (kind: DifferenceLine['kind'], left: string[]): DifferenceLine[] => left.map((text) => ({ kind, text }))
+  return [...lines, ...rest('mine', a.slice(i)), ...rest('other', b.slice(j))]
 }
 
 /** Two texts are one letter when only the breaks of lines and spaces differ (Gmail wraps long lines). */

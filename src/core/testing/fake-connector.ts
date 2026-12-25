@@ -4,10 +4,10 @@
 //  - it reads and writes through `ctx.session.withAgentControl`, so session serialization and takeover apply;
 //  - write actions go through the page with the SendTicket, so a missing or foreign ticket is refused;
 //  - a confirmed reply shows up in the thread as the account's own comment, like on a real platform.
-// Not imported by production code.
+// What the platform holds and the helpers that change it are in fake-platform.ts. Not imported by production code.
 
 import type { PostNumbers } from '../../shared/post-numbers'
-import type { Capability, CapabilityKey, MetricReading } from '../../shared/types'
+import type { Capability, MetricReading } from '../../shared/types'
 import type {
   ActivityBatch,
   BrowserPage,
@@ -18,14 +18,15 @@ import type {
   PublishOutcome,
   PublishRequest,
   PublishedRef,
-  RemoteComment,
   RemoteDiscussion,
-  RemoteInboxItem,
   ScheduledReading,
   SendTicket,
   PostForm,
   StandingReading
 } from '../ports'
+import { FakePlatform } from './fake-platform'
+
+export type { PublishedItem } from './fake-platform'
 
 export type PublishBehavior =
   | { kind: 'confirm' }
@@ -36,16 +37,6 @@ export type PublishBehavior =
   /** The connector crashes mid-send. `visible` says whether the content is really on the platform. */
   | { kind: 'throw'; error?: Error; visible?: boolean }
 
-export interface PublishedItem {
-  request: PublishRequest
-  ticket: SendTicket
-  /** Whether findPublished can see it, i.e. whether it really reached the platform. */
-  visible: boolean
-  ref: PublishedRef
-  /** When it appeared on the platform; findPublished ignores items older than the attempt being reconciled. */
-  createdAt?: string
-}
-
 export interface FakeConnectorOptions {
   id?: string
   platform?: string
@@ -53,20 +44,23 @@ export interface FakeConnectorOptions {
   identity?: string
 }
 
-const ALL_CAPABILITIES: CapabilityKey[] = ['read_posts', 'read_comments', 'detect_changes', 'publish_post', 'publish_reply', 'verify_send', 'metrics', 'membership', 'read_inbox']
+/** The ways a publication ends once it was submitted. */
+type SubmittedBehavior = Exclude<PublishBehavior, { kind: 'fail' }>
 
-export class FakeConnector implements Connector {
+/** Whether the content is really on the platform, whatever the connector learned of it. */
+const reachesPlatform = (behavior: SubmittedBehavior): boolean => (behavior.kind === 'confirm' ? true : (behavior.visible ?? false))
+
+/** How a submission whose answer was lost ends: it throws, or the result is unknown (`unsaid` when the script gives no words). Null when it was confirmed. */
+function lostAnswer(behavior: SubmittedBehavior, unsaid: string): PublishOutcome | null {
+  if (behavior.kind === 'throw') throw behavior.error ?? new Error('Connection lost while sending')
+  if (behavior.kind === 'unknown') return { status: 'unknown', error: behavior.error ?? unsaid }
+  return null
+}
+
+export class FakeConnector extends FakePlatform implements Connector {
   readonly id: string
   readonly platform: string
   readonly version = 'fake-1'
-  identity: string
-
-  /** The world: what the platform currently shows. Tests mutate it directly or through the helpers. */
-  discussions: RemoteDiscussion[] = []
-  readonly lockedDiscussions = new Set<string>()
-  /** Threads the fake can only read partially (like a page with unexpanded "load more" parts). */
-  readonly incompleteDiscussions = new Set<string>()
-  capabilities: Capability[] = ALL_CAPABILITIES.map((key) => ({ key, status: 'verified', detail: '', checkedAt: null }))
   login: LoginState
   metrics: MetricReading[] = []
 
@@ -76,22 +70,9 @@ export class FakeConnector implements Connector {
    * (`unknown`/`throw` with `visible: true`: the platform took it and the answer was lost).
    */
   ownSchedule?: { minAheadMs: number; maxAheadMs: number }
-  readonly kept = new Map<string, { request: PublishRequest; ticket: SendTicket }>()
   /** The error `withdrawScheduled` and `readScheduled` throw; set to null to heal. */
   withdrawError: Error | null = null
   readScheduledError: Error | null = null
-  private readonly keptPublished = new Map<string, PublishedRef>()
-
-  /** The platform publishes a kept post at its time. `renumbered`: the published post gets a new id and the kept one is no longer known. */
-  publishKept(externalId: string, at: string, options: { renumbered?: boolean } = {}): PublishedRef {
-    const held = this.kept.get(externalId)
-    if (!held) throw new Error(`no kept post ${externalId}`)
-    this.kept.delete(externalId)
-    const { publishAt: _publishAt, ...request } = held.request
-    const item = this.record(request, held.ticket, true, at)
-    if (!options.renumbered) this.keptPublished.set(externalId, item.ref)
-    return item.ref
-  }
 
   async readScheduled(_ctx: ConnectorContext, externalId: string): Promise<ScheduledReading> {
     this.calls.push('readScheduled')
@@ -118,24 +99,15 @@ export class FakeConnector implements Connector {
 
   /** Script for the next publish calls (consumed in order; default is confirm). */
   readonly publishScript: PublishBehavior[] = []
-  readonly published: PublishedItem[] = []
   readonly calls: string[] = []
   /** Errors thrown by the corresponding method; set to null to heal. */
   fetchActivityError: Error | null = null
   fetchThreadError: Error | null = null
-  /**
-   * What `listPosts` shows (DEC-040): the posts of the community, newest first, each without comments. Empty until a test adds posts with `addPost`, so a
-   * test that does not care about the triage sees none. Set `listPosts` to undefined for a platform that cannot list posts.
-   */
-  posts: RemoteDiscussion[] = []
-  /** The whole threads of the posts that `addPost` added; `fetchThread` reads them, `fetchActivity` does not show them. */
-  readonly postThreads = new Map<string, RemoteDiscussion>()
   /** The error `listPosts` throws; set to null to heal. */
   listPostsError: Error | null = null
   /** The requests `listPosts` received, to check what the triage asks the platform. */
   readonly listPostsRequests: { since: string; max: number }[] = []
-  /** What the account's inbox holds (DEC-039), newest first, and the error `readInbox` throws; set `readInbox` to undefined for a platform with no inbox. */
-  inbox: RemoteInboxItem[] = []
+  /** The error `readInbox` throws; set `readInbox` to undefined for a platform with no inbox. */
   inboxError: Error | null = null
   findPublishedError: Error | null = null
   checkLoginError: Error | null = null
@@ -152,98 +124,11 @@ export class FakeConnector implements Connector {
   /** What `findsOwnPosts` answers: true lets a send to a channel the connector does not read be looked for in the account's own posts. */
   ownPostsFindable = false
 
-  private counter = 0
-
   constructor(options: FakeConnectorOptions = {}) {
+    super(options.identity ?? 'brand_account')
     this.id = options.id ?? 'fake'
     this.platform = options.platform ?? 'fake'
-    this.identity = options.identity ?? 'brand_account'
     this.login = { loggedIn: true, identity: this.identity, captcha: false }
-  }
-
-  // ───────────── world helpers ─────────────
-
-  addDiscussion(d: Partial<RemoteDiscussion> & { externalId: string }): RemoteDiscussion {
-    const discussion: RemoteDiscussion = {
-      url: `https://fake.test/r/test/comments/${d.externalId}`,
-      title: `Post ${d.externalId}`,
-      author: 'op_user',
-      body: 'Original post body',
-      postedAt: '2026-11-01T10:00:00.000Z',
-      comments: [],
-      ...d
-    }
-    this.discussions.push(discussion)
-    return discussion
-  }
-
-  /**
-   * A post of the community that `listPosts` shows (without its comments) and `fetchThread` can read (with `comments`), but `fetchActivity` does not
-   * return: the monitor's ordinary read stays out of the triage's way. Posts are listed newest first by `postedAt` (one without a time is listed first).
-   */
-  addPost(d: Partial<RemoteDiscussion> & { externalId: string }): RemoteDiscussion {
-    const post: RemoteDiscussion = {
-      url: `https://fake.test/r/test/comments/${d.externalId}`,
-      title: `Post ${d.externalId}`,
-      author: 'op_user',
-      body: 'Original post body',
-      postedAt: '2026-11-08T10:00:00.000Z',
-      comments: [],
-      ...d
-    }
-    this.postThreads.set(post.externalId, post)
-    this.posts.push({ ...post, comments: [] })
-    this.posts.sort((a, b) => Date.parse(b.postedAt ?? '9999-12-31') - Date.parse(a.postedAt ?? '9999-12-31'))
-    return post
-  }
-
-  /** Takes a post off the platform: it is no longer listed and its thread cannot be read. */
-  removePost(externalId: string): void {
-    this.postThreads.delete(externalId)
-    this.posts = this.posts.filter((p) => p.externalId !== externalId)
-  }
-
-  addComment(discussionId: string, c: Partial<RemoteComment> & { externalId: string }): RemoteComment {
-    const discussion = this.postThreads.get(discussionId) ?? this.discussion(discussionId)
-    const comment: RemoteComment = {
-      parentExternalId: discussionId,
-      author: 'some_user',
-      body: `Comment ${c.externalId}`,
-      url: `${discussion.url}/${c.externalId}`,
-      postedAt: '2026-11-02T10:00:00.000Z',
-      ...c
-    }
-    discussion.comments.push(comment)
-    return comment
-  }
-
-  editComment(discussionId: string, externalId: string, body: string): void {
-    const comment = this.discussion(discussionId).comments.find((c) => c.externalId === externalId)
-    if (!comment) throw new Error(`No comment ${externalId}`)
-    comment.body = body
-  }
-
-  removeComment(discussionId: string, externalId: string): void {
-    const discussion = this.discussion(discussionId)
-    discussion.comments = discussion.comments.filter((c) => c.externalId !== externalId)
-  }
-
-  lock(discussionId: string): void {
-    this.lockedDiscussions.add(discussionId)
-  }
-
-  markIncomplete(discussionId: string): void {
-    this.incompleteDiscussions.add(discussionId)
-  }
-
-  setCapability(key: CapabilityKey, status: Capability['status'], detail = ''): void {
-    this.capabilities = this.capabilities.map((c) => (c.key === key ? { ...c, status, detail } : c))
-  }
-
-  private discussion(id: string): RemoteDiscussion {
-    const found = this.discussions.find((d) => d.externalId === id)
-    if (!found) throw new Error(`No discussion ${id}`)
-    return found
   }
 
   // ───────────── Connector ─────────────
@@ -345,15 +230,7 @@ export class FakeConnector implements Connector {
       if (this.publishGate) await this.publishGate
       const behavior = this.publishScript.shift() ?? { kind: 'confirm' as const }
       if (behavior.kind === 'fail') return { status: 'failed' as const, error: behavior.error }
-      if (request.publishAt !== undefined) {
-        // Kept for its time, not published: nothing is typed and nothing shows on the platform yet.
-        this.counter += 1
-        const id = `fake-kept-${this.counter}`
-        if (behavior.kind === 'confirm' || (behavior.visible ?? false)) this.kept.set(id, { request, ticket })
-        if (behavior.kind === 'throw') throw behavior.error ?? new Error('Connection lost while sending')
-        if (behavior.kind === 'unknown') return { status: 'unknown' as const, error: behavior.error ?? 'The platform did not answer' }
-        return { status: 'scheduled' as const, externalId: id }
-      }
+      if (request.publishAt !== undefined) return this.keepForItsTime(request, ticket, behavior)
 
       // Typing into the page is a write action: it needs the ticket, enforced by the session guard.
       if (page) {
@@ -361,35 +238,18 @@ export class FakeConnector implements Connector {
         await page.click('#fake-submit', ticket)
       }
 
-      const item = this.record(request, ticket, behavior.kind === 'confirm' ? true : (behavior.visible ?? false), ctx.clock.now().toISOString())
-      if (behavior.kind === 'throw') throw behavior.error ?? new Error('Connection lost while sending')
-      if (behavior.kind === 'unknown') return { status: 'unknown' as const, error: behavior.error ?? 'The page did not show a result' }
+      const item = this.record(request, ticket, reachesPlatform(behavior), ctx.clock.now().toISOString())
+      const lost = lostAnswer(behavior, 'The page did not show a result')
+      if (lost) return lost
       this.showAsOwnComment(request, item.ref)
       return { status: 'confirmed' as const, url: item.ref.url, externalId: item.ref.externalId }
     })
   }
 
-  private record(request: PublishRequest, ticket: SendTicket, visible: boolean, createdAt: string): PublishedItem {
-    this.counter += 1
-    const ref: PublishedRef = { url: `${request.destination}#published-${this.counter}`, externalId: `fake-pub-${this.counter}` }
-    const item: PublishedItem = { request, ticket, visible, ref, createdAt }
-    this.published.push(item)
-    return item
-  }
-
-  private showAsOwnComment(request: PublishRequest, ref: PublishedRef): void {
-    if (request.kind !== 'reply' || !request.parentExternalId) return
-    // A reply to a comment, or a top-level comment on a post (the parent is then the discussion itself).
-    const discussion = this.discussions.find((d) => d.externalId === request.parentExternalId || d.comments.some((c) => c.externalId === request.parentExternalId))
-    if (!discussion) return
-    discussion.comments.push({
-      externalId: ref.externalId,
-      parentExternalId: request.parentExternalId,
-      author: this.identity,
-      body: request.text,
-      url: ref.url,
-      postedAt: new Date().toISOString()
-    })
+  /** Kept for its time, not published: nothing is typed and nothing shows on the platform yet. */
+  private keepForItsTime(request: PublishRequest, ticket: SendTicket, behavior: SubmittedBehavior): PublishOutcome {
+    const externalId = this.keepPost(request, ticket, reachesPlatform(behavior))
+    return lostAnswer(behavior, 'The platform did not answer') ?? { status: 'scheduled', externalId }
   }
 
   /** What the platform shows under the account's posts, by their platform id. A post not listed is not found. */

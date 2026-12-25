@@ -6,88 +6,16 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import type { AudienceChannelState, PeopleCounts, Person, PersonInteraction } from '../shared/people'
+import type { AudienceChannelState, Person } from '../shared/people'
 import type { AudienceStrip as AudienceStripComponent } from '../renderer/src/pages/people/AudienceStrip'
 import type { PeopleControls as PeopleControlsComponent } from '../renderer/src/pages/people/PeopleControls'
 import type { PeopleList as PeopleListComponent } from '../renderer/src/pages/people/PeopleTable'
 import type { PersonPanel as PersonPanelComponent } from '../renderer/src/pages/people/PersonPanel'
 import type { JoinPerson as JoinPersonComponent, JoinPickerView as JoinPickerViewComponent, PersonNames as PersonNamesComponent } from '../renderer/src/pages/people/PersonJoin'
 import { NO_FILTERS } from '../renderer/src/pages/people/people-view'
-
-const NOW = new Date('2026-12-03T12:00:00Z')
-const ago = (ms: number): string => new Date(NOW.getTime() - ms).toISOString()
-const HOUR = 3_600_000
-const DAY = 24 * HOUR
-const KNOWN = [
-  { platform: 'instagram', label: 'Instagram' },
-  { platform: 'facebook', label: 'Facebook' }
-]
-
-const person = (id: string, over: Partial<Person> = {}): Person => ({
-  id,
-  productId: 'p1',
-  handle: `@${id}`,
-  platform: 'instagram',
-  where: '',
-  note: '',
-  owed: '',
-  testimonial: '',
-  testimonialSource: '',
-  permission: 'none',
-  origin: 'app',
-  profileUrl: '',
-  firstSeenAt: '2026-11-12T10:00:00Z',
-  lastSeenAt: ago(2 * HOUR),
-  lastKind: 'comment',
-  times: 4,
-  follows: false,
-  followedAt: null,
-  names: [],
-  createdAt: '2026-11-12T10:00:00Z',
-  updatedAt: '2026-11-12T10:00:00Z',
-  ...over
-})
-const meeting = (id: string, over: Partial<PersonInteraction> = {}): PersonInteraction => ({
-  id,
-  kind: 'comment',
-  at: '2026-12-02T09:00:00Z',
-  url: '',
-  postTitle: '',
-  text: '',
-  channelId: 'c1',
-  channelName: 'Insta Vivaa',
-  platform: 'instagram',
-  ...over
-})
-const audience = (id: string, over: Partial<AudienceChannelState> = {}): AudienceChannelState => ({
-  channelId: id,
-  channelName: `Channel ${id}`,
-  platform: 'instagram',
-  way: 'api',
-  followersReadAt: null,
-  followersSeen: 0,
-  followersComplete: false,
-  likesReadAt: null,
-  reading: false,
-  problem: '',
-  ...over
-})
-const COUNTS: PeopleCounts = {
-  all: 1284,
-  comment: 5,
-  reply: 2,
-  mention: 0,
-  follow: 940,
-  like: 3,
-  notes: 1,
-  owed: 1,
-  testimonials: 0,
-  mine: 2
-}
+import { COUNTS, HISTORY, KNOWN, LIST_PROPS, MET, NOW, PANEL_PROPS, STATES, STRIP_PROPS, audience, meeting, person, tagOf } from './people-render-fixture'
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]): string => renderToStaticMarkup(node)
-/** The opening tag that carries a test id. */
-const tagOf = (markup: string, testId: string): string => new RegExp(`<[^>]*data-testid="${testId}"[^>]*>`).exec(markup)?.[0] ?? ''
 
 let PeopleControls: typeof PeopleControlsComponent
 let PeopleList: typeof PeopleListComponent
@@ -164,45 +92,10 @@ describe('the controls above the list', () => {
 })
 
 describe('the table of people', () => {
-  const PEOPLE = [
-    person('anna.k', { follows: true, followedAt: ago(9 * DAY) }),
-    person('maria', {
-      handle: 'Maria Lopez',
-      platform: 'facebook',
-      lastSeenAt: '2026-11-20T10:00:00Z',
-      times: 2,
-      owed: 'a chart',
-      testimonial: 'Loved it',
-      note: 'Met at the fair in Miami,\nasked about transits'
-    }),
-    person('joe', {
-      origin: 'owner',
-      platform: 'a fair',
-      firstSeenAt: null,
-      lastSeenAt: null,
-      lastKind: '',
-      times: 0
-    })
-  ]
   const list = (over: Partial<Parameters<typeof PeopleListComponent>[0]> = {}): string =>
     html(
       createElement(PeopleList, {
-        first: false,
-        failed: false,
-        people: PEOPLE,
-        total: 1284,
-        narrowed: false,
-        sort: 'last',
-        selectedId: null,
-        knownPlatforms: KNOWN,
-        busy: false,
-        loadingMore: false,
-        now: NOW,
-        locale: 'en-US',
-        onSort: () => {},
-        onOpen: () => {},
-        onMore: () => {},
-        onClear: () => {},
+        ...LIST_PROPS,
         ...over
       })
     )
@@ -294,37 +187,10 @@ describe('the line about followers and likes', () => {
     html(
       createElement(AudienceStrip, {
         states,
-        open: false,
-        busy: false,
-        error: null,
-        started: null,
-        now: NOW,
-        locale: 'en-US',
-        onToggle: () => {},
-        onRead: () => {},
+        ...STRIP_PROPS,
         ...over
       })
     )
-  const STATES = [
-    audience('1', {
-      channelName: 'Insta Vivaa',
-      followersReadAt: ago(5 * HOUR),
-      followersSeen: 940,
-      followersComplete: true,
-      likesReadAt: ago(2 * HOUR)
-    }),
-    audience('2', {
-      channelName: 'Vivaa Page',
-      way: 'browser',
-      followersReadAt: ago(DAY),
-      followersSeen: 120
-    }),
-    audience('3', {
-      channelName: 'Threads Vivaa',
-      way: 'none',
-      problem: 'Threads shows no list of followers.'
-    })
-  ]
 
   it('draws nothing at all while the core names no channel', () => {
     expect(strip([])).toBe('')
@@ -393,43 +259,11 @@ describe('a person’s panel', () => {
   const panel = (who: Person | null, over: Partial<Parameters<typeof PersonPanelComponent>[0]> = {}): string =>
     html(
       createElement(PersonPanel, {
-        productId: 'p1',
         person: who,
-        start: null,
-        interactions: [],
-        interactionsTotal: 0,
-        historyBusy: false,
-        knownPlatforms: KNOWN,
-        now: NOW,
-        locale: 'en-US',
-        onMoreHistory: () => {},
-        onClose: () => {},
-        onSaved: () => {},
-        onGone: () => {},
+        ...PANEL_PROPS,
         ...over
       })
     )
-  const MET = person('anna.k', {
-    profileUrl: 'https://www.instagram.com/anna.k/',
-    follows: true,
-    followedAt: '2026-11-20T10:00:00Z',
-    note: 'asked about transits',
-    owed: 'a chart'
-  })
-  const HISTORY = [
-    meeting('i3', {
-      at: '2026-12-02T09:00:00Z',
-      postTitle: 'Moon in Aries',
-      text: 'Is this for the whole week?',
-      url: 'https://www.instagram.com/p/abc/c/1'
-    }),
-    meeting('i2', {
-      kind: 'like',
-      at: '2026-11-25T09:00:00Z',
-      postTitle: 'Moon in Aries'
-    }),
-    meeting('i1', { kind: 'follow', at: '2026-11-20T10:00:00Z' })
-  ]
 
   it('is a labelled side panel with a Close button, not a dialog', () => {
     const markup = panel(MET)
@@ -571,7 +405,7 @@ describe('one person under several names', () => {
     { id: 'n2', handle: 'Dia at the fair', platform: '', profileUrl: '' }
   ]
   const DIA = person('dia', { handle: 'di_amond_lady', names: NAMES })
-  const base = { productId: 'p1', start: null, interactions: [], interactionsTotal: 0, historyBusy: false, knownPlatforms: KNOWN, now: NOW, locale: 'en-US' as const, onMoreHistory: () => {}, onClose: () => {}, onSaved: () => {}, onGone: () => {} }
+  const base = PANEL_PROPS
 
   it('shows the other names after the handle in the table, and all the platforms once', () => {
     const markup = html(

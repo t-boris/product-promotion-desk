@@ -10,19 +10,95 @@ import { isMirroredSource, isProse } from './source-view'
 import { SourcePreviewPanel } from './SourcePreviewPanel'
 import { ClampedText } from './ClampedText'
 
-function SourceRow({
+/** The kinds whose content is read from this computer: "What the AI sees" shows what is taken from them. */
+const PREVIEWED_KINDS: readonly ProductSource['kind'][] = ['code_folder', 'document', 'image']
+
+/** What the source is: its kind, its name, the text or the address, and when it was added. */
+function SourceSummary({ source, mirrored }: { source: ProductSource; mirrored: boolean }) {
+  const scope = describeScope(source.scope)
+  return (
+    <div className="source-main">
+      <div className="row">
+        <Badge tone="info">{SOURCE_LABELS[source.kind]}</Badge>
+        {source.label && <strong>{source.label}</strong>}
+        {mirrored && <Badge>From product details</Badge>}
+      </div>
+      {isProse(source) ? <ClampedText text={source.ref} lines={mirrored ? 2 : 3} /> : <div className="source-ref mono">{source.ref}</div>}
+      <Hint>
+        Added {formatTime(source.addedAt)}
+        {scope ? ` · ${scope}` : ''}
+        {mirrored ? ' · change it with Edit details above' : ''}
+      </Hint>
+    </div>
+  )
+}
+
+/** The buttons of a source. One that mirrors the product details is changed there, so it has no "Edit" and no "Remove". */
+function SourceActions({
   source,
-  product,
-  editing,
-  onEdit
+  mirrored,
+  looking,
+  onLook,
+  onEdit,
+  onRemove
 }: {
+  source: ProductSource
+  mirrored: boolean
+  looking: boolean
+  onLook: () => void
+  onEdit: () => void
+  onRemove: () => Promise<unknown>
+}) {
+  return (
+    <div className="source-actions">
+      {PREVIEWED_KINDS.includes(source.kind) && (
+        <Button variant="ghost" onClick={onLook} disabled={looking} data-testid={`source-look-${source.id}`}>
+          What the AI sees
+        </Button>
+      )}
+      {!mirrored && (
+        <Button variant="quiet" onClick={onEdit} data-testid={`source-edit-${source.id}`}>
+          Edit
+        </Button>
+      )}
+      {!mirrored && (
+        <ConfirmAction
+          label="Remove"
+          variant="quiet"
+          className="danger"
+          question="Remove this source?"
+          confirmLabel="Remove"
+          busyLabel="Removing…"
+          cancelLabel="Keep"
+          onConfirm={onRemove}
+          testId={`source-remove-${source.id}`}
+          confirmTestId={`source-remove-confirm-${source.id}`}
+        />
+      )}
+    </div>
+  )
+}
+
+function SourceEditRow({ source, productId, onSaved, onCancel }: { source: ProductSource; productId: string; onSaved: () => void; onCancel: () => void }) {
+  return (
+    <div className="source-row editing" data-testid={`source-${source.id}`}>
+      <div className="source-main">
+        <SourceForm productId={productId} source={source} onSaved={onSaved} onCancel={onCancel} />
+      </div>
+    </div>
+  )
+}
+
+interface SourceRowProps {
   source: ProductSource
   product: Product
   /** This row is the one open in "Edit": one at a time, so the edit form's test ids stay unique. */
   editing: boolean
   /** Opens this row in "Edit" (true) or closes it (false). */
   onEdit: (open: boolean) => void
-}) {
+}
+
+function SourceRow({ source, product, editing, onEdit }: SourceRowProps) {
   const [preview, setPreview] = useState<SourcePreview | null>(null)
   // "Edit" opens the source in place, in the same form as "Add a source"; after a save the row says what it means (BUG-034).
   const [saved, setSaved] = useState(false)
@@ -30,76 +106,31 @@ function SourceRow({
   const [look, looking] = useAction(async () => {
     setPreview(await call('sources.preview', { kind: source.kind, ref: source.ref, scope: source.scope }))
   })
-  const scope = describeScope(source.scope)
-  const mirrored = isMirroredSource(source, product)
 
-  if (editing) {
-    return (
-      <div className="source-row editing" data-testid={`source-${source.id}`}>
-        <div className="source-main">
-          <SourceForm
-            productId={product.id}
-            source={source}
-            onSaved={() => {
-              onEdit(false)
-              setSaved(true)
-            }}
-            onCancel={() => onEdit(false)}
-          />
-        </div>
-      </div>
-    )
+  const openEdit = (): void => {
+    setSaved(false)
+    onEdit(true)
+  }
+  const closeSaved = (): void => {
+    onEdit(false)
+    setSaved(true)
   }
 
+  if (editing) return <SourceEditRow source={source} productId={product.id} onSaved={closeSaved} onCancel={() => onEdit(false)} />
+
+  const mirrored = isMirroredSource(source, product)
   return (
     <div className="stack" data-testid={`source-${source.id}`}>
       <div className="source-row">
-        <div className="source-main">
-          <div className="row">
-            <Badge tone="info">{SOURCE_LABELS[source.kind]}</Badge>
-            {source.label && <strong>{source.label}</strong>}
-            {mirrored && <Badge>From product details</Badge>}
-          </div>
-          {isProse(source) ? <ClampedText text={source.ref} lines={mirrored ? 2 : 3} /> : <div className="source-ref mono">{source.ref}</div>}
-          <Hint>
-            Added {formatTime(source.addedAt)}
-            {scope ? ` · ${scope}` : ''}
-            {mirrored ? ' · change it with Edit details above' : ''}
-          </Hint>
-        </div>
-        <div className="source-actions">
-          {(source.kind === 'code_folder' || source.kind === 'document' || source.kind === 'image') && (
-            <Button variant="ghost" onClick={() => void look()} disabled={looking.busy} data-testid={`source-look-${source.id}`}>
-              What the AI sees
-            </Button>
-          )}
-          {!mirrored && (
-            <Button
-              variant="quiet"
-              onClick={() => {
-                setSaved(false)
-                onEdit(true)
-              }}
-              data-testid={`source-edit-${source.id}`}
-            >
-              Edit
-            </Button>
-          )}
-          {!mirrored && (
-            <ConfirmAction
-              label="Remove"
-              variant="quiet"
-              className="danger"
-              question="Remove this source?"
-              confirmLabel="Remove"
-              busyLabel="Removing…"
-              cancelLabel="Keep"
-              onConfirm={() => remove()}
-              testId={`source-remove-${source.id}`}
-              confirmTestId={`source-remove-confirm-${source.id}`}
-            />
-          )}
-        </div>
+        <SourceSummary source={source} mirrored={mirrored} />
+        <SourceActions
+          source={source}
+          mirrored={mirrored}
+          looking={looking.busy}
+          onLook={() => void look()}
+          onEdit={openEdit}
+          onRemove={() => remove()}
+        />
       </div>
       {saved && (
         <div className="note good" role="status" data-testid={`source-saved-${source.id}`}>

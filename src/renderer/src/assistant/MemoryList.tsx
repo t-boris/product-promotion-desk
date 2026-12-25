@@ -1,13 +1,52 @@
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { ASSISTANT_LIMITS, type AssistantMemory, type AssistantTerm, type TermState } from '../../../shared/assistant'
 import { call, useAction } from '../hooks'
 import { Button, ConfirmAction, ErrorNote, Hint, formatTime } from '../ui'
 
+/** The words of an entry being changed. */
+interface Draft {
+  id: string
+  text: string
+}
+
+function MemoryForm({ draft, busy, onChange, onSave }: { draft: Draft; busy: boolean; onChange: (draft: Draft | null) => void; onSave: () => void }) {
+  return (
+    <form className="stack" onSubmit={(event) => { event.preventDefault(); if (!busy) onSave() }}>
+      <textarea className="input" rows={3} autoFocus value={draft.text} maxLength={ASSISTANT_LIMITS.memory} disabled={busy} aria-label="What to remember"
+        onChange={(event) => onChange({ ...draft, text: event.target.value })} data-testid="assistant-memory-text" />
+      <div className="row">
+        <Button type="submit" variant="primary" disabled={busy || !draft.text.trim()} data-testid="assistant-memory-save">Save</Button>
+        <Button disabled={busy} onClick={() => onChange(null)}>Cancel</Button>
+      </div>
+    </form>
+  )
+}
+
+function MemoryEntry({ entry, busy, onSource, onEdit, onForget }: {
+  entry: AssistantMemory; busy: boolean; onSource: (messageId: string) => void; onEdit: (draft: Draft) => void; onForget: () => ReturnType<ComponentProps<typeof ConfirmAction>['onConfirm']>
+}) {
+  return (
+    <>
+      <p translate="no">{entry.text}</p>
+      <div className="muted small">
+        <span>Your words</span>, {formatTime(entry.createdAt)}
+        {entry.changedAt && <> · <span>changed by you</span></>}
+        {entry.sources[0] && <> · <button type="button" className="link-btn" onClick={() => onSource(entry.sources[0]!)} data-testid="assistant-memory-source">show the message</button></>}
+      </div>
+      <div className="row">
+        <Button variant="quiet" disabled={busy} onClick={() => onEdit({ id: entry.id, text: entry.text })} data-testid="assistant-memory-edit">Change</Button>
+        <ConfirmAction label="Forget" question="Forget this? The messages it stands in will no longer reach the AI, as a whole." confirmLabel="Forget" variant="quiet" disabled={busy}
+          onConfirm={onForget} testId="assistant-memory-forget" confirmTestId="assistant-memory-forget-confirm" />
+      </div>
+    </>
+  )
+}
+
 /** What the assistant remembers of the owner's words about the product: each entry can be read at its source, changed and forgotten. */
 export function MemoryList({ productId, memory, onSource }: { productId: string; memory: AssistantMemory[]; onSource: (messageId: string) => void }) {
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
+  const [editing, setEditing] = useState<Draft | null>(null)
   const [forgotten, setForgotten] = useState(false)
-  const [save, saving] = useAction(async (entry: { id: string; text: string }) => {
+  const [save, saving] = useAction(async (entry: Draft) => {
     await call('assistant.memory.save', { productId, ...entry })
     setEditing(null)
   })
@@ -23,30 +62,9 @@ export function MemoryList({ productId, memory, onSource }: { productId: string;
       {memory.length === 0 && <p className="muted">Nothing yet. What you tell the assistant about the product appears here.</p>}
       {memory.map((entry) => (
         <div className="assist-entry" key={entry.id} data-testid="assistant-memory-entry">
-          {editing?.id === entry.id ? (
-            <form className="stack" onSubmit={(event) => { event.preventDefault(); if (!busy) void save(editing) }}>
-              <textarea className="input" rows={3} autoFocus value={editing.text} maxLength={ASSISTANT_LIMITS.memory} disabled={busy} aria-label="What to remember"
-                onChange={(event) => setEditing({ ...editing, text: event.target.value })} data-testid="assistant-memory-text" />
-              <div className="row">
-                <Button type="submit" variant="primary" disabled={busy || !editing.text.trim()} data-testid="assistant-memory-save">Save</Button>
-                <Button disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>
-              </div>
-            </form>
-          ) : (
-            <>
-              <p translate="no">{entry.text}</p>
-              <div className="muted small">
-                <span>Your words</span>, {formatTime(entry.createdAt)}
-                {entry.changedAt && <> · <span>changed by you</span></>}
-                {entry.sources[0] && <> · <button type="button" className="link-btn" onClick={() => onSource(entry.sources[0]!)} data-testid="assistant-memory-source">show the message</button></>}
-              </div>
-              <div className="row">
-                <Button variant="quiet" disabled={busy} onClick={() => setEditing({ id: entry.id, text: entry.text })} data-testid="assistant-memory-edit">Change</Button>
-                <ConfirmAction label="Forget" question="Forget this? The messages it stands in will no longer reach the AI, as a whole." confirmLabel="Forget" variant="quiet" disabled={busy}
-                  onConfirm={() => forget(entry.id)} testId="assistant-memory-forget" confirmTestId="assistant-memory-forget-confirm" />
-              </div>
-            </>
-          )}
+          {editing?.id === entry.id
+            ? <MemoryForm draft={editing} busy={busy} onChange={setEditing} onSave={() => void save(editing)} />
+            : <MemoryEntry entry={entry} busy={busy} onSource={onSource} onEdit={setEditing} onForget={() => forget(entry.id)} />}
         </div>
       ))}
       <Hint>These are your words, not customer answers and not stories of a study. “Forget” deletes the entry; the text of the messages stays in the saved conversation.</Hint>

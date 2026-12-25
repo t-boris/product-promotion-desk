@@ -44,19 +44,23 @@ export interface SoundDeps {
 export async function soundToWav(deps: SoundDeps, source: string, wav: string, isVideo: boolean, signal?: AbortSignal): Promise<number> {
   const result = await deps.run({ command: deps.convert ?? AFCONVERT, args: ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', source, wav], env: { PATH: '/usr/bin:/bin' }, timeoutMs: CONVERT_TIMEOUT_MS, signal })
   if (result.outcome === 'aborted') throw new Error('cancelled')
-  let size = result.outcome === 'exited' && result.exitCode === 0 ? await sizeOf(wav) : 0
-  if (size <= WAV_HEADER) {
-    const none = isVideo ? 'This video has no sound the computer can read.' : 'The sound of this file could not be read.'
-    if (!deps.decoder) throw new NoSoundError(none)
-    if ((await sizeOf(source)) > DECODE_MAX_BYTES) throw new NoSoundError(TOO_LARGE_TO_DECODE)
-    try {
-      await deps.decoder.decode(source, wav, signal)
-    } catch (error) {
-      if (signal?.aborted) throw new Error('cancelled', { cause: error })
-      throw new NoSoundError(none)
-    }
-    size = await sizeOf(wav)
-    if (size <= WAV_HEADER) throw new NoSoundError(none)
-  }
+  const converted = result.outcome === 'exited' && result.exitCode === 0 ? await sizeOf(wav) : 0
+  const size = converted > WAV_HEADER ? converted : await decodeToWav(deps.decoder, source, wav, isVideo, signal)
   return Math.round((size - WAV_HEADER) / BYTES_PER_MS)
+}
+
+/** The second way, for what the system's converter refuses: the window's decoder. Resolves with the size of the WAV file it wrote. */
+async function decodeToWav(decoder: SoundDecoder | null, source: string, wav: string, isVideo: boolean, signal?: AbortSignal): Promise<number> {
+  const none = isVideo ? 'This video has no sound the computer can read.' : 'The sound of this file could not be read.'
+  if (!decoder) throw new NoSoundError(none)
+  if ((await sizeOf(source)) > DECODE_MAX_BYTES) throw new NoSoundError(TOO_LARGE_TO_DECODE)
+  try {
+    await decoder.decode(source, wav, signal)
+  } catch (error) {
+    if (signal?.aborted) throw new Error('cancelled', { cause: error })
+    throw new NoSoundError(none)
+  }
+  const size = await sizeOf(wav)
+  if (size <= WAV_HEADER) throw new NoSoundError(none)
+  return size
 }

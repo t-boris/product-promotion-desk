@@ -15,6 +15,19 @@ interface Props {
   side: ReactNode
 }
 
+/** One rule the text breaks: the rule, the words it is about, and why. */
+function FindingRow({ finding }: { finding: Held['findings'][number] }) {
+  return (
+    <li data-testid="approve-check-item" data-rule={finding.rule}>
+      <span className="check-rule">
+        {finding.title}
+      </span>
+      {finding.quote && <q>{finding.quote}</q>}
+      <span className="muted small">{finding.why}</span>
+    </li>
+  )
+}
+
 /**
  * The panel that stands between a click on Approve and the approval, for a text the owner wrote: one row for each rule the text breaks
  * (the rule, the words it is about, why), and two buttons. Nothing is approved while it is shown. "Edit the text" is the way back and
@@ -39,13 +52,7 @@ export function ApproveCheck({ held, onEdit, onApprove, busy, editVariant, side 
       {held.findings.length > 0 && (
         <ul className="check-list">
           {held.findings.map((finding, i) => (
-            <li key={`${finding.rule}-${i}`} data-testid="approve-check-item" data-rule={finding.rule}>
-              <span className="check-rule">
-                {finding.title}
-              </span>
-              {finding.quote && <q>{finding.quote}</q>}
-              <span className="muted small">{finding.why}</span>
-            </li>
+            <FindingRow key={`${finding.rule}-${i}`} finding={finding} />
           ))}
         </ul>
       )}

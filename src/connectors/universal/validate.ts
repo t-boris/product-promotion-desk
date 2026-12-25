@@ -181,6 +181,12 @@ function urlPattern(value: unknown, path: string, host: string | undefined, c: C
   return value
 }
 
+/** An address that may hold placeholders. A literal URL must stay on the profile's host; templated URLs are checked again when they are rendered. */
+function checkTemplatedUrl(url: string, path: string, host: string | undefined, c: Collector): void {
+  checkPlaceholders(url, path, c, 'value')
+  if (/^https?:\/\//i.test(url) && !HAS_PLACEHOLDER.test(url)) urlPattern(url, path, host, c)
+}
+
 function step(value: unknown, path: string, host: string | undefined, c: Collector): Step | undefined {
   if (!isObj(value)) {
     c.add(path, 'must be an object')
@@ -196,9 +202,7 @@ function step(value: unknown, path: string, host: string | undefined, c: Collect
       checkKeys(value, ['type', 'url'], path, c)
       const url = str(value, 'url', path, c, { required: true })
       if (url === undefined) return undefined
-      checkPlaceholders(url, `${path}.url`, c, 'value')
-      // A literal URL must stay on the profile's host; templated URLs are checked again when they are rendered.
-      if (/^https?:\/\//i.test(url) && !HAS_PLACEHOLDER.test(url)) urlPattern(url, `${path}.url`, host, c)
+      checkTemplatedUrl(url, `${path}.url`, host, c)
       return { type, url }
     }
     case 'waitFor': {
@@ -290,6 +294,96 @@ function metrics(value: unknown, path: string, c: Collector): MetricSpec[] | und
   })
 }
 
+/** The host of the profile when it is a plain hostname: only then can the addresses be checked against it. */
+function profileHost(input: Obj, c: Collector): string | undefined {
+  const host = str(input, 'host', 'profile', c, { required: true, max: 253 })
+  if (host === undefined || HOST.test(host)) return host
+  c.add('profile.host', 'must be a lower-case hostname such as forum.example.com (no scheme or path)')
+  return undefined
+}
+
+function urlPatterns(input: Obj, key: 'channelUrls' | 'discussionUrls', host: string | undefined, c: Collector): string[] {
+  const v = input[key]
+  if (!Array.isArray(v) || v.length === 0 || v.length > LIMITS.maxUrlPatterns) {
+    c.add(`profile.${key}`, `must be a list of 1 to ${LIMITS.maxUrlPatterns} URL patterns`)
+    return []
+  }
+  return v.flatMap((p, i) => {
+    const parsed = urlPattern(p, `profile.${key}[${i}]`, host, c)
+    return parsed ? [parsed] : []
+  })
+}
+
+function loginSelectors(value: unknown, path: string, c: Collector): SiteProfile['login'] | undefined {
+  if (!isObj(value)) {
+    c.add(path, 'is required')
+    return undefined
+  }
+  checkKeys(value, ['loggedInSelector', 'identitySelector', 'captchaSelector'], path, c)
+  const loggedInSelector = selector(value, 'loggedInSelector', path, c, { required: true })
+  const identitySelector = selector(value, 'identitySelector', path, c)
+  const captchaSelector = selector(value, 'captchaSelector', path, c)
+  return loggedInSelector ? { loggedInSelector, ...(identitySelector ? { identitySelector } : {}), ...(captchaSelector ? { captchaSelector } : {}) } : undefined
+}
+
+function ownContentPage(value: unknown, path: string, host: string | undefined, c: Collector): SiteProfile['ownContent'] {
+  if (value === undefined) return undefined
+  if (!isObj(value)) {
+    c.add(path, 'must be an object')
+    return undefined
+  }
+  checkKeys(value, ['url', 'reader'], path, c)
+  const url = str(value, 'url', path, c, { required: true })
+  if (url) checkTemplatedUrl(url, `${path}.url`, host, c)
+  const r = reader(value.reader, `${path}.reader`, c)
+  return url && r ? { url, reader: r } : undefined
+}
+
+function publishFlows(value: unknown, path: string, host: string | undefined, c: Collector): SiteProfile['publish'] {
+  if (value === undefined) return undefined
+  if (!isObj(value)) {
+    c.add(path, 'must be an object')
+    return undefined
+  }
+  checkKeys(value, ['post', 'reply'], path, c)
+  const post = value.post === undefined ? undefined : flow(value.post, `${path}.post`, host, c)
+  const reply = value.reply === undefined ? undefined : flow(value.reply, `${path}.reply`, host, c)
+  return post || reply ? { ...(post ? { post } : {}), ...(reply ? { reply } : {}) } : undefined
+}
+
+/** Reads every field of the profile and collects what is wrong with it; null when a required part is missing. */
+function readProfile(input: Obj, c: Collector): SiteProfile | null {
+  checkKeys(input, ['schema', 'name', 'host', 'channelUrls', 'discussionUrls', 'loginUrl', 'login', 'discussions', 'comments', 'ownContent', 'publish', 'metrics'], 'profile', c)
+  if (input.schema !== PROFILE_SCHEMA_VERSION) c.add('profile.schema', `must be ${PROFILE_SCHEMA_VERSION}`)
+  const name = str(input, 'name', 'profile', c, { required: true, max: LIMITS.maxName })
+  const host = profileHost(input, c)
+  const channelUrls = urlPatterns(input, 'channelUrls', host, c)
+  const discussionUrls = urlPatterns(input, 'discussionUrls', host, c)
+  const loginUrl = input.loginUrl === undefined ? undefined : urlPattern(input.loginUrl, 'profile.loginUrl', host, c)
+  const login = loginSelectors(input.login, 'profile.login', c)
+  const discussions = reader(input.discussions, 'profile.discussions', c)
+  const comments = reader(input.comments, 'profile.comments', c)
+  const ownContent = ownContentPage(input.ownContent, 'profile.ownContent', host, c)
+  const publish = publishFlows(input.publish, 'profile.publish', host, c)
+  const metricList = input.metrics === undefined ? undefined : metrics(input.metrics, 'profile.metrics', c)
+
+  if (!name || !host || !login || !discussions || !comments) return null
+  return {
+    schema: PROFILE_SCHEMA_VERSION,
+    name,
+    host,
+    channelUrls,
+    discussionUrls,
+    ...(loginUrl ? { loginUrl } : {}),
+    login,
+    discussions,
+    comments,
+    ...(ownContent ? { ownContent } : {}),
+    ...(publish ? { publish } : {}),
+    ...(metricList && metricList.length > 0 ? { metrics: metricList } : {})
+  }
+}
+
 export function validateProfile(input: unknown): ValidationResult {
   const c = new Collector()
   let size: number
@@ -301,88 +395,8 @@ export function validateProfile(input: unknown): ValidationResult {
   if (size > LIMITS.maxBytes) return { valid: false, errors: [`profile: larger than ${LIMITS.maxBytes} characters`], profile: null }
   if (!isObj(input)) return { valid: false, errors: ['profile: must be a JSON object'], profile: null }
   scanRaw(input, 'profile', 0, c)
-
-  checkKeys(input, ['schema', 'name', 'host', 'channelUrls', 'discussionUrls', 'loginUrl', 'login', 'discussions', 'comments', 'ownContent', 'publish', 'metrics'], 'profile', c)
-  if (input.schema !== PROFILE_SCHEMA_VERSION) c.add('profile.schema', `must be ${PROFILE_SCHEMA_VERSION}`)
-  const name = str(input, 'name', 'profile', c, { required: true, max: LIMITS.maxName })
-  const host = str(input, 'host', 'profile', c, { required: true, max: 253 })
-  let validHost: string | undefined
-  if (host !== undefined) {
-    if (HOST.test(host)) validHost = host
-    else c.add('profile.host', 'must be a lower-case hostname such as forum.example.com (no scheme or path)')
-  }
-
-  const patterns = (key: 'channelUrls' | 'discussionUrls'): string[] => {
-    const v = input[key]
-    if (!Array.isArray(v) || v.length === 0 || v.length > LIMITS.maxUrlPatterns) {
-      c.add(`profile.${key}`, `must be a list of 1 to ${LIMITS.maxUrlPatterns} URL patterns`)
-      return []
-    }
-    return v.flatMap((p, i) => {
-      const parsed = urlPattern(p, `profile.${key}[${i}]`, validHost, c)
-      return parsed ? [parsed] : []
-    })
-  }
-  const channelUrls = patterns('channelUrls')
-  const discussionUrls = patterns('discussionUrls')
-  const loginUrl = input.loginUrl === undefined ? undefined : urlPattern(input.loginUrl, 'profile.loginUrl', validHost, c)
-
-  let login: SiteProfile['login'] | undefined
-  if (!isObj(input.login)) c.add('profile.login', 'is required')
-  else {
-    checkKeys(input.login, ['loggedInSelector', 'identitySelector', 'captchaSelector'], 'profile.login', c)
-    const loggedInSelector = selector(input.login, 'loggedInSelector', 'profile.login', c, { required: true })
-    const identitySelector = selector(input.login, 'identitySelector', 'profile.login', c)
-    const captchaSelector = selector(input.login, 'captchaSelector', 'profile.login', c)
-    if (loggedInSelector) login = { loggedInSelector, ...(identitySelector ? { identitySelector } : {}), ...(captchaSelector ? { captchaSelector } : {}) }
-  }
-
-  const discussions = reader(input.discussions, 'profile.discussions', c)
-  const comments = reader(input.comments, 'profile.comments', c)
-
-  let ownContent: SiteProfile['ownContent']
-  if (input.ownContent !== undefined) {
-    if (!isObj(input.ownContent)) c.add('profile.ownContent', 'must be an object')
-    else {
-      checkKeys(input.ownContent, ['url', 'reader'], 'profile.ownContent', c)
-      const url = str(input.ownContent, 'url', 'profile.ownContent', c, { required: true })
-      if (url) {
-        checkPlaceholders(url, 'profile.ownContent.url', c, 'value')
-        if (/^https?:\/\//i.test(url) && !HAS_PLACEHOLDER.test(url)) urlPattern(url, 'profile.ownContent.url', validHost, c)
-      }
-      const r = reader(input.ownContent.reader, 'profile.ownContent.reader', c)
-      if (url && r) ownContent = { url, reader: r }
-    }
-  }
-
-  let publish: SiteProfile['publish']
-  if (input.publish !== undefined) {
-    if (!isObj(input.publish)) c.add('profile.publish', 'must be an object')
-    else {
-      checkKeys(input.publish, ['post', 'reply'], 'profile.publish', c)
-      const post = input.publish.post === undefined ? undefined : flow(input.publish.post, 'profile.publish.post', validHost, c)
-      const reply = input.publish.reply === undefined ? undefined : flow(input.publish.reply, 'profile.publish.reply', validHost, c)
-      publish = { ...(post ? { post } : {}), ...(reply ? { reply } : {}) }
-    }
-  }
-  const metricList = input.metrics === undefined ? undefined : metrics(input.metrics, 'profile.metrics', c)
-
-  if (c.errors.length > 0 || !name || !validHost || !login || !discussions || !comments) {
-    return { valid: false, errors: c.errors.length > 0 ? c.errors : ['profile: incomplete'], profile: null }
-  }
-  const profile: SiteProfile = {
-    schema: PROFILE_SCHEMA_VERSION,
-    name,
-    host: validHost,
-    channelUrls,
-    discussionUrls,
-    ...(loginUrl ? { loginUrl } : {}),
-    login,
-    discussions,
-    comments,
-    ...(ownContent ? { ownContent } : {}),
-    ...(publish && (publish.post || publish.reply) ? { publish } : {}),
-    ...(metricList && metricList.length > 0 ? { metrics: metricList } : {})
-  }
+  const profile = readProfile(input, c)
+  if (c.errors.length > 0) return { valid: false, errors: c.errors, profile: null }
+  if (!profile) return { valid: false, errors: ['profile: incomplete'], profile: null }
   return { valid: true, errors: [], profile }
 }

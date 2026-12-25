@@ -60,6 +60,14 @@ function lastLines(text: string, maxChars = 600): string {
   return trimmed.length > maxChars ? `…${trimmed.slice(-maxChars)}` : trimmed
 }
 
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** Why `--version` gave no version, in words for the owner. */
+function versionFailure(result: ProcessResult): string {
+  if (result.outcome === 'timeout') return 'it did not answer in time'
+  return lastLines(result.stderr || result.stdout) || `exit code ${result.exitCode ?? 'none'}`
+}
+
 /**
  * The environment without what a running Claude Code session puts into it for its own children (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, its
  * messaging socket and the like). Measured on 2026-12-03: `claude -p` started with them hung, and ran with a clean environment. They reach the
@@ -177,18 +185,23 @@ export abstract class CliEngine implements AiEngine {
       })
       const version = result.outcome === 'exited' && result.exitCode === 0 ? parseVersion(result.stdout) : null
       if (!version) {
-        const why = result.outcome === 'timeout' ? 'it did not answer in time' : lastLines(result.stderr || result.stdout) || `exit code ${result.exitCode ?? 'none'}`
-        return { ...status, detail: `Found ${located.display}, but "--version" failed: ${why}${this.toolNote()}` }
+        return { ...status, detail: `Found ${located.display}, but "--version" failed: ${versionFailure(result)}${this.toolNote()}` }
       }
       return { ...status, version, ready: true, detail: `${this.label} ${version} is installed and answers.${this.toolNote()}` }
     } catch (error) {
-      return { ...status, detail: `Could not check ${this.label}: ${error instanceof Error ? error.message : String(error)}${this.toolNote()}` }
+      return { ...status, detail: `Could not check ${this.label}: ${messageOf(error)}${this.toolNote()}` }
     }
   }
 
-  async models(): Promise<EngineModel[]> {
+  /** Where the CLI is, for a call that cannot go on without it. */
+  private located(): Located {
     const located = this.locate()
     if (!located) throw new AiError('unavailable', `${this.label} is not installed (${this.binaryName} was not found).`)
+    return located
+  }
+
+  async models(): Promise<EngineModel[]> {
+    const located = this.located()
     const scratch = mkdtempSync(join(tmpdir(), 'ppd-ai-'))
     try {
       const command = this.modelsCommand()
@@ -203,22 +216,28 @@ export abstract class CliEngine implements AiEngine {
         maxStdoutBytes: MODELS_MAX_BYTES,
         killGraceMs: this.options.killGraceMs
       })
-      if (result.outcome === 'timeout') throw new AiError('timeout', `${this.label} did not list its models in time.`)
-      if (result.outcome !== 'exited' || result.exitCode !== 0) throw new AiError('failed', `${this.label} could not list its models${result.exitCode === null ? '' : ` (exit code ${result.exitCode})`}: ${lastLines(result.stderr || result.stdout, 300) || 'no reason given'}`)
+      this.requireListing(result)
       try {
         return this.parseModels(result.stdout)
       } catch (error) {
-        throw new AiError('invalid_output', `${this.label} listed its models in a form this application does not read: ${error instanceof Error ? error.message : String(error)}`)
+        throw new AiError('invalid_output', `${this.label} listed its models in a form this application does not read: ${messageOf(error)}`)
       }
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
   }
 
+  /** Throws when the listing command did not end well. */
+  private requireListing(result: ProcessResult): void {
+    if (result.outcome === 'timeout') throw new AiError('timeout', `${this.label} did not list its models in time.`)
+    if (result.outcome === 'exited' && result.exitCode === 0) return
+    const code = result.exitCode === null ? '' : ` (exit code ${result.exitCode})`
+    throw new AiError('failed', `${this.label} could not list its models${code}: ${lastLines(result.stderr || result.stdout, 300) || 'no reason given'}`)
+  }
+
   async run(task: AiTask, options: AiRunOptions = {}): Promise<string> {
     if (options.signal?.aborted) throw new AiError('cancelled', 'The AI task was cancelled.')
-    const located = this.locate()
-    if (!located) throw new AiError('unavailable', `${this.label} is not installed (${this.binaryName} was not found).`)
+    const located = this.located()
 
     // Unless the caller needs a specific folder (and the engine may be pointed at one), run in an empty scratch
     // directory so the engine has nothing to read by accident (no project instruction files, no repository, not the
@@ -226,32 +245,43 @@ export abstract class CliEngine implements AiEngine {
     const requested = this.taskCwd(task)
     const scratch = requested ? null : mkdtempSync(join(tmpdir(), 'ppd-ai-'))
     const cwd = requested ?? scratch ?? tmpdir()
-    // The smaller copies of the pictures live in a folder of their own for the length of the run (never in the folder the engine works in).
-    let pictures: string | null = null
     options.onProgress?.(`Starting ${this.label}: ${task.label}`)
     try {
-      const asked = await checkedImages(task.images, this.options.imageRoot)
-      if (asked.length > 0 && task.agent) throw new AiError('failed', 'An agent mission is not shown pictures.')
-      if (asked.length > 0) pictures = mkdtempSync(join(tmpdir(), 'ppd-ai-pictures-'))
-      const images = pictures ? await shownImages(asked, this.options.fitImage, pictures) : []
-      const result = await runProcess({
-        command: located.command,
-        args: [...located.prefixArgs, ...this.buildArgs(task, cwd, images)],
-        stdin: this.buildInput(task, images),
-        cwd,
-        env: this.childEnv(located),
-        timeoutMs: task.timeoutMs ?? this.options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS,
-        signal: options.signal,
-        maxStdoutBytes: this.options.maxOutputBytes,
-        killGraceMs: this.options.killGraceMs,
-        onStderrLine: options.onProgress ? this.progressSink(options.onProgress) : undefined
+      return await this.withPictures(task, async (images) => {
+        const result = await runProcess({
+          command: located.command,
+          args: [...located.prefixArgs, ...this.buildArgs(task, cwd, images)],
+          stdin: this.buildInput(task, images),
+          cwd,
+          env: this.childEnv(located),
+          timeoutMs: task.timeoutMs ?? this.options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS,
+          signal: options.signal,
+          maxStdoutBytes: this.options.maxOutputBytes,
+          killGraceMs: this.options.killGraceMs,
+          onStderrLine: options.onProgress ? this.progressSink(options.onProgress) : undefined
+        })
+        const text = this.interpret(result, task)
+        options.onProgress?.(`Finished ${task.label} in ${Math.round(result.durationMs / 1000)}s`)
+        return text
       })
-      const text = this.interpret(result, task)
-      options.onProgress?.(`Finished ${task.label} in ${Math.round(result.durationMs / 1000)}s`)
-      return text
     } finally {
       if (scratch) rmSync(scratch, { recursive: true, force: true })
-      if (pictures) rmSync(pictures, { recursive: true, force: true })
+    }
+  }
+
+  /**
+   * Runs `work` with the pictures of the task, checked and made small enough. The smaller copies live in a folder of their own for the length of
+   * the run (never in the folder the engine works in).
+   */
+  private async withPictures(task: AiTask, work: (images: readonly ShownImage[]) => Promise<string>): Promise<string> {
+    const asked = await checkedImages(task.images, this.options.imageRoot)
+    if (asked.length === 0) return work([])
+    if (task.agent) throw new AiError('failed', 'An agent mission is not shown pictures.')
+    const folder = mkdtempSync(join(tmpdir(), 'ppd-ai-pictures-'))
+    try {
+      return await work(await shownImages(asked, this.options.fitImage, folder))
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
     }
   }
 
@@ -267,30 +297,42 @@ export abstract class CliEngine implements AiEngine {
   protected interpret(result: ProcessResult, task: AiTask): string {
     // A confined or quiet run (the post, join, watch and research missions) puts nothing the engine or the system printed into an error: only fixed words and the exit code.
     const confined = task.agent?.confined === true || task.agent?.quiet === true
-    switch (result.outcome) {
-      case 'spawn_error': {
-        const code = result.spawnError?.code
-        throw new AiError('unavailable', `${this.label} could not be started${code ? ` (${code})` : ''}${confined ? '.' : `: ${result.spawnError?.message ?? 'unknown error'}`}`)
-      }
-      case 'timeout':
-        throw new AiError('timeout', `${this.label} did not finish "${task.label}" in time and was stopped.`)
-      case 'aborted':
-        throw new AiError('cancelled', 'The AI task was cancelled.')
-      case 'output_limit':
-        throw new AiError('invalid_output', `${this.label} produced more output than allowed and was stopped.`)
-      case 'exited':
-        break
-    }
-    if (result.exitCode !== 0) {
-      const detail = lastLines(result.stderr || result.stdout)
-      if (AUTH_PATTERN.test(detail)) {
-        throw new AiError('unavailable', `${this.label} is not signed in or not authorized${confined ? '.' : `: ${detail}`}`)
-      }
-      const how = result.exitCode === null ? `was terminated by ${result.signal ?? 'a signal'}` : `exited with code ${result.exitCode}`
-      throw new AiError('failed', `${this.label} ${how}${confined ? '.' : detail ? `: ${detail}` : ''}`)
-    }
+    const stopped = this.stoppedEarly(result, task, confined)
+    if (stopped) throw stopped
+    if (result.exitCode !== 0) throw this.exitFailure(result, confined)
     const text = result.stdout.trim()
     if (!text) throw new AiError('invalid_output', `${this.label} returned an empty answer.`)
     return text
+  }
+
+  /** The failure of a run that did not come to an end of its own; null for one that did. */
+  private stoppedEarly(result: ProcessResult, task: AiTask, confined: boolean): AiError | null {
+    switch (result.outcome) {
+      case 'spawn_error':
+        return this.startFailure(result, confined)
+      case 'timeout':
+        return new AiError('timeout', `${this.label} did not finish "${task.label}" in time and was stopped.`)
+      case 'aborted':
+        return new AiError('cancelled', 'The AI task was cancelled.')
+      case 'output_limit':
+        return new AiError('invalid_output', `${this.label} produced more output than allowed and was stopped.`)
+      case 'exited':
+        return null
+    }
+  }
+
+  /** The failure of a run whose process never started. */
+  private startFailure(result: ProcessResult, confined: boolean): AiError {
+    const code = result.spawnError?.code
+    const why = confined ? '.' : `: ${result.spawnError?.message ?? 'unknown error'}`
+    return new AiError('unavailable', `${this.label} could not be started${code ? ` (${code})` : ''}${why}`)
+  }
+
+  /** The failure of a run that ended with an exit code other than 0, or by a signal. */
+  private exitFailure(result: ProcessResult, confined: boolean): AiError {
+    const detail = lastLines(result.stderr || result.stdout)
+    if (AUTH_PATTERN.test(detail)) return new AiError('unavailable', `${this.label} is not signed in or not authorized${confined ? '.' : `: ${detail}`}`)
+    const how = result.exitCode === null ? `was terminated by ${result.signal ?? 'a signal'}` : `exited with code ${result.exitCode}`
+    return new AiError('failed', `${this.label} ${how}${confined ? '.' : detail ? `: ${detail}` : ''}`)
   }
 }

@@ -2,7 +2,8 @@
 // letters and messages each, and nothing is counted that nobody confirmed.
 import type { Id } from './types'
 import type {
-  AnswerKey, Campaign, Company, Cost, Criterion, CriterionResult, FunnelRow, Kept, MailEvent, MailboxView, NextStep, Numbers, Letter, Send
+  Amount, AnswerKey, Campaign, Company, Cost, Criterion, CriterionEvent, CriterionResult, FunnelRow, HumanLabel, Kept, Letter, MailEvent, MailboxView, NextStep, Numbers,
+  Send, Watch
 } from './outreach'
 import { TIME_PARTS } from './outreach'
 
@@ -110,6 +111,40 @@ export function numbersOf(records: Records, nowIso: string, period: Period = {})
   }
 }
 
+/** Whether a moment, or a day alone, lies in the campaign's window. */
+type InTime = (at: string) => boolean
+
+const taskedIn = (records: Records, inTime: InTime): Id[] => unique(tasksOf(records).filter((t) => t.days.some(inTime)).map((t) => t.companyId))
+
+/** The companies that gave a task in the window and named the date of the meeting in it as well. */
+function taskedWithMeeting(records: Records, inTime: InTime): Id[] {
+  // The date itself may lie after the window: what counts is that it was given inside it.
+  const dated = new Set(records.trials.filter((t) => t.meetingAt && inTime(dateDay(t))).map((t) => t.companyId))
+  return taskedIn(records, inTime).filter((id) => dated.has(id))
+}
+
+/** The companies that did in the window what the criterion asks for. */
+function companiesThatDid(event: CriterionEvent, records: Records, inTime: InTime): Id[] {
+  switch (event) {
+    case 'reply':
+      return unique(humanReplies(records.events).filter((e) => inTime(e.receivedAt)).map((e) => e.companyId))
+    case 'task':
+      return taskedIn(records, inTime)
+    case 'shown':
+      return unique(records.steps.filter((s) => s.kind === 'shown' && inTime(s.at)).map((s) => s.companyId))
+    case 'task_and_meeting':
+      return taskedWithMeeting(records, inTime)
+    case 'paid':
+      return unique(paidOrders(records).filter((o) => inTime(o.at)).map((o) => o.companyId))
+    default:
+      return unique(repeatOrders(records).filter((p) => p.again.some((o) => inTime(o.at))).map((p) => p.first.companyId))
+  }
+}
+
+/** The window's own test of a moment. A day alone ("2027-01-05") is inside the window on its last day. */
+const windowOf = (first: string, endsAt: string): InTime => (at) =>
+  at !== '' && at >= first.slice(0, 10) && (at.length === 10 ? at <= endsAt.slice(0, 10) : at <= endsAt)
+
 /**
  * Whether the campaign's criterion is met (REQ-026, REQ-037). The window starts with the first letter. "Not met" needs the window to be over and the
  * mail of the whole window read: a gap makes it "insufficient", never a failure.
@@ -118,34 +153,23 @@ export function criterionOf(criterion: Criterion | null, records: Records, check
   const first = records.sends.filter((s) => s.confirmedBy === 'provider').map((s) => s.sentAt).sort()[0]
   if (!criterion || !first) return { state: 'not_started', startsAt: first ?? null, endsAt: null, companies: [] }
   const endsAt = new Date(Date.parse(first) + criterion.windowDays * DAY).toISOString()
-  // A day alone ("2027-01-05") is inside the window on its last day.
-  const inTime = (at: string): boolean => at !== '' && at >= first.slice(0, 10) && (at.length === 10 ? at <= endsAt.slice(0, 10) : at <= endsAt)
-  const tasked = unique(tasksOf(records).filter((t) => t.days.some(inTime)).map((t) => t.companyId))
-  const stepCompanies = (kind: string): Id[] => unique(records.steps.filter((s) => s.kind === kind && inTime(s.at)).map((s) => s.companyId))
-  let companies: Id[]
-  if (criterion.event === 'reply') companies = unique(humanReplies(records.events).filter((e) => inTime(e.receivedAt)).map((e) => e.companyId))
-  else if (criterion.event === 'task') companies = tasked
-  else if (criterion.event === 'shown') companies = stepCompanies('shown')
-  else if (criterion.event === 'task_and_meeting') {
-    // The date itself may lie after the window: what counts is that it was given inside it.
-    const dated = new Set(records.trials.filter((t) => t.meetingAt && inTime(dateDay(t))).map((t) => t.companyId))
-    companies = tasked.filter((id) => dated.has(id))
-  } else if (criterion.event === 'paid') companies = unique(paidOrders(records).filter((o) => inTime(o.at)).map((o) => o.companyId))
-  else companies = unique(repeatOrders(records).filter((p) => p.again.some((o) => inTime(o.at))).map((p) => p.first.companyId))
+  const companies = companiesThatDid(criterion.event, records, windowOf(first, endsAt))
   const base = { startsAt: first, endsAt, companies }
   if (companies.length >= criterion.threshold) return { state: 'met', ...base }
   if (nowIso <= endsAt) return { state: 'open', ...base }
-  return { state: complete && checkedTo !== null && checkedTo >= endsAt ? 'not_met' : 'insufficient', ...base }
+  const wholeWindowRead = complete && checkedTo !== null && checkedTo >= endsAt
+  return { state: wholeWindowRead ? 'not_met' : 'insufficient', ...base }
 }
 
+/** What a person says who may want the offer. */
+const INTERESTED: readonly HumanLabel[] = ['interest', 'example', 'question', 'task']
+const saysOneOf = (event: MailEvent, labels: readonly HumanLabel[]): boolean => event.labels.some((label) => labels.includes(label))
+
 export function answerOf(result: CriterionResult, numbers: Numbers, events: MailEvent[]): AnswerKey {
-  if (numbers.shown > 0 && result.state === 'met') return 'shown'
-  if (result.state === 'met') return 'met'
-  if (result.state === 'not_met') return 'not_met'
-  if (result.state === 'insufficient') return 'insufficient'
+  if (result.state === 'met') return numbers.shown > 0 ? 'shown' : 'met'
+  if (result.state === 'not_met' || result.state === 'insufficient') return result.state
   if (numbers.letters === 0) return 'none'
-  const interested = humanReplies(events).some((e) => e.labels.some((l) => l === 'interest' || l === 'example' || l === 'question' || l === 'task'))
-  return interested ? 'interest' : 'early'
+  return humanReplies(events).some((e) => saysOneOf(e, INTERESTED)) ? 'interest' : 'early'
 }
 
 /** Companies whose last word was a refusal, in the mail or as the owner wrote it down. */
@@ -158,32 +182,63 @@ export function endedCompanies(records: Pick<Records, 'events' | 'steps'>): Set<
   return new Set([...last].filter(([id, no]) => no && id !== null).map(([id]) => id!))
 }
 
-/** The one step proposed next for the whole campaign (REQ-035, REQ-037). Local rules only: no model reads mail. */
-export function nextOf(input: { campaign: Campaign; records: Records; letters: Letter[]; mailbox: MailboxView; result: CriterionResult; numbers: Numbers }): NextStep {
-  const { campaign, records, letters, mailbox, result, numbers } = input
-  if (records.events.some((e) => e.source === 'mail' && e.link === 'review')) return 'review_reply'
-  if (numbers.letters === 0) {
-    if (letters.some((l) => l.kind === 'first' && !l.versions.at(-1)?.approvedAt)) return 'approve'
-    if (letters.length > 0) return mailbox.state === 'connected' ? 'link_sent' : 'connect'
-    if (records.companies.some((c) => c.group === 'first' || c.group === 'reserve')) return 'write'
-    return campaign.research || campaign.decision ? 'find_companies' : 'link_sent'
-  }
-  // A refusal ends the attempt with that company: nothing more is proposed about it.
-  const ended = endedCompanies(records), open = (r: { companyId: Id | null }): boolean => r.companyId === null || !ended.has(r.companyId)
-  // What the owner recorded about a client goes before the mail: a meeting with a date does not wait for a check.
+interface NextInput {
+  campaign: Campaign
+  records: Records
+  letters: Letter[]
+  mailbox: MailboxView
+  result: CriterionResult
+  numbers: Numbers
+}
+/** Whether something more may be proposed about the company a record belongs to. */
+type IsOpen = (record: { companyId: Id | null }) => boolean
+
+/** Before any letter is known to be sent. */
+function stepToFirstLetter({ campaign, records, letters, mailbox }: NextInput): NextStep {
+  if (letters.some((l) => l.kind === 'first' && !l.versions.at(-1)?.approvedAt)) return 'approve'
+  if (letters.length > 0) return mailbox.state === 'connected' ? 'link_sent' : 'connect'
+  if (records.companies.some((c) => c.group === 'first' || c.group === 'reserve')) return 'write'
+  return campaign.research || campaign.decision ? 'find_companies' : 'link_sent'
+}
+
+/** What the owner recorded about a client asks for. */
+function stepFromOwnerRecords(records: Records, open: IsOpen): NextStep | null {
   if (records.steps.some((s) => s.kind === 'shown' && open(s))) return 'next_task'
   if (records.trials.some((t) => t.unclear && open(t))) return 'talk'
-  if (records.trials.some((t) => t.meetingAt && open(t))) return 'confirm_shown'
-  if (mailbox.state !== 'connected' || campaign.watch.checkedTo === null) return mailbox.state === 'connected' ? 'check_mail' : 'connect'
-  if (campaign.watch.error) return 'check_mail'
+  return records.trials.some((t) => t.meetingAt && open(t)) ? 'confirm_shown' : null
+}
+
+/** What is needed before the answers can be judged: a mailbox, and mail that was read. */
+function stepToReadMail(mailbox: MailboxView, watch: Watch): NextStep | null {
+  if (mailbox.state !== 'connected') return 'connect'
+  return watch.checkedTo === null || watch.error ? 'check_mail' : null
+}
+
+/** What people's answers ask for, the furthest answer first. */
+function stepFromAnswers(records: Records, open: IsOpen): NextStep | null {
   const human = humanReplies(records.events).filter(open)
-  if (tasksOf(records).some(open) || human.some((e) => e.labels.includes('task'))) return 'open_trial'
-  if (human.some((e) => e.labels.includes('example'))) return 'agree_example'
-  if (human.some((e) => e.labels.some((l) => l === 'interest' || l === 'question'))) return 'ask_rule'
+  if (tasksOf(records).some(open) || human.some((e) => saysOneOf(e, ['task']))) return 'open_trial'
+  if (human.some((e) => saysOneOf(e, ['example']))) return 'agree_example'
+  return human.some((e) => saysOneOf(e, ['interest', 'question'])) ? 'ask_rule' : null
+}
+
+/** No answer asks for anything: the criterion decides, then the letters that did not arrive. */
+function stepFromResult(result: CriterionResult, records: Records): NextStep {
   if (result.state === 'insufficient') return 'check_reading'
   if (result.state === 'not_met') return 'decide'
-  if (records.events.some((e) => e.link === 'linked' && e.kind === 'bounced')) return 'check_address'
-  return 'wait'
+  return records.events.some((e) => e.link === 'linked' && e.kind === 'bounced') ? 'check_address' : 'wait'
+}
+
+/** The one step proposed next for the whole campaign (REQ-035, REQ-037). Local rules only: no model reads mail. */
+export function nextOf(input: NextInput): NextStep {
+  const { campaign, records, mailbox, result, numbers } = input
+  if (records.events.some((e) => e.source === 'mail' && e.link === 'review')) return 'review_reply'
+  if (numbers.letters === 0) return stepToFirstLetter(input)
+  // A refusal ends the attempt with that company: nothing more is proposed about it.
+  const ended = endedCompanies(records)
+  const open: IsOpen = (r) => r.companyId === null || !ended.has(r.companyId)
+  // What the owner recorded about a client goes before the mail: a meeting with a date does not wait for a check.
+  return stepFromOwnerRecords(records, open) ?? stepToReadMail(mailbox, campaign.watch) ?? stepFromAnswers(records, open) ?? stepFromResult(result, records)
 }
 
 export interface CostResult {
@@ -195,20 +250,31 @@ export interface CostResult {
   /** One of the numbers is an estimate. */
   estimated: boolean
 }
-const cents = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100
+const cents = (value: number | null): number | null => (value === null ? null : Math.round((value + Number.EPSILON) * 100) / 100)
+
+/** The values of the amounts; null when one of them is not known. */
+function knownValues(amounts: Amount[]): number[] | null {
+  const values = amounts.map((amount) => (amount.basis === 'unknown' ? null : amount.value))
+  return values.every((value): value is number => value !== null) ? values : null
+}
+
+function moneyLeft(cost: Cost): number | null {
+  const known = knownValues([cost.revenue, cost.machine, cost.fixes])
+  if (!known) return null
+  const [revenue, machine, fixes] = known
+  return revenue - machine - fixes
+}
 
 /** What is left of one task (REQ-036): an unknown cost is never a zero, so the line that needs it stays unknown. */
 export function costOf(cost: Cost): CostResult {
-  const known = (amount: { value: number | null; basis: string }): number | null => (amount.basis === 'unknown' ? null : amount.value)
-  const revenue = known(cost.revenue), machine = known(cost.machine), fixes = known(cost.fixes)
-  const before = revenue === null || machine === null || fixes === null ? null : revenue - machine - fixes
-  const parts = TIME_PARTS.map((part) => known(cost.minutes[part]))
-  const minutes = parts.some((p) => p === null) ? null : parts.reduce<number>((sum, p) => sum + p!, 0)
+  const parts = TIME_PARTS.map((part) => cost.minutes[part])
+  const before = moneyLeft(cost)
+  const minutes = knownValues(parts)?.reduce((sum, part) => sum + part, 0) ?? null
   const time = minutes === null || cost.hourRate === null ? null : (minutes * cost.hourRate) / 60
   return {
-    before: before === null ? null : cents(before), time: time === null ? null : cents(time),
+    before: cents(before), time: cents(time),
     after: before === null || time === null ? null : cents(before - time), minutes,
-    estimated: [cost.revenue, cost.machine, cost.fixes, ...TIME_PARTS.map((p) => cost.minutes[p])].some((a) => a.basis === 'estimate')
+    estimated: [cost.revenue, cost.machine, cost.fixes, ...parts].some((amount) => amount.basis === 'estimate')
   }
 }
 

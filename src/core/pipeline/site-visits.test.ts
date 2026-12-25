@@ -2,31 +2,30 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { localDay } from '../../shared/seasonal'
 import { looksLikeSiteId, siteIdOf, visitRowName } from '../../shared/site-visits'
-import type { HttpPort, HttpRequest } from '../ports'
+import type { HttpPort, HttpRequest, HttpResponse } from '../ports'
 import { closeWorld, makeWorld, type World } from './test-fixture'
 
 let world: World
 afterEach(async () => closeWorld(world))
 
 const KEY = 'plausible-key-1234567890'
+const TOTAL = [{ metrics: [412], dimensions: [] }]
+const BY_SOURCE = [
+  { metrics: [40], dimensions: ['reddit', 'beginnerastrology'] },
+  { metrics: [300], dimensions: ['(not set)', '(not set)'] },
+  { metrics: [7], dimensions: ['instagram', 'boris_chart_notebook'] }
+]
+const answered = (status: number, text: string): HttpResponse => ({ status, headers: {}, text })
 /** A Plausible that knows one key and answers the two questions the application asks. */
 function fakePlausible(asked: HttpRequest[], answer: { status?: number } = {}): HttpPort {
-  return {
-    request: async (req) => {
-      asked.push(req)
-      if (req.headers?.authorization !== `Bearer ${KEY}`) return { status: 401, headers: {}, text: '{"error":"Invalid API key"}' }
-      if (answer.status) return { status: answer.status, headers: {}, text: '{}' }
-      const body = req.json as { dimensions?: string[] }
-      const results = body.dimensions
-        ? [
-            { metrics: [40], dimensions: ['reddit', 'beginnerastrology'] },
-            { metrics: [300], dimensions: ['(not set)', '(not set)'] },
-            { metrics: [7], dimensions: ['instagram', 'boris_chart_notebook'] }
-          ]
-        : [{ metrics: [412], dimensions: [] }]
-      return { status: 200, headers: {}, text: JSON.stringify({ results, meta: {}, query: {} }) }
-    }
+  const request: HttpPort['request'] = async (req) => {
+    asked.push(req)
+    if (req.headers?.authorization !== `Bearer ${KEY}`) return answered(401, '{"error":"Invalid API key"}')
+    if (answer.status) return answered(answer.status, '{}')
+    const results = (req.json as { dimensions?: string[] }).dimensions ? BY_SOURCE : TOTAL
+    return answered(200, JSON.stringify({ results, meta: {}, query: {} }))
   }
+  return { request }
 }
 const useNetwork = (http: HttpPort): void => void ((world.core as unknown as { http: HttpPort }).http = http)
 

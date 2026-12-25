@@ -5,7 +5,7 @@
 import { ApiError } from '../../shared/api'
 import type { CloudView } from '../../shared/cloud'
 import type { Core } from '../core'
-import { DeskService, asApiError } from './desk'
+import { DeskService, asApiError, type DeskPress } from './desk'
 import { CLOUD_WORDS } from './words'
 
 const desks = new WeakMap<Core, DeskService>()
@@ -55,6 +55,20 @@ export function register(core: Core): void {
   }
   /** A step that may take minutes (an upload, a hand-over, a download) runs on; the screens follow it through the view and its events. */
   const inBackground = (step: Promise<unknown>): void => void step.catch(() => undefined)
+  /** A press that does not fit the role is refused at once; one that does starts its step in the background. */
+  const press = (name: DeskPress, step: (d: DeskService) => Promise<unknown>) => (): CloudView => {
+    const d = need()
+    d.assertCan(name)
+    inBackground(step(d))
+    return d.view()
+  }
+  const enter = (step: (d: DeskService, email: string, password: string) => Promise<void>) => async ({ email, password }: { email: string; password: string }): Promise<CloudView> => {
+    const d = need()
+    await step(d, email, password).catch((error: unknown) => {
+      throw asApiError(error)
+    })
+    return d.view()
+  }
 
   core.router.register({
     'cloud.state': () => desk?.view() ?? UNAVAILABLE,
@@ -64,48 +78,16 @@ export function register(core: Core): void {
       await d.refresh()
       return d.view()
     },
-    'cloud.createAccount': async ({ email, password }) => {
-      const d = need()
-      await d.createAccount(email, password).catch((error: unknown) => {
-        throw asApiError(error)
-      })
-      return d.view()
-    },
-    'cloud.signIn': async ({ email, password }) => {
-      const d = need()
-      await d.signIn(email, password).catch((error: unknown) => {
-        throw asApiError(error)
-      })
-      return d.view()
-    },
+    'cloud.createAccount': enter((d, email, password) => d.createAccount(email, password)),
+    'cloud.signIn': enter((d, email, password) => d.signIn(email, password)),
     'cloud.signOut': () => {
       const d = need()
       inBackground(d.signOut())
       return d.view()
     },
-    'cloud.saveNow': () => {
-      const d = need()
-      d.assertCan('save')
-      inBackground(d.saveNow())
-      return d.view()
-    },
-    'cloud.leave': () => {
-      const d = need()
-      d.assertCan('leave')
-      inBackground(d.leave())
-      return d.view()
-    },
-    'cloud.moveHere': () => {
-      const d = need()
-      d.assertCan('move')
-      inBackground(d.moveHere())
-      return d.view()
-    },
-    'cloud.takeOver': () => {
-      const d = need()
-      d.assertCan('take')
-      inBackground(d.takeOver())
-      return d.view()
-    }
+    'cloud.saveNow': press('save', (d) => d.saveNow()),
+    'cloud.leave': press('leave', (d) => d.leave()),
+    'cloud.moveHere': press('move', (d) => d.moveHere()),
+    'cloud.takeOver': press('take', (d) => d.takeOver())
   })
 }

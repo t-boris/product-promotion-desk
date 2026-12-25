@@ -51,6 +51,20 @@ const list = (items: string[]): string => (items.length <= 1 ? (items[0] ?? '') 
 
 const megabytes = (bytes: number): string => `${Math.round((bytes / MB) * 10) / 10} MB`
 
+/** What is wrong with the shape of a picture on a platform that takes only some shapes; null when it fits or cannot be judged. */
+function shapeProblem(label: string, limits: PictureRules['ratio'], { width, height }: PictureFacts): string | null {
+  // A header that says 0 × 0 (or nothing) is not a shape: such a picture is not judged by it.
+  if (!limits || width === null || height === null || width <= 0 || height <= 0) return null
+  const ratio = width / height
+  if (ratio < limits.min * (1 - RATIO_SLACK)) {
+    return `The picture is ${width} × ${height} pixels, taller than ${label} takes (down to ${limits.tall}), which would crop it. Use a picture inside that shape.`
+  }
+  if (ratio > limits.max * (1 + RATIO_SLACK)) {
+    return `The picture is ${width} × ${height} pixels, wider than ${label} takes (up to ${limits.wide}), which would crop it. Use a picture inside that shape.`
+  }
+  return null
+}
+
 /**
  * What a platform refuses about one picture, in the owner's words; empty when it takes it, or when nothing is known that it refuses. A video is not
  * judged here: these are the rules of pictures, and the platform says what it refuses about a video when it is sent.
@@ -66,16 +80,8 @@ export function pictureProblems(platform: string, picture: PictureFacts): string
   if (rules.maxBytes !== null && picture.bytes !== null && picture.bytes > rules.maxBytes) {
     problems.push(`The picture is ${megabytes(picture.bytes)}; ${label} takes up to ${megabytes(rules.maxBytes)}. Use a smaller one.`)
   }
-  // A header that says 0 × 0 (or nothing) is not a shape: such a picture is not judged by it.
-  const { width, height } = picture
-  if (rules.ratio && width !== null && height !== null && width > 0 && height > 0) {
-    const ratio = width / height
-    if (ratio < rules.ratio.min * (1 - RATIO_SLACK)) {
-      problems.push(`The picture is ${width} × ${height} pixels, taller than ${label} takes (down to ${rules.ratio.tall}), which would crop it. Use a picture inside that shape.`)
-    } else if (ratio > rules.ratio.max * (1 + RATIO_SLACK)) {
-      problems.push(`The picture is ${width} × ${height} pixels, wider than ${label} takes (up to ${rules.ratio.wide}), which would crop it. Use a picture inside that shape.`)
-    }
-  }
+  const shape = shapeProblem(label, rules.ratio, picture)
+  if (shape !== null) problems.push(shape)
   return problems
 }
 

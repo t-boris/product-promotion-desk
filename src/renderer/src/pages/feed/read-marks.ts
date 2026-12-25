@@ -2,6 +2,7 @@
 // is marked only after it has stayed on show for a while, and a press of the owner's own (Mark as unread) is never undone by the clock. Pure, so it is tested
 // from src/main; the hook that feeds it (`useReadMarks.ts`) only reads the window.
 
+import { remember } from '../../remember'
 import type { FindingRow } from './finding-rows'
 
 /** How long a post stays on show, in a row, before it counts as read. */
@@ -51,16 +52,16 @@ export function createReadClock(onRead: () => void, delay: number = READ_AFTER_M
     if (handle !== null) clearTimeout(handle)
     handle = null
   }
+  const finish = (): void => {
+    handle = null
+    done = true
+    onRead()
+  }
   return {
     update(onShow) {
       if (done) return
-      if (onShow && handle === null) {
-        handle = setTimeout(() => {
-          handle = null
-          done = true
-          onRead()
-        }, delay)
-      } else if (!onShow) clear()
+      if (!onShow) clear()
+      else if (handle === null) handle = setTimeout(finish, delay)
     },
     stop: clear
   }
@@ -100,11 +101,7 @@ export function createHeldStore(storage: HeldStorage | undefined, limit: number 
   }
   let ids = read()
   const save = (): void => {
-    try {
-      storage?.setItem(HELD_KEY, JSON.stringify(ids))
-    } catch {
-      // The window refuses to store: what is held lasts until it closes.
-    }
+    remember(() => storage, HELD_KEY, JSON.stringify(ids))
   }
   return {
     has: (id) => ids.includes(id),

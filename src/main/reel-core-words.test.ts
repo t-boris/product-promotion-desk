@@ -7,7 +7,7 @@ import { translateText } from '../shared/i18n/translate'
 
 const FOLDER = join(process.cwd(), 'src/core/reel')
 /** Written by the AI's prompts, spoken as a sample of the voice, or kept in the log only. */
-const NOT_SHOWN = ['prompts.ts', 'criteria-fixture.ts', 'real-media.ts']
+const NOT_SHOWN = ['prompts.ts', 'criteria-fixture.ts', 'reel-fixture.ts', 'real-media.ts']
 const LOGGED = /core\.log\./
 
 /** The sentences of a file: whole, ending with a point, with the values in braces replaced by a number. */

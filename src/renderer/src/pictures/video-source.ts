@@ -101,32 +101,33 @@ function letGo(id: string, entry: Loaded): void {
   }, KEEP_MS)
 }
 
+/** Starts loading a video and keeps it among the loaded ones. */
+function startLoading(id: string, mime: string, read: PieceReader): Loaded {
+  // Videos nobody shows any more give their memory back before another one is loaded.
+  for (const [other, idle] of [...loaded]) if (idle.users === 0) drop(other, idle)
+  const created: Loaded = { url: Promise.resolve(''), users: 0, timer: null, share: 0, watchers: new Set() }
+  const watch: LoadWatch = {
+    wanted: () => created.users > 0,
+    progress: (share) => {
+      created.share = share
+      for (const listener of created.watchers) listener(share)
+    }
+  }
+  created.url = readVideo(id, mime, read, watch).then((video) => URL.createObjectURL(video))
+  // A video that could not be loaded is asked for again next time.
+  created.url.catch(() => {
+    if (loaded.get(id) === created) loaded.delete(id)
+  })
+  loaded.set(id, created)
+  return created
+}
+
 /** Holds a video of the library for a screen, loading it the first time; the hold is let go by its own `release` (a second call does nothing). */
 export function holdVideo(id: string, mime: string, read: PieceReader = readFromLibrary): VideoHold {
-  let entry = loaded.get(id)
-  if (!entry) {
-    // Videos nobody shows any more give their memory back before another one is loaded.
-    for (const [other, idle] of [...loaded]) if (idle.users === 0) drop(other, idle)
-    const created: Loaded = { url: Promise.resolve(''), users: 0, timer: null, share: 0, watchers: new Set() }
-    const watch: LoadWatch = {
-      wanted: () => created.users > 0,
-      progress: (share) => {
-        created.share = share
-        for (const listener of created.watchers) listener(share)
-      }
-    }
-    created.url = readVideo(id, mime, read, watch).then((video) => URL.createObjectURL(video))
-    // A video that could not be loaded is asked for again next time.
-    created.url.catch(() => {
-      if (loaded.get(id) === created) loaded.delete(id)
-    })
-    loaded.set(id, created)
-    entry = created
-  }
-  if (entry.timer) clearTimeout(entry.timer)
-  entry.timer = null
-  entry.users += 1
-  const held = entry
+  const held = loaded.get(id) ?? startLoading(id, mime, read)
+  if (held.timer) clearTimeout(held.timer)
+  held.timer = null
+  held.users += 1
   let released = false
   let listener: ((share: number) => void) | null = null
   return {
@@ -184,25 +185,28 @@ export function createPlayback(id: string, mime: string, show: (state: PlayState
     current?.release()
     current = null
   }
+  // What a hold brings counts only while it is the current one: the place may have been left, or have failed, before it came.
+  const listenTo = (mine: VideoHold): void => {
+    const showIfCurrent = (state: PlayState): void => {
+      if (current === mine) show(state)
+    }
+    mine.watch((share) => showIfCurrent({ at: 'loading', share }))
+    mine.url.then(
+      (url) => showIfCurrent({ at: 'ready', url }),
+      (error: unknown) => {
+        if (current !== mine) return
+        letGo()
+        show({ at: 'failed', message: error instanceof Error ? error.message : String(error) })
+      }
+    )
+  }
   return {
     play: () => {
       if (current || stopped) return
       const mine = hold(id, mime)
       current = mine
       show({ at: 'loading', share: 0 })
-      mine.watch((share) => {
-        if (current === mine) show({ at: 'loading', share })
-      })
-      mine.url.then(
-        (url) => {
-          if (current === mine) show({ at: 'ready', url })
-        },
-        (error: unknown) => {
-          if (current !== mine) return
-          letGo()
-          show({ at: 'failed', message: error instanceof Error ? error.message : String(error) })
-        }
-      )
+      listenTo(mine)
     },
     failed: (message) => {
       if (stopped) return

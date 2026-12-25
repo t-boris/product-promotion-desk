@@ -39,6 +39,9 @@ export interface HashableContent {
   userTags?: readonly InstagramUserTag[]
 }
 
+/** An optional part as it enters the hash: an empty or missing one is `undefined`, and a key that is `undefined` is left out by JSON.stringify. */
+const whenSet = (value: string | null | undefined): string | undefined => value || undefined
+
 /**
  * The hash an approval is bound to: title, text, link, attachments (name + content hash), the account that
  * will publish, who is signed in to it, and the destination. Changing any of them yields a different hash, so
@@ -58,12 +61,12 @@ export function contentHash(content: HashableContent, account: HashedAccount, de
       markup: content.markup === 'markdown' ? `markdown:${RENDER_VERSION}` : undefined,
       // Left out of the hash (as `markup` is) unless the link is placed by a rule, so every hash given before stays as it was.
       linkPlacement: linkPlacementOf(platform, content.link, content) ?? undefined,
-      flair: content.flair ? content.flair : undefined,
-      topicTag: content.topicTag ? content.topicTag : undefined,
-      videoAs: content.videoAs ? content.videoAs : undefined,
+      flair: whenSet(content.flair),
+      topicTag: whenSet(content.topicTag),
+      videoAs: whenSet(content.videoAs),
       videoCover: content.videoCover ? { atMs: content.videoCover.atMs, sha256: content.videoCover.picture.sha256 } : undefined,
-      postForm: content.postForm ? content.postForm : undefined,
-      altText: content.altText ? content.altText : undefined,
+      postForm: whenSet(content.postForm),
+      altText: whenSet(content.altText),
       userTags: content.userTags && content.userTags.length > 0 ? content.userTags : undefined,
       accountId: account.id,
       identity: hashedIdentity(account.identity),

@@ -12,32 +12,25 @@
 // Nothing here is Electron's: the page is a puppeteer page. The rules of the core (send ticket, takeover, hosts) are in the core.
 
 import { mkdir, rm } from 'node:fs/promises'
-import type { Browser, ConsoleMessage, HTTPRequest, Page, Target } from 'puppeteer-core'
+import type { Browser } from 'puppeteer-core'
 import type { Account, PageReport } from '../shared/types'
 import { ControlledSession } from '../core/browser-session'
 import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVerifier } from '../core/ports'
-import { isSessionAddress } from '../core/session-address'
-import { ChromeRawPage, type ChromeHandle } from './chrome-page'
+import { AccountPages, pickOwnerPage } from './chrome-account-pages'
+import { evaluateOn, titleOf } from './chrome-devtools'
 import { chromeArguments, findChrome, isProfileDir, launchChrome, openPlainChrome, profileDirFor, profilesRoot, type LaunchChrome, type OpenPlainChrome } from './chrome-launcher'
-import { pageReadingScript, type PageReading } from './page-scripts'
+import { ChromeRawPage, chromeHandle, type ChromeHandle } from './chrome-page'
+import { takeReport, type ReportedPage } from './chrome-page-report'
+import { recordPage } from './chrome-recording'
 import { PageRecorder } from './page-recorder'
-import { addressOf, forgetReports, saveReport, withoutQueries } from './page-report'
+import { forgetReports, saveReport, withoutQueries } from './page-report'
 import { cookieOfHosts, normalizeBrowserUrl, siteOrigins } from './targets'
+
+export { chooseOwnerPage, OWNER_TAB_PROBE } from './chrome-account-pages'
+export { consoleLevel, requestKind } from './chrome-recording'
 
 /** What a session says that was kept somewhere after its account was let go of. */
 const RETIRED = 'The browser of this account was changed (or the account was removed), so this page is not used any more.'
-
-/** The width of the picture kept in a report: the same as the built-in browser's. */
-const REPORT_PICTURE_WIDTH = 1000
-
-/** The kinds of request an owner's page makes in the background that can sign an account out or in (a fetch, a form post, a beacon). */
-const BACKGROUND_KINDS = new Set(['xhr', 'ping', 'other', 'subFrame'])
-
-/**
- * The one script that ever runs in an owner's tab (DEC-038): a fixed, read-only expression that asks whether the tab is showing and has the
- * keyboard focus. It runs only when the owner has more than one page open and presses "Use the page I'm on", and nothing of the page is read.
- */
-export const OWNER_TAB_PROBE = '({ visible: document.visibilityState === "visible", focused: document.hasFocus() })'
 
 export interface ChromeServiceOptions {
   /** The application's data folder: the profiles of the accounts live in `chrome-profiles` inside it. */
@@ -60,30 +53,8 @@ interface AccountChrome {
   browser: Browser | null
   /** Chrome being started now: two callers that arrive together share the one start (a second Chrome on the same profile would hand over to the first and exit). */
   starting: Promise<Browser> | null
-  /** The AI's own pages: the one it opened, and the pop-ups that page opened. The AI drives these and nothing else. */
-  agentPages: Set<Page>
-  /** The owner's pages: the windows opened for them, the tabs they opened, and the pop-ups of those. The AI never drives these. */
-  ownerPages: Set<Page>
-  /** The last owner page opened for them or brought to the front for them. */
-  lastOwnerPage: Page | null
-  /** The page Chrome started with: the first of the AI and the owner to need a page takes it, the other opens a window of its own. */
-  initial: Page | null
-  /** How many pages this service is creating just now: a page that appears meanwhile is registered by its creator, not guessed at. */
-  creating: number
-  watched: WeakSet<Page>
-  /** Set when the account was let go of (it moved to the other browser, or was erased): a session that is still held somewhere never starts Chrome again. */
-  retired: boolean
-}
-
-/** What a request is, in the words the page recorder knows. Pure: a document is the page itself or a frame in it. */
-export function requestKind(resourceType: string, inMainFrame: boolean): string {
-  if (resourceType === 'document') return inMainFrame ? 'mainFrame' : 'subFrame'
-  return resourceType === 'fetch' ? 'xhr' : resourceType
-}
-
-/** Chrome says "warn" where the recorder knows "warning". */
-export function consoleLevel(type: string): string {
-  return type === 'warn' ? 'warning' : type
+  /** The open pages of that Chrome, the AI's and the owner's. */
+  pages: AccountPages
 }
 
 export class ChromeBrowserService implements BrowserService, PageObserver {
@@ -124,23 +95,21 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
   private entry(account: Account): AccountChrome {
     const existing = this.accounts.get(account.id)
     if (existing) return existing
+    const recorder = new PageRecorder(
+      () => Date.now(),
+      () => this.pageHost(entry),
+      (note) => this.onPageNote?.(account.id, note)
+    )
     const entry: AccountChrome = {
       agentRaw: new Set(),
       profileDir: profileDirFor(this.options.dataDir, account.partition),
       browser: null,
       starting: null,
-      agentPages: new Set(),
-      ownerPages: new Set(),
-      lastOwnerPage: null,
-      initial: null,
-      creating: 0,
-      watched: new WeakSet(),
-      retired: false,
-      recorder: new PageRecorder(
-        () => Date.now(),
-        () => this.pageHost(entry),
-        (note) => this.onPageNote?.(account.id, note)
-      ),
+      recorder,
+      pages: new AccountPages(recorder, {
+        identityActivity: () => entry.session.noteIdentityActivity(),
+        ownerGone: () => this.onUserWindowChange?.(account.id, 'closed')
+      }),
       session: new ControlledSession(account.id, async () => this.newAgentPage(account, entry), this.tickets)
     }
     this.accounts.set(account.id, entry)
@@ -181,104 +150,21 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
     const target = normalizeBrowserUrl(url ?? this.latestAgent(entry)?.currentUrl() ?? '')
     const tabId = `account-${account.id}`
 
-    const same = this.openOwnerPages(entry).find((page) => page.url() === target)
+    const same = entry.pages.openOwnerPages().find((page) => page.url() === target)
     if (same) {
-      entry.lastOwnerPage = same
+      entry.pages.lastOwnerPage = same
       await same.bringToFront().catch(() => undefined)
       return { tabId }
     }
 
     const browser = await this.running(account, entry)
-    const first = this.openOwnerPages(entry).length === 0
-    entry.creating += 1
-    let page: Page
-    try {
-      page = this.takeInitial(entry) ?? (await browser.newPage({ type: 'window' }))
-      this.adoptOwner(account, entry, page)
-    } finally {
-      entry.creating -= 1
-    }
-    entry.lastOwnerPage = page
-    // The address counts from the moment the owner asked for it, before the page has loaded anything.
-    this.ownerAddress(entry, target, 'page')
+    const first = entry.pages.openOwnerPages().length === 0
+    const page = await entry.pages.openForOwner(browser, target)
     // A page that is slow to load is not a failure to open: the owner sees it in the window.
     await page.goto(target).catch((error: unknown) => this.onPageNote?.(account.id, `Chrome could not load the page: ${withoutQueries(error instanceof Error ? error.message : String(error))}`))
     await page.bringToFront().catch(() => undefined)
     if (first) this.onUserWindowChange?.(account.id, 'opened')
     return { tabId }
-  }
-
-  /** The page Chrome started with, when nobody has taken it and it is still open. */
-  private takeInitial(entry: AccountChrome): Page | null {
-    const page = entry.initial
-    entry.initial = null
-    return page && !page.isClosed() ? page : null
-  }
-
-  /** The owner's pages that are open. */
-  private openOwnerPages(entry: AccountChrome): Page[] {
-    return [...entry.ownerPages].filter((page) => !page.isClosed())
-  }
-
-  /** An address one of the owner's pages went to or asked for; the AI's own page never reports here. */
-  private ownerAddress(entry: AccountChrome, address: string, use: 'page' | 'request'): void {
-    if (isSessionAddress(address, use)) entry.session.noteIdentityActivity()
-  }
-
-  /** Makes `page` one of the owner's: listens to where it goes, and tells the core when the last of them is closed. */
-  private adoptOwner(account: Account, entry: AccountChrome, page: Page): void {
-    if (entry.ownerPages.has(page) || entry.agentPages.has(page)) return
-    entry.ownerPages.add(page)
-    if (entry.lastOwnerPage === null) entry.lastOwnerPage = page
-    if (!entry.watched.has(page)) {
-      entry.watched.add(page)
-      this.record(entry, page)
-      page.on('framenavigated', (frame) => {
-        if (frame === page.mainFrame()) this.ownerAddress(entry, frame.url(), 'page')
-      })
-      page.on('request', (request) => {
-        if (BACKGROUND_KINDS.has(this.kindOf(page, request))) this.ownerAddress(entry, request.url(), 'request')
-      })
-      // A page the owner's page opened is the owner's too.
-      page.on('popup', (popup) => {
-        if (popup) this.adoptOwner(account, entry, popup)
-      })
-      page.on('close', () => this.ownerPageClosed(account, entry, page))
-    }
-    // Where the page is now counts too: a page adopted after it was already on a sign-in address.
-    this.ownerAddress(entry, page.url(), 'page')
-  }
-
-  private ownerPageClosed(account: Account, entry: AccountChrome, page: Page): void {
-    if (!entry.ownerPages.delete(page)) return
-    if (entry.lastOwnerPage === page) entry.lastOwnerPage = this.openOwnerPages(entry).at(-1) ?? null
-    if (entry.ownerPages.size === 0 && !entry.retired) this.onUserWindowChange?.(account.id, 'closed')
-  }
-
-  /**
-   * Whether a page that appeared is the AI's (a pop-up of its page) or the owner's (everything else: a window opened for them, a tab they opened
-   * themselves, a pop-up of those). The page Chrome started with is not decided here: whoever needs a page first takes it.
-   */
-  private async classify(account: Account, entry: AccountChrome, target: Target): Promise<void> {
-    if (target.type() !== 'page' || entry.retired) return
-    const page = await target.page().catch(() => null)
-    if (!page || page.isClosed() || entry.agentPages.has(page) || entry.ownerPages.has(page) || page === entry.initial) return
-    const opener = target.opener()
-    const openerPage = opener ? await opener.page().catch(() => null) : null
-    if (openerPage && entry.agentPages.has(openerPage)) {
-      entry.agentPages.add(page)
-      return
-    }
-    this.adoptOwner(account, entry, page)
-  }
-
-  /** Looks at every page of the browser once, for the ones that appeared while this service was creating a page itself. */
-  private async reconcile(account: Account, entry: AccountChrome): Promise<void> {
-    const browser = entry.browser
-    if (!browser?.connected) return
-    for (const page of await browser.pages()) {
-      if (!page.isClosed()) await this.classify(account, entry, page.target())
-    }
   }
 
   /**
@@ -290,63 +176,25 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
   async ownerPage(account: Account): Promise<OwnerPage | null> {
     const entry = this.accounts.get(account.id)
     if (!entry) return null
-    await this.reconcile(account, entry).catch(() => undefined)
-    const pages = this.openOwnerPages(entry)
+    await entry.pages.reconcile(entry.browser).catch(() => undefined)
+    const pages = entry.pages.openOwnerPages()
     if (pages.length === 0) return null
-    const chosen = pages.length === 1 ? pages[0] : await this.pickOwnerPage(pages)
+    const chosen = pages.length === 1 ? pages[0] : await pickOwnerPage(pages)
     if (!chosen) return { url: '', title: '', tabs: pages.length }
-    return { url: chosen.url(), title: (await this.titleOf(chosen)) ?? '' }
-  }
-
-  /** The page of several that the owner is on, or null when the browser cannot say. */
-  private async pickOwnerPage(pages: Page[]): Promise<Page | null> {
-    const seen: Array<{ page: Page; visible: boolean; focused: boolean }> = []
-    for (const page of pages) {
-      const answer = await this.evaluateOn(page, OWNER_TAB_PROBE).catch(() => null)
-      const { visible, focused } = (answer ?? {}) as { visible?: unknown; focused?: unknown }
-      seen.push({ page, visible: visible === true, focused: focused === true })
-    }
-    return chooseOwnerPage(seen)
-  }
-
-  /** Runs a script in a page through a DevTools session of its own, as the page's own code and not as a user's gesture; the session is closed again. */
-  private async evaluateOn(page: Page, expression: string): Promise<unknown> {
-    const cdp = await page.createCDPSession()
-    try {
-      const reply = (await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: false })) as { result?: { value?: unknown }; exceptionDetails?: unknown }
-      if (reply.exceptionDetails) throw new Error('The page script failed')
-      return reply.result?.value
-    } finally {
-      await cdp.detach().catch(() => undefined)
-    }
-  }
-
-  /** The title Chrome records for the tab: no script runs in the page. */
-  private async titleOf(page: Page): Promise<string | null> {
-    const cdp = await page.createCDPSession().catch(() => null)
-    if (!cdp) return null
-    try {
-      const info = (await cdp.send('Target.getTargetInfo')) as { targetInfo?: { title?: string } }
-      return info.targetInfo?.title ?? null
-    } catch {
-      return null
-    } finally {
-      await cdp.detach().catch(() => undefined)
-    }
+    return { url: chosen.url(), title: (await titleOf(chosen)) ?? '' }
   }
 
   /** True while the owner has a window or a tab of this account's Chrome open. */
   hasUserWindow(account: Account): boolean {
     const entry = this.accounts.get(account.id)
-    return entry !== undefined && this.openOwnerPages(entry).length > 0
+    return entry !== undefined && entry.pages.openOwnerPages().length > 0
   }
 
   /** Brings the owner's page last used to the front. False when the owner has none open. */
   showUserWindow(account: Account): boolean {
     const entry = this.accounts.get(account.id)
     if (!entry) return false
-    const open = this.openOwnerPages(entry)
-    const page = entry.lastOwnerPage && !entry.lastOwnerPage.isClosed() ? entry.lastOwnerPage : open.at(-1)
+    const page = entry.pages.lastOpenOwnerPage() ?? entry.pages.openOwnerPages().at(-1)
     if (!page) return false
     page.bringToFront().catch(() => undefined)
     return true
@@ -355,13 +203,12 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
   /** Closes every page of the owner's on the account (the AI's page stays). */
   closeUserWindow(account: Account): void {
     const entry = this.accounts.get(account.id)
-    for (const page of entry ? this.openOwnerPages(entry) : []) void page.close().catch(() => undefined)
+    for (const page of entry ? entry.pages.openOwnerPages() : []) void page.close().catch(() => undefined)
   }
 
   private pageHost(entry: AccountChrome): string {
     try {
-      const owner = entry.lastOwnerPage && !entry.lastOwnerPage.isClosed() ? entry.lastOwnerPage.url() : null
-      return new URL(owner ?? this.latestAgent(entry)?.currentUrl() ?? '').host
+      return new URL(entry.pages.lastOpenOwnerPage()?.url() ?? this.latestAgent(entry)?.currentUrl() ?? '').host
     } catch {
       return ''
     }
@@ -375,53 +222,25 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
   async pageReport(account: Account): Promise<PageReport | null> {
     const entry = this.accounts.get(account.id)
     if (!entry) return null
-    const owners = this.openOwnerPages(entry)
-    let page: Page | null
-    let where: PageReport['where']
-    if (owners.length > 0) {
-      // The owner's window is what they are looking at; among several, the one they are on when that can be told, else the last one opened for them.
-      page = owners.length === 1 ? (owners[0] ?? null) : ((await this.pickOwnerPage(owners)) ?? entry.lastOwnerPage ?? owners.at(-1) ?? null)
-      where = 'owner_window'
-    } else {
-      page = this.latestAgent(entry)?.existing()?.page ?? null
-      where = 'app_page'
-    }
-    if (!page) return null
-    const shown = page
-    const agent = where === 'owner_window' ? null : this.latestAgent(entry)
-    const read = <T>(script: string): Promise<T> => (agent ? agent.read<T>(script) : (this.evaluateOn(shown, script) as Promise<T>))
-    const reading = await read<PageReading>(pageReadingScript()).catch(() => null)
-    const png = await this.picture(read, shown, undefined)
-    const small = png ? await this.picture(read, shown, REPORT_PICTURE_WIDTH) : null
-    const report: PageReport = {
-      takenAt: new Date().toISOString(),
-      where,
-      address: addressOf(shown.url()),
-      title: reading?.title ?? '',
-      alerts: reading?.alerts ?? [],
-      text: reading?.text ?? '',
-      requests: entry.recorder.recentRequests(),
-      consoleErrors: entry.recorder.consoleErrors(),
-      screenshot: small ? `data:image/png;base64,${small.toString('base64')}` : null,
-      savedAs: null
-    }
+    const shown = await this.shownPage(entry)
+    if (!shown) return null
+    const { report, png } = await takeReport(shown, entry.recorder)
     if (this.options.diagnosticsDir) report.savedAs = await saveReport(this.options.diagnosticsDir, account.id, report, png)
     return report
   }
 
-  /** A picture of the visible part of the page, scaled to `width` when it is wider; null when it cannot be taken. */
-  private async picture(read: <T>(script: string) => Promise<T>, page: Page, width: number | undefined): Promise<Buffer | null> {
-    try {
-      if (width !== undefined) {
-        const [innerWidth, innerHeight] = await read<[number, number]>('[window.innerWidth, window.innerHeight]')
-        if (innerWidth <= width) return await this.picture(read, page, undefined)
-        const bytes = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: innerWidth, height: innerHeight, scale: width / innerWidth } })
-        return Buffer.from(bytes)
-      }
-      return Buffer.from(await page.screenshot({ type: 'png' }))
-    } catch {
-      return null
+  /** The page a report is about: the owner's window when they have one, for that is what they are looking at, else the page the AI is in. */
+  private async shownPage(entry: AccountChrome): Promise<ReportedPage | null> {
+    const owners = entry.pages.openOwnerPages()
+    if (owners.length === 0) {
+      const agent = this.latestAgent(entry)
+      const page = agent?.existing()?.page
+      return agent && page ? { page, where: 'app_page', read: (script) => agent.read(script) } : null
     }
+    // Among several, the one they are on when that can be told, else the last one opened for them.
+    const page = owners.length === 1 ? owners[0] : ((await pickOwnerPage(owners)) ?? entry.pages.lastOwnerPage ?? owners.at(-1))
+    if (!page) return null
+    return { page, where: 'owner_window', read: <T>(script: string) => evaluateOn(page, script) as Promise<T> }
   }
 
   /**
@@ -468,10 +287,7 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
   async releaseAccount(account: Account): Promise<void> {
     const entry = this.accounts.get(account.id)
     if (!entry) return
-    entry.retired = true
-    entry.ownerPages.clear()
-    entry.agentPages.clear()
-    entry.lastOwnerPage = null
+    entry.pages.retire()
     this.accounts.delete(account.id)
     await Promise.all([...entry.agentRaw].map((page) => page.dispose()))
     await entry.browser?.close().catch(() => undefined)
@@ -484,44 +300,14 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
    */
   private async openPage(account: Account, entry: AccountChrome): Promise<ChromeHandle> {
     const browser = await this.running(account, entry)
-    entry.creating += 1
-    let page: Page
-    try {
-      page = this.takeInitial(entry) ?? (await browser.newPage({ type: 'window', background: true }))
-      entry.agentPages.add(page)
-    } finally {
-      entry.creating -= 1
-    }
-    // A page the AI's page opens (a sign-in pop-up) is the AI's own, to be driven by it.
-    page.on('popup', (popup) => {
-      if (popup) entry.agentPages.add(popup)
-    })
+    const page = await entry.pages.openForAgent(browser)
     const cdp = await page.createCDPSession()
-    this.record(entry, page)
-    const windowId = async (): Promise<number> => ((await cdp.send('Browser.getWindowForTarget')) as { windowId: number }).windowId
-    const handle: ChromeHandle = {
-      page,
-      cdp,
-      isAlive: () => !page.isClosed() && browser.connected,
-      dispose: async () => {
-        entry.agentPages.delete(page)
-        if (!page.isClosed()) await page.close().catch(() => undefined)
-      },
-      showWindow: async (focus) => {
-        await cdp.send('Browser.setWindowBounds', { windowId: await windowId(), bounds: { windowState: 'normal' } })
-        if (focus) await page.bringToFront()
-      },
-      ensureShown: async () => {
-        const id = await windowId()
-        const { bounds } = (await cdp.send('Browser.getWindowBounds', { windowId: id })) as { bounds: { windowState?: string } }
-        if (bounds.windowState === 'minimized') await cdp.send('Browser.setWindowBounds', { windowId: id, bounds: { windowState: 'normal' } })
-      }
-    }
-    return handle
+    recordPage(entry.recorder, page)
+    return chromeHandle(page, cdp, browser, () => entry.pages.releaseAgentPage(page))
   }
 
   private running(account: Account, entry: AccountChrome): Promise<Browser> {
-    if (entry.retired) return Promise.reject(new Error(RETIRED))
+    if (entry.pages.retired) return Promise.reject(new Error(RETIRED))
     if (entry.browser?.connected) return Promise.resolve(entry.browser)
     entry.starting ??= this.start(account, entry).finally(() => {
       entry.starting = null
@@ -534,54 +320,20 @@ export class ChromeBrowserService implements BrowserService, PageObserver {
     if (!executable) throw new Error('Google Chrome was not found on this Mac.')
     await mkdir(profilesRoot(this.options.dataDir), { recursive: true })
     const browser = await this.launch(executable, chromeArguments(entry.profileDir, this.env))
-    if (entry.retired) {
+    if (entry.pages.retired) {
       // The account was let go of while Chrome was starting: this Chrome is nobody's.
       await browser.close().catch(() => undefined)
       throw new Error(RETIRED)
     }
     entry.browser = browser
-    entry.initial = (await browser.pages().catch(() => [])).find((page) => !page.isClosed()) ?? null
+    entry.pages.startedWith((await browser.pages().catch(() => [])).find((page) => !page.isClosed()) ?? null)
     // A page that appears without this service creating it: the owner opened a tab (or a page of theirs opened one), or the AI's page opened a pop-up.
-    browser.on('targetcreated', (target) => {
-      if (entry.creating === 0) void this.classify(account, entry, target)
-    })
+    browser.on('targetcreated', (target) => entry.pages.appeared(target))
     browser.on('disconnected', () => {
-      // The owner quit Chrome (or it crashed): every window of theirs is gone with it, and the next use starts a new one.
+      // The next use starts a new one.
       if (entry.browser === browser) entry.browser = null
-      const had = entry.ownerPages.size > 0
-      entry.ownerPages.clear()
-      entry.agentPages.clear()
-      entry.lastOwnerPage = null
-      entry.initial = null
-      if (had && !entry.retired) this.onUserWindowChange?.(account.id, 'closed')
+      entry.pages.browserLost()
     })
     return browser
   }
-
-  /** Feeds what a page did to the recorder (DEC-016). */
-  private record(entry: AccountChrome, page: Page): void {
-    page.on('response', (response) => {
-      const request = response.request()
-      entry.recorder.completed({ method: request.method(), resourceType: this.kindOf(page, request), url: response.url(), statusCode: response.status() })
-    })
-    page.on('requestfailed', (request) => {
-      entry.recorder.failed({ method: request.method(), resourceType: this.kindOf(page, request), url: request.url(), error: request.failure()?.errorText })
-    })
-    page.on('console', (message: ConsoleMessage) => entry.recorder.logged(consoleLevel(message.type()), message.text()))
-  }
-
-  private kindOf(page: Page, request: HTTPRequest): string {
-    return requestKind(request.resourceType(), request.frame() === page.mainFrame())
-  }
-}
-
-/**
- * The owner's page among several that were each asked whether they are showing and have the keyboard focus (DEC-038), or null when that does
- * not settle it: exactly one is showing, else exactly one has the focus. Pure.
- */
-export function chooseOwnerPage<T>(seen: Array<{ page: T; visible: boolean; focused: boolean }>): T | null {
-  const showing = seen.filter((candidate) => candidate.visible)
-  if (showing.length === 1) return showing[0]?.page ?? null
-  const focused = seen.filter((candidate) => candidate.focused)
-  return focused.length === 1 ? (focused[0]?.page ?? null) : null
 }

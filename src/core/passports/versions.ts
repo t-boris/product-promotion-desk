@@ -11,6 +11,14 @@ import { normalizeForCompare } from './text'
 export const isUnresolvedContradiction = (claim: Claim): boolean =>
   claim.kind === 'contradiction' && (claim.status === 'proposed' || claim.status === 'approved')
 
+/** Whether content that uses the claim `before` must be looked at again now that the claim is `after` (undefined = deleted). */
+function needsReview(before: Claim, after: Claim | undefined): boolean {
+  if (before.status === 'approved') {
+    return !after || after.status !== 'approved' || normalizeForCompare(after.text) !== normalizeForCompare(before.text)
+  }
+  return after?.status === 'prohibited' && before.status !== 'prohibited'
+}
+
 /**
  * Lineage ids whose use in pending content must be re-reviewed after `previous` (the active version) is replaced by
  * `next`: approved claims whose text changed or that are no longer approved or were deleted, and claims that became
@@ -18,19 +26,13 @@ export const isUnresolvedContradiction = (claim: Claim): boolean =>
  */
 export function changedLineages(previous: Claim[], next: Claim[]): Id[] {
   const nextByLineage = new Map(next.map((c) => [c.lineageId, c]))
-  const previousByLineage = new Map(previous.map((c) => [c.lineageId, c]))
+  const known = new Set(previous.map((c) => c.lineageId))
   const changed = new Set<Id>()
   for (const before of previous) {
-    const after = nextByLineage.get(before.lineageId)
-    if (before.status === 'approved') {
-      if (!after || after.status !== 'approved' || normalizeForCompare(after.text) !== normalizeForCompare(before.text)) {
-        changed.add(before.lineageId)
-      }
-    }
-    if (after?.status === 'prohibited' && before.status !== 'prohibited') changed.add(before.lineageId)
+    if (needsReview(before, nextByLineage.get(before.lineageId))) changed.add(before.lineageId)
   }
   for (const after of next) {
-    if (after.status === 'prohibited' && !previousByLineage.has(after.lineageId)) changed.add(after.lineageId)
+    if (after.status === 'prohibited' && !known.has(after.lineageId)) changed.add(after.lineageId)
   }
   return [...changed]
 }

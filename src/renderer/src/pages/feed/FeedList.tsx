@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { getLocaleTag, useLanguage } from '../../i18n'
 import { Badge } from '../../ui'
 import { relativeTime } from '../inbox/inbox-groups'
-import { PROPOSAL_LABEL, SOURCE_LABEL, type FeedDay } from './feed-filter'
+import { PROPOSAL_LABEL, SOURCE_LABEL, type FeedDay, type FeedRow } from './feed-filter'
 import { FIRST_LOOK, isFindingRow, type FindingRow, type ListedRow } from './finding-rows'
 import '../inbox/inbox.css'
 import './feed.css'
@@ -52,47 +52,58 @@ export function FeedList({
   return (
     <div className="inbox-list feed-list" role="listbox" aria-label={label} ref={list} data-testid="opportunity-list">
       {days.map((day) => (
-        <div key={day.day || 'earlier'} className="inbox-group" role="group" aria-label={day.label} data-testid={`feed-day-${day.day || 'earlier'}`}>
-          {/* The group is named by its label; a listbox may hold only options and groups, so the visible title is not a heading for a screen reader. */}
-          <h2 className="inbox-group-title" aria-hidden="true">
-            {day.label} <span className="inbox-group-count">{day.ids.length}</span>
-          </h2>
-          {day.ids.map((id) => {
-            const row = rows.get(id)
-            if (!row) return null
-            const selected = id === selectedId
-            if (isFindingRow(row)) return <FindingRowButton key={id} row={row} selected={selected} onSelect={onSelect} now={now} />
-            return (
-              <button
-                key={id}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                className={`inbox-row feed-row${selected ? ' selected' : ''}`}
-                onClick={() => onSelect(id)}
-                data-testid={`feed-row-${id}`}
-                data-source={row.source}
-                data-proposal={row.proposal}
-              >
-                <span className="inbox-row-top">
-                  <span className={`dot ${row.tone}`} aria-hidden="true" />
-                  <span className="inbox-row-channel">{row.where}</span>
-                  <span className="inbox-row-time">{timeOfDay(row.at)}</span>
-                </span>
-                <span className="inbox-row-text">
-                  <strong>{row.who}</strong> {row.line}
-                </span>
-                <span className="feed-row-ai">
-                  {SOURCE_LABEL[row.source]} · {PROPOSAL_LABEL[row.proposal]}
-                </span>
-              </button>
-            )
-          })}
-        </div>
+        <DayGroup key={day.day || 'earlier'} day={day} rows={rows} selectedId={selectedId} onSelect={onSelect} now={now} />
       ))}
       {footer}
     </div>
+  )
+}
+
+/** The rows of one local day under its title. */
+function DayGroup({ day, rows, selectedId, onSelect, now }: { day: FeedDay; rows: ReadonlyMap<string, ListedRow>; selectedId: string | null; onSelect: (id: string) => void; now: Date }) {
+  return (
+    <div className="inbox-group" role="group" aria-label={day.label} data-testid={`feed-day-${day.day || 'earlier'}`}>
+      {/* The group is named by its label; a listbox may hold only options and groups, so the visible title is not a heading for a screen reader. */}
+      <h2 className="inbox-group-title" aria-hidden="true">
+        {day.label} <span className="inbox-group-count">{day.ids.length}</span>
+      </h2>
+      {day.ids.map((id) => {
+        const row = rows.get(id)
+        if (!row) return null
+        const selected = id === selectedId
+        if (isFindingRow(row)) return <FindingRowButton key={id} row={row} selected={selected} onSelect={onSelect} now={now} />
+        return <ReplyRowButton key={id} id={id} row={row} selected={selected} onSelect={onSelect} />
+      })}
+    </div>
+  )
+}
+
+/** One item to answer: the state's dot, the channel and the time, who wrote what, and under it where it came from and what the AI proposes. */
+function ReplyRowButton({ id, row, selected, onSelect }: { id: string; row: FeedRow; selected: boolean; onSelect: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      tabIndex={selected ? 0 : -1}
+      className={`inbox-row feed-row${selected ? ' selected' : ''}`}
+      onClick={() => onSelect(id)}
+      data-testid={`feed-row-${id}`}
+      data-source={row.source}
+      data-proposal={row.proposal}
+    >
+      <span className="inbox-row-top">
+        <span className={`dot ${row.tone}`} aria-hidden="true" />
+        <span className="inbox-row-channel">{row.where}</span>
+        <span className="inbox-row-time">{timeOfDay(row.at)}</span>
+      </span>
+      <span className="inbox-row-text">
+        <strong>{row.who}</strong> {row.line}
+      </span>
+      <span className="feed-row-ai">
+        {SOURCE_LABEL[row.source]} · {PROPOSAL_LABEL[row.proposal]}
+      </span>
+    </button>
   )
 }
 

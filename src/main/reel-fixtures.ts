@@ -5,14 +5,14 @@ import type { Reel, ReelEstimate, ReelListItem, ReelMaking, ReelRedo, ReelScene,
 const AT = '2026-12-24T14:20:00.000Z'
 const SITE = 'party.example'
 
-const scene = (n: number, kind: ReelScene['kind'], seconds: number, title: string, happens: string, words: string): ReelScene => ({ id: `s${n}`, kind, seconds, title, shown: title, happens, words })
+const scene = (n: number, kind: ReelScene['kind'], seconds: number, told: Pick<ReelScene, 'title' | 'happens' | 'words'>): ReelScene => ({ id: `s${n}`, kind, seconds, shown: told.title, ...told })
 export const SCENES: ReelScene[] = [
-  scene(1, 'animated', 4, 'Anna looks at an empty living room', 'She puts the list down and smiles', 'The party is tomorrow, and nothing is ready at home.'),
-  scene(2, 'animated', 5, 'A helper brings in the balloons', 'The arch grows by the window', 'In the morning the team comes and prepares everything.'),
-  scene(3, 'animated', 5, 'Children play in the yard', 'They run under the arch', 'The children play, and you are with your guests.'),
-  scene(4, 'screenshot', 4, 'The services on the site', 'The frame comes closer to the card', 'Choose what you need help with.'),
-  scene(5, 'recording', 5, 'Choosing a date on the site', 'The calendar opens and a day is pressed', 'Pick a day right on the site.'),
-  scene(6, 'animated', 4, 'A clean living room in the evening', 'The light goes down', 'In the evening the house is clean again.')
+  scene(1, 'animated', 4, { title: 'Anna looks at an empty living room', happens: 'She puts the list down and smiles', words: 'The party is tomorrow, and nothing is ready at home.' }),
+  scene(2, 'animated', 5, { title: 'A helper brings in the balloons', happens: 'The arch grows by the window', words: 'In the morning the team comes and prepares everything.' }),
+  scene(3, 'animated', 5, { title: 'Children play in the yard', happens: 'They run under the arch', words: 'The children play, and you are with your guests.' }),
+  scene(4, 'screenshot', 4, { title: 'The services on the site', happens: 'The frame comes closer to the card', words: 'Choose what you need help with.' }),
+  scene(5, 'recording', 5, { title: 'Choosing a date on the site', happens: 'The calendar opens and a day is pressed', words: 'Pick a day right on the site.' }),
+  scene(6, 'animated', 4, { title: 'A clean living room in the evening', happens: 'The light goes down', words: 'In the evening the house is clean again.' })
 ]
 
 const step = (n: number, title: string, saw: string, state: VisitStep['state'] = 'done', extra: Partial<VisitStep> = {}): VisitStep => {

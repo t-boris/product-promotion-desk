@@ -34,6 +34,9 @@ interface Page {
   hasMatchMedia?: boolean
 }
 
+/** The script says on the page's console why it could not read the hint. */
+const SILENT = { warn: () => undefined }
+
 function runScript(page: Page): Attributes {
   const root = new FakeRoot()
   const localStorage = {
@@ -43,7 +46,7 @@ function runScript(page: Page): Attributes {
       return page.stored
     }
   }
-  const window = page.hasMatchMedia === false ? {} : { matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && page.reducedMotion }) }
+  const window = page.hasMatchMedia === false ? { console: SILENT } : { console: SILENT, matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && page.reducedMotion }) }
   runInNewContext(SCRIPT, { document: { documentElement: root }, localStorage, window, JSON })
   return Object.fromEntries(root.attributes)
 }

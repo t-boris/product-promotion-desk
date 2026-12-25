@@ -3,63 +3,18 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { ApiError } from '../../shared/api'
 import type { ApiEvent } from '../../shared/api'
-import type { FindingLabel, FindingStage } from '../../shared/types'
-import { newId } from '../db/database'
+import type { FindingLabel } from '../../shared/types'
 import { mapFinding } from '../repos'
 import { FindingStore, POST_GONE, UNJUDGED_RELATION, UNREADABLE_RELATION } from './findings'
 import { closeWorld, makeWorld, type World } from './test-fixture'
+import { findingTools } from './findings-fixture'
 
 let world: World
 afterEach(async () => {
   await closeWorld(world)
 })
 
-const DAY = 24 * 3_600_000
-
-interface Seed {
-  externalId: string
-  label: FindingLabel | null
-  stage?: FindingStage
-  postedAt?: string | null
-  createdAt?: string
-  seen?: boolean
-  productId?: string
-  channelId?: string
-  title?: string
-  firstLook?: boolean
-  relation?: string
-}
-
-const seed = (s: Seed): string => {
-  const id = newId()
-  const created = s.createdAt ?? world.clock.now().toISOString()
-  world.core.db
-    .prepare(
-      `INSERT INTO findings (id, product_id, channel_id, external_id, title, url, author, posted_at, stage, label, relation, first_look, opportunity_id, seen_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'someone', ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
-    )
-    .run(
-      id,
-      s.productId ?? world.product.id,
-      s.channelId ?? world.channel.id,
-      s.externalId,
-      s.title ?? `Title of ${s.externalId}`,
-      `https://fake.test/${s.externalId}`,
-      s.postedAt === undefined ? created : s.postedAt,
-      s.stage ?? (s.label === null ? 'pending' : 'read'),
-      s.label,
-      s.relation ?? `Relation of ${s.externalId}`,
-      s.firstLook ? 1 : 0,
-      s.seen ? created : null,
-      created,
-      created
-    )
-  return id
-}
-
-const list = (args: { productId?: string; channelId?: string; labels?: FindingLabel[]; limit?: number } = {}) =>
-  world.core.router.call('findings.list', { productId: world.product.id, ...args })
-const ids = async (args: Parameters<typeof list>[0] = {}): Promise<string[]> => (await list(args)).map((card) => card.finding.externalId)
+const { seed, list, ids } = findingTools(() => world)
 
 describe('a verdict is final', () => {
   const state = (id: string) => world.core.db.prepare('SELECT stage, label, relation FROM findings WHERE id = ?').get(id)
@@ -389,127 +344,6 @@ describe('findings.counts', () => {
     // A channel of another product is nothing of this product's.
     const foreign = world.addChannel({ productId: world.addProduct('Another').id, target: 'r/foreign' })
     expect(await call(foreign.id)).toEqual({ unseenNotices: 0, notices: 0, skipped: 0, pending: 0 })
-  })
-})
-
-describe('findings.markSeen', () => {
-  const seenAt = (id: string): string | null => (world.core.db.prepare('SELECT seen_at AS at FROM findings WHERE id = ?').get(id) as { at: string | null }).at
-
-  it('marks the findings given as looked at, now, and leaves the others', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    const b = seed({ externalId: 'b', label: 'notice' })
-    const c = seed({ externalId: 'c', label: 'notice' })
-    world.clock.advance(5 * DAY)
-
-    await world.core.router.call('findings.markSeen', { ids: [a, b] })
-
-    expect(seenAt(a)).toBe(world.clock.now().toISOString())
-    expect(seenAt(b)).toBe(world.clock.now().toISOString())
-    expect(seenAt(c)).toBeNull()
-    expect((await world.core.router.call('findings.counts', { productId: world.product.id })).unseenNotices).toBe(1)
-  })
-
-  it('ignores an id that is not a finding, and an empty list', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    await expect(world.core.router.call('findings.markSeen', { ids: ['nope', 'also-not', a] })).resolves.toBeUndefined()
-    await expect(world.core.router.call('findings.markSeen', { ids: [] })).resolves.toBeUndefined()
-    expect(seenAt(a)).not.toBeNull()
-  })
-
-  it('does not move the time a finding was first looked at, and is not an error the second time', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    await world.core.router.call('findings.markSeen', { ids: [a] })
-    const first = seenAt(a)
-    world.clock.advance(DAY)
-    await world.core.router.call('findings.markSeen', { ids: [a] })
-    expect(seenAt(a)).toBe(first)
-  })
-
-  it('works for the ids of any product: ids are global', async () => {
-    world = makeWorld()
-    const product = world.addProduct('Another')
-    const foreign = world.addChannel({ productId: product.id, target: 'r/foreign' })
-    const id = seed({ externalId: 'x', label: 'notice', channelId: foreign.id, productId: product.id })
-    await world.core.router.call('findings.markSeen', { ids: [id] })
-    expect(seenAt(id)).not.toBeNull()
-  })
-
-  it('refuses something that is not a list of ids', async () => {
-    world = makeWorld()
-    await expect(world.core.router.call('findings.markSeen', { ids: 'a' as unknown as string[] })).rejects.toMatchObject({ code: 'invalid_input' })
-    await expect(world.core.router.call('findings.markSeen', { ids: [1] as unknown as string[] })).rejects.toMatchObject({ code: 'invalid_input' })
-  })
-
-  it('tells the screens the findings changed, but not when nothing did', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    const events: ApiEvent[] = []
-    world.core.events.subscribe((event) => events.push(event))
-
-    await world.core.router.call('findings.markSeen', { ids: ['nope'] })
-    expect(events.filter((e) => e.type === 'changed' && e.scope === 'opportunities')).toEqual([])
-
-    await world.core.router.call('findings.markSeen', { ids: [a] })
-    expect(events.filter((e) => e.type === 'changed' && e.scope === 'opportunities')).toHaveLength(1)
-  })
-})
-
-describe('findings.markUnseen', () => {
-  const seenAt = (id: string): string | null => (world.core.db.prepare('SELECT seen_at AS at FROM findings WHERE id = ?').get(id) as { at: string | null }).at
-
-  it('takes the mark off the findings given and leaves the others as they are', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    const b = seed({ externalId: 'b', label: 'notice' })
-    const c = seed({ externalId: 'c', label: 'notice' })
-    await world.core.router.call('findings.markSeen', { ids: [a, b, c] })
-
-    await world.core.router.call('findings.markUnseen', { ids: [a] })
-
-    expect(seenAt(a)).toBeNull()
-    expect(seenAt(b)).not.toBeNull()
-    expect(seenAt(c)).not.toBeNull()
-    expect((await world.core.router.call('findings.counts', { productId: world.product.id })).unseenNotices).toBe(1)
-  })
-
-  it('is not an error for an id that is not a finding, for a finding not seen, or for an empty list', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    await expect(world.core.router.call('findings.markUnseen', { ids: ['nope', a] })).resolves.toBeUndefined()
-    await expect(world.core.router.call('findings.markUnseen', { ids: [] })).resolves.toBeUndefined()
-    expect(seenAt(a)).toBeNull()
-  })
-
-  it('does not move the time of the judgment: updated_at stays', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    await world.core.router.call('findings.markSeen', { ids: [a] })
-    const before = (world.core.db.prepare('SELECT updated_at AS at FROM findings WHERE id = ?').get(a) as { at: string }).at
-    world.clock.advance(DAY)
-    await world.core.router.call('findings.markUnseen', { ids: [a] })
-    expect((world.core.db.prepare('SELECT updated_at AS at FROM findings WHERE id = ?').get(a) as { at: string }).at).toBe(before)
-  })
-
-  it('refuses something that is not a list of ids', async () => {
-    world = makeWorld()
-    await expect(world.core.router.call('findings.markUnseen', { ids: 'a' as unknown as string[] })).rejects.toMatchObject({ code: 'invalid_input' })
-  })
-
-  it('tells the screens the findings changed, but not when nothing did', async () => {
-    world = makeWorld()
-    const a = seed({ externalId: 'a', label: 'notice' })
-    await world.core.router.call('findings.markSeen', { ids: [a] })
-    const events: ApiEvent[] = []
-    world.core.events.subscribe((event) => events.push(event))
-
-    await world.core.router.call('findings.markUnseen', { ids: ['nope'] })
-    expect(events.filter((e) => e.type === 'changed' && e.scope === 'opportunities')).toEqual([])
-
-    await world.core.router.call('findings.markUnseen', { ids: [a] })
-    expect(events.filter((e) => e.type === 'changed' && e.scope === 'opportunities')).toHaveLength(1)
   })
 })
 

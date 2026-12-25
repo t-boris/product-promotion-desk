@@ -35,28 +35,23 @@ export const mimeOfPath = (path: string): string | undefined => MIME_BY_EXTENSIO
 /** The boxes a QuickTime file may begin with when it has no `ftyp` (older cameras and editors). */
 const QUICKTIME_FIRST_BOXES = ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot']
 
-function looksLike(mime: string, head: Buffer): boolean {
-  switch (mime) {
-    case 'image/png':
-      return head.length >= 8 && head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-    case 'image/jpeg':
-      return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff
-    case 'image/gif':
-      return head.length >= 6 && ['GIF87a', 'GIF89a'].includes(head.subarray(0, 6).toString('latin1'))
-    case 'image/webp':
-      return head.length >= 12 && head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP'
-    case 'video/mp4':
-      // An MPEG-4 file begins with a box whose type is `ftyp`, after four bytes of its size.
-      return head.length >= 12 && head.subarray(4, 8).toString('latin1') === 'ftyp'
-    case 'video/quicktime':
-      return head.length >= 12 && QUICKTIME_FIRST_BOXES.includes(head.subarray(4, 8).toString('latin1'))
-    case 'video/webm':
-      // The EBML header of Matroska, whose document type says `webm` (a `.mkv` says `matroska`, and is not taken).
-      return head.length >= 16 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3 && head.toString('latin1').includes('webm')
-    default:
-      return false
-  }
+const startsWith = (head: Buffer, ...bytes: number[]): boolean => bytes.every((byte, index) => head[index] === byte)
+const textAt = (head: Buffer, from: number, to: number): string => head.subarray(from, to).toString('latin1')
+
+/** How the first bytes of each kind of file look. */
+const LOOKS_BY_MIME: Record<string, (head: Buffer) => boolean> = {
+  'image/png': (head) => head.length >= 8 && startsWith(head, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
+  'image/jpeg': (head) => head.length >= 3 && startsWith(head, 0xff, 0xd8, 0xff),
+  'image/gif': (head) => head.length >= 6 && ['GIF87a', 'GIF89a'].includes(textAt(head, 0, 6)),
+  'image/webp': (head) => head.length >= 12 && textAt(head, 0, 4) === 'RIFF' && textAt(head, 8, 12) === 'WEBP',
+  // An MPEG-4 file begins with a box whose type is `ftyp`, after four bytes of its size.
+  'video/mp4': (head) => head.length >= 12 && textAt(head, 4, 8) === 'ftyp',
+  'video/quicktime': (head) => head.length >= 12 && QUICKTIME_FIRST_BOXES.includes(textAt(head, 4, 8)),
+  // The EBML header of Matroska, whose document type says `webm` (a `.mkv` says `matroska`, and is not taken).
+  'video/webm': (head) => head.length >= 16 && startsWith(head, 0x1a, 0x45, 0xdf, 0xa3) && head.toString('latin1').includes('webm')
 }
+
+const looksLike = (mime: string, head: Buffer): boolean => LOOKS_BY_MIME[mime]?.(head) ?? false
 
 /** The type of an image by its first bytes, or null when they are not one of the supported images. */
 export function sniffMime(head: Buffer): string | null {
@@ -91,38 +86,56 @@ function invalid(name: string, why: string): ApiError {
   return new ApiError('invalid_attachment', `Attachment "${name}": ${why}`)
 }
 
+/** The size of the file at a path; throws when nothing can be read there. */
+async function sizeOfFile(name: string, path: string): Promise<number> {
+  try {
+    const info = await stat(path)
+    if (!info.isFile()) throw invalid(name, 'the path is not a file.')
+    return info.size
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    throw invalid(name, `the file cannot be read (${errorMessage(error)}).`)
+  }
+}
+
+const megabytes = (bytes: number): number => Math.round(bytes / 1024 / 1024)
+
+/** The kind of the file by its name, when the application takes that kind and a file of that size. */
+function acceptedMime(name: string, path: string, size: number): string {
+  if (size === 0) throw invalid(name, 'the file is empty.')
+  const mime = mimeOfPath(path)
+  // A file of a kind that is not taken is said so whatever its size.
+  if (!mime) {
+    if (size > ATTACHMENT_MAX_BYTES) throw invalid(name, `the file is larger than ${megabytes(ATTACHMENT_MAX_BYTES)} MB.`)
+    throw invalid(name, 'only PNG, JPEG, GIF and WebP pictures and MP4, MOV, M4V and WebM videos are supported.')
+  }
+  const limit = attachmentLimit(mime)
+  if (size > limit) throw invalid(name, `the ${isVideoMime(mime) ? 'video' : 'file'} is larger than ${megabytes(limit)} MB.`)
+  return mime
+}
+
+/** Reads the first bytes of the file: they must be those of the kind its name says. */
+async function requireContent(name: string, path: string, mime: string): Promise<void> {
+  if (!looksLike(mime, await readHead(path))) throw invalid(name, `the content is not a valid ${mime} ${isVideoMime(mime) ? 'video' : 'image'}.`)
+  // A WebM file with sound and no picture is a recording, and a post never carries one.
+  if (mime === 'video/webm' && webmSoundOnly(await readHead(path, WEBM_HEAD_BYTES))) throw invalid(name, 'the file holds sound and no picture; a post carries pictures and videos only.')
+}
+
+async function validateAttachment(item: Attachment): Promise<Attachment> {
+  const name = (item.name || basename(item.path || '')).trim() || 'attachment'
+  if (!item.path || !isAbsolute(item.path)) throw invalid(name, 'give the absolute path of the file.')
+  const mime = acceptedMime(name, item.path, await sizeOfFile(name, item.path))
+  if (item.mime && item.mime !== mime) throw invalid(name, `declared type ${item.mime} does not match a ${mime} file.`)
+  await requireContent(name, item.path, mime)
+  return { name, path: item.path, mime, sha256: await sha256OfFile(item.path) }
+}
+
 /** Validates the attachments and returns them with server-computed mime type and sha256. */
 export async function validateAttachments(input: Attachment[] | undefined): Promise<Attachment[]> {
   const list = input ?? []
   if (list.length > ATTACHMENT_MAX_COUNT) throw new ApiError('invalid_attachment', `At most ${ATTACHMENT_MAX_COUNT} attachments are allowed.`)
   const result: Attachment[] = []
-  for (const item of list) {
-    const name = (item.name || basename(item.path || '')).trim() || 'attachment'
-    if (!item.path || !isAbsolute(item.path)) throw invalid(name, 'give the absolute path of the file.')
-    let size: number
-    try {
-      const info = await stat(item.path)
-      if (!info.isFile()) throw invalid(name, 'the path is not a file.')
-      size = info.size
-    } catch (error) {
-      if (error instanceof ApiError) throw error
-      throw invalid(name, `the file cannot be read (${errorMessage(error)}).`)
-    }
-    if (size === 0) throw invalid(name, 'the file is empty.')
-    const mime = MIME_BY_EXTENSION[extname(item.path).toLowerCase()]
-    // A file of a kind that is not taken is said so whatever its size.
-    if (!mime) {
-      if (size > ATTACHMENT_MAX_BYTES) throw invalid(name, `the file is larger than ${Math.round(ATTACHMENT_MAX_BYTES / 1024 / 1024)} MB.`)
-      throw invalid(name, 'only PNG, JPEG, GIF and WebP pictures and MP4, MOV, M4V and WebM videos are supported.')
-    }
-    const limit = attachmentLimit(mime)
-    if (size > limit) throw invalid(name, `the ${isVideoMime(mime) ? 'video' : 'file'} is larger than ${Math.round(limit / 1024 / 1024)} MB.`)
-    if (item.mime && item.mime !== mime) throw invalid(name, `declared type ${item.mime} does not match a ${mime} file.`)
-    if (!looksLike(mime, await readHead(item.path))) throw invalid(name, `the content is not a valid ${mime} ${isVideoMime(mime) ? 'video' : 'image'}.`)
-    // A WebM file with sound and no picture is a recording, and a post never carries one.
-    if (mime === 'video/webm' && webmSoundOnly(await readHead(item.path, WEBM_HEAD_BYTES))) throw invalid(name, 'the file holds sound and no picture; a post carries pictures and videos only.')
-    result.push({ name, path: item.path, mime, sha256: await sha256OfFile(item.path) })
-  }
+  for (const item of list) result.push(await validateAttachment(item))
   return result
 }
 

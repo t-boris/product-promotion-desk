@@ -3,24 +3,10 @@
 
 import type { ApiEvent } from '../../shared/api'
 import { OUTREACH_TABS, type OutreachTab } from '../../shared/outreach'
+import { DEFAULT_SETUP_TAB, idOf, isSetupTab, resolveRoute, safeDecode, splitHash, valueOf, type PageId, type SetupTab } from './resolve-route'
 
-/** The screens of the main menu in the order of the sidebar; Log and Settings are pinned to its bottom. */
-export const PAGE_IDS = ['overview', 'review', 'inbox', 'feed', 'research', 'outreach', 'people', 'studio', 'posts', 'channels', 'accounts', 'setup', 'logs', 'settings'] as const
-export type PageId = (typeof PAGE_IDS)[number]
-
-export function isPageId(value: string | undefined): value is PageId {
-  return PAGE_IDS.some((id) => id === value)
-}
-
-/** The tabs of Setup in display order: what is configured once for a product. */
-export const SETUP_TABS = ['sources', 'passport', 'analysis', 'positioning', 'strategy', 'goal', 'words'] as const
-export type SetupTab = (typeof SETUP_TABS)[number]
-
-export const DEFAULT_SETUP_TAB: SetupTab = 'sources'
-
-export function isSetupTab(value: string | undefined): value is SetupTab {
-  return SETUP_TABS.some((tab) => tab === value)
-}
+export { DEFAULT_SETUP_TAB, isPageId, isSetupTab, PAGE_IDS, resolveRoute, SETUP_TABS } from './resolve-route'
+export type { PageId, ResolvedRoute, SetupTab } from './resolve-route'
 
 /**
  * The places of a product that the launch path points at. The first four are the tabs of Setup that are stages of the path (Positioning and
@@ -50,108 +36,10 @@ export function setupHref(tab?: SetupTab): string {
   return tab ? `#/setup/${tab}` : '#/setup'
 }
 
-const safeDecode = (value: string): string => {
-  try {
-    return decodeURIComponent(value)
-  } catch {
-    return value
-  }
-}
-
-/** The path segments of a hash (as written), and the query after them. */
-function splitHash(hash: string): { segments: string[]; query: URLSearchParams } {
-  const body = hash.replace(/^#\/?/, '')
-  const at = body.indexOf('?')
-  return { segments: (at < 0 ? body : body.slice(0, at)).split('/').filter((segment) => segment !== ''), query: new URLSearchParams(at < 0 ? '' : body.slice(at + 1)) }
-}
-
-/** A product id given as a path segment (still percent-encoded): decoded and trimmed, and null when nothing is left. */
-const idOf = (segment: string | undefined): string | null => (segment === undefined ? null : safeDecode(segment).trim() || null)
-
-export interface ResolvedRoute {
-  /** The screen, or null for a hash that names none: the shell shows the first screen then. */
-  page: PageId | null
-  /** The same address in its current form: an old address is rewritten to the new one and the product it names is taken out of it. */
-  hash: string
-  /** The product the address names (an old address, or `?product=`), or null: the current product stays as it is. */
-  productId: string | null
-  /** The address came from a notification of the assistant (`?assistant=1`): its panel is opened. */
-  assistant: boolean
-  /** `hash` differs from what was asked, so the shell replaces the address (no history entry). */
-  moved: boolean
-}
-
-/**
- * What a hash asks for. The menu changed (DEC-037), and every address of the old menu still lands on the right new screen, setting the
- * current product where the old address carried one:
- *
- * | Old | New |
- * |---|---|
- * | `#/attention` | `#/inbox` |
- * | `#/opportunities` | `#/feed` |
- * | `#/publications[/<productId>]` | `#/posts` |
- * | `#/products[/<productId>]` | `#/setup` |
- * | `#/products/<productId>/{sources,passport,analysis,goal}` | `#/setup/<tab>` |
- * | `#/products/<productId>/channels[?account=<accountId>]` | `#/channels[?account=<accountId>]` |
- * | `#/products/<productId>/results`, `#/results` | `#/overview` |
- *
- * A new address may carry `?product=<productId>`: "open this screen for that product". The Accounts screen keeps its own addresses, and its
- * `?product=` (the product the new-account form was opened from) is not this one, so it is never touched.
- */
-export function resolveRoute(hash: string): ResolvedRoute {
-  const { segments, query } = splitHash(hash)
-  const [first = '', second, third] = segments
-  if (first === 'accounts') return { page: 'accounts', hash, productId: null, assistant: false, moved: false }
-
-  let page: string = first
-  let rest = segments.slice(1)
-  let legacyProduct: string | null = null
-  let keepQuery: URLSearchParams | null = null
-  switch (first) {
-    case 'attention':
-      page = 'inbox'
-      rest = []
-      break
-    case 'opportunities':
-      page = 'feed'
-      rest = []
-      break
-    case 'results':
-      page = 'overview'
-      rest = []
-      break
-    case 'publications':
-      page = 'posts'
-      legacyProduct = idOf(second)
-      rest = []
-      break
-    case 'products':
-      legacyProduct = idOf(second)
-      if (third === 'channels') {
-        const account = query.get('account')?.trim()
-        page = 'channels'
-        rest = []
-        keepQuery = new URLSearchParams(account ? { account } : {})
-      } else if (third === 'results') {
-        page = 'overview'
-        rest = []
-      } else {
-        page = 'setup'
-        rest = isSetupTab(third) ? [third] : []
-      }
-      break
-    default:
-  }
-  if (!isPageId(page)) return { page: null, hash, productId: null, assistant: false, moved: false }
-
-  const rewritten = keepQuery ?? new URLSearchParams(query)
-  const asked = rewritten.get('product')?.trim() || null
-  rewritten.delete('product')
-  const assistant = rewritten.get('assistant') === '1'
-  rewritten.delete('assistant')
-  const text = rewritten.toString()
-  const canonical = `#/${[page, ...rest].join('/')}${text ? `?${text}` : ''}`
-  return { page, hash: canonical, productId: asked ?? legacyProduct, assistant, moved: canonical !== hash }
+/** What a link to one screen carries under a name of its query; null when it carries nothing, or leads to another screen. */
+function askedOf(hash: string, page: PageId, key: string): string | null {
+  const route = resolveRoute(hash)
+  return route.page === page ? valueOf(splitHash(route.hash).query, key) : null
 }
 
 /**
@@ -195,8 +83,7 @@ export const reelHref = (reelId: string): string => `${STUDIO_HREF}?${new URLSea
 
 /** The AI video a link to the Studio asks for, or null. It fills the page: neither the ideas nor a workbench are shown beside it. */
 export function studioVideoOf(hash: string): string | null {
-  const route = resolveRoute(hash)
-  return route.page === 'studio' ? splitHash(route.hash).query.get('video')?.trim() || null : null
+  return askedOf(hash, 'studio', 'video')
 }
 
 /** The workbench a link to the Studio asks for. An idea wins over a session: the session of an idea is found by the idea. */
@@ -204,8 +91,8 @@ export function studioPlaceOf(hash: string): StudioPlace {
   const route = resolveRoute(hash)
   if (route.page !== 'studio') return { ideaId: null, sessionId: null }
   const query = splitHash(route.hash).query
-  const ideaId = query.get('idea')?.trim() || null
-  return { ideaId, sessionId: ideaId ? null : query.get('session')?.trim() || null }
+  const ideaId = valueOf(query, 'idea')
+  return { ideaId, sessionId: ideaId ? null : valueOf(query, 'session') }
 }
 
 /**
@@ -218,8 +105,7 @@ export function postFromSessionHref(sessionId: string, productId: string): strin
 
 /** The session a link to Posts asks the new-post form to be opened for, or null. */
 export function postsSessionOf(hash: string): string | null {
-  const route = resolveRoute(hash)
-  return route.page === 'posts' ? splitHash(route.hash).query.get('session')?.trim() || null : null
+  return askedOf(hash, 'posts', 'session')
 }
 
 /**
@@ -232,8 +118,7 @@ export function postFromIdeaHref(ideaId: string, productId: string): string {
 
 /** The idea a link to Posts asks the new-post form to be opened for, or null. */
 export function postsIdeaOf(hash: string): string | null {
-  const route = resolveRoute(hash)
-  return route.page === 'posts' ? splitHash(route.hash).query.get('idea')?.trim() || null : null
+  return askedOf(hash, 'posts', 'idea')
 }
 
 /** What a link from an AI video asks the new-post form for: the form left open (`formKey`), a finished video to put in, or both. */
@@ -254,8 +139,8 @@ export function postsVideoOf(hash: string): PostsVideoAsk | null {
   const route = resolveRoute(hash)
   if (route.page !== 'posts') return null
   const query = splitHash(route.hash).query
-  const formKey = query.get('form')?.trim() || null
-  const mediaId = query.get('video')?.trim() || null
+  const formKey = valueOf(query, 'form')
+  const mediaId = valueOf(query, 'video')
   return formKey || mediaId ? { formKey, mediaId } : null
 }
 
@@ -266,8 +151,7 @@ export function postHref(opportunityId: string): string {
 
 /** The post a link to Posts asks to be shown, or null. */
 export function postsPostOf(hash: string): string | null {
-  const route = resolveRoute(hash)
-  return route.page === 'posts' ? splitHash(route.hash).query.get('post')?.trim() || null : null
+  return askedOf(hash, 'posts', 'post')
 }
 
 /** Whether a link to Posts asks for the calendar (the Inbox item about dates ahead does). */
@@ -277,8 +161,7 @@ export function postsCalendarAsked(hash: string): boolean {
 
 /** The account a link to the Channels screen asks "Connect a channel" to choose first, or null. */
 export function channelsAccountOf(hash: string): string | null {
-  const route = resolveRoute(hash)
-  return route.page === 'channels' ? splitHash(route.hash).query.get('account')?.trim() || null : null
+  return askedOf(hash, 'channels', 'account')
 }
 
 /** The pages of one channel (DEC-037): where it stands, what the AI plans for it, how often it prepares own posts, and how it is run. */
@@ -344,10 +227,10 @@ export function parseChannelHash(hash: string): ChannelRoute {
   if (route.page !== 'channels') return { channelId: null, tab: DEFAULT_CHANNEL_TAB, adding: false, platform: null, accountId: null, address: null }
   const { segments, query } = splitHash(route.hash)
   const [, id, tab] = segments
-  const accountId = query.get('account')?.trim() || null
+  const accountId = valueOf(query, 'account')
   // A channel's id is never "new", so the word cannot hide a channel. An account asked for beside the list is the one just made for the flow.
   const adding = id === 'new' || (id === undefined && accountId !== null)
-  return { channelId: adding ? null : idOf(id), tab: isChannelTab(tab) ? tab : DEFAULT_CHANNEL_TAB, adding, platform: query.get('platform')?.trim() || null, accountId, address: (adding && query.get('address')?.trim()) || null }
+  return { channelId: adding ? null : idOf(id), tab: isChannelTab(tab) ? tab : DEFAULT_CHANNEL_TAB, adding, platform: valueOf(query, 'platform'), accountId, address: adding ? valueOf(query, 'address') : null }
 }
 
 /** What Setup was asked to show: one of its tabs, or the new-product form. */
@@ -399,19 +282,19 @@ export function accountsNewHref(role?: { name: string; voice: string }, productI
 
 /** Reads `#/accounts`, `#/accounts/<accountId>` and `#/accounts/new?name=…&voice=…&product=…`. */
 export function parseAccountsHash(hash: string): AccountsRoute {
-  const body = hash.replace(/^#\/?/, '')
-  const at = body.indexOf('?')
-  const segments = (at < 0 ? body : body.slice(0, at)).split('/').filter((segment) => segment !== '')
-  const onAccounts = segments[0] === 'accounts'
-  const adding = onAccounts && segments[1] === 'new'
-  const params = new URLSearchParams(at < 0 ? '' : body.slice(at + 1))
-  const name = params.get('name')?.trim() ?? ''
+  const { segments, query } = splitHash(hash)
+  const [section, second] = segments
+  if (section !== 'accounts' || second !== 'new') {
+    return { adding: false, accountId: section === 'accounts' && second ? safeDecode(second) : null, productId: null, role: null }
+  }
+  const name = valueOf(query, 'name')
+  const platform = valueOf(query, 'platform')
   return {
-    adding,
-    accountId: onAccounts && !adding && segments[1] ? safeDecode(segments[1]) : null,
-    productId: adding ? params.get('product')?.trim() || null : null,
-    role: adding && name ? { name, voice: params.get('voice')?.trim() ?? '' } : null,
-    ...(adding && params.get('platform')?.trim() ? { platform: params.get('platform')!.trim() } : {})
+    adding: true,
+    accountId: null,
+    productId: valueOf(query, 'product'),
+    role: name ? { name, voice: valueOf(query, 'voice') ?? '' } : null,
+    ...(platform ? { platform } : {})
   }
 }
 
@@ -480,7 +363,7 @@ export function storyHref(studyId: string, evidenceId: string): string {
 
 /** The story the address asks to show, or null. */
 export function storyAsked(hash: string): string | null {
-  return splitHash(hash).query.get('story')?.trim() || null
+  return valueOf(splitHash(hash).query, 'story')
 }
 
 /** The hash a `navigate` event from the main process asks the window to show (the "Settings…" menu item), or null for any other event or a malformed hash. */
@@ -521,6 +404,6 @@ export function parseOutreachHash(hash: string): OutreachRoute {
   if (route.page !== 'outreach') return none
   const { segments, query } = splitHash(route.hash)
   const [, second, third] = segments
-  if (second === 'new') return { ...none, creating: true, studyId: query.get('study')?.trim() || null, linking: query.get('then') === 'import' }
-  return { ...none, campaignId: idOf(second), tab: OUTREACH_TABS.find((tab) => tab === third) ?? null, importing: third === 'import', companyId: query.get('company')?.trim() || null }
+  if (second === 'new') return { ...none, creating: true, studyId: valueOf(query, 'study'), linking: query.get('then') === 'import' }
+  return { ...none, campaignId: idOf(second), tab: OUTREACH_TABS.find((tab) => tab === third) ?? null, importing: third === 'import', companyId: valueOf(query, 'company') }
 }

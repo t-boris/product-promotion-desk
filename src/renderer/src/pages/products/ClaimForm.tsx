@@ -7,6 +7,9 @@ import { KIND_HELP, KIND_LABELS } from './labels'
 type EditableKind = Exclude<ClaimKind, 'contradiction'>
 const KINDS: EditableKind[] = ['fact', 'assumption', 'unknown']
 
+/** The type the form starts with. Editing a contradiction means settling it, so the result is a fact the user vouches for. */
+const startKind = (claim: Claim | undefined): EditableKind => (claim && claim.kind !== 'contradiction' ? claim.kind : 'fact')
+
 /**
  * Adds a statement or edits an existing one. A fact needs a source: if none is typed, the core records
  * "entered by the user" with today's date. Assumptions and unknowns never carry sources.
@@ -14,8 +17,7 @@ const KINDS: EditableKind[] = ['fact', 'assumption', 'unknown']
 export function ClaimForm({ productId, section, claim, onDone }: { productId: Id; section: PassportSection; claim?: Claim; onDone: () => void }) {
   const submitVariant = useOpenForm()
   const [text, setText] = useState(claim?.text ?? '')
-  // Editing a contradiction means settling it, so the result is a fact the user vouches for.
-  const [kind, setKind] = useState<EditableKind>(claim && claim.kind !== 'contradiction' ? claim.kind : 'fact')
+  const [kind, setKind] = useState<EditableKind>(startKind(claim))
   const [source, setSource] = useState('')
   const [save, state] = useAction((input: Parameters<typeof call<'passport.claim.save'>>[1]) => call('passport.claim.save', input))
 

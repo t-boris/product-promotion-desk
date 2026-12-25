@@ -20,11 +20,12 @@ import {
   strategyById,
   type ActiveStrategyBrief,
   type ProductStrategyView,
+  type PromotionStrategy,
   type StrategyAlternative,
   type StrategyApplyResult,
   type StrategyId
 } from '../../shared/promotion-strategies'
-import type { Id, ProfileKind } from '../../shared/types'
+import type { Account, Id, ProfileKind } from '../../shared/types'
 import { prepareAssist } from '../assist/gate'
 import { appLanguageRule, askWithRepair, fence, isRecord, oneLine, plainText, productBlock, unsafe, type Parsed } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
@@ -44,6 +45,9 @@ export interface StrategyRecommendation {
 }
 
 const IN_APP_IDS = new Set<StrategyId>(IN_APP_STRATEGIES.map((s) => s.id))
+
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
+const strategyIdOf = (value: unknown): StrategyId | null => (isStrategyId(value) ? value : null)
 
 function parseAlternatives(raw: unknown): StrategyAlternative[] {
   const arr = typeof raw === 'string' ? parseJson<unknown[]>(raw, []) : Array.isArray(raw) ? raw : []
@@ -66,10 +70,22 @@ export function activeStrategyBrief(core: Core, productId: Id): ActiveStrategyBr
   if (!row || !isStrategyId(row.active_id)) return null
   return buildStrategyBrief({
     activeId: row.active_id,
-    secondaryId: isStrategyId(row.secondary_id) ? row.secondary_id : null,
-    rationale: typeof row.rationale === 'string' ? row.rationale : '',
-    customNotes: typeof row.custom_notes === 'string' ? row.custom_notes : ''
+    secondaryId: strategyIdOf(row.secondary_id),
+    rationale: textOf(row.rationale),
+    customNotes: textOf(row.custom_notes)
   })
+}
+
+/** The strategy the AI proposed and the owner has not answered yet, or null. */
+function proposedOf(row: Row): ProductStrategyView['proposed'] {
+  if (!isStrategyId(row.proposed_id) || typeof row.proposed_at !== 'string') return null
+  return {
+    primaryId: row.proposed_id,
+    secondaryId: strategyIdOf(row.proposed_secondary_id),
+    rationale: textOf(row.proposed_rationale),
+    alternatives: parseAlternatives(row.proposed_alternatives_json),
+    proposedAt: row.proposed_at
+  }
 }
 
 export function strategyPrompt(args: {
@@ -121,36 +137,50 @@ export function strategyPrompt(args: {
   return { label: 'strategy.recommend', title: 'Choosing a promotion strategy', subject: args.productId, prompt }
 }
 
+const isInAppId = (value: unknown): value is StrategyId => isStrategyId(value) && IN_APP_IDS.has(value)
+/** A strategy that was left out: null, missing or an empty text. */
+const isLeftOut = (value: unknown): boolean => value === null || value === undefined || value === ''
+
+/** The runner-ups of the answer. One that is not usable (unknown, already chosen, without a plain reason) is left out, not repaired. */
+function readAlternatives(raw: unknown, chosen: readonly StrategyId[]): StrategyAlternative[] {
+  const alternatives: StrategyAlternative[] = []
+  const used = new Set<StrategyId>(chosen)
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!isRecord(item) || !isInAppId(item.id) || used.has(item.id)) continue
+    const reason = plainText(textOf(item.reason), 240)
+    if (!reason || unsafe(reason)) continue
+    used.add(item.id)
+    alternatives.push({ id: item.id, reason })
+    if (alternatives.length >= MAX_STRATEGY_ALTERNATIVES) break
+  }
+  return alternatives
+}
+
 export function readStrategyRecommendation(raw: unknown): Parsed<StrategyRecommendation> {
   if (!isRecord(raw)) return { ok: false, error: 'The answer must be a JSON object with primaryId, secondaryId, rationale, and alternatives.' }
-  if (!isStrategyId(raw.primaryId) || !IN_APP_IDS.has(raw.primaryId)) {
-    return { ok: false, error: `primaryId must be one of: ${[...IN_APP_IDS].join(', ')}.` }
-  }
-  let secondaryId: StrategyId | null = null
-  if (raw.secondaryId !== null && raw.secondaryId !== undefined && raw.secondaryId !== '') {
-    if (!isStrategyId(raw.secondaryId) || !IN_APP_IDS.has(raw.secondaryId)) {
-      return { ok: false, error: `secondaryId must be null or one of: ${[...IN_APP_IDS].join(', ')}.` }
-    }
-    if (raw.secondaryId !== raw.primaryId) secondaryId = raw.secondaryId
-  }
-  const rationale = typeof raw.rationale === 'string' ? plainText(raw.rationale, MAX_STRATEGY_RATIONALE) : ''
+  const { primaryId } = raw
+  if (!isInAppId(primaryId)) return { ok: false, error: `primaryId must be one of: ${[...IN_APP_IDS].join(', ')}.` }
+  const named = isLeftOut(raw.secondaryId) ? null : raw.secondaryId
+  if (named !== null && !isInAppId(named)) return { ok: false, error: `secondaryId must be null or one of: ${[...IN_APP_IDS].join(', ')}.` }
+  // The same strategy named twice is one focused strategy.
+  const secondaryId = named === primaryId ? null : named
+  const rationale = plainText(textOf(raw.rationale), MAX_STRATEGY_RATIONALE)
   if (rationale === '') return { ok: false, error: 'rationale must explain in 1-3 plain sentences why this strategy fits the product.' }
   if (unsafe(rationale)) return { ok: false, error: 'rationale must not contain credentials, promises, or automated engagement instructions.' }
 
-  const alternatives: StrategyAlternative[] = []
-  const used = new Set<string>([raw.primaryId, ...(secondaryId ? [secondaryId] : [])])
-  if (Array.isArray(raw.alternatives)) {
-    for (const item of raw.alternatives) {
-      if (!isRecord(item) || !isStrategyId(item.id) || !IN_APP_IDS.has(item.id) || used.has(item.id)) continue
-      const reason = typeof item.reason === 'string' ? plainText(item.reason, 240) : ''
-      if (!reason || unsafe(reason)) continue
-      used.add(item.id)
-      alternatives.push({ id: item.id, reason })
-      if (alternatives.length >= MAX_STRATEGY_ALTERNATIVES) break
-    }
-  }
-  return { ok: true, value: { primaryId: raw.primaryId, secondaryId, rationale, alternatives } }
+  const alternatives = readAlternatives(raw.alternatives, secondaryId ? [primaryId, secondaryId] : [primaryId])
+  return { ok: true, value: { primaryId, secondaryId, rationale, alternatives } }
 }
+
+/** The secondary strategy the owner chose: none when it is left empty or is the primary one again. */
+function chosenSecondary(value: StrategyId | null | undefined, primaryId: StrategyId): StrategyId | null {
+  if (isLeftOut(value)) return null
+  if (!isStrategyId(value)) throw new ApiError('invalid_input', 'Choose a valid secondary strategy or leave it empty.')
+  return value === primaryId ? null : value
+}
+
+/** The words the owner gave now, or the kept ones when they gave none. */
+const wordsOrKept = (given: string | undefined, kept: unknown, max: number): string => (given === undefined ? textOf(kept) : plainText(String(given), max))
 
 export class PromotionStrategyService {
   private readonly choices: Choices
@@ -167,28 +197,18 @@ export class PromotionStrategyService {
 
   get(args: { productId: Id }): ProductStrategyView {
     const productId = this.productId(args.productId)
-    const row = this.core.db.prepare('SELECT * FROM product_strategies WHERE product_id = ?').get(productId) as Row | undefined
+    const row = (this.core.db.prepare('SELECT * FROM product_strategies WHERE product_id = ?').get(productId) as Row | undefined) ?? {}
     const knowledge = this.core.services.knowledge
     const activeChannels = this.core.repos.listChannels().filter((c) => c.productId === productId && c.status === 'active').length
-    const proposedId = row && isStrategyId(row.proposed_id) ? row.proposed_id : null
     return {
       productId,
-      activeId: row && isStrategyId(row.active_id) ? row.active_id : null,
-      secondaryId: row && isStrategyId(row.secondary_id) ? row.secondary_id : null,
-      rationale: typeof row?.rationale === 'string' ? row.rationale : '',
-      customNotes: typeof row?.custom_notes === 'string' ? row.custom_notes : '',
-      chosenBy: row?.chosen_by === 'ai' ? 'ai' : 'owner',
-      chosenAt: (row?.chosen_at as string | null) ?? null,
-      proposed:
-        proposedId && typeof row?.proposed_at === 'string'
-          ? {
-              primaryId: proposedId,
-              secondaryId: isStrategyId(row.proposed_secondary_id) ? row.proposed_secondary_id : null,
-              rationale: typeof row.proposed_rationale === 'string' ? row.proposed_rationale : '',
-              alternatives: parseAlternatives(row.proposed_alternatives_json),
-              proposedAt: row.proposed_at
-            }
-          : null,
+      activeId: strategyIdOf(row.active_id),
+      secondaryId: strategyIdOf(row.secondary_id),
+      rationale: textOf(row.rationale),
+      customNotes: textOf(row.custom_notes),
+      chosenBy: row.chosen_by === 'ai' ? 'ai' : 'owner',
+      chosenAt: (row.chosen_at as string | null | undefined) ?? null,
+      proposed: proposedOf(row),
       passportApproved: knowledge !== undefined && knowledge.activeVersionId(productId) !== null,
       activeChannels
     }
@@ -273,24 +293,10 @@ export class PromotionStrategyService {
   select(args: { productId: Id; primaryId: StrategyId; secondaryId?: StrategyId | null; rationale?: string; customNotes?: string }): ProductStrategyView {
     const productId = this.productId(args.productId)
     if (!isStrategyId(args.primaryId)) throw new ApiError('invalid_input', 'Choose a valid promotion strategy from the catalog.')
-    let secondaryId: StrategyId | null = null
-    if (args.secondaryId !== undefined && args.secondaryId !== null && (args.secondaryId as string) !== '') {
-      if (!isStrategyId(args.secondaryId)) throw new ApiError('invalid_input', 'Choose a valid secondary strategy or leave it empty.')
-      if (args.secondaryId !== args.primaryId) secondaryId = args.secondaryId
-    }
+    const secondaryId = chosenSecondary(args.secondaryId, args.primaryId)
     const existing = this.core.db.prepare('SELECT rationale, custom_notes FROM product_strategies WHERE product_id = ?').get(productId) as Row | undefined
-    const rationale =
-      args.rationale !== undefined
-        ? plainText(String(args.rationale), MAX_STRATEGY_RATIONALE)
-        : typeof existing?.rationale === 'string'
-          ? existing.rationale
-          : ''
-    const customNotes =
-      args.customNotes !== undefined
-        ? plainText(String(args.customNotes), MAX_STRATEGY_NOTES)
-        : typeof existing?.custom_notes === 'string'
-          ? existing.custom_notes
-          : ''
+    const rationale = wordsOrKept(args.rationale, existing?.rationale, MAX_STRATEGY_RATIONALE)
+    const customNotes = wordsOrKept(args.customNotes, existing?.custom_notes, MAX_STRATEGY_NOTES)
     if (unsafe(customNotes)) throw new ApiError('invalid_input', 'Strategic notes must be plain guidance without credentials or automated posting instructions.')
 
     const now = this.core.clock.now().toISOString()
@@ -332,22 +338,7 @@ export class PromotionStrategyService {
     const software = strategy.recommendedSoftware ? true : currentChoices.software
     this.choices.set({ productId, channelLimit: strategy.recommendedChannelLimit, software })
 
-    let channelsUpdated = 0
-    if (args.applyToChannels !== false) {
-      const presetMix = mixSettingsForStrategy(strategy)
-      const channels = this.core.repos.listChannels().filter((c) => c.productId === productId)
-      for (const ch of channels) {
-        const existingPersonal = ch.settings.mix.find((m) => m.kind === 'personal_post')
-        const account = this.core.repos.listAccounts().find((a) => a.id === ch.accountId)
-        const profileKind = account?.profileId
-          ? ((this.core.db.prepare('SELECT kind FROM profiles WHERE id = ?').get(account.profileId) as { kind?: ProfileKind } | undefined)?.kind ?? null)
-          : null
-        const combinedMix = existingPersonal ? [...presetMix, existingPersonal] : withDefaultPersonalMix(presetMix, account, profileKind)
-        const nextSettings = { ...ch.settings, mix: combinedMix }
-        this.core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?').run(toJson(nextSettings), ch.id)
-        channelsUpdated += 1
-      }
-    }
+    const channelsUpdated = args.applyToChannels === false ? 0 : this.applyMix(productId, strategy)
 
     this.core.log.info(
       'passport',
@@ -360,6 +351,26 @@ export class PromotionStrategyService {
       software,
       channelsUpdated
     }
+  }
+
+  /** Sets the strategy's draft-only rhythm on every channel of the product and says on how many. A channel keeps the rhythm of personal posts it has. */
+  private applyMix(productId: Id, strategy: PromotionStrategy): number {
+    const presetMix = mixSettingsForStrategy(strategy)
+    const channels = this.core.repos.listChannels().filter((c) => c.productId === productId)
+    for (const ch of channels) {
+      const existingPersonal = ch.settings.mix.find((m) => m.kind === 'personal_post')
+      const account = this.core.repos.listAccounts().find((a) => a.id === ch.accountId)
+      const combinedMix = existingPersonal ? [...presetMix, existingPersonal] : withDefaultPersonalMix(presetMix, account, this.profileKindOf(account))
+      const nextSettings = { ...ch.settings, mix: combinedMix }
+      this.core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?').run(toJson(nextSettings), ch.id)
+    }
+    return channels.length
+  }
+
+  private profileKindOf(account: Account | undefined): ProfileKind | null {
+    if (!account?.profileId) return null
+    const profile = this.core.db.prepare('SELECT kind FROM profiles WHERE id = ?').get(account.profileId) as { kind?: ProfileKind } | undefined
+    return profile?.kind ?? null
   }
 
   dismiss(args: { productId: Id }): ProductStrategyView {

@@ -62,6 +62,24 @@ export function PostPictures({ findingId }: { findingId: string }) {
   )
 }
 
+/** The topics the thread raises, each with an idea for the owner's own post when the AI had one. */
+function ThreadTopics({ topics }: Pick<Finding, 'topics'>) {
+  if (topics.length === 0) return null
+  return (
+    <section className="stream-topics" data-testid="stream-topics" aria-label="Topics the thread raises">
+      <h4 className="stream-section-title">Topics it raises</h4>
+      <ul>
+        {topics.map((topic, index) => (
+          <li key={`${index}-${topic.topic}`} data-testid="stream-topic">
+            <strong>{topic.topic}</strong>
+            {topic.idea.trim() !== '' && <span className="stream-topic-idea muted small"> Idea for your post: {topic.idea}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /**
  * What the AI wrote after it read the thread: what people say as a whole, and the topics the thread raises, each with an idea for the owner's own post. The AI's
  * words about strangers' posts, shown as plain text; nothing here is sent or posted.
@@ -77,19 +95,7 @@ export function ThreadInsights({ finding }: { finding: Pick<Finding, 'analysis' 
           <p>{analysis}</p>
         </section>
       )}
-      {finding.topics.length > 0 && (
-        <section className="stream-topics" data-testid="stream-topics" aria-label="Topics the thread raises">
-          <h4 className="stream-section-title">Topics it raises</h4>
-          <ul>
-            {finding.topics.map((topic, index) => (
-              <li key={`${index}-${topic.topic}`} data-testid="stream-topic">
-                <strong>{topic.topic}</strong>
-                {topic.idea.trim() !== '' && <span className="stream-topic-idea muted small"> Idea for your post: {topic.idea}</span>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <ThreadTopics topics={finding.topics} />
     </div>
   )
 }

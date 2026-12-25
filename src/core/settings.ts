@@ -24,6 +24,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   postPlaces: {}
 }
 
+/** The models of both engines for the assistant and the background work; what was never chosen is the default. */
+function assistantModelsOf(stored: Partial<AppSettings['assistantModels']> | undefined): AppSettings['assistantModels'] {
+  return {
+    claude: { ...DEFAULT_SETTINGS.assistantModels.claude, ...(stored?.claude ?? {}) },
+    codex: { ...DEFAULT_SETTINGS.assistantModels.codex, ...(stored?.codex ?? {}) }
+  }
+}
+
 /** Key/value settings persisted in SQLite. Also used for small pieces of runtime state (e.g. pause flag). */
 export class SettingsStore {
   constructor(private readonly db: Db) {}
@@ -46,10 +54,7 @@ export class SettingsStore {
       ...stored,
       webMode: { ...DEFAULT_SETTINGS.webMode, ...(stored.webMode ?? {}) },
       models: { ...DEFAULT_SETTINGS.models, ...(stored.models ?? {}) },
-      assistantModels: {
-        claude: { ...DEFAULT_SETTINGS.assistantModels.claude, ...(stored.assistantModels?.claude ?? {}) },
-        codex: { ...DEFAULT_SETTINGS.assistantModels.codex, ...(stored.assistantModels?.codex ?? {}) }
-      },
+      assistantModels: assistantModelsOf(stored.assistantModels),
       // An older database has neither, and a stored value that is not a known choice reads as the default, so a bad value can never blank the page.
       ...appearanceOf(stored),
       language: languageFromSettings(stored)

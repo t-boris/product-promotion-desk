@@ -110,6 +110,29 @@ async function fetchHtml(url: string, limits: FetchLimits, signal: AbortSignal |
   return { html: await readBody(response, limits.maxBytes), finalUrl }
 }
 
+/** The page of the same site a link leads to, without its query and fragment; null for anything else. */
+function sameSitePage(href: string, base: URL): URL | null {
+  if (!href || href.startsWith('#') || /^(?:mailto|tel|javascript):/i.test(href)) return null
+  let target: URL
+  try {
+    target = new URL(href, base)
+  } catch {
+    return null
+  }
+  if (target.origin !== base.origin || ASSET_EXTENSION.test(target.pathname)) return null
+  target.hash = ''
+  target.search = ''
+  return target
+}
+
+/** One address with and without the slash at its end is one page. */
+const pageKey = (url: URL): string => url.toString().replace(/\/$/, '')
+
+/** Whether the address or the words of a link (its inner HTML) promise something about the product. */
+function isWorthReading(target: URL, labelHtml: string): boolean {
+  return LINK_HINT.test(target.pathname) || LINK_HINT.test(collapseWhitespace(labelHtml.replace(/<[^>]*>/g, ' ')))
+}
+
 /** Same-site links worth reading next, most promising first. */
 export function discoverLinks(html: string, baseUrl: string, max: number): string[] {
   let base: URL
@@ -119,25 +142,13 @@ export function discoverLinks(html: string, baseUrl: string, max: number): strin
     return []
   }
   const found: string[] = []
-  const seen = new Set<string>([base.toString().replace(/\/$/, '')])
+  const seen = new Set<string>([pageKey(base)])
   const anchor = /<a\b[^>]{0,500}?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]{0,500}>([\s\S]{0,200}?)<\/a>/gi
   for (const match of html.matchAll(anchor)) {
-    const href = (match[1] ?? match[2] ?? '').trim()
-    if (!href || href.startsWith('#') || /^(?:mailto|tel|javascript):/i.test(href)) continue
-    let target: URL
-    try {
-      target = new URL(href, base)
-    } catch {
-      continue
-    }
-    if (target.origin !== base.origin || ASSET_EXTENSION.test(target.pathname)) continue
-    target.hash = ''
-    target.search = ''
-    const key = target.toString().replace(/\/$/, '')
-    if (seen.has(key)) continue
-    const label = collapseWhitespace((match[3] ?? '').replace(/<[^>]*>/g, ' '))
-    if (!LINK_HINT.test(target.pathname) && !LINK_HINT.test(label)) continue
-    seen.add(key)
+    const target = sameSitePage((match[1] ?? match[2] ?? '').trim(), base)
+    if (!target || seen.has(pageKey(target))) continue
+    if (!isWorthReading(target, match[3] ?? '')) continue
+    seen.add(pageKey(target))
     found.push(target.toString())
     if (found.length >= max) break
   }

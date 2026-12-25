@@ -3,7 +3,7 @@
 // the page operations. Scripts are run through a DevTools session of their own, never through puppeteer's evaluate, because that marks a
 // script as a user's gesture and a read must never look like one to the page.
 
-import type { CDPSession, Page } from 'puppeteer-core'
+import type { Browser, CDPSession, Page } from 'puppeteer-core'
 import type { PageStep, PageStepResult } from '../core/ports'
 import { fileInputScript } from './page-scripts'
 import { pollUntil, withTimeout } from './poll'
@@ -31,6 +31,47 @@ export interface ChromeHandle {
    * Chrome drops its keyboard input, so the AI cannot work in it.
    */
   ensureShown(): Promise<void>
+}
+
+/** What Chrome answers about the window of a page. */
+interface WindowBoundsReply {
+  bounds: { windowState?: string }
+}
+
+/** The handle of a page the AI opened in this browser. `released` is told when the page is let go of, before it is closed. */
+export function chromeHandle(page: Page, cdp: CDPSession, browser: Browser, released: () => void): ChromeHandle {
+  const windowId = async (): Promise<number> => ((await cdp.send('Browser.getWindowForTarget')) as { windowId: number }).windowId
+  const unminimise = (id: number): Promise<unknown> => cdp.send('Browser.setWindowBounds', { windowId: id, bounds: { windowState: 'normal' } })
+  return {
+    page,
+    cdp,
+    isAlive: () => !page.isClosed() && browser.connected,
+    dispose: async () => {
+      released()
+      if (!page.isClosed()) await page.close().catch(() => undefined)
+    },
+    showWindow: async (focus) => {
+      await unminimise(await windowId())
+      if (focus) await page.bringToFront()
+    },
+    ensureShown: async () => {
+      const id = await windowId()
+      const { bounds } = (await cdp.send('Browser.getWindowBounds', { windowId: id })) as WindowBoundsReply
+      if (bounds.windowState === 'minimized') await unminimise(id)
+    }
+  }
+}
+
+/** Puts files in the file input that `expression` finds in the page; `what` names the input in the error when there is none. */
+async function attachFiles(page: Page, expression: string, paths: string[], what: string): Promise<void> {
+  const found = await page.evaluateHandle(expression)
+  try {
+    const element = found.asElement()
+    if (!element) throw new Error(`Could not upload: no file input matches "${what}".`)
+    await (element as unknown as { uploadFile(...paths: string[]): Promise<void> }).uploadFile(...paths)
+  } finally {
+    await found.dispose().catch(() => undefined)
+  }
 }
 
 interface RuntimeResult {
@@ -166,16 +207,7 @@ export class ChromeRawPage extends ScriptedPage {
       },
       insertText: (text) => page.keyboard.sendCharacter(text),
       typeKeys: (text) => page.keyboard.type(text, { delay: 5 }),
-      attachFile: async (expression, paths, what) => {
-        const found = await page.evaluateHandle(expression)
-        try {
-          const element = found.asElement()
-          if (!element) throw new Error(`Could not upload: no file input matches "${what}".`)
-          await (element as unknown as { uploadFile(...paths: string[]): Promise<void> }).uploadFile(...paths)
-        } finally {
-          await found.dispose().catch(() => undefined)
-        }
-      }
+      attachFile: (expression, paths, what) => attachFiles(page, expression, paths, what)
     }
   }
 

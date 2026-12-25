@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { Product } from '../../../shared/types'
 import { useCurrentProduct } from '../product-context'
 import { NEW_PRODUCT_HREF, type ProductTab } from '../route'
@@ -32,6 +32,21 @@ export function NoProduct({ loading, error }: { loading: boolean; error: string 
   )
 }
 
+/** The body built for one product: inside the product's launch path when the screen is a place of it, on its own otherwise. */
+function ProductBody({ product, tab, nextStage, children }: { product: Product; tab: ProductTab | undefined; nextStage: boolean; children: (product: Product) => ReactNode }) {
+  if (!tab) return children(product)
+  return (
+    <ProductScope productId={product.id}>
+      {() => (
+        <>
+          {nextStage && <NextStage tab={tab} />}
+          {children(product)}
+        </>
+      )}
+    </ProductScope>
+  )
+}
+
 /**
  * A screen that shows the current product's work (DEC-037): the page header names the product, the body is built for it and is
  * rebuilt when another product is chosen, so nothing typed for one product is carried to the next. With a `tab` the screen is a place of
@@ -44,20 +59,9 @@ export function ProductScreen({ title, subtitle, tab, actions, fill = false, wit
     <OpenFormsScope>
       <Page title={title} fill={fill} subtitle={current ? [current.name, withWebsite && current.websiteUrl ? websiteHost(current.websiteUrl) : null, subtitle].filter(Boolean).join(' · ') : subtitle} actions={current ? actions : undefined}>
         {current ? (
-          <Fragment key={current.id}>
-            {tab ? (
-              <ProductScope productId={current.id}>
-                {() => (
-                  <>
-                    {nextStage && <NextStage tab={tab} />}
-                    {children(current)}
-                  </>
-                )}
-              </ProductScope>
-            ) : (
-              children(current)
-            )}
-          </Fragment>
+          <ProductBody key={current.id} product={current} tab={tab} nextStage={nextStage}>
+            {children}
+          </ProductBody>
         ) : (
           <NoProduct loading={loading} error={error} />
         )}

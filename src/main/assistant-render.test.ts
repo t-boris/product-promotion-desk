@@ -1,86 +1,23 @@
 // The assistant's panel, its card on the Overview and its model fields, drawn from given answers; every sentence of its own has Russian.
 // The second part draws the same screens, and the whole window, over a real core and presses their buttons.
+
+// The fixture comes first: it sets the window the modules below read as they load.
+import { card, first, message, product, shared, summary, view, type Props } from './assistant-render-fixture'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
-import type * as React from 'react'
-import type * as JSXRuntime from 'react/jsx-runtime'
-import type * as JSXDevRuntime from 'react/jsx-dev-runtime'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTestCore, type FakeEngine, type TestCore } from '../core/testing/fakes'
 import type { ApiMethods } from '../shared/api'
-import type { AssistantMessage, AssistantView, SearchSummary, StudyCard } from '../shared/assistant'
+import type { AssistantView, SearchSummary } from '../shared/assistant'
 import { translateText } from '../shared/i18n'
-import type { Product } from '../shared/types'
 
-interface Props { [name: string]: unknown; onClick?: () => void; onChange?: (event: { target: { value: string } }) => void }
-const shared = vi.hoisted(() => {
-  Object.assign(globalThis, { window: {
-    location: { hash: '#/overview' }, history: { replaceState: (_state: unknown, _title: string, hash: string) => { window.location.hash = hash } }, addEventListener: () => undefined, removeEventListener: () => undefined,
-    localStorage: { getItem: () => 'open', setItem: () => undefined }
-  } })
-  return {
-    answers: {} as Record<string, unknown>,
-    /** Without it a screen gets `answers`, and a press does nothing. */
-    core: null as TestCore | null,
-    current: null as Product | null,
-    /** What the screens asked the core for, by method and arguments; a question without an answer yet is asked before the next drawing. */
-    known: new Map<string, unknown>(), wanted: new Map<string, () => Promise<unknown>>(),
-    called: [] as string[], running: [] as Promise<unknown>[],
-    /** The controls of the last drawing by their test id or name; a form is `form`. */
-    controls: new Map<string, Props>(),
-    /** The state of the drawn components by the order of their hooks, kept between two drawings of the same screen. */
-    slots: null as unknown[] | null, slot: 0
-  }
-})
-const noted = (type: unknown, props: Props): void => {
-  if (typeof type === 'string') for (const id of [props['data-testid'], props.name, type === 'form' ? 'form' : null]) if (typeof id === 'string') shared.controls.set(id, props)
-}
-vi.mock('react', async (original) => {
-  const real = await original<typeof React>()
-  type Store = typeof real.useSyncExternalStore
-  const useSyncExternalStore = ((subscribe, snapshot) => real.useSyncExternalStore(subscribe, snapshot, snapshot)) as Store
-  return { ...real, useSyncExternalStore, useState: (initial: unknown) => {
-    const state = real.useState(initial)
-    if (!shared.slots) return state
-    const { slots } = shared
-    const at = shared.slot++
-    if (!(at in slots)) slots[at] = state[0]
-    return [slots[at], (next: unknown) => { slots[at] = typeof next === 'function' ? (next as (value: unknown) => unknown)(slots[at]) : next }]
-  } }
-})
-vi.mock('react/jsx-runtime', async (original) => {
-  const real = await original<typeof JSXRuntime>()
-  const wrap = (render: typeof real.jsx): typeof real.jsx => (type, props, key) => { noted(type, props as Props); return render(type, props, key) }
-  return { ...real, jsx: wrap(real.jsx), jsxs: wrap(real.jsxs) }
-})
-vi.mock('react/jsx-dev-runtime', async (original) => {
-  const real = await original<typeof JSXDevRuntime>()
-  return { ...real, jsxDEV: (...args: Parameters<typeof real.jsxDEV>) => { noted(args[0], args[1] as Props); return real.jsxDEV(...args) } }
-})
-vi.mock('../renderer/src/hooks', async (original) => {
-  const ask = (method: string, args: unknown): Promise<unknown> => shared.core!.core.router.call(method as 'assistant.view', args as { productId: string })
-  return {
-    ...(await original<object>()),
-    call: (method: string, args: unknown) => { shared.called.push(method); return ask(method, args) },
-    useQuery: (method: string, args: unknown, _scopes: unknown, options?: { skip?: boolean }) => {
-      const answer = (data: unknown) => ({ data, error: null, loading: false, reload: () => undefined })
-      if (options?.skip) return answer(undefined)
-      if (!shared.core || method in shared.answers) return answer(shared.answers[method])
-      const key = `${method} ${JSON.stringify(args)}`
-      if (!shared.known.has(key)) shared.wanted.set(key, () => ask(method, args))
-      return answer(shared.known.get(key))
-    },
-    useAction: (work: (...args: unknown[]) => Promise<unknown>) => [(...args: unknown[]) => {
-      if (!shared.core) return undefined
-      const done = work(...args)
-      shared.running.push(done)
-      return done
-    }, { busy: false, error: null }]
-  }
-})
+vi.mock('react', async (original) => (await import('./assistant-render-fixture')).reactStandIn(await original()))
+vi.mock('react/jsx-runtime', async (original) => (await import('./assistant-render-fixture')).jsxStandIn(await original()))
+vi.mock('react/jsx-dev-runtime', async (original) => (await import('./assistant-render-fixture')).jsxDevStandIn(await original()))
+vi.mock('../renderer/src/hooks', async (original) => (await import('./assistant-render-fixture')).hooksStandIn(await original()))
 vi.mock('../renderer/src/use-hash', () => ({ useHash: () => window.location.hash }))
 vi.mock('../renderer/src/product-context', () => ({ productChoice: { choose: () => undefined }, useCurrentProduct: () => ({ products: shared.current ? [shared.current] : [], current: shared.current, setCurrent: () => undefined, setCreated: () => undefined, loading: false, error: null }) }))
 
@@ -96,22 +33,9 @@ const { StudyForm } = await import('../renderer/src/pages/research/StudyForm')
 const { setAssistantOpen } = await import('../renderer/src/assistant/open-state')
 const { formatTime } = await import('../renderer/src/ui')
 
-const product = { id: 'p', name: 'VIVAA', websiteUrl: 'https://vivaa.test', description: 'x' } as Product
-const message = (fields: Partial<AssistantMessage>): AssistantMessage => ({
-  id: 'm', role: 'assistant', kind: 'text', body: '', status: 'done', error: null, program: false, forgotten: false, createdAt: '2026-12-24T10:00:00.000Z', question: '', picks: [], where: null,
-  proposal: null, setAside: false, summary: null, terms: [], check: null, checked: null, card: null, improvement: null, ...fields
-})
-const first = message({ id: 'f', kind: 'first', question: 'Кто?', picks: ['Мамы'], proposal: { step: 'who', title: 'Узнать, кто платит', reason: 'Пока неизвестно.', question: 'Кто?', picks: ['Мамы'], where: 'research' } })
-const view = (fields: Partial<AssistantView> = {}): AssistantView => ({ productId: 'p', proposalState: 'ready', proposal: first, proposalError: null, messages: [first], memory: [], terms: [], unseen: true, ...fields })
 const panel = (value: AssistantView, page: 'overview' | 'research' = 'overview'): string => {
   shared.answers['assistant.view'] = value
   return renderToStaticMarkup(createElement(AssistantPanel, { product, page }))
-}
-const card: StudyCard = { question: 'За что платят?', assumptions: ['Уборка'], preferred: [{ place: 'Отзывы', why: 'там заплатившие' }], excluded: ['reddit.com'], condition: 'Три семьи против', audience: '', geography: 'Майами', language: '', period: '', phrases: [] }
-const summary: SearchSummary = {
-  studyId: 's', question: 'За что платят?', end: 'read', added: 3, stories: 8, customers: 2, assumptions: [{ statement: 'Уборка', state: 'supported', support: 5, counter: 1 }],
-  learned: [{ text: 'Утомляет уборка', stories: ['a', 'b', 'c'] }], early: [{ text: 'Про декор мало', stories: ['d'] }], judgement: { condition: 'Три семьи против', value: 'not_met', text: 'Так сказала одна семья', stories: ['d'] },
-  recommendation: 'Спросить клиентов.', reason: 'Они знают.', next: 'customers', where: 'research', detail: null
 }
 
 describe('the assistant on the screen', () => {

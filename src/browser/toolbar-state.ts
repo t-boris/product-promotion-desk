@@ -51,24 +51,26 @@ export function initialToolbar(account: { label: string; identity: string | null
   }
 }
 
+/** Changes one tab: the one the event names, or the one in front. `inFront`: what the toolbar itself shows of the event when that tab is in front. */
+function changeTab(state: ToolbarState, tabId: string | undefined, change: (tab: ToolbarTab) => ToolbarTab, inFront: Partial<ToolbarState> = {}): ToolbarState {
+  const target = tabId ?? state.activeTabId
+  const tabs = state.tabs.map((tab) => (tab.id === target ? change(tab) : tab))
+  return target === state.activeTabId ? { ...state, ...inFront, tabs } : { ...state, tabs }
+}
+
 export function reduceToolbar(state: ToolbarState, event: ToolbarEvent): ToolbarState {
   switch (event.type) {
     case 'navigated': {
-      const target = event.tabId ?? state.activeTabId
-      const tabs = state.tabs.map((tab) => (tab.id === target ? { ...tab, url: event.url, title: tab.title || tabTitleFallback(event.url) } : tab))
-      return target === state.activeTabId ? { ...state, url: event.url, canGoBack: event.canGoBack, tabs } : { ...state, tabs }
+      const { url, canGoBack } = event
+      return changeTab(state, event.tabId, (tab) => ({ ...tab, url, title: tab.title || tabTitleFallback(url) }), { url, canGoBack })
     }
     case 'loading': {
-      const target = event.tabId ?? state.activeTabId
-      const tabs = state.tabs.map((tab) => (tab.id === target ? { ...tab, loading: event.loading } : tab))
-      return target === state.activeTabId ? { ...state, loading: event.loading, tabs } : { ...state, tabs }
+      const { loading } = event
+      return changeTab(state, event.tabId, (tab) => ({ ...tab, loading }), { loading })
     }
     case 'title': {
-      const target = event.tabId ?? state.activeTabId
-      const clean = event.title.trim()
-      if (!clean) return state
-      const tabs = state.tabs.map((tab) => (tab.id === target ? { ...tab, title: clean } : tab))
-      return { ...state, tabs }
+      const title = event.title.trim()
+      return title ? changeTab(state, event.tabId, (tab) => ({ ...tab, title })) : state
     }
     case 'tabs':
       return {
@@ -148,7 +150,10 @@ export function toolbarView(state: ToolbarState, language: UiLanguage = 'en'): T
   }
 }
 
-export type ToolbarCommand = 'back' | 'reload' | 'close' | 'new-tab' | { type: 'select-tab'; id: string } | { type: 'close-tab'; id: string }
+/** The commands that are about the window or the tab in front: a link of one word. */
+const PLAIN_COMMANDS = ['back', 'reload', 'close', 'new-tab'] as const
+
+export type ToolbarCommand = (typeof PLAIN_COMMANDS)[number] | { type: 'select-tab'; id: string } | { type: 'close-tab'; id: string }
 
 /** Toolbar buttons are links to this reserved host; the main process intercepts them and never navigates. */
 export const TOOLBAR_COMMAND_ORIGIN = 'https://ppd-toolbar.invalid'
@@ -160,9 +165,7 @@ export function parseToolbarCommand(url: string): ToolbarCommand | null {
   const path = url.slice(TOOLBAR_COMMAND_ORIGIN.length + 1).replace(/[?#].*$/, '')
   const [command, arg, extra] = path.split('/')
   if (extra !== undefined) return null
-  if (arg === undefined) {
-    return command === 'back' || command === 'reload' || command === 'close' || command === 'new-tab' ? command : null
-  }
+  if (arg === undefined) return PLAIN_COMMANDS.find((one) => one === command) ?? null
   if (!TAB_ID_PATTERN.test(arg)) return null
   if (command === 'tab') return { type: 'select-tab', id: arg }
   if (command === 'close-tab') return { type: 'close-tab', id: arg }
@@ -172,14 +175,7 @@ export function parseToolbarCommand(url: string): ToolbarCommand | null {
 /** The window is the owner's own; this button closes it. Nothing else is handed back, because nothing was taken. */
 export const CLOSE_LABEL = 'Close window'
 
-/** Static markup: no dynamic data is interpolated; the view is pushed in through window.ppdUpdate(). */
-export function toolbarHtml(language: UiLanguage = 'en'): string {
-  const initial = toolbarLabels(language)
-  return `<!doctype html>
-<html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<style>
-  html, body { margin: 0; height: 100%; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; background: #1d2026; color: #e6e8ec; overflow: hidden; }
+const TOOLBAR_STYLE = `  html, body { margin: 0; height: 100%; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; background: #1d2026; color: #e6e8ec; overflow: hidden; }
   .shell { display: flex; flex-direction: column; height: 100%; }
   .tabstrip { display: flex; align-items: center; gap: 4px; height: 34px; padding: 4px 10px 0 78px; box-sizing: border-box; background: #14161a; -webkit-app-region: drag; }
   .tabs { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -200,22 +196,10 @@ export function toolbarHtml(language: UiLanguage = 'en'): string {
   .btn:hover { background: #2a2f38; }
   .btn.disabled { opacity: .4; pointer-events: none; }
   .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9aa3b2; background: #14161a; border-radius: 6px; padding: 5px 10px; }
-</style></head>
-<body><div class="shell">
-  <div class="tabstrip">
-    <div class="tabs" id="tabs"></div>
-    <a class="tab-new" id="new-tab" href="${TOOLBAR_COMMAND_ORIGIN}/new-tab" target="_blank" rel="noopener" title="${initial.newTab}">+</a>
-  </div>
-  <div class="bar">
-    <div class="who" id="who"><b id="account"></b> <span id="identity"></span></div>
-    <a class="btn" id="back" href="${TOOLBAR_COMMAND_ORIGIN}/back" target="_blank" rel="noopener">${initial.back}</a>
-    <a class="btn" id="reload" href="${TOOLBAR_COMMAND_ORIGIN}/reload" target="_blank" rel="noopener">${initial.reload}</a>
-    <div class="url" id="url"></div>
-    <a class="btn" id="close" href="${TOOLBAR_COMMAND_ORIGIN}/close" target="_blank" rel="noopener">${initial.close}</a>
-  </div>
-</div>
-<script>
-  window.ppdUpdate = function (view) {
+`
+
+/** Runs in the toolbar's own page: puts a ToolbarView on the screen, every word of it as plain text. */
+const TOOLBAR_SCRIPT = `  window.ppdUpdate = function (view) {
     var labels = view.labels || {};
     document.getElementById('account').textContent = view.account;
     document.getElementById('identity').textContent = '· ' + view.identity;
@@ -250,5 +234,29 @@ export function toolbarHtml(language: UiLanguage = 'en'): string {
       list.appendChild(item);
     });
   };
-</script></body></html>`
+`
+
+/** Static markup: no dynamic data is interpolated; the view is pushed in through window.ppdUpdate(). */
+export function toolbarHtml(language: UiLanguage = 'en'): string {
+  const initial = toolbarLabels(language)
+  return `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+${TOOLBAR_STYLE}</style></head>
+<body><div class="shell">
+  <div class="tabstrip">
+    <div class="tabs" id="tabs"></div>
+    <a class="tab-new" id="new-tab" href="${TOOLBAR_COMMAND_ORIGIN}/new-tab" target="_blank" rel="noopener" title="${initial.newTab}">+</a>
+  </div>
+  <div class="bar">
+    <div class="who" id="who"><b id="account"></b> <span id="identity"></span></div>
+    <a class="btn" id="back" href="${TOOLBAR_COMMAND_ORIGIN}/back" target="_blank" rel="noopener">${initial.back}</a>
+    <a class="btn" id="reload" href="${TOOLBAR_COMMAND_ORIGIN}/reload" target="_blank" rel="noopener">${initial.reload}</a>
+    <div class="url" id="url"></div>
+    <a class="btn" id="close" href="${TOOLBAR_COMMAND_ORIGIN}/close" target="_blank" rel="noopener">${initial.close}</a>
+  </div>
+</div>
+<script>
+${TOOLBAR_SCRIPT}</script></body></html>`
 }

@@ -143,23 +143,13 @@ export class PostPlaces {
     let answer: KnownPlace | null = null
     let problem: string | null = null
     for (const channel of this.askers(channelId).slice(0, MOST_ASKED)) {
-      let pair
-      try {
-        pair = this.core.connectorContext(channel.id)
-      } catch {
-        continue
+      const said = await this.askThrough(channel, name)
+      if (said === null) continue
+      if ('id' in said) {
+        answer = { name, facebookId: said.id, facebookName: said.name, source: 'search', problem: null, checkedAt: now }
+        break
       }
-      if (!pair.connector.findPlace) continue
-      try {
-        const found = await pair.connector.findPlace(pair.ctx, name)
-        if ('id' in found) {
-          answer = { name, facebookId: found.id, facebookName: found.name, source: 'search', problem: null, checkedAt: now }
-          break
-        }
-        problem ??= found.problem
-      } catch (error) {
-        problem ??= `Facebook could not be asked (${errorMessage(error)}).`
-      }
+      problem ??= said.problem
     }
     answer ??= { name, facebookId: null, facebookName: null, source: null, problem: problem ?? NO_ASKER, checkedAt: now }
     // A place the owner gave in the meantime is theirs: an answer of the search never replaces it.
@@ -168,6 +158,22 @@ export class PostPlaces {
     this.core.settings.updateApp({ postPlaces: { ...this.core.settings.app().postPlaces, [placeKey(name)]: answer } })
     this.core.events.changed('settings')
     return answer
+  }
+
+  /** What Meta says of a name to the key of one channel: the place, or why there is none; null when this channel cannot ask. */
+  private async askThrough(channel: Channel, name: string): Promise<{ id: string; name: string } | { problem: string } | null> {
+    let pair
+    try {
+      pair = this.core.connectorContext(channel.id)
+    } catch {
+      return null
+    }
+    if (!pair.connector.findPlace) return null
+    try {
+      return await pair.connector.findPlace(pair.ctx, name)
+    } catch (error) {
+      return { problem: `Facebook could not be asked (${errorMessage(error)}).` }
+    }
   }
 
   /** The active channels whose connector may ask Meta for a place: a Page's first (Pages Search is meant for its key), the sending channel first among its own. */

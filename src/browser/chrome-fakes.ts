@@ -31,45 +31,80 @@ export interface FakePage extends EventEmitter {
   sessionsClosed: number
 }
 
+/** What the page's scripts answer to an expression, as DevTools replies: an Error among the answers is a script that failed. */
+function evaluated(page: FakePage, expression: string): unknown {
+  page.scripts.push(expression)
+  const found = page.answers.find(([key]) => expression.includes(key))
+  const answer = found ? found[1] : null
+  if (answer instanceof Error) return { result: {}, exceptionDetails: { text: 'failed', exception: { description: answer.message } } }
+  return { result: { value: answer } }
+}
+
+/** What the page's DevTools session replies to a command. */
+function devToolsReply(page: FakePage, method: string, params?: Record<string, unknown>): unknown {
+  switch (method) {
+    case 'Runtime.evaluate':
+      return evaluated(page, String(params?.expression ?? ''))
+    case 'Target.getTargetInfo':
+      return { targetInfo: { title: page.tabTitle, url: page.address } }
+    case 'Browser.getWindowForTarget':
+      return { windowId: 7 }
+    case 'Browser.getWindowBounds':
+      return { bounds: { windowState: page.windowState } }
+    case 'Browser.setWindowBounds':
+      page.windowState = (params as { bounds: { windowState: 'normal' | 'minimized' } }).bounds.windowState
+      return {}
+    default:
+      return {}
+  }
+}
+
+/** The keyboard and the mouse of the page: what they are asked is written down in `input`. */
+function recordedInput(page: FakePage): Record<'keyboard' | 'mouse', object> {
+  return {
+    keyboard: {
+      press: async (key: string) => void page.input.push(`key:${key}`),
+      sendCharacter: async (text: string) => void page.input.push(`text:${text}`)
+    },
+    mouse: {
+      move: async (x: number, y: number) => void page.input.push(`move:${x},${y}`),
+      down: async () => void page.input.push('down'),
+      up: async () => void page.input.push('up'),
+      wheel: async (options: { deltaY?: number }) => void page.input.push(`wheel:${options.deltaY ?? 0}`)
+    }
+  }
+}
+
+/** The state of a page that was just opened, before anything was asked of it. */
+function newPageState(address: string): FakePage {
+  return Object.assign(new EventEmitter(), {
+    closed: false,
+    address,
+    answers: [],
+    scripts: [],
+    commands: [],
+    tabTitle: '',
+    windowState: 'normal' as const,
+    input: [],
+    gotoError: null,
+    gotos: [],
+    fronted: 0,
+    shots: [],
+    openedBy: null,
+    sessionsOpened: 0,
+    sessionsClosed: 0
+  })
+}
+
 /** A page that behaves as far as the tests need: scripts answer from `answers`, input is recorded. */
 export function fakePage(address = 'about:blank'): FakePage & Page {
-  const emitter = new EventEmitter() as FakePage
-  emitter.closed = false
-  emitter.address = address
-  emitter.answers = []
-  emitter.scripts = []
-  emitter.commands = []
-  emitter.tabTitle = ''
-  emitter.windowState = 'normal'
-  emitter.input = []
-  emitter.gotoError = null
-  emitter.gotos = []
-  emitter.fronted = 0
-  emitter.shots = []
-  emitter.openedBy = null
-  emitter.sessionsOpened = 0
-  emitter.sessionsClosed = 0
-
+  const emitter = newPageState(address)
   const frame = { url: () => emitter.address }
   const cdp = {
     detach: async () => void (emitter.sessionsClosed += 1),
     send: async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
       emitter.commands.push({ method, params })
-      if (method === 'Runtime.evaluate') {
-        const expression = String(params?.expression ?? '')
-        emitter.scripts.push(expression)
-        const found = emitter.answers.find(([key]) => expression.includes(key))
-        if (found && found[1] instanceof Error) return { result: {}, exceptionDetails: { text: 'failed', exception: { description: found[1].message } } }
-        return { result: { value: found ? found[1] : null } }
-      }
-      if (method === 'Target.getTargetInfo') return { targetInfo: { title: emitter.tabTitle, url: emitter.address } }
-      if (method === 'Browser.getWindowForTarget') return { windowId: 7 }
-      if (method === 'Browser.getWindowBounds') return { bounds: { windowState: emitter.windowState } }
-      if (method === 'Browser.setWindowBounds') {
-        emitter.windowState = (params as { bounds: { windowState: 'normal' | 'minimized' } }).bounds.windowState
-        return {}
-      }
-      return {}
+      return devToolsReply(emitter, method, params)
     }
   }
 
@@ -102,16 +137,7 @@ export function fakePage(address = 'about:blank'): FakePage & Page {
       return new Uint8Array([137, 80, 78, 71])
     },
     evaluateHandle: async () => ({ asElement: () => ({ uploadFile: async (...paths: string[]) => void emitter.input.push(`file:${paths.join(',')}`) }), dispose: async () => undefined }),
-    keyboard: {
-      press: async (key: string) => void emitter.input.push(`key:${key}`),
-      sendCharacter: async (text: string) => void emitter.input.push(`text:${text}`)
-    },
-    mouse: {
-      move: async (x: number, y: number) => void emitter.input.push(`move:${x},${y}`),
-      down: async () => void emitter.input.push('down'),
-      up: async () => void emitter.input.push('up'),
-      wheel: async (options: { deltaY?: number }) => void emitter.input.push(`wheel:${options.deltaY ?? 0}`)
-    }
+    ...recordedInput(emitter)
   })
   return page as unknown as FakePage & Page
 }

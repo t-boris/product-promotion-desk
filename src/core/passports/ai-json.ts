@@ -9,13 +9,8 @@ export type Validator<T> = (raw: unknown) => Validation<T>
 
 export class JsonExtractError extends Error {}
 
-/** The first complete JSON object in a model answer; tolerates code fences and chatter around it. */
-export function extractJson(answer: string): unknown {
-  const text = answer.replace(/^\uFEFF/, '').trim()
-  const fenced = /```(?:json|JSON)?\s*\n([\s\S]*?)\n?```/.exec(text)
-  const body = fenced?.[1] ?? text
-  const start = body.indexOf('{')
-  if (start < 0) throw new JsonExtractError('the answer contains no JSON object')
+/** Where the JSON object that opens at `start` ends (the index after its closing brace), or null when it is never closed. */
+function endOfObject(body: string, start: number): number | null {
   let depth = 0
   let inString = false
   let escaped = false
@@ -29,15 +24,25 @@ export function extractJson(answer: string): unknown {
     }
     if (ch === '"') inString = true
     else if (ch === '{') depth++
-    else if (ch === '}' && --depth === 0) {
-      try {
-        return JSON.parse(body.slice(start, i + 1)) as unknown
-      } catch (error) {
-        throw new JsonExtractError(`the JSON is malformed (${error instanceof Error ? error.message : 'parse error'})`)
-      }
-    }
+    else if (ch === '}' && --depth === 0) return i + 1
   }
-  throw new JsonExtractError('the JSON object is incomplete (it ends before it is closed)')
+  return null
+}
+
+/** The first complete JSON object in a model answer; tolerates code fences and chatter around it. */
+export function extractJson(answer: string): unknown {
+  const text = answer.replace(/^\uFEFF/, '').trim()
+  const fenced = /```(?:json|JSON)?\s*\n([\s\S]*?)\n?```/.exec(text)
+  const body = fenced?.[1] ?? text
+  const start = body.indexOf('{')
+  if (start < 0) throw new JsonExtractError('the answer contains no JSON object')
+  const end = endOfObject(body, start)
+  if (end === null) throw new JsonExtractError('the JSON object is incomplete (it ends before it is closed)')
+  try {
+    return JSON.parse(body.slice(start, end)) as unknown
+  } catch (error) {
+    throw new JsonExtractError(`the JSON is malformed (${error instanceof Error ? error.message : 'parse error'})`)
+  }
 }
 
 /** Thrown when the engine answered but the answer stayed unusable after the repair attempt. */

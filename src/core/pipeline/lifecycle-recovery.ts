@@ -4,7 +4,7 @@
 // (`reconcileAllUnknown` marks them unknown and asks the platform); the lifecycle guarantees that this happens
 // before anything else is scheduled.
 
-import type { Id } from '../../shared/types'
+import type { Account, Id } from '../../shared/types'
 import type { Core } from '../core'
 import { reviewChannels, sendingAccounts } from './scheduler-eligibility'
 import type { ScheduleStore } from './scheduler-state'
@@ -91,24 +91,7 @@ export async function recheckSignIns(core: Core, store: ScheduleStore, report: R
     const accounts = sendingAccounts(core)
     if (accounts.length === 0) return report
 
-    let expired = false
-    const checkAll = async (): Promise<void> => {
-      for (const account of accounts) {
-        if (expired) return
-        try {
-          const fresh = await core.router.call('accounts.checkLogin', { accountId: account.id })
-          if (expired) return
-          result.checked.push(account.id)
-          if (fresh.status !== 'ready') result.notReady.push(account.id)
-        } catch (error) {
-          if (expired) return
-          result.failed += 1
-          core.log.warn('lifecycle', `Could not re-check the sign-in of "${account.label}" at startup: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-    }
-    await raceTimeout(checkAll(), budgetMs, timers, () => {
-      expired = true
+    await raceTimeout(checkAccounts(core, accounts, result), budgetMs, timers, () => {
       result.timedOut = true
     })
     if (result.timedOut) core.log.warn('lifecycle', `The sign-in re-check did not finish within ${Math.round(budgetMs / 1000)} s; the remaining accounts are checked by their first cycle`)
@@ -124,5 +107,22 @@ export async function recheckSignIns(core: Core, store: ScheduleStore, report: R
   } catch (error) {
     core.log.error('lifecycle', `The startup sign-in re-check failed: ${error instanceof Error ? error.message : String(error)}`)
     return report
+  }
+}
+
+/** Asks the accounts one at a time and writes each answer into `result`. Once the budget has run out (`timedOut`) nothing more is asked or written. */
+async function checkAccounts(core: Core, accounts: Account[], result: SignInRecheck): Promise<void> {
+  for (const account of accounts) {
+    if (result.timedOut) return
+    try {
+      const fresh = await core.router.call('accounts.checkLogin', { accountId: account.id })
+      if (result.timedOut) return
+      result.checked.push(account.id)
+      if (fresh.status !== 'ready') result.notReady.push(account.id)
+    } catch (error) {
+      if (result.timedOut) return
+      result.failed += 1
+      core.log.warn('lifecycle', `Could not re-check the sign-in of "${account.label}" at startup: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 }

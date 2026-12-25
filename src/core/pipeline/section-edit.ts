@@ -147,45 +147,57 @@ export interface SectionAnswer {
 
 const ANY_IMAGE = /!\[[^\]\n]{0,200}\]\(([^)\n]*)\)/g
 
-/** The answer, checked the way every AI text is checked, plus the pictures and the size the post would have. */
-export function readSectionAnswer(raw: unknown, input: SectionInput): Parsed<SectionAnswer> {
-  if (!isRecord(raw)) return { ok: false, error: 'the answer must be a JSON object' }
-  if (typeof raw.replacement !== 'string') return { ok: false, error: '"replacement" must be a string' }
-  const core = cleanDraft(raw.replacement)
-  if (!core) return { ok: false, error: '"replacement" is empty; return the new section' }
-  if (/^\s*(?:section|title|text|replacement)\s*:/i.test(core)) return { ok: false, error: '"replacement" starts with a label; write the new section only' }
-  if (core === input.split.core.trim()) return { ok: false, error: 'the new section is the same as the old one; change it the way the owner asked' }
-  if (typeof raw.statesProductFacts !== 'boolean') return { ok: false, error: '"statesProductFacts" must be true or false' }
-  const replacement = input.split.lead + core + input.split.trail
+const PLACED_PICTURE = /!\[[^\]\n]{0,200}\]\(media:([A-Za-z0-9-]{1,64})\)/g
 
-  // The post it would make: not over the draft cap, and not over what the platform takes unless it already was and does not grow.
+/** The ids of the pictures a section places, in order; one placed twice is there twice. */
+const placedPictures = (core: string): string[] => [...core.matchAll(PLACED_PICTURE)].map((m) => m[1])
+
+/** Why the text is not a changed section at all, or null. */
+function wordingProblem(core: string, input: SectionInput): string | null {
+  if (!core) return '"replacement" is empty; return the new section'
+  if (/^\s*(?:section|title|text|replacement)\s*:/i.test(core)) return '"replacement" starts with a label; write the new section only'
+  if (core === input.split.core.trim()) return 'the new section is the same as the old one; change it the way the owner asked'
+  return null
+}
+
+/** The post it would make: not over the draft cap, and not over what the platform takes unless it already was and does not grow. */
+function sizeProblem(replacement: string, input: SectionInput): string | null {
   const next = spliceSection(input.text, input.start, input.end, replacement)
-  if (next.length > MAX_DRAFT_CHARS) return { ok: false, error: `the post would be longer than ${MAX_DRAFT_CHARS} characters; make the section shorter` }
+  if (next.length > MAX_DRAFT_CHARS) return `the post would be longer than ${MAX_DRAFT_CHARS} characters; make the section shorter`
   const limit = formOf(input.subject.channel.platform).textLimit
   if (limit !== null && Array.from(forChecks(next)).length > limit && next.length > input.text.length) {
-    return { ok: false, error: `the post would be longer than the ${limit} characters this platform takes; make the section shorter` }
+    return `the post would be longer than the ${limit} characters this platform takes; make the section shorter`
   }
+  return null
+}
 
-  // Pictures: only the section's own, each once; no other kind of image.
+/** Pictures: only the section's own, each once; no other kind of image. */
+function pictureProblem(core: string, input: SectionInput): string | null {
   const had = pictureIdsIn(input.split.core)
-  const placed = [...core.matchAll(/!\[[^\]\n]{0,200}\]\(media:([A-Za-z0-9-]{1,64})\)/g)].map((m) => m[1])
+  const placed = placedPictures(core)
   const added = [...new Set(placed.filter((id) => !had.includes(id)))]
-  if (added.length > 0) return { ok: false, error: `the new section holds a picture the old one did not (${added.join(', ')}); keep only the pictures the section had` }
+  if (added.length > 0) return `the new section holds a picture the old one did not (${added.join(', ')}); keep only the pictures the section had`
   const twice = placed.filter((id, index) => placed.indexOf(id) !== index)
-  if (twice.length > 0) return { ok: false, error: 'a picture is placed twice; place each picture once' }
+  if (twice.length > 0) return 'a picture is placed twice; place each picture once'
   const strange = [...core.matchAll(ANY_IMAGE)].filter((m) => !m[1].startsWith('media:'))
-  if (strange.length > 0) return { ok: false, error: 'an image is written the wrong way; a picture is only ![description](media:ID), as in the old section' }
-  if (placed.length !== (core.match(/!\[/g) ?? []).length) return { ok: false, error: 'a picture is written the wrong way; keep each picture exactly as the old section has it' }
+  if (strange.length > 0) return 'an image is written the wrong way; a picture is only ![description](media:ID), as in the old section'
+  if (placed.length !== (core.match(/!\[/g) ?? []).length) return 'a picture is written the wrong way; keep each picture exactly as the old section has it'
+  return null
+}
 
-  const read = forChecks(core)
-  if (holdsCredential(read)) return { ok: false, error: 'the text holds a credential; write it without one' }
-  const usedClaimIds = Array.isArray(raw.usedClaimIds) ? raw.usedClaimIds.filter((id): id is string => typeof id === 'string') : []
-  const sources = readSources(raw.sources)
+interface ClaimedFacts {
+  usedClaimIds: string[]
+  statesProductFacts: boolean
+}
+
+/** What the safety checks say about the new section, without what they would say about the old one. */
+function safetyProblem(core: string, claimed: ClaimedFacts, input: SectionInput): string | null {
+  if (holdsCredential(forChecks(core))) return 'the text holds a credential; write it without one'
   const check = (text: string, statesProductFacts: boolean): string[] =>
     aiTextProblems({
       title: null,
-      text: forChecks(text.replace(/!\[[^\]\n]{0,200}\]\(media:[A-Za-z0-9-]{1,64}\)/g, ' ')),
-      usedClaimIds,
+      text: forChecks(text.replace(PLACED_PICTURE, ' ')),
+      usedClaimIds: claimed.usedClaimIds,
       statesProductFacts,
       ownerText: `${input.title}\n${input.text}`,
       product: input.subject.product,
@@ -200,7 +212,24 @@ export function readSectionAnswer(raw: unknown, input: SectionInput): Parsed<Sec
     neutral = neutral.replace(new RegExp(owned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ')
   }
   const before = new Set(check(input.split.core, false))
-  const problems = check(neutral, raw.statesProductFacts).filter((problem) => !before.has(problem))
-  if (problems.length > 0) return { ok: false, error: `The text was blocked by the safety checks: ${problems.join('; ')}` }
-  return { ok: true, value: { replacement, sources, droppedPictures: had.filter((id) => !placed.includes(id)) } }
+  const problems = check(neutral, claimed.statesProductFacts).filter((problem) => !before.has(problem))
+  return problems.length > 0 ? `The text was blocked by the safety checks: ${problems.join('; ')}` : null
+}
+
+/** The answer, checked the way every AI text is checked, plus the pictures and the size the post would have. */
+export function readSectionAnswer(raw: unknown, input: SectionInput): Parsed<SectionAnswer> {
+  if (!isRecord(raw)) return { ok: false, error: 'the answer must be a JSON object' }
+  if (typeof raw.replacement !== 'string') return { ok: false, error: '"replacement" must be a string' }
+  const core = cleanDraft(raw.replacement)
+  const unusable = wordingProblem(core, input)
+  if (unusable !== null) return { ok: false, error: unusable }
+  if (typeof raw.statesProductFacts !== 'boolean') return { ok: false, error: '"statesProductFacts" must be true or false' }
+
+  const replacement = input.split.lead + core + input.split.trail
+  const usedClaimIds = Array.isArray(raw.usedClaimIds) ? raw.usedClaimIds.filter((id): id is string => typeof id === 'string') : []
+  const problem = sizeProblem(replacement, input) ?? pictureProblem(core, input) ?? safetyProblem(core, { usedClaimIds, statesProductFacts: raw.statesProductFacts }, input)
+  if (problem !== null) return { ok: false, error: problem }
+
+  const placed = placedPictures(core)
+  return { ok: true, value: { replacement, sources: readSources(raw.sources), droppedPictures: pictureIdsIn(input.split.core).filter((id) => !placed.includes(id)) } }
 }

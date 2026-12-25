@@ -20,18 +20,25 @@ const hasControlCharacter = (text: string): boolean => [...text].some((char) => 
   return code < 32 || (code >= 127 && code <= 159)
 })
 
+/** The two texts of a role as they came in; a voice that was not given is empty. */
+function roleTexts(input: unknown): { name: string; voice: string } {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new ApiError('invalid_input', 'A role needs a name and a voice.')
+  const { name, voice } = input as { name?: unknown; voice?: unknown }
+  if (typeof name !== 'string') throw new ApiError('invalid_input', 'The role name is missing.')
+  if (voice === undefined || voice === null) return { name, voice: '' }
+  if (typeof voice !== 'string') throw new ApiError('invalid_input', 'The voice of the role must be text.')
+  return { name, voice }
+}
+
 /**
  * The role as it is stored: trimmed, with runs of white space (line breaks included) turned into single spaces.
  * null (or undefined) means "no role". Anything else that is not a usable role is refused.
  */
 export function parseRole(input: unknown): AccountRole | null {
   if (input === null || input === undefined) return null
-  if (typeof input !== 'object' || Array.isArray(input)) throw new ApiError('invalid_input', 'A role needs a name and a voice.')
-  const { name, voice } = input as { name?: unknown; voice?: unknown }
-  if (typeof name !== 'string') throw new ApiError('invalid_input', 'The role name is missing.')
-  if (voice !== undefined && voice !== null && typeof voice !== 'string') throw new ApiError('invalid_input', 'The voice of the role must be text.')
-  const cleanName = tidy(name)
-  const cleanVoice = tidy(typeof voice === 'string' ? voice : '')
+  const given = roleTexts(input)
+  const cleanName = tidy(given.name)
+  const cleanVoice = tidy(given.voice)
   if (hasControlCharacter(cleanName) || hasControlCharacter(cleanVoice)) throw new ApiError('invalid_input', 'The role must not contain control characters.')
   const nameLength = [...cleanName].length
   if (nameLength < 1) throw new ApiError('invalid_input', 'The role name is missing.')
@@ -41,6 +48,16 @@ export function parseRole(input: unknown): AccountRole | null {
 }
 
 export const sameRoleName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** "Use this role" must lead to a login that can be created: an idea the role rules would refuse, or that repeats a role in use, is of no use. */
+function isUsable(idea: RoleSuggestion, existing: string[]): boolean {
+  try {
+    const role = parseRole({ name: idea.name, voice: idea.voice })
+    return role !== null && !existing.some((name) => sameRoleName(name, role.name))
+  } catch {
+    return false
+  }
+}
 
 /** The AI helper this service calls (ai-help.ts); injectable so tests can script it. */
 export interface RoleHelp {
@@ -72,15 +89,7 @@ export class RoleSuggestionService {
     }
     try {
       const answered = await this.ai.suggestRoles(engine, input)
-      // "Use this role" must lead to a login that can be created: drop ideas the role rules would refuse or that repeat a role in use.
-      const usable = answered.filter((idea) => {
-        try {
-          const role = parseRole({ name: idea.name, voice: idea.voice })
-          return role !== null && !existing.some((name) => sameRoleName(name, role.name))
-        } catch {
-          return false
-        }
-      })
+      const usable = answered.filter((idea) => isUsable(idea, existing))
       this.core.log.info('accounts', `Suggested ${usable.length} role${usable.length === 1 ? '' : 's'} for ${product.name} on ${platform.label}. None is created; the owner creates the real login on the platform.`)
       return usable
     } catch (error) {

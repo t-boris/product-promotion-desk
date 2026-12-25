@@ -1,5 +1,4 @@
 import type { Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
-import { isVideoMime } from '../../shared/types'
 import type { Db } from '../../core/db/database'
 import { HttpNoAnswerError } from '../../core/net/http'
 import type {
@@ -9,7 +8,6 @@ import type {
   Clock,
   Connector,
   ConnectorContext,
-  HttpFile,
   LoginState,
   NormalizedTarget,
   PublishedRef,
@@ -19,15 +17,13 @@ import type {
   RemoteDiscussion,
   SendTicket
 } from '../../core/ports'
-import { wordsWithLink as wordsOf } from '../text'
+import { errorMessage, wordsWithLink as wordsOf } from '../text'
 import { TelegramApi, looksLikeBotToken, type TelegramAnswer, type TgChat, type TgChatMember, type TgMessage, type TgUpdate, type TgUser } from './api'
-import { TelegramStore, bodyOf, type StoredMessage } from './store'
+import { TEXT_LIMIT, sendPost, unfitToPost } from './posting'
+import { TelegramStore, bodyOf, postRecord, type StoredMessage } from './store'
 
 export const TELEGRAM_BOT_CONNECTOR_ID = 'telegram-bot'
 
-const TEXT_LIMIT = 4_096
-const CAPTION_LIMIT = 1_024
-const ALBUM_LIMIT = 10
 /** Telegram hands a bot at most this many updates per call. */
 const UPDATES_PER_CALL = 100
 /** A stop for the loop that collects updates: more than this in one reading is left for the next one. */
@@ -54,11 +50,57 @@ export function parseExternalId(id: string | null): { chatId: string; messageId:
 
 const sameWords = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
 
+type TelegramRefusal = Extract<TelegramAnswer<unknown>, { ok: false }>
+
 /** What Telegram refused, in words; a "wait" answer says how long. */
-function refusal(answer: { code: number; description: string; retryAfterSeconds: number | null }): string {
+function refusal(answer: TelegramRefusal): string {
   if (answer.code === 429) return `Telegram asks to wait${answer.retryAfterSeconds ? ` ${answer.retryAfterSeconds} seconds` : ''} before the next message. Nothing was sent.`
   return `Telegram refused it: ${answer.description}`
 }
+
+/** Why the bot's updates could not be collected. */
+function uncollected(answer: TelegramRefusal): Error {
+  if (answer.code === 409) return new Error('Telegram delivers this bot\'s messages somewhere else (a webhook is set, or another program reads them). Only one reader can receive them.')
+  if (answer.code === 401) return Object.assign(new Error('Telegram does not accept the bot token.'), { name: 'LoginRequiredError' })
+  return new Error(refusal(answer))
+}
+
+const failed = (error: string): PublishOutcome => ({ status: 'failed', error })
+
+/** A send Telegram answered with an error: one of its own side leaves it unknown whether the message was made. */
+function notMade(answer: TelegramRefusal): PublishOutcome {
+  if (answer.code >= 500) return { status: 'unknown', error: `Telegram answered with an error of its own (${answer.description}), so it is not known whether it was published.` }
+  return failed(refusal(answer))
+}
+
+const mayPost = (member: TgChatMember): boolean => member.status === 'creator' || (member.status === 'administrator' && member.can_post_messages === true)
+
+/** The channel's public name without the "@", as its address has it. */
+const publicName = (ctx: ConnectorContext): string => ctx.channel.target.replace(/^@/, '')
+
+interface MessagePlace {
+  chatId: string
+  messageId: number
+}
+
+/** Where a reply goes: a comment is answered where it stands; a post is answered under its copy in the discussion group, null when it has none. */
+function placeToAnswer(parent: StoredMessage): MessagePlace | null {
+  if (parent.kind === 'comment') return { chatId: parent.chatId, messageId: parent.messageId }
+  return parent.groupChatId && parent.groupMessageId !== null ? { chatId: parent.groupChatId, messageId: parent.groupMessageId } : null
+}
+
+/** The post a message belongs to: the one a comment stands under, or the post itself. */
+function postOf(message: StoredMessage): MessagePlace {
+  return message.kind === 'comment' ? { chatId: message.rootChatId as string, messageId: message.rootId as number } : { chatId: message.chatId, messageId: message.messageId }
+}
+
+/** What the owner does so that the bot sees the comments: the channel needs a discussion group, and the bot a place in it. */
+function wayIntoTheGroup(chat: ChatInfo): string {
+  if (!chat.linkedId) return 'The channel has no discussion group, so its posts have no comments to read. Add one in the channel\'s settings (Discussion) and add the bot to it.'
+  return 'The bot is not in the channel\'s discussion group. Add it there, and turn its group privacy off in @BotFather (/setprivacy, Disable).'
+}
+
+type CapabilityMaker = (key: CapabilityKey, status: CapabilityStatus, detail: string) => Capability
 
 interface ChatInfo {
   id: string
@@ -169,53 +211,53 @@ export class TelegramBotConnector implements Connector {
     const accountId = ctx.account.id
     const running = this.reading.get(accountId)
     if (running) return running
-    const work = (async () => {
-      for (let call = 0; call < MAX_UPDATE_CALLS; call++) {
-        const offset = Number(this.store.state(accountId, 'offset') ?? '0')
-        const updates = await api.call<TgUpdate[]>('getUpdates', { offset, limit: UPDATES_PER_CALL, timeout: 0, allowed_updates: ['channel_post', 'edited_channel_post', 'message', 'edited_message'] })
-        if (!updates.ok) {
-          if (updates.code === 409) throw new Error('Telegram delivers this bot\'s messages somewhere else (a webhook is set, or another program reads them). Only one reader can receive them.')
-          if (updates.code === 401) throw Object.assign(new Error('Telegram does not accept the bot token.'), { name: 'LoginRequiredError' })
-          throw new Error(refusal(updates))
-        }
-        for (const update of updates.result) this.store.apply(accountId, update)
-        const last = updates.result.at(-1)
-        if (last) this.store.setState(accountId, 'offset', String(last.update_id + 1))
-        if (updates.result.length < UPDATES_PER_CALL) break
-      }
-    })().finally(() => this.reading.delete(accountId))
+    const work = this.collect(accountId, api).finally(() => this.reading.delete(accountId))
     this.reading.set(accountId, work)
     return work
   }
 
+  private async collect(accountId: string, api: TelegramApi): Promise<void> {
+    for (let call = 0; call < MAX_UPDATE_CALLS; call++) {
+      const offset = Number(this.store.state(accountId, 'offset') ?? '0')
+      const updates = await api.call<TgUpdate[]>('getUpdates', { offset, limit: UPDATES_PER_CALL, timeout: 0, allowed_updates: ['channel_post', 'edited_channel_post', 'message', 'edited_message'] })
+      if (!updates.ok) throw uncollected(updates)
+      for (const update of updates.result) this.store.apply(accountId, update)
+      const last = updates.result.at(-1)
+      if (last) this.store.setState(accountId, 'offset', String(last.update_id + 1))
+      if (updates.result.length < UPDATES_PER_CALL) break
+    }
+  }
+
   async assess(ctx: ConnectorContext): Promise<Capability[]> {
     const checkedAt = ctx.clock.now().toISOString()
-    const cap = (key: CapabilityKey, status: CapabilityStatus, detail: string): Capability => ({ key, status, detail, checkedAt })
-    const all = (status: CapabilityStatus, detail: string): Capability[] =>
-      (['read_posts', 'read_comments', 'detect_changes', 'publish_post', 'publish_reply', 'verify_send', 'metrics'] as CapabilityKey[]).map((key) => cap(key, status, detail)).concat(notOffered(cap))
+    const cap: CapabilityMaker = (key, status, detail) => ({ key, status, detail, checkedAt })
     const api = await this.client(ctx)
-    if (!api) return all('needs_user', 'Save the bot token on the account\'s page first.')
+    if (!api) return sameForAll(cap, 'needs_user', 'Save the bot token on the account\'s page first.')
     const me = await api.call<TgUser>('getMe')
-    if (!me.ok) return all('needs_user', me.code === 401 ? 'Telegram does not accept the bot token. Save a new one on the account\'s page.' : refusal(me))
+    if (!me.ok) return sameForAll(cap, 'needs_user', me.code === 401 ? 'Telegram does not accept the bot token. Save a new one on the account\'s page.' : refusal(me))
     let chat: ChatInfo
     try {
       chat = await this.chat(ctx, api, true)
     } catch (error) {
-      return all('needs_user', error instanceof Error ? error.message : String(error))
+      return sameForAll(cap, 'needs_user', errorMessage(error))
     }
-    const member = await api.call<TgChatMember>('getChatMember', { chat_id: chat.id, user_id: me.result.id })
-    const posts = member.ok && (member.result.status === 'creator' || (member.result.status === 'administrator' && member.result.can_post_messages === true))
-    const inGroup = chat.linkedId ? await api.call<TgChatMember>('getChatMember', { chat_id: chat.linkedId, user_id: me.result.id }) : null
+    return this.assessRights(api, chat, me.result.id, cap)
+  }
+
+  /** What the bot may do in the channel and in its discussion group, as Telegram says of the bot as a member of each. */
+  private async assessRights(api: TelegramApi, chat: ChatInfo, botId: number, cap: CapabilityMaker): Promise<Capability[]> {
+    const member = await api.call<TgChatMember>('getChatMember', { chat_id: chat.id, user_id: botId })
+    const posts = member.ok && mayPost(member.result)
+    const inGroup = chat.linkedId ? await api.call<TgChatMember>('getChatMember', { chat_id: chat.linkedId, user_id: botId }) : null
     const talks = inGroup?.ok === true && !['left', 'kicked'].includes(inGroup.result.status)
-    const noTalk = !chat.linkedId
-      ? 'The channel has no discussion group, so its posts have no comments to read. Add one in the channel\'s settings (Discussion) and add the bot to it.'
-      : 'The bot is not in the channel\'s discussion group. Add it there, and turn its group privacy off in @BotFather (/setprivacy, Disable).'
+    /** Reading comments and answering them both need the bot in the discussion group. */
+    const talk = (key: CapabilityKey, detail: string): Capability => (talks ? cap(key, 'verified', detail) : cap(key, 'needs_user', wayIntoTheGroup(chat)))
     return [
       cap('read_posts', 'verified', 'Posts made from now on are read as Telegram delivers them to the bot. Older posts are not available to a bot.'),
-      cap('read_comments', talks ? 'verified' : 'needs_user', talks ? 'Comments are read from the discussion group as they arrive. What waits uncollected for more than 24 hours is lost: keep the app running.' : noTalk),
+      talk('read_comments', 'Comments are read from the discussion group as they arrive. What waits uncollected for more than 24 hours is lost: keep the app running.'),
       cap('detect_changes', 'verified', 'New posts and comments arrive by themselves.'),
       cap('publish_post', posts ? 'verified' : 'needs_user', posts ? 'The bot is an administrator and may post.' : 'Make the bot an administrator of the channel with the right to post messages.'),
-      cap('publish_reply', talks ? 'verified' : 'needs_user', talks ? 'The bot answers inside the post\'s thread in the discussion group.' : noTalk),
+      talk('publish_reply', 'The bot answers inside the post\'s thread in the discussion group.'),
       cap('verify_send', 'verified', 'Telegram returns the message it made.'),
       cap('metrics', 'verified', 'The number of subscribers. Views of a post are not given to a bot.'),
       ...notOffered(cap)
@@ -223,7 +265,7 @@ export class TelegramBotConnector implements Connector {
   }
 
   private discussion(ctx: ConnectorContext, post: StoredMessage): RemoteDiscussion {
-    const name = ctx.channel.target.replace(/^@/, '')
+    const name = publicName(ctx)
     const postId = externalIdOf(post.chatId, post.messageId)
     const comments: RemoteComment[] = this.store.comments(ctx.account.id, post.chatId, post.messageId).map((c) => ({
       externalId: externalIdOf(c.chatId, c.messageId),
@@ -271,68 +313,56 @@ export class TelegramBotConnector implements Connector {
   async publish(ctx: ConnectorContext, ticket: SendTicket, request: PublishRequest): Promise<PublishOutcome> {
     ctx.tickets.assertValid(ticket, { accountId: ctx.account.id, destination: request.destination })
     const api = await this.client(ctx)
-    if (!api) return { status: 'failed', error: 'No bot token is saved for this account. Nothing was sent.' }
+    if (!api) return failed('No bot token is saved for this account. Nothing was sent.')
     const words = wordsOf(request)
     try {
       return request.kind === 'reply' ? await this.reply(ctx, api, request, words) : await this.post(ctx, api, request, words)
     } catch (error) {
       // No answer at all: Telegram may or may not have made the message.
       if (error instanceof HttpNoAnswerError) return { status: 'unknown', error: `Telegram did not answer (${error.message}), so it is not known whether it was published.` }
-      return { status: 'failed', error: error instanceof Error ? error.message : String(error) }
+      return failed(errorMessage(error))
     }
   }
 
   private async post(ctx: ConnectorContext, api: TelegramApi, request: PublishRequest, words: string): Promise<PublishOutcome> {
-    const files = request.attachments
-    const chatId = ctx.channel.target
-    if (files.length === 0 && !words) return { status: 'failed', error: 'The post is empty. Nothing was sent.' }
-    if (files.length === 0 && [...words].length > TEXT_LIMIT) return { status: 'failed', error: `Telegram takes at most ${TEXT_LIMIT} characters in a message. Nothing was sent.` }
-    if (files.length > 0 && [...words].length > CAPTION_LIMIT) return { status: 'failed', error: `Telegram takes at most ${CAPTION_LIMIT} characters with a picture or a video. Nothing was sent.` }
-    if (files.length > ALBUM_LIMIT) return { status: 'failed', error: `Telegram takes at most ${ALBUM_LIMIT} pictures or videos in one post. Nothing was sent.` }
-
-    let answer: TelegramAnswer<TgMessage | TgMessage[]>
-    if (files.length === 0) {
-      answer = await api.call<TgMessage>('sendMessage', { chat_id: chatId, text: words })
-    } else if (files.length === 1) {
-      const file = files[0]!
-      const video = isVideoMime(file.mime)
-      const part: HttpFile = { path: file.path, name: file.name, mime: file.mime }
-      // The cover the owner chose for the video goes with it as a picture (`cover` of sendVideo); with none, Telegram shows the first frame.
-      const cover = video && request.videoCover ? request.videoCover.picture : null
-      const coverPart: Record<string, HttpFile> = cover ? { cover: { path: cover.path, name: cover.name, mime: cover.mime } } : {}
-      answer = await api.upload<TgMessage>(video ? 'sendVideo' : 'sendPhoto', { chat_id: chatId, ...(words ? { caption: words } : {}), [video ? 'video' : 'photo']: part, ...coverPart })
-    } else {
-      const form: Record<string, string | HttpFile> = { chat_id: chatId }
-      const media = files.map((file, index) => {
-        form[`file${index}`] = { path: file.path, name: file.name, mime: file.mime }
-        return { type: isVideoMime(file.mime) ? 'video' : 'photo', media: `attach://file${index}`, ...(index === 0 && words ? { caption: words } : {}) }
-      })
-      form.media = JSON.stringify(media)
-      answer = await api.upload<TgMessage[]>('sendMediaGroup', form)
-    }
-    if (!answer.ok) return answer.code >= 500 ? { status: 'unknown', error: `Telegram answered with an error of its own (${answer.description}), so it is not known whether it was published.` } : { status: 'failed', error: refusal(answer) }
+    const unfit = unfitToPost(request.attachments, words)
+    if (unfit) return failed(unfit)
+    const answer = await sendPost(api, ctx.channel.target, request, words)
+    if (!answer.ok) return notMade(answer)
     const made = Array.isArray(answer.result) ? answer.result[0] : answer.result
     if (!made) return { status: 'unknown', error: 'Telegram accepted the post and returned no message, so it is not known whether it was published.' }
+    const chatId = String(made.chat.id)
     // The bot is not sent its own posts: this is the only record of the one it just made.
-    this.store.put(ctx.account.id, { chatId: String(made.chat.id), messageId: made.message_id, kind: 'post', rootChatId: null, rootId: null, parentId: null, groupChatId: null, groupMessageId: null, author: ctx.account.identity ?? '', body: words || bodyOf(made), postedAt: new Date(made.date * 1000).toISOString() })
-    return { status: 'confirmed', url: `https://t.me/${chatId.replace(/^@/, '')}/${made.message_id}`, externalId: externalIdOf(String(made.chat.id), made.message_id) }
+    this.store.put(ctx.account.id, { ...postRecord(chatId, made.message_id), author: ctx.account.identity ?? '', body: words || bodyOf(made), postedAt: new Date(made.date * 1000).toISOString() })
+    return { status: 'confirmed', url: `https://t.me/${publicName(ctx)}/${made.message_id}`, externalId: externalIdOf(chatId, made.message_id) }
   }
 
   private async reply(ctx: ConnectorContext, api: TelegramApi, request: PublishRequest, words: string): Promise<PublishOutcome> {
-    if (request.attachments.length > 0) return { status: 'failed', error: 'A reply through the bot carries words only. Take the picture off, or answer in Telegram yourself. Nothing was sent.' }
-    if (!words) return { status: 'failed', error: 'The reply is empty. Nothing was sent.' }
-    if ([...words].length > TEXT_LIMIT) return { status: 'failed', error: `Telegram takes at most ${TEXT_LIMIT} characters in a message. Nothing was sent.` }
+    if (request.attachments.length > 0) return failed('A reply through the bot carries words only. Take the picture off, or answer in Telegram yourself. Nothing was sent.')
+    if (!words) return failed('The reply is empty. Nothing was sent.')
+    if ([...words].length > TEXT_LIMIT) return failed(`Telegram takes at most ${TEXT_LIMIT} characters in a message. Nothing was sent.`)
     const ref = parseExternalId(request.parentExternalId)
     const parent = ref ? this.store.get(ctx.account.id, ref.chatId, ref.messageId) : null
-    if (!parent) return { status: 'failed', error: 'The message this reply answers is not among those Telegram delivered to the bot. Nothing was sent.' }
-    // A comment is answered where it stands; a post is answered under its copy in the discussion group.
-    const target = parent.kind === 'comment' ? { chatId: parent.chatId, messageId: parent.messageId } : parent.groupChatId && parent.groupMessageId !== null ? { chatId: parent.groupChatId, messageId: parent.groupMessageId } : null
-    if (!target) return { status: 'failed', error: 'This post has no thread in a discussion group that the bot is in, so there is nowhere to answer. Nothing was sent.' }
+    if (!parent) return failed('The message this reply answers is not among those Telegram delivered to the bot. Nothing was sent.')
+    const target = placeToAnswer(parent)
+    if (!target) return failed('This post has no thread in a discussion group that the bot is in, so there is nowhere to answer. Nothing was sent.')
     const answer = await api.call<TgMessage>('sendMessage', { chat_id: target.chatId, text: words, reply_parameters: { message_id: target.messageId } })
-    if (!answer.ok) return answer.code >= 500 ? { status: 'unknown', error: `Telegram answered with an error of its own (${answer.description}), so it is not known whether it was published.` } : { status: 'failed', error: refusal(answer) }
-    const root = parent.kind === 'comment' ? { chatId: parent.rootChatId as string, messageId: parent.rootId as number } : { chatId: parent.chatId, messageId: parent.messageId }
-    this.store.put(ctx.account.id, { chatId: target.chatId, messageId: answer.result.message_id, kind: 'comment', rootChatId: root.chatId, rootId: root.messageId, parentId: parent.kind === 'comment' ? parent.messageId : null, groupChatId: null, groupMessageId: null, author: ctx.account.identity ?? '', body: words, postedAt: new Date(answer.result.date * 1000).toISOString() })
-    return { status: 'confirmed', url: `https://t.me/${ctx.channel.target.replace(/^@/, '')}/${root.messageId}?comment=${answer.result.message_id}`, externalId: externalIdOf(target.chatId, answer.result.message_id) }
+    if (!answer.ok) return notMade(answer)
+    const root = postOf(parent)
+    this.store.put(ctx.account.id, {
+      chatId: target.chatId,
+      messageId: answer.result.message_id,
+      kind: 'comment',
+      rootChatId: root.chatId,
+      rootId: root.messageId,
+      parentId: parent.kind === 'comment' ? parent.messageId : null,
+      groupChatId: null,
+      groupMessageId: null,
+      author: ctx.account.identity ?? '',
+      body: words,
+      postedAt: new Date(answer.result.date * 1000).toISOString()
+    })
+    return { status: 'confirmed', url: `https://t.me/${publicName(ctx)}/${root.messageId}?comment=${answer.result.message_id}`, externalId: externalIdOf(target.chatId, answer.result.message_id) }
   }
 
   /**
@@ -346,7 +376,7 @@ export class TelegramBotConnector implements Connector {
     await this.sync(ctx, api)
     const floor = (request.attemptedAt ? Date.parse(request.attemptedAt) : 0) - CLOCK_SKEW_MS
     const fresh = (m: StoredMessage): boolean => m.postedAt !== null && Date.parse(m.postedAt) >= floor && sameWords(m.body, wordsOf(request))
-    const name = ctx.channel.target.replace(/^@/, '')
+    const name = publicName(ctx)
     if (request.kind === 'post') {
       const hit = this.store.posts(ctx.account.id, chat.id, 50).filter(fresh).at(-1)
       if (hit) return { url: `https://t.me/${name}/${hit.messageId}`, externalId: externalIdOf(hit.chatId, hit.messageId) }
@@ -357,6 +387,12 @@ export class TelegramBotConnector implements Connector {
 }
 
 /** What a bot has no way to do: said, not left out, so the channel's card shows it. */
-function notOffered(cap: (key: CapabilityKey, status: CapabilityStatus, detail: string) => Capability): Capability[] {
+function notOffered(cap: CapabilityMaker): Capability[] {
   return [cap('membership', 'unavailable', 'A bot is added to a channel by its owner.'), cap('read_inbox', 'unavailable', 'Comments arrive as comments of the channel\'s posts.')]
+}
+
+/** The same answer for everything a bot could do: nothing could be tried. */
+function sameForAll(cap: CapabilityMaker, status: CapabilityStatus, detail: string): Capability[] {
+  const keys: CapabilityKey[] = ['read_posts', 'read_comments', 'detect_changes', 'publish_post', 'publish_reply', 'verify_send', 'metrics']
+  return keys.map((key) => cap(key, status, detail)).concat(notOffered(cap))
 }

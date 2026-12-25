@@ -135,23 +135,29 @@ export function addressMeans(address: string): ConsequenceKind | null {
 const TEXT_FIELD = /^(?:textarea|textbox|searchbox|input:(?:text|search|url|email|tel|number|password))$/
 const LISTED = /^(?:option|tab|checkbox|radio|combobox|select|switch|input:(?:checkbox|radio|date|time|datetime-local|month|week|range|color))$/
 
+/** What following a link does: ending something counts whatever else its name says, then the address itself, then the name. */
+function linkMeans(href: string, names: string[], said: ConsequenceKind | null): ConsequenceKind | null {
+  if (names.some((name) => ENDS_SOMETHING.test(plain(name).replace(HARMLESS_PHRASE, ' ')))) return said ?? 'submit'
+  return addressMeans(href) ?? said
+}
+
+/** What a button does whose name says nothing of it: it sends its form, unless it only helps to fill it. */
+function buttonMeans(control: ControlFacts, names: string[]): ConsequenceKind | null {
+  if (control.submits) return 'submit'
+  // Without a name, what the page's code calls it is all there is ("btn-checkout").
+  if (names.length === 0) return nameMeans(control.hint.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '))
+  if (control.form !== 'other') return null
+  return names.every((name) => HELPS_TO_FILL.test(plain(name))) ? null : 'submit'
+}
+
 /** What pressing the control does that the owner must allow; null when it is only a look, a step in a calendar, a search or a way to another page. */
 export function pressMeans(control: ControlFacts): ConsequenceKind | null {
   if (TEXT_FIELD.test(control.role)) return null
   const names = control.names.filter((name) => plain(name) !== '')
   const strict = control.href !== null || LISTED.test(control.role)
   const said = names.map((name) => nameMeans(name, strict)).find((kind) => kind !== null) ?? null
-  if (control.href !== null) {
-    if (names.some((name) => ENDS_SOMETHING.test(plain(name).replace(HARMLESS_PHRASE, ' ')))) return said ?? 'submit'
-    return addressMeans(control.href) ?? said
-  }
+  if (control.href !== null) return linkMeans(control.href, names, said)
   if (LISTED.test(control.role)) return said
   if (control.form === 'search') return said === 'delete' || said === 'buy' ? said : null
-  if (said) return said
-  if (control.submits) return 'submit'
-  // Without a name, what the page's code calls it is all there is ("btn-checkout").
-  const hinted = names.length === 0 ? nameMeans(control.hint.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')) : null
-  if (hinted) return hinted
-  if (control.form === 'other') return names.length > 0 && names.every((name) => HELPS_TO_FILL.test(plain(name))) ? null : names.length === 0 ? null : 'submit'
-  return null
+  return said ?? buttonMeans(control, names)
 }

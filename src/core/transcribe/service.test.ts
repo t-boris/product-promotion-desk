@@ -90,9 +90,9 @@ function start(options: { model?: boolean; binary?: string | null; decoder?: Sou
     writeFileSync(join(dataDir, 'models', 'speech.bin'), SPEECH_BYTES)
     writeFileSync(join(dataDir, 'models', 'vad.bin'), VAD_BYTES)
   }
-  world = makeWorld({
-    deps: { dataDir, speechModelFiles: FILES, ...(options.tools === false ? {} : { transcription: { binary: options.binary === undefined ? '/app/bin/whisper-cli' : options.binary, run: programs.run, decoder: options.decoder } }) }
-  })
+  const binary = options.binary === undefined ? '/app/bin/whisper-cli' : options.binary
+  const tools = options.tools === false ? {} : { transcription: { binary, run: programs.run, decoder: options.decoder } }
+  world = makeWorld({ deps: { dataDir, speechModelFiles: FILES, ...tools } })
   return world.core.services.transcription as TranscriptionService
 }
 
@@ -101,7 +101,7 @@ async function recording(name = 'talk.mp4'): Promise<MediaItem> {
   made += 1
   const source = join(dataDir, `source-${made}.mp4`)
   writeFileSync(source, mp4Bytes(`r${made}`))
-  return world.core.services.media!.addFile(world.product.id, source, name, 'picked', '')
+  return world.core.services.media!.addFile(source, { productId: world.product.id, name, origin: 'picked', description: '' })
 }
 const stateOf = (service: TranscriptionService, id: string): string | undefined => service.get(id)?.state
 const call = <M extends Parameters<World['core']['router']['call']>[0]>(method: M, args: Parameters<typeof world.core.router.call<M>>[1]) => world.core.router.call(method, args)
@@ -122,7 +122,7 @@ describe('where transcription is possible', () => {
 
   it('takes a video or an audio file only', async () => {
     const service = start()
-    const item = await world.core.services.media!.addFile(world.product.id, join(__dirname, '..', '..', 'ai', 'fixtures', 'words.png'), 'p.png', 'picked', '')
+    const item = await world.core.services.media!.addFile(join(__dirname, '..', '..', 'ai', 'fixtures', 'words.png'), { productId: world.product.id, name: 'p.png', origin: 'picked', description: '' })
     expect(() => service.request({ mediaId: item.id })).toThrow(/Only an audio file or a video/)
     expect(() => service.request({ mediaId: 'nothing' })).toThrow(/not found/i)
   })

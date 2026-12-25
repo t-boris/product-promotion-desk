@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FeedAnalysisView, FeedPeriod, FeedTheme, Id } from '../../../../shared/types'
+import type { FeedAnalysisView, FeedPeriod, FeedQuestion, FeedTheme, Id } from '../../../../shared/types'
 import { AiProgressPanel } from '../../AiProgress'
 import { call, useAction, useQuery } from '../../hooks'
 import { Button, ErrorNote, Hint, SegmentedControl, formatTime } from '../../ui'
@@ -11,6 +11,8 @@ export interface FeedFocus {
   label: string
   ids: ReadonlySet<Id>
 }
+
+const themeFocus = (theme: FeedTheme): FeedFocus => ({ label: theme.name, ids: new Set(theme.postIds) })
 
 /** How many themes are listed before "Show all": the card sits above the stream and must not push it off the screen. */
 const THEMES_SHOWN = 4
@@ -57,6 +59,30 @@ function Theme({ theme, rank, widest, compared, onShow }: { theme: FeedTheme; ra
   )
 }
 
+/** The questions of the posts that nobody answered, folded; each opens its post in the stream. */
+function UnansweredQuestions({ questions, onFocus }: { questions: readonly FeedQuestion[]; onFocus: (focus: FeedFocus) => void }) {
+  if (questions.length === 0) return null
+  return (
+    <details className="feed-questions" data-testid="feed-questions">
+      <summary>Questions nobody answered ({questions.length})</summary>
+      <ul>
+        {questions.map((q) => (
+          <li key={q.postId} data-testid="feed-question">
+            <span>{q.question}</span>
+            <span className="muted small">
+              {' '}
+              {q.channel} · {q.title}
+            </span>{' '}
+            <Button variant="secondary" onClick={() => onFocus({ label: q.question, ids: new Set([q.postId]) })} data-testid="feed-question-show">
+              Show the post
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 /** What an analysis says: when it was made and from what, the AI's summary, the themes with their numbers, the questions nobody answered. */
 export function AnalysisBody({
   view,
@@ -91,7 +117,7 @@ export function AnalysisBody({
       )}
       <ol className="feed-themes" data-testid="feed-themes">
         {themes.map((theme, index) => (
-          <Theme key={theme.id} theme={theme} rank={index + 1} widest={widest} compared={view.compared} onShow={(t) => onFocus({ label: t.name, ids: new Set(t.postIds) })} />
+          <Theme key={theme.id} theme={theme} rank={index + 1} widest={widest} compared={view.compared} onShow={(t) => onFocus(themeFocus(t))} />
         ))}
       </ol>
       {view.themes.length > THEMES_SHOWN && (
@@ -99,31 +125,18 @@ export function AnalysisBody({
           {all ? 'Show fewer themes' : `Show all ${view.themes.length} themes`}
         </Button>
       )}
-      {view.questions.length > 0 && (
-        <details className="feed-questions" data-testid="feed-questions">
-          <summary>Questions nobody answered ({view.questions.length})</summary>
-          <ul>
-            {view.questions.map((q) => (
-              <li key={q.postId} data-testid="feed-question">
-                <span>{q.question}</span>
-                <span className="muted small">
-                  {' '}
-                  {q.channel} · {q.title}
-                </span>{' '}
-                <Button variant="secondary" onClick={() => onFocus({ label: q.question, ids: new Set([q.postId]) })} data-testid="feed-question-show">
-                  Show the post
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <UnansweredQuestions questions={view.questions} onFocus={onFocus} />
       <p className="muted small">The AI names the themes and puts the posts in them. Posts, comments and scores are counted by the application from what the sites show; Instagram and Threads show none.</p>
     </>
   )
 }
 
 type AnalysisTab = 'themes' | 'tags'
+
+const TAB_OPTIONS: { value: AnalysisTab; label: string }[] = [
+  { value: 'themes', label: 'Themes' },
+  { value: 'tags', label: 'Tags' }
+]
 
 /** How many themes the compact card of the right rail lists: the full analysis has the rest. */
 const RAIL_THEMES = 3
@@ -144,7 +157,7 @@ export function RailBody({ view, stale, onFocus }: { view: FeedAnalysisView; sta
             <button
               type="button"
               className="feed-rail-theme"
-              onClick={() => onFocus({ label: theme.name, ids: new Set(theme.postIds) })}
+              onClick={() => onFocus(themeFocus(theme))}
               disabled={theme.postIds.length === 0}
               title="Show these posts"
               data-testid="feed-rail-theme"
@@ -174,21 +187,70 @@ export function RailBody({ view, stale, onFocus }: { view: FeedAnalysisView; sta
   )
 }
 
-/**
- * "What is going on in your channels": the AI's reading of the posts the Feed holds for a period: the themes they raise, with how many posts, comments and score
- * each has (counted by the application, not by the AI), what grows, and the questions nobody answered. Opening a theme narrows the stream below to its posts.
- * The other tab, Tags, lists the short tags the AI gave the posts, counted the same way, each a way to narrow the stream to its posts.
- * Nothing here posts or sends anything, and the AI uses no browser for it.
- */
-export function FeedAnalysisCard({
-  productId,
-  channelId,
-  onFocus,
-  pickedTags,
-  onTag,
-  compact = false,
-  onOpenFull
-}: {
+/** The analysis of a period as it is kept, and the press that makes it again. */
+function useFeedAnalysis(productId: Id, channelId: Id | null, days: FeedPeriod) {
+  const analysis = useQuery('feed.analysis', { productId, channelId, days }, ['opportunities'])
+  const [analyze, running] = useAction(async () => {
+    const made = await call('feed.analyze', { productId, channelId, days })
+    analysis.reload()
+    return made
+  })
+  return { view: analysis.data ?? null, busy: running.busy, error: running.error, analyze: (): void => void analyze() }
+}
+
+type FeedAnalysis = ReturnType<typeof useFeedAnalysis>
+
+function AnalysisHeading({ channelId }: { channelId: Id | null }) {
+  return (
+    <div className="feed-analysis-heading">
+      <span className="feed-analysis-eyebrow" data-testid="feed-analysis-eyebrow">
+        Analysis of the feed
+      </span>
+      <h3 className="feed-analysis-title">{channelId === null ? 'What is going on in your channels' : 'What is going on in this channel'}</h3>
+    </div>
+  )
+}
+
+function PeriodPicker({ days, onDays }: { days: FeedPeriod; onDays: (days: FeedPeriod) => void }) {
+  return (
+    <SegmentedControl
+      label="Period"
+      name="feed-analysis-period"
+      testIdPrefix="feed-analysis-period"
+      options={PERIOD_OPTIONS.map((p) => ({ value: String(p.value), label: p.label }))}
+      value={String(days)}
+      onChange={(value) => onDays(Number(value) as FeedPeriod)}
+    />
+  )
+}
+
+function AnalyzeButton({ analysis }: { analysis: FeedAnalysis }) {
+  const { view, busy, analyze } = analysis
+  const label = view === null ? 'Analyze the feed' : 'Analyze again'
+  return (
+    <Button variant={view === null ? 'primary' : 'secondary'} onClick={analyze} disabled={busy} data-testid="feed-analysis-run">
+      {busy ? 'Analyzing…' : label}
+    </Button>
+  )
+}
+
+/** What stands over the analysis: the AI at work, why it failed, or what an analysis would say while there is none. */
+function AnalysisProgress({ analysis, productId, days }: { analysis: FeedAnalysis; productId: Id; days: FeedPeriod }) {
+  const { view, busy, error } = analysis
+  return (
+    <>
+      {busy && <AiProgressPanel subject={productId} />}
+      <ErrorNote error={error} />
+      {view === null && !busy && (
+        <p className="muted small" data-testid="feed-analysis-empty">
+          {introWords(days)}
+        </p>
+      )}
+    </>
+  )
+}
+
+interface FeedAnalysisCardProps {
   productId: Id
   channelId: Id | null
   onFocus: (focus: FeedFocus | null) => void
@@ -198,112 +260,72 @@ export function FeedAnalysisCard({
   /** The card of the Feed's right rail: the summary and the top themes, with "Open full analysis" (`onOpenFull`) in place of the tabs, the other themes and the questions. */
   compact?: boolean
   onOpenFull?: () => void
-}) {
+}
+
+/**
+ * "What is going on in your channels": the AI's reading of the posts the Feed holds for a period: the themes they raise, with how many posts, comments and score
+ * each has (counted by the application, not by the AI), what grows, and the questions nobody answered. Opening a theme narrows the stream below to its posts.
+ * The other tab, Tags, lists the short tags the AI gave the posts, counted the same way, each a way to narrow the stream to its posts.
+ * Nothing here posts or sends anything, and the AI uses no browser for it.
+ */
+export function FeedAnalysisCard({ compact = false, ...props }: FeedAnalysisCardProps) {
+  return compact ? <RailAnalysis {...props} /> : <FullAnalysis {...props} />
+}
+
+function RailAnalysis({ productId, channelId, onFocus, onOpenFull }: Pick<FeedAnalysisCardProps, 'productId' | 'channelId' | 'onFocus' | 'onOpenFull'>) {
+  const [days, setDays] = useState<FeedPeriod>(7)
+  const analysis = useFeedAnalysis(productId, channelId, days)
+  const { view, busy } = analysis
+  const pickDays = (next: FeedPeriod): void => {
+    setDays(next)
+    onFocus(null)
+  }
+  return (
+    <section className="feed-analysis compact" data-testid="feed-analysis-rail" aria-label="What is going on in your channels">
+      <header className="feed-analysis-head">
+        <AnalysisHeading channelId={channelId} />
+      </header>
+      <div className="feed-rail-tools">
+        <PeriodPicker days={days} onDays={pickDays} />
+        <AnalyzeButton analysis={analysis} />
+      </div>
+      <AnalysisProgress analysis={analysis} productId={productId} days={days} />
+      {view !== null && <RailBody view={view} stale={view.stale && !busy} onFocus={onFocus} />}
+      <Button variant="secondary" onClick={onOpenFull} data-testid="feed-analysis-open-full">
+        Open full analysis
+      </Button>
+    </section>
+  )
+}
+
+function FullAnalysis({ productId, channelId, onFocus, pickedTags, onTag }: Omit<FeedAnalysisCardProps, 'compact' | 'onOpenFull'>) {
   const [days, setDays] = useState<FeedPeriod>(7)
   const [all, setAll] = useState(false)
   const [tab, setTab] = useState<AnalysisTab>('themes')
-  const analysis = useQuery('feed.analysis', { productId, channelId, days }, ['opportunities'])
-  const [analyze, running] = useAction(async () => {
-    const made = await call('feed.analyze', { productId, channelId, days })
-    analysis.reload()
-    return made
-  })
-  const view = analysis.data ?? null
-  if (compact) {
-    return (
-      <section className="feed-analysis compact" data-testid="feed-analysis-rail" aria-label="What is going on in your channels">
-        <header className="feed-analysis-head">
-          <div className="feed-analysis-heading">
-            <span className="feed-analysis-eyebrow" data-testid="feed-analysis-eyebrow">
-              Analysis of the feed
-            </span>
-            <h3 className="feed-analysis-title">{channelId === null ? 'What is going on in your channels' : 'What is going on in this channel'}</h3>
-          </div>
-        </header>
-        <div className="feed-rail-tools">
-          <SegmentedControl
-            label="Period"
-            name="feed-analysis-period"
-            testIdPrefix="feed-analysis-period"
-            options={PERIOD_OPTIONS.map((p) => ({ value: String(p.value), label: p.label }))}
-            value={String(days)}
-            onChange={(value) => {
-              setDays(Number(value) as FeedPeriod)
-              onFocus(null)
-            }}
-          />
-          <Button variant={view === null ? 'primary' : 'secondary'} onClick={() => void analyze()} disabled={running.busy} data-testid="feed-analysis-run">
-            {running.busy ? 'Analyzing…' : view === null ? 'Analyze the feed' : 'Analyze again'}
-          </Button>
-        </div>
-        {running.busy && <AiProgressPanel subject={productId} />}
-        <ErrorNote error={running.error} />
-        {view === null && !running.busy && (
-          <p className="muted small" data-testid="feed-analysis-empty">
-            {introWords(days)}
-          </p>
-        )}
-        {view !== null && <RailBody view={view} stale={view.stale && !running.busy} onFocus={onFocus} />}
-        <Button variant="secondary" onClick={onOpenFull} data-testid="feed-analysis-open-full">
-          Open full analysis
-        </Button>
-      </section>
-    )
+  const analysis = useFeedAnalysis(productId, channelId, days)
+  const { view, busy } = analysis
+  const pickTab = (next: AnalysisTab): void => {
+    setTab(next)
+    setAll(false)
+  }
+  const pickDays = (next: FeedPeriod): void => {
+    setDays(next)
+    setAll(false)
+    onFocus(null)
   }
   return (
     <section className="feed-analysis" data-testid="feed-analysis" aria-label="What is going on in your channels">
       <header className="feed-analysis-head">
-        <div className="feed-analysis-heading">
-          <span className="feed-analysis-eyebrow" data-testid="feed-analysis-eyebrow">
-            Analysis of the feed
-          </span>
-          <h3 className="feed-analysis-title">{channelId === null ? 'What is going on in your channels' : 'What is going on in this channel'}</h3>
-        </div>
-        <SegmentedControl<AnalysisTab>
-          label="What to show"
-          name="feed-analysis-tab"
-          testIdPrefix="feed-analysis-tab-"
-          options={[
-            { value: 'themes', label: 'Themes' },
-            { value: 'tags', label: 'Tags' }
-          ]}
-          value={tab}
-          onChange={(value) => {
-            setTab(value)
-            setAll(false)
-          }}
-        />
-        <SegmentedControl
-          label="Period"
-          name="feed-analysis-period"
-          testIdPrefix="feed-analysis-period"
-          options={PERIOD_OPTIONS.map((p) => ({ value: String(p.value), label: p.label }))}
-          value={String(days)}
-          onChange={(value) => {
-            setDays(Number(value) as FeedPeriod)
-            setAll(false)
-            onFocus(null)
-          }}
-        />
-        {tab === 'themes' && (
-          <Button variant={view === null ? 'primary' : 'secondary'} onClick={() => void analyze()} disabled={running.busy} data-testid="feed-analysis-run">
-            {running.busy ? 'Analyzing…' : view === null ? 'Analyze the feed' : 'Analyze again'}
-          </Button>
-        )}
+        <AnalysisHeading channelId={channelId} />
+        <SegmentedControl<AnalysisTab> label="What to show" name="feed-analysis-tab" testIdPrefix="feed-analysis-tab-" options={TAB_OPTIONS} value={tab} onChange={pickTab} />
+        <PeriodPicker days={days} onDays={pickDays} />
+        {tab === 'themes' && <AnalyzeButton analysis={analysis} />}
       </header>
 
       {tab === 'themes' && (
         <>
-          {running.busy && <AiProgressPanel subject={productId} />}
-          <ErrorNote error={running.error} />
-
-          {view === null && !running.busy && (
-            <p className="muted small" data-testid="feed-analysis-empty">
-              {introWords(days)}
-            </p>
-          )}
-
-          {view !== null && <AnalysisBody view={view} stale={view.stale && !running.busy} all={all} setAll={setAll} onFocus={onFocus} />}
+          <AnalysisProgress analysis={analysis} productId={productId} days={days} />
+          {view !== null && <AnalysisBody view={view} stale={view.stale && !busy} all={all} setAll={setAll} onFocus={onFocus} />}
         </>
       )}
 

@@ -5,6 +5,7 @@ import type {
 import { call, useAction, useQuery } from '../../hooks'
 import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
 import { ResearchAddressLink, studyStoppedReason } from './labels'
+import { useQuestionDraft, type QuestionDraft } from './question-draft'
 
 export function QuestionsPanel({ study }: { study: ResearchStudy }) {
   const ref = { productId: study.productId, studyId: study.id }
@@ -83,67 +84,36 @@ function ProposedQuestions({ proposals, disabled, onUse }: {
   )
 }
 
-function DraftEditor({ study, view, reload, proposals }: {
-  study: ResearchStudy; view: ResearchQuestionsView; reload: () => void; proposals: ExpansionView['proposals']
-}) {
-  const ref = { productId: study.productId, studyId: study.id }
-  const latest = view.drafts[0]
-  const current = latest && !latest.rejectedAt && latest.questionVersion === study.version ? latest : undefined
-  const [key, setKey] = useState(current?.target.key ?? '')
-  const [title, setTitle] = useState(current?.title ?? view.suggestion.title)
-  const [text, setText] = useState(current?.text ?? view.suggestion.text)
-  const [disclosure, setDisclosure] = useState(current?.target.disclosure ?? "")
-  const target = view.targets.find((choice) => choice.key === key)
-  const selectTarget = (nextKey: string) => {
-    const previous = target?.suggestion ?? view.suggestion
-    const next = view.targets.find((choice) => choice.key === nextKey)?.suggestion ?? view.suggestion
-    // Once saved or edited, the draft remains the owner's text.
-    if (!current && title === previous.title) setTitle(next.title)
-    if (!current && text === previous.text) setText(next.text)
-    setDisclosure(view.targets.find((choice) => choice.key === nextKey)?.disclosure ?? "")
-    setKey(nextKey)
-  }
-  const effectiveDisclosure = target?.disclosureRequired ? disclosure.trim() : target?.disclosure ?? ""
-  const unchanged = !!current && current.target.key === key && current.title === title.trim() && current.text === text.trim() && current.target.disclosure === effectiveDisclosure
-  const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
-    if (operation === 'save') {
-      if (!target) return
-      await call('research.questions.save', {
-        ...ref, questionVersion: study.version, expectedDraftId: latest?.id ?? null,
-        draft: { channelId: target.channelId, targetKey: target.key, title, text, ...(target.disclosureRequired ? { disclosure } : {}) }
-      })
-    } else if (operation === 'review' && current) {
-      await call('research.questions.review', { ...ref, draftId: current.id })
-    } else if (operation === 'reject' && latest) {
-      await call('research.questions.reject', { ...ref, draftId: latest.id })
-    }
-    reload()
-  })
-  const busy = action.busy
-  const missing = !target ? 'Choose a community and account' : !title.trim() ? 'Enter a title.' : !text.trim() ? 'Enter the question text.' :
-    !effectiveDisclosure ? 'Write your affiliation disclosure in the channel language.' : null
-  const saveReason = missing ?? (unchanged ? 'No changes to save.' : null)
-  const reviewReason = missing ?? (!unchanged ? 'Save a draft version before marking it reviewed.' : current?.review && !current.review.invalidatedAt ? 'This version is already reviewed locally.' : null)
+function DisclosureField({ target, value, onChange }: { target: ResearchDraftTarget; value: string; onChange: (value: string) => void }) {
   return (
-    <Card title="Research question draft" actions={current && !unchanged ? <Badge tone="warn">Unsaved edits</Badge> : latest && <DraftStatus draft={latest} version={study.version} />}>
-      <Hint>Prepare a question about past experience. Local review is available. Research publishing is disabled.</Hint>
-      <ProposedQuestions proposals={proposals} disabled={busy || !view.targets.length} onUse={(proposal) => { setTitle(proposal.title); setText(proposal.text) }} />
-      {view.targets.length ? (
-        <fieldset className="search-fields" disabled={busy}>
-          <TargetSelect targets={view.targets} value={key} onChange={selectTarget} />
-          {(target ?? current?.target) && <DraftAuthor target={(target ?? current?.target)!} />}
-          {key && !target && <Hint tone="warn">The community or author changed. Select the current account and community again.</Hint>}
-          {target && !target.identity && <Hint tone="warn">Account identity has not been confirmed yet.</Hint>}
-          <Field label="Title"><input className="input" value={title} maxLength={300} data-testid="research-draft-title" onChange={(event) => setTitle(event.target.value)} /></Field>
-          <Field label="Text"><textarea className="input" value={text} rows={5} maxLength={39000} data-testid="research-draft-text" onChange={(event) => setText(event.target.value)} /></Field>
-          {target && <Field label="Affiliation disclosure" hint="Included at the end of the question.">
-            {target.disclosureRequired ? <textarea className="input" value={disclosure} rows={2} maxLength={1000} required
-              onChange={(event) => setDisclosure(event.target.value)} data-testid="research-disclosure" placeholder="State your connection to this product in the channel language." />
-              : <div className="research-disclosure" translate="no" data-testid="research-disclosure">{target.disclosure}</div>}
-          </Field>}
-        </fieldset>
-      ) : <Hint>Add a Reddit community and account to this product to prepare a draft.</Hint>}
-      <ErrorNote error={action.error} />
+    <Field label="Affiliation disclosure" hint="Included at the end of the question.">
+      {target.disclosureRequired ? <textarea className="input" value={value} rows={2} maxLength={1000} required
+        onChange={(event) => onChange(event.target.value)} data-testid="research-disclosure" placeholder="State your connection to this product in the channel language." />
+        : <div className="research-disclosure" translate="no" data-testid="research-disclosure">{target.disclosure}</div>}
+    </Field>
+  )
+}
+
+function DraftFields({ draft, targets }: { draft: QuestionDraft; targets: ResearchDraftTarget[] }) {
+  const { target, fields } = draft
+  // The choice of a saved draft stays in sight when it is no longer among the current ones.
+  const author = target ?? draft.current?.target
+  return (
+    <fieldset className="search-fields" disabled={draft.busy}>
+      <TargetSelect targets={targets} value={fields.key} onChange={draft.selectTarget} />
+      {author && <DraftAuthor target={author} />}
+      {fields.key && !target && <Hint tone="warn">The community or author changed. Select the current account and community again.</Hint>}
+      {target && !target.identity && <Hint tone="warn">Account identity has not been confirmed yet.</Hint>}
+      <Field label="Title"><input className="input" value={fields.title} maxLength={300} data-testid="research-draft-title" onChange={(event) => draft.setTitle(event.target.value)} /></Field>
+      <Field label="Text"><textarea className="input" value={fields.text} rows={5} maxLength={39000} data-testid="research-draft-text" onChange={(event) => draft.setText(event.target.value)} /></Field>
+      {target && <DisclosureField target={target} value={fields.disclosure} onChange={draft.setDisclosure} />}
+    </fieldset>
+  )
+}
+
+function DraftActions({ draft: { latest, busy, saveReason, reviewReason, invoke } }: { draft: QuestionDraft }) {
+  return (
+    <>
       <div className="row study-form-actions research-draft-actions">
         {latest && !latest.rejectedAt && <Button variant="quiet" disabled={busy} onClick={() => void invoke('reject')} data-testid="research-draft-reject">Reject draft</Button>}
         <Button disabled={busy || !!saveReason} onClick={() => void invoke('save')} data-testid="research-draft-save">Save draft version</Button>
@@ -151,22 +121,46 @@ function DraftEditor({ study, view, reload, proposals }: {
       </div>
       {saveReason && saveReason !== reviewReason && <Hint>{saveReason}</Hint>}
       {reviewReason && <Hint>{reviewReason}</Hint>}
-      {!!view.drafts.length && <Disclosure title="Draft history" aside={String(view.drafts.length)} testId="research-draft-history">
-        <ol className="study-history" reversed>
-          {view.drafts.map((draft) => (
-            <li key={draft.id} value={draft.version} className="stack">
-              <div className="row">
-                <span>Question version</span> {draft.questionVersion}
-                <DraftStatus draft={draft} version={study.version} />
-                <span className="muted small">{formatTime(draft.createdAt)}</span>
-              </div>
-              <DraftAuthor target={draft.target} />
-              <strong translate="no">{draft.title}</strong>
-              <div className="research-draft-copy" translate="no">{draft.text}{'\n\n'}{draft.target.disclosure}</div>
-            </li>
-          ))}
-        </ol>
-      </Disclosure>}
+    </>
+  )
+}
+
+function DraftHistory({ drafts, version }: { drafts: ResearchDraftVersion[]; version: number }) {
+  return (
+    <Disclosure title="Draft history" aside={String(drafts.length)} testId="research-draft-history">
+      <ol className="study-history" reversed>
+        {drafts.map((draft) => (
+          <li key={draft.id} value={draft.version} className="stack">
+            <div className="row">
+              <span>Question version</span> {draft.questionVersion}
+              <DraftStatus draft={draft} version={version} />
+              <span className="muted small">{formatTime(draft.createdAt)}</span>
+            </div>
+            <DraftAuthor target={draft.target} />
+            <strong translate="no">{draft.title}</strong>
+            <div className="research-draft-copy" translate="no">{draft.text}{'\n\n'}{draft.target.disclosure}</div>
+          </li>
+        ))}
+      </ol>
+    </Disclosure>
+  )
+}
+
+function DraftEditor({ study, view, reload, proposals }: {
+  study: ResearchStudy; view: ResearchQuestionsView; reload: () => void; proposals: ExpansionView['proposals']
+}) {
+  const draft = useQuestionDraft({ study, view, reload })
+  const { latest, current } = draft
+  return (
+    <Card title="Research question draft" actions={current && !draft.unchanged ? <Badge tone="warn">Unsaved edits</Badge> : latest && <DraftStatus draft={latest} version={study.version} />}>
+      <Hint>Prepare a question about past experience. Local review is available. Research publishing is disabled.</Hint>
+      <ProposedQuestions proposals={proposals} disabled={draft.busy || !view.targets.length}
+        onUse={(proposal) => { draft.setTitle(proposal.title); draft.setText(proposal.text) }} />
+      {view.targets.length ? <DraftFields draft={draft} targets={view.targets} />
+        : <Hint>Add a Reddit community and account to this product to prepare a draft.</Hint>}
+      <ErrorNote error={draft.error} />
+      <DraftActions draft={draft} />
+      {!!view.drafts.length && <DraftHistory drafts={view.drafts} version={study.version} />}
     </Card>
   )
 }

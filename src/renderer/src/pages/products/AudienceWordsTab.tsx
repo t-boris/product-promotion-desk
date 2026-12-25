@@ -8,6 +8,16 @@ import { AddressLink } from '../AddressLink'
 import { relativeTime } from '../inbox/inbox-groups'
 import { saidIn, wordsOfKind } from './positioning-view'
 
+/** A channel a post that answers a question can be prepared for. */
+interface ChannelChoice {
+  id: string
+  target: string
+}
+
+function collectLabel(waiting: number): string {
+  return waiting > 0 ? `Take from ${waiting} read post${waiting === 1 ? '' : 's'}` : 'Nothing new to take'
+}
+
 /**
  * The audience's own words (DEC-059): what people ask, object to and call things, taken by the AI from the posts and comments the Feed read.
  * Each entry keeps the posts it was said in. A question or an objection said in three posts or more is marked, with a way to prepare a post
@@ -20,8 +30,7 @@ export function AudienceWordsTab({ product }: { product: Product }) {
   const [collect, collecting] = useAction(() => call('words.collect', { productId: product.id }))
   const view = words.data
   if (!view) return words.error ? <ErrorNote error={words.error} /> : null
-  const shown = wordsOfKind(view.entries, kind)
-  const active = (channels.data ?? []).filter((c) => c.status === 'active')
+  const choices = (channels.data ?? []).filter((c) => c.status === 'active').map((c) => ({ id: c.id, target: channelDisplayName(c) }))
   return (
     <Card
       title="The audience’s own words"
@@ -29,7 +38,7 @@ export function AudienceWordsTab({ product }: { product: Product }) {
         <>
           {view.collectedAt && <Hint>taken {relativeTime(view.collectedAt)}</Hint>}
           <Button onClick={() => void collect()} disabled={collecting.busy || view.waiting === 0} data-testid="words-collect">
-            {collecting.busy ? 'Reading…' : view.waiting > 0 ? `Take from ${view.waiting} read post${view.waiting === 1 ? '' : 's'}` : 'Nothing new to take'}
+            {collecting.busy ? 'Reading…' : collectLabel(view.waiting)}
           </Button>
         </>
       }
@@ -41,19 +50,10 @@ export function AudienceWordsTab({ product }: { product: Product }) {
         </p>
       ) : (
         <>
-          <div className="words-kinds" role="group" aria-label="Kind">
-            <Button variant={kind === null ? 'primary' : 'ghost'} onClick={() => setKind(null)} data-testid="words-kind-all">
-              All {view.entries.length}
-            </Button>
-            {WORD_KINDS.map((k) => (
-              <Button key={k} variant={kind === k ? 'primary' : 'ghost'} onClick={() => setKind(k)} data-testid={`words-kind-${k}`}>
-                {WORD_KIND_LABEL[k]}s {view.entries.filter((e) => e.kind === k).length}
-              </Button>
-            ))}
-          </div>
+          <KindFilter entries={view.entries} kind={kind} onChoose={setKind} />
           <ul className="words-list" data-testid="words-list">
-            {shown.map((entry) => (
-              <WordRow key={entry.id} entry={entry} channels={active.map((c) => ({ id: c.id, target: channelDisplayName(c) }))} />
+            {wordsOfKind(view.entries, kind).map((entry) => (
+              <WordRow key={entry.id} entry={entry} channels={choices} />
             ))}
           </ul>
         </>
@@ -63,8 +63,42 @@ export function AudienceWordsTab({ product }: { product: Product }) {
   )
 }
 
-function WordRow({ entry, channels }: { entry: AudienceWord; channels: { id: string; target: string }[] }) {
-  const [channelId, setChannelId] = useState(channels[0]?.id ?? '')
+/** All the entries or one kind of them, each with its count. */
+function KindFilter({ entries, kind, onChoose }: { entries: AudienceWord[]; kind: WordKind | null; onChoose: (kind: WordKind | null) => void }) {
+  return (
+    <div className="words-kinds" role="group" aria-label="Kind">
+      <Button variant={kind === null ? 'primary' : 'ghost'} onClick={() => onChoose(null)} data-testid="words-kind-all">
+        All {entries.length}
+      </Button>
+      {WORD_KINDS.map((k) => (
+        <Button key={k} variant={kind === k ? 'primary' : 'ghost'} onClick={() => onChoose(k)} data-testid={`words-kind-${k}`}>
+          {WORD_KIND_LABEL[k]}s {entries.filter((e) => e.kind === k).length}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+/** The posts an entry was said in. */
+function SaidInPosts({ posts }: { posts: AudienceWord['posts'] }) {
+  return (
+    <ul className="words-posts">
+      {posts.map((post) => (
+        <li key={post.findingId}>
+          <AddressLink url={post.url} channelId={post.channelId}>
+            {post.title || post.url}
+          </AddressLink>{' '}
+          <span className="muted">{post.channel}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function WordRow({ entry, channels }: { entry: AudienceWord; channels: ChannelChoice[] }) {
+  const [chosen, setChosen] = useState<string | null>(null)
+  // The channels may arrive after the words: until the owner chooses, the first one stands.
+  const channelId = chosen ?? channels[0]?.id ?? ''
   const [open, setOpen] = useState(false)
   const [remove, removing] = useAction(() => call('words.remove', { id: entry.id }))
   const [prepare, preparing] = useAction(async () => {
@@ -83,7 +117,7 @@ function WordRow({ entry, channels }: { entry: AudienceWord; channels: { id: str
         </button>
         {entry.kind !== 'phrase' && channels.length > 0 && (
           <>
-            <select className="input words-channel" value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label="Channel for the post" disabled={preparing.busy}>
+            <select className="input words-channel" value={channelId} onChange={(e) => setChosen(e.target.value)} aria-label="Channel for the post" disabled={preparing.busy}>
               {channels.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.target}
@@ -99,18 +133,7 @@ function WordRow({ entry, channels }: { entry: AudienceWord; channels: { id: str
           Remove
         </Button>
       </div>
-      {open && (
-        <ul className="words-posts">
-          {entry.posts.map((post) => (
-            <li key={post.findingId}>
-              <AddressLink url={post.url} channelId={post.channelId}>
-                {post.title || post.url}
-              </AddressLink>{' '}
-              <span className="muted">{post.channel}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {open && <SaidInPosts posts={entry.posts} />}
       <ErrorNote error={preparing.error ?? removing.error} />
     </li>
   )

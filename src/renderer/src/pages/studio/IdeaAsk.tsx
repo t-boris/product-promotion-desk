@@ -4,24 +4,7 @@ import type { Blocked } from '../../assist/block'
 import { Button, ErrorNote, Hint } from '../../ui'
 import { COUNT_CHOICES } from './studio-view'
 
-/**
- * The top row of the board: what the ideas should be about (or nothing: the AI then looks at what it knows), how many, and the two ways to get
- * an idea: ask the AI, or add one's own. The AI control is never the filled button.
- */
-export function IdeaAsk({
-  wish,
-  count,
-  busy,
-  blocked,
-  error,
-  note,
-  progress,
-  adding,
-  onWish,
-  onCount,
-  onAsk,
-  onAddOwn
-}: {
+interface IdeaAskProps {
   wish: string
   count: number
   /** The AI is working on ideas or on a mix. */
@@ -38,36 +21,55 @@ export function IdeaAsk({
   onCount: (count: number) => void
   onAsk: () => void
   onAddOwn: () => void
-}) {
+}
+
+/** What the ideas should be about. Enter asks the AI, unless it is at work or cannot be asked. */
+function WishField({ wish, busy, blocked, onWish, onAsk }: Pick<IdeaAskProps, 'wish' | 'busy' | 'blocked' | 'onWish' | 'onAsk'>) {
+  return (
+    <label className="field studio-ask-wish">
+      <span className="field-label">What should the ideas be about?</span>
+      <input
+        className="input"
+        value={wish}
+        maxLength={MAX_IDEA_WISH}
+        onChange={(e) => onWish(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !busy && !blocked) onAsk()
+        }}
+        disabled={busy}
+        placeholder="Leave empty and the AI looks at what it knows."
+        data-testid="studio-wish"
+      />
+    </label>
+  )
+}
+
+function CountField({ count, busy, onCount }: Pick<IdeaAskProps, 'count' | 'busy' | 'onCount'>) {
+  return (
+    <label className="field studio-ask-count">
+      <span className="field-label">How many</span>
+      <select className="input" value={count} onChange={(e) => onCount(Number(e.target.value))} disabled={busy} data-testid="studio-count">
+        {COUNT_CHOICES.map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/**
+ * The top row of the board: what the ideas should be about (or nothing: the AI then looks at what it knows), how many, and the two ways to get
+ * an idea: ask the AI, or add one's own. The AI control is never the filled button.
+ */
+export function IdeaAsk({ wish, count, busy, blocked, error, note, progress, adding, onWish, onCount, onAsk, onAddOwn }: IdeaAskProps) {
   const id = useId()
   return (
     <div className="studio-ask" data-testid="studio-ask">
       <div className="studio-ask-row">
-        <label className="field studio-ask-wish">
-          <span className="field-label">What should the ideas be about?</span>
-          <input
-            className="input"
-            value={wish}
-            maxLength={MAX_IDEA_WISH}
-            onChange={(e) => onWish(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !busy && !blocked) onAsk()
-            }}
-            disabled={busy}
-            placeholder="Leave empty and the AI looks at what it knows."
-            data-testid="studio-wish"
-          />
-        </label>
-        <label className="field studio-ask-count">
-          <span className="field-label">How many</span>
-          <select className="input" value={count} onChange={(e) => onCount(Number(e.target.value))} disabled={busy} data-testid="studio-count">
-            {COUNT_CHOICES.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </label>
+        <WishField wish={wish} busy={busy} blocked={blocked} onWish={onWish} onAsk={onAsk} />
+        <CountField count={count} busy={busy} onCount={onCount} />
         <Button variant="secondary" icon="sparkles" onClick={onAsk} disabled={busy || blocked !== null} aria-describedby={blocked ? `${id}-blocked` : undefined} data-testid="studio-ask-ai">
           {busy ? 'Thinking…' : 'Ask the AI for ideas'}
         </Button>

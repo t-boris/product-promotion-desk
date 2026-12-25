@@ -2,6 +2,49 @@ import type { AudienceChannelState, AudienceReadStarted } from '../../../../shar
 import { Button, ErrorNote } from '../../ui'
 import { audienceSummary, audienceWay, followersLine, isReading, likesLine, type Locale } from './people-view'
 
+/** The channels the last press left out, each with the reason. */
+function SkippedChannels({ skipped }: { skipped: AudienceReadStarted['skipped'] }) {
+  return (
+    <div className="note warn" role="status" data-testid="people-audience-skipped">
+      <div>Some channels were not read:</div>
+      <ul className="people-audience-skipped">
+        {skipped.map((skip) => (
+          <li key={skip.channelName}>
+            <strong data-no-i18n>{skip.channelName}</strong>
+            <span>: </span>
+            <span>{skip.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Where one channel's followers and likes come from, and how the last reading went. */
+function AudienceChannel({ state, now, locale }: { state: AudienceChannelState; now: Date; locale: Locale }) {
+  const way = audienceWay(state)
+  return (
+    <li data-testid={`people-audience-${state.channelId}`}>
+      <strong className="people-audience-name" data-no-i18n>
+        {state.channelName}
+      </strong>
+      <span className={way.problem ? 'people-audience-problem' : 'muted'}>{way.text}</span>
+      <span className="muted">{followersLine(state, now, locale)}</span>
+      <span className="muted">{likesLine(state, now, locale)}</span>
+    </li>
+  )
+}
+
+function AudienceChannels({ states, now, locale }: { states: readonly AudienceChannelState[]; now: Date; locale: Locale }) {
+  return (
+    <ul className="people-audience-channels" id="people-audience-channels" data-testid="people-audience-channels">
+      {states.map((state) => (
+        <AudienceChannel key={state.channelId} state={state} now={now} locale={locale} />
+      ))}
+    </ul>
+  )
+}
+
 /**
  * Followers and likes, as one quiet line under the filters: for how many channels they were read and when last, and the owner's press to read them
  * now. Opened, it says for each channel where its followers and likes come from and how the last reading went. Nothing is drawn while the core
@@ -46,38 +89,9 @@ export function AudienceStrip({
           Read now
         </Button>
       </div>
-      {started && started.skipped.length > 0 && (
-        <div className="note warn" role="status" data-testid="people-audience-skipped">
-          <div>Some channels were not read:</div>
-          <ul className="people-audience-skipped">
-            {started.skipped.map((skip) => (
-              <li key={skip.channelName}>
-                <strong data-no-i18n>{skip.channelName}</strong>
-                <span>: </span>
-                <span>{skip.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {started && started.skipped.length > 0 && <SkippedChannels skipped={started.skipped} />}
       <ErrorNote error={error} />
-      {open && (
-        <ul className="people-audience-channels" id="people-audience-channels" data-testid="people-audience-channels">
-          {states.map((state) => {
-            const way = audienceWay(state)
-            return (
-              <li key={state.channelId} data-testid={`people-audience-${state.channelId}`}>
-                <strong className="people-audience-name" data-no-i18n>
-                  {state.channelName}
-                </strong>
-                <span className={way.problem ? 'people-audience-problem' : 'muted'}>{way.text}</span>
-                <span className="muted">{followersLine(state, now, locale)}</span>
-                <span className="muted">{likesLine(state, now, locale)}</span>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+      {open && <AudienceChannels states={states} now={now} locale={locale} />}
     </div>
   )
 }

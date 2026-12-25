@@ -17,9 +17,10 @@ import { openDatabase, type Db } from '../db/database'
 import type { SecretStore } from '../ports'
 import { CloudError, type CloudClient } from './client'
 import { eachLimited, hashFile, placeOf } from './files'
-import { LEFT_BEHIND_FOLDER, type CloudFolder, type ComputerIdentity, type PendingRestore } from './local'
+import { LEFT_BEHIND_FOLDER, type CloudFolder, type ComputerIdentity, type HashedFile, type PendingRestore } from './local'
 import { openSecrets, secretsKey, thisMacOnly, travellingFingerprint, writeTravelling } from './secrets-copy'
 import { MANIFEST_FORMAT, type Manifest } from './snapshot'
+import { TransferProgress } from './transfer-progress'
 import { CLOUD_WORDS, SIGN_IN_HERE_SIGNAL, downloadFailed, newerCopy, ownDatabaseKept, pathsRewritten, restoreFailed, restoredLine, secretsCopied, signInAgain } from './words'
 
 export { SIGN_IN_HERE_SIGNAL }
@@ -48,25 +49,23 @@ export interface LogLine {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
+const isSnapshot = (snapshot: Manifest['snapshot'] | null | undefined): boolean => Boolean(snapshot) && typeof snapshot?.key === 'string' && typeof snapshot.sha256 === 'string'
+
+/** Whether a parsed text has what the restore reads of a manifest. */
+function isManifest(value: Manifest | null): value is Manifest {
+  if (!value || typeof value.format !== 'number' || typeof value.schemaVersion !== 'number') return false
+  if (typeof value.dataDir !== 'string' || typeof value.computerId !== 'string') return false
+  return isSnapshot(value.snapshot) && Boolean(value.files) && typeof value.files === 'object'
+}
+
 function parseManifest(bytes: Buffer): Manifest {
-  let manifest: Manifest
+  let manifest: Manifest | null
   try {
-    manifest = JSON.parse(bytes.toString('utf8')) as Manifest
+    manifest = JSON.parse(bytes.toString('utf8')) as Manifest | null
   } catch {
     throw new CloudError('failed', CLOUD_WORDS.brokenCopy)
   }
-  const ok =
-    manifest &&
-    typeof manifest.format === 'number' &&
-    typeof manifest.schemaVersion === 'number' &&
-    typeof manifest.dataDir === 'string' &&
-    typeof manifest.computerId === 'string' &&
-    manifest.snapshot &&
-    typeof manifest.snapshot.key === 'string' &&
-    typeof manifest.snapshot.sha256 === 'string' &&
-    manifest.files &&
-    typeof manifest.files === 'object'
-  if (!ok) throw new CloudError('failed', CLOUD_WORDS.brokenCopy)
+  if (!isManifest(manifest)) throw new CloudError('failed', CLOUD_WORDS.brokenCopy)
   return manifest
 }
 
@@ -87,6 +86,76 @@ async function fetchChecked(deps: StageDeps, url: string, path: string, sha256: 
   }
 }
 
+/** A file of the manifest that this computer does not have. */
+interface WantedFile {
+  rel: string
+  path: string
+  sha256: string
+  size: number
+}
+
+/** Whether the file at `path` is the one with this sha256; it is hashed again only when it changed since it was hashed last. */
+async function isHere(path: string, sha256: string, known: HashedFile | undefined): Promise<boolean> {
+  if (!existsSync(path)) return false
+  const info = statSync(path)
+  const here = known && known.size === info.size && known.mtimeMs === info.mtimeMs ? known.sha256 : await hashFile(path).catch(() => '')
+  return here === sha256
+}
+
+async function filesToDownload(folder: CloudFolder, manifest: Manifest): Promise<WantedFile[]> {
+  const cache = folder.hashes()
+  const wanted: WantedFile[] = []
+  for (const [rel, file] of Object.entries(manifest.files)) {
+    const path = placeOf(folder.dataDir, rel)
+    if (!path || typeof file?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)) continue
+    if (!(await isHere(path, file.sha256, cache[rel]))) wanted.push({ rel, path, sha256: file.sha256, size: Number(file.size) || 0 })
+  }
+  return wanted
+}
+
+/** Downloads the files into their places, `concurrency` at a time; addresses are signed in groups just before use. */
+async function downloadFiles(deps: StageDeps, wanted: WantedFile[], progress: TransferProgress): Promise<void> {
+  const cache = deps.folder.hashes()
+  const GROUP = 50
+  for (let i = 0; i < wanted.length; i += GROUP) {
+    stopIfAsked(deps.signal)
+    const group = wanted.slice(i, i + GROUP)
+    const urls = await deps.client.sign('GET', group.map((file) => `files/${file.sha256}`))
+    const urlOf = new Map(group.map((file, n) => [file.rel, urls[n] as string]))
+    await eachLimited(
+      group,
+      deps.concurrency,
+      async (file) => {
+        await fetchChecked(deps, urlOf.get(file.rel) as string, file.path, file.sha256, (bytes) => progress.add({ bytes }))
+        const info = statSync(file.path)
+        cache[file.rel] = { size: info.size, mtimeMs: info.mtimeMs, sha256: file.sha256 }
+        progress.add({ files: 1 })
+      },
+      deps.signal
+    )
+  }
+  deps.folder.saveHashes()
+}
+
+async function downloadDatabase(deps: StageDeps, manifest: Manifest, progress: TransferProgress): Promise<void> {
+  const incoming = deps.folder.incoming()
+  const gz = join(incoming, `${DATABASE_FILE}.gz`)
+  const [url] = await deps.client.sign('GET', [manifest.snapshot.key])
+  await fetchChecked(deps, url as string, gz, manifest.snapshot.sha256, (bytes) => progress.add({ bytes }))
+  const unpacked = join(incoming, `${DATABASE_FILE}.part`)
+  await pipeline(createReadStream(gz), createGunzip(), createWriteStream(unpacked))
+  renameSync(unpacked, join(incoming, DATABASE_FILE))
+  rmSync(gz, { force: true })
+}
+
+async function downloadSecrets(deps: StageDeps, manifest: Manifest): Promise<void> {
+  const vaultFile = join(deps.folder.incoming(), 'vault.bin')
+  rmSync(vaultFile, { force: true })
+  if (!manifest.vault) return
+  const [url] = await deps.client.sign('GET', [manifest.vault.key])
+  writeFileSync(vaultFile, await deps.client.bytes(url as string, deps.signal), { mode: 0o600 })
+}
+
 /** Downloads everything the restore needs; what is already here and right is not downloaded again. Marks the restore staged. */
 export async function stageRestore(deps: StageDeps, pending: PendingRestore): Promise<{ manifest: Manifest; downloaded: number }> {
   const { client, folder } = deps
@@ -94,78 +163,20 @@ export async function stageRestore(deps: StageDeps, pending: PendingRestore): Pr
   const manifest = parseManifest(await client.bytes(manifestUrl as string, deps.signal))
   if (manifest.format > MANIFEST_FORMAT || manifest.schemaVersion > deps.latestSchema) throw new CloudError('refused', newerCopy(manifest.appVersion))
 
-  const incoming = folder.incoming()
-  mkdirSync(incoming, { recursive: true })
-  const cache = folder.hashes()
-  const wanted: Array<{ rel: string; path: string; sha256: string; size: number }> = []
-  for (const [rel, file] of Object.entries(manifest.files)) {
-    const path = placeOf(folder.dataDir, rel)
-    if (!path || typeof file?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)) continue
-    if (existsSync(path)) {
-      const info = statSync(path)
-      const known = cache[rel]
-      const sha = known && known.size === info.size && known.mtimeMs === info.mtimeMs ? known.sha256 : await hashFile(path).catch(() => '')
-      if (sha === file.sha256) continue
-    }
-    wanted.push({ rel, path, sha256: file.sha256, size: Number(file.size) || 0 })
-  }
+  mkdirSync(folder.incoming(), { recursive: true })
+  const wanted = await filesToDownload(folder, manifest)
+  const totalBytes = wanted.reduce((sum, file) => sum + file.size, 0) + manifest.snapshot.size
+  const progress = new TransferProgress({ kind: 'download', step: 'files', doneBytes: 0, totalBytes, doneFiles: 0, totalFiles: wanted.length }, deps.progress)
+  progress.tell()
+  await downloadFiles(deps, wanted, progress)
+  progress.step('database')
+  await downloadDatabase(deps, manifest, progress)
+  progress.step('secrets')
+  await downloadSecrets(deps, manifest)
 
-  const progress: CloudProgress = {
-    kind: 'download',
-    step: 'files',
-    doneBytes: 0,
-    totalBytes: wanted.reduce((sum, file) => sum + file.size, 0) + manifest.snapshot.size,
-    doneFiles: 0,
-    totalFiles: wanted.length
-  }
-  const tell = (): void => deps.progress?.({ ...progress })
-  tell()
-  const onBytes = (bytes: number): void => {
-    progress.doneBytes += bytes
-    tell()
-  }
-  const GROUP = 50
-  for (let i = 0; i < wanted.length; i += GROUP) {
-    stopIfAsked(deps.signal)
-    const group = wanted.slice(i, i + GROUP)
-    const urls = await client.sign('GET', group.map((file) => `files/${file.sha256}`))
-    const urlOf = new Map(group.map((file, n) => [file.rel, urls[n] as string]))
-    await eachLimited(
-      group,
-      deps.concurrency,
-      async (file) => {
-        await fetchChecked(deps, urlOf.get(file.rel) as string, file.path, file.sha256, onBytes)
-        const info = statSync(file.path)
-        cache[file.rel] = { size: info.size, mtimeMs: info.mtimeMs, sha256: file.sha256 }
-        progress.doneFiles += 1
-        tell()
-      },
-      deps.signal
-    )
-  }
-  folder.saveHashes()
-
-  progress.step = 'database'
-  tell()
-  const gz = join(incoming, `${DATABASE_FILE}.gz`)
-  const [databaseUrl] = await client.sign('GET', [manifest.snapshot.key])
-  await fetchChecked(deps, databaseUrl as string, gz, manifest.snapshot.sha256, onBytes)
-  const unpacked = join(incoming, `${DATABASE_FILE}.part`)
-  await pipeline(createReadStream(gz), createGunzip(), createWriteStream(unpacked))
-  renameSync(unpacked, join(incoming, DATABASE_FILE))
-  rmSync(gz, { force: true })
-
-  progress.step = 'secrets'
-  tell()
-  rmSync(join(incoming, 'vault.bin'), { force: true })
-  if (manifest.vault) {
-    const [vaultUrl] = await client.sign('GET', [manifest.vault.key])
-    writeFileSync(join(incoming, 'vault.bin'), await client.bytes(vaultUrl as string, deps.signal), { mode: 0o600 })
-  }
-  writeFileSync(join(incoming, 'manifest.json'), JSON.stringify(manifest))
+  writeFileSync(join(folder.incoming(), 'manifest.json'), JSON.stringify(manifest))
   folder.writePendingRestore({ ...pending, staged: true, downloaded: wanted.length })
-  progress.step = 'finishing'
-  tell()
+  progress.step('finishing')
   return { manifest, downloaded: wanted.length }
 }
 
@@ -278,107 +289,141 @@ export interface RestoreOutcome {
 
 const stamp = (date: Date): string => date.toISOString().replace(/\..*$/, '').replace(/:/g, '-')
 
+/** The download, finished now when the application was closed before it was; null when it is not complete (the reason is in `lines`). */
+async function finishDownload(deps: ApplyDeps, pending: PendingRestore, lines: LogLine[]): Promise<PendingRestore | null> {
+  if (pending.staged) return pending
+  if (!deps.client) return null
+  try {
+    await stageRestore({ client: deps.client, folder: deps.folder, latestSchema: deps.latestSchema, concurrency: 3 }, pending)
+    return deps.folder.pendingRestore()
+  } catch (error) {
+    lines.push({ level: 'error', message: downloadFailed(errorText(error)) })
+    return null
+  }
+}
+
+/** The manifest of a finished download; one that cannot be read is downloaded again at the next try. */
+function downloadedManifest(folder: CloudFolder, pending: PendingRestore, lines: LogLine[]): Manifest | null {
+  try {
+    return parseManifest(readFileSync(join(folder.incoming(), 'manifest.json')))
+  } catch (error) {
+    folder.writePendingRestore({ ...pending, staged: false })
+    lines.push({ level: 'error', message: restoreFailed(errorText(error)) })
+    return null
+  }
+}
+
+/** Moves this computer's own database (with its write-ahead log) aside and returns the folder it is in now. */
+function keepOwnDatabase(dataDir: string, now: Date): string {
+  const dbPath = join(dataDir, DATABASE_FILE)
+  const aside = join(dataDir, LEFT_BEHIND_FOLDER, `${stamp(now)}-before-cloud`)
+  mkdirSync(aside, { recursive: true })
+  for (const suffix of ['', '-wal', '-shm']) if (existsSync(dbPath + suffix)) renameSync(dbPath + suffix, join(aside, DATABASE_FILE + suffix))
+  return aside
+}
+
+/** Puts the downloaded database in the place of this computer's. Each step is recorded, so a start that stopped half way goes on from it. */
+function swapDatabase(deps: ApplyDeps, waiting: PendingRestore, lines: LogLine[]): PendingRestore {
+  if (waiting.swapped) return waiting
+  const { folder } = deps
+  const dbPath = join(folder.dataDir, DATABASE_FILE)
+  const pending = { ...waiting, own: readOwnSettings(dbPath) }
+  folder.writePendingRestore(pending)
+  // A database this computer never saved to the cloud nor got from it is its own work: it is kept, never replaced unseen.
+  if (existsSync(dbPath) && folder.state().syncedGeneration === null) {
+    lines.push({ level: 'info', message: ownDatabaseKept(keepOwnDatabase(folder.dataDir, deps.now())) })
+  }
+  // The old write-ahead log belongs to the old database: opened with the new one it would damage it.
+  rmSync(`${dbPath}-wal`, { force: true })
+  rmSync(`${dbPath}-shm`, { force: true })
+  renameSync(join(folder.incoming(), DATABASE_FILE), dbPath)
+  const swapped = { ...pending, swapped: true }
+  folder.writePendingRestore(swapped)
+  return swapped
+}
+
+function fixUpDatabase(dbPath: string, fix: FixUp): { places: number; accounts: number } {
+  const db = openDatabase(dbPath)
+  try {
+    return fixUpRestored(db, fix)
+  } finally {
+    db.close()
+  }
+}
+
+interface RestoredSecrets {
+  notOpened: boolean
+  copied: number
+  /**
+   * Whether this Mac's vault now holds exactly what the copy holds; when it had secrets of its own that the copy lacks, the copy in the
+   * cloud is not this Mac's secrets and the next save makes a new one.
+   */
+  vaultIsTheCopy: boolean
+}
+
+/** The secrets: written into this Mac's vault when this Mac's key opens them. */
+async function restoreSecrets(secrets: SecretStore, vaultFile: string): Promise<RestoredSecrets> {
+  const result: RestoredSecrets = { notOpened: false, copied: 0, vaultIsTheCopy: false }
+  if (!existsSync(vaultFile)) return result
+  const key = await secretsKey(secrets)
+  try {
+    if (!key) throw new Error('no key')
+    const entries = openSecrets(key, readFileSync(vaultFile))
+    result.copied = await writeTravelling(secrets, entries)
+    result.vaultIsTheCopy = secrets.keys().every((name) => thisMacOnly(name) || Object.hasOwn(entries, name))
+  } catch {
+    result.notOpened = true
+  }
+  return result
+}
+
+/** Opens a complete download: the database, the fixes for this computer and the secrets; then this computer holds the work. */
+async function openDownload(deps: ApplyDeps, waiting: PendingRestore, manifest: Manifest, lines: LogLine[]): Promise<void> {
+  const { folder, secrets } = deps
+  const pending = swapDatabase(deps, waiting, lines)
+  const fixed = fixUpDatabase(join(folder.dataDir, DATABASE_FILE), {
+    oldDir: manifest.dataDir,
+    newDir: folder.dataDir,
+    own: pending.own ?? null,
+    fromAnotherComputer: manifest.computerId !== deps.identity.id
+  })
+  const { notOpened, copied, vaultIsTheCopy } = await restoreSecrets(secrets, join(folder.incoming(), 'vault.bin'))
+  folder.update({
+    role: 'holder',
+    generation: pending.generation,
+    syncedGeneration: pending.generation,
+    snapshotKey: pending.manifestKey,
+    savedAt: manifest.createdAt,
+    holderName: null,
+    request: null,
+    requestedAt: null,
+    leftBehind: null,
+    pendingSave: false,
+    secretsNotOpened: notOpened,
+    // An unopened copy, or one with fewer secrets than this Mac has, is not this Mac's: the next save makes a copy of what this Mac has.
+    vaultCopy: manifest.vault && vaultIsTheCopy ? { key: manifest.vault.key, fingerprint: travellingFingerprint(secrets) } : null
+  })
+  folder.clearPendingRestore()
+
+  lines.push({ level: 'info', message: restoredLine(manifest.computerName, manifest.snapshot.databaseBytes ?? 0, Object.keys(manifest.files).length, pending.downloaded ?? 0) })
+  if (fixed.places > 0) lines.push({ level: 'info', message: pathsRewritten(fixed.places) })
+  if (fixed.accounts > 0) lines.push({ level: 'info', message: signInAgain(fixed.accounts) })
+  if (copied > 0) lines.push({ level: 'info', message: secretsCopied(copied) })
+  if (notOpened) lines.push({ level: 'warn', message: CLOUD_WORDS.secretsNotOpened })
+}
+
 /**
  * The start-up step, before the core opens the database: opens a download that is waiting. Never throws: a download that cannot finish
  * leaves this computer "taking" (the application then offers to try again), and the database is only replaced by a complete one.
  */
 export async function applyPendingRestore(deps: ApplyDeps): Promise<RestoreOutcome> {
-  const { folder } = deps
-  let pending = folder.pendingRestore()
-  if (!pending) return { applied: false, lines: [] }
   const lines: LogLine[] = []
-  if (!pending.staged) {
-    if (!deps.client) return { applied: false, lines }
-    try {
-      await stageRestore({ client: deps.client, folder, latestSchema: deps.latestSchema, concurrency: 3 }, pending)
-      pending = folder.pendingRestore() as PendingRestore
-    } catch (error) {
-      lines.push({ level: 'error', message: downloadFailed(errorText(error)) })
-      return { applied: false, lines }
-    }
-  }
-
-  const dataDir = folder.dataDir
-  const incoming = folder.incoming()
-  let manifest: Manifest
+  const waiting = deps.folder.pendingRestore()
+  const pending = waiting && (await finishDownload(deps, waiting, lines))
+  const manifest = pending && downloadedManifest(deps.folder, pending, lines)
+  if (!pending || !manifest) return { applied: false, lines }
   try {
-    manifest = parseManifest(readFileSync(join(incoming, 'manifest.json')))
-  } catch (error) {
-    folder.writePendingRestore({ ...pending, staged: false })
-    lines.push({ level: 'error', message: restoreFailed(errorText(error)) })
-    return { applied: false, lines }
-  }
-
-  const dbPath = join(dataDir, DATABASE_FILE)
-  try {
-    if (!pending.swapped) {
-      const own = readOwnSettings(dbPath)
-      pending = { ...pending, own }
-      folder.writePendingRestore(pending)
-      // A database this computer never saved to the cloud nor got from it is its own work: it is kept, never replaced unseen.
-      if (existsSync(dbPath) && folder.state().syncedGeneration === null) {
-        const aside = join(dataDir, LEFT_BEHIND_FOLDER, `${stamp(deps.now())}-before-cloud`)
-        mkdirSync(aside, { recursive: true })
-        for (const suffix of ['', '-wal', '-shm']) if (existsSync(dbPath + suffix)) renameSync(dbPath + suffix, join(aside, DATABASE_FILE + suffix))
-        lines.push({ level: 'info', message: ownDatabaseKept(aside) })
-      }
-      // The old write-ahead log belongs to the old database: opened with the new one it would damage it.
-      rmSync(`${dbPath}-wal`, { force: true })
-      rmSync(`${dbPath}-shm`, { force: true })
-      renameSync(join(incoming, DATABASE_FILE), dbPath)
-      pending = { ...pending, swapped: true }
-      folder.writePendingRestore(pending)
-    }
-
-    const db = openDatabase(dbPath)
-    let fixed: { places: number; accounts: number }
-    try {
-      fixed = fixUpRestored(db, { oldDir: manifest.dataDir, newDir: dataDir, own: pending.own ?? null, fromAnotherComputer: manifest.computerId !== deps.identity.id })
-    } finally {
-      db.close()
-    }
-
-    // The secrets: written into this Mac's vault when this Mac's key opens them.
-    let secretsNotOpened = false
-    let copied = 0
-    // Whether this Mac's vault now holds exactly what the copy holds; when it had secrets of its own that the copy lacks, the copy in the
-    // cloud is not this Mac's secrets and the next save makes a new one.
-    let vaultIsTheCopy = false
-    const vaultFile = join(incoming, 'vault.bin')
-    if (existsSync(vaultFile)) {
-      const key = await secretsKey(deps.secrets)
-      try {
-        if (!key) throw new Error('no key')
-        const entries = openSecrets(key, readFileSync(vaultFile))
-        copied = await writeTravelling(deps.secrets, entries)
-        vaultIsTheCopy = deps.secrets.keys().every((name) => thisMacOnly(name) || Object.hasOwn(entries, name))
-      } catch {
-        secretsNotOpened = true
-      }
-    }
-
-    folder.update({
-      role: 'holder',
-      generation: pending.generation,
-      syncedGeneration: pending.generation,
-      snapshotKey: pending.manifestKey,
-      savedAt: manifest.createdAt,
-      holderName: null,
-      request: null,
-      requestedAt: null,
-      leftBehind: null,
-      pendingSave: false,
-      secretsNotOpened,
-      // An unopened copy, or one with fewer secrets than this Mac has, is not this Mac's: the next save makes a copy of what this Mac has.
-      vaultCopy: manifest.vault && vaultIsTheCopy ? { key: manifest.vault.key, fingerprint: travellingFingerprint(deps.secrets) } : null
-    })
-    folder.clearPendingRestore()
-
-    lines.push({ level: 'info', message: restoredLine(manifest.computerName, manifest.snapshot.databaseBytes ?? 0, Object.keys(manifest.files).length, pending.downloaded ?? 0) })
-    if (fixed.places > 0) lines.push({ level: 'info', message: pathsRewritten(fixed.places) })
-    if (fixed.accounts > 0) lines.push({ level: 'info', message: signInAgain(fixed.accounts) })
-    if (copied > 0) lines.push({ level: 'info', message: secretsCopied(copied) })
-    if (secretsNotOpened) lines.push({ level: 'warn', message: CLOUD_WORDS.secretsNotOpened })
+    await openDownload(deps, pending, manifest, lines)
     return { applied: true, lines }
   } catch (error) {
     lines.push({ level: 'error', message: restoreFailed(errorText(error)) })

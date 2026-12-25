@@ -24,6 +24,7 @@
 // comment, `created_at` of a comment the AI read). The marks are kept in memory: the application reads everything once at each start, in pieces, so
 // whatever a mark missed (a clock set back, an account added, a post learned to be the owner's own after its comments were passed over) is put right then.
 
+import { noteProblem } from '../../shared/problems'
 import type { InteractionKind } from '../../shared/people'
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
@@ -53,6 +54,16 @@ interface CommentRow {
   to_own: number
 }
 
+interface FindingRow {
+  id: Id
+  channel_id: Id
+  external_id: string
+  title: string
+  url: string
+  is_own: number
+  platform: string
+}
+
 interface FindingCommentRow {
   depth: number
   author: string
@@ -72,6 +83,60 @@ export const commentKey = (channelId: Id, externalId: string): string => `c:${ch
 export function findingCommentKey(channelId: Id, postKey: string, comment: { url: string; author: string; text: string }): string {
   const own = comment.url.trim() !== '' ? comment.url.trim() : `${comment.author.trim().toLowerCase()}\n${comment.text.trim()}`
   return `f:${channelId}:${sha256(`${postKey}\n${own}`).slice(0, 32)}`
+}
+
+function commentKind(row: CommentRow): InteractionKind {
+  if (row.source === 'mention') return 'mention'
+  return row.source === 'reply_to_me' || row.to_own === 1 ? 'reply' : 'comment'
+}
+
+/** The comments of a channel told apart: meetings with people, and the keys of the product's own words, which are nobody's meeting. */
+function sortComments(rows: readonly CommentRow[], platform: string, own: Set<string>): { meetings: Meeting[]; ours: string[] } {
+  const meetings: Meeting[] = []
+  const ours: string[] = []
+  for (const row of rows) {
+    const key = commentKey(row.channel_id, row.external_id)
+    if (row.is_own === 1 || own.has(normalizeIdentity(row.author))) {
+      ours.push(key)
+      continue
+    }
+    const kind = commentKind(row)
+    // A person is met when they turn to the owner: under the owner's own post, in an answer to the owner, or by naming the owner. Somebody
+    // who wrote under a stranger's post in a community the product only watches did nothing with the owner, and is not added. The owner's own
+    // post is one a login of the product wrote, or one the product sent (a Page's post may carry the Page's name, which is no login's identity).
+    if (kind === 'comment' && row.post_sent !== 1 && !own.has(normalizeIdentity(row.post_author))) continue
+    meetings.push({ platform, handle: row.author, kind, channelId: row.channel_id, at: row.posted_at ?? row.first_seen_at, url: row.url, postTitle: row.post_title, text: row.body, sourceKey: key })
+  }
+  return { meetings, ours }
+}
+
+/** The meetings in the comments the AI read under one post, given in the order they stand on the page. */
+function threadMeetings(finding: FindingRow, comments: readonly FindingCommentRow[], own: Set<string>): Meeting[] {
+  const meetings: Meeting[] = []
+  // Whether the comment above each depth was the product's own: an answer to it is an answer to the owner.
+  const ownAt: boolean[] = []
+  for (const row of comments) {
+    const depth = Math.max(0, row.depth)
+    const isOwn = own.has(normalizeIdentity(row.author))
+    const toOwn = depth > 0 && ownAt[depth - 1] === true
+    ownAt.length = depth
+    ownAt[depth] = isOwn
+    if (isOwn) continue
+    // The same rule as for the comments a connector reads: under the owner's own post, or in an answer to the owner.
+    if (!toOwn && finding.is_own !== 1) continue
+    meetings.push({
+      platform: finding.platform,
+      handle: row.author,
+      kind: toOwn ? 'reply' : 'comment',
+      channelId: finding.channel_id,
+      at: row.created_at,
+      url: row.url.trim() !== '' ? row.url : finding.url,
+      postTitle: finding.title,
+      text: row.text,
+      sourceKey: findingCommentKey(finding.channel_id, finding.external_id, row)
+    })
+  }
+  return meetings
 }
 
 export class PeopleSync {
@@ -112,23 +177,10 @@ export class PeopleSync {
       this.book.repairKeys()
       const products = this.core.db.prepare('SELECT id FROM products').all() as { id: Id }[]
       for (const product of products) {
-        const release = this.book.hold()
-        try {
-          const steps = this.steps(product.id, true)
-          for (;;) {
-            if (stop()) return added
-            const step = steps.next()
-            if (step.done) break
-            added += step.value
-            // The window stays alive while thousands of comments are gone through.
-            await this.core.sleep(0)
-          }
-        } catch (error) {
-          this.failed(product.id, error)
-        } finally {
-          // Unless the application is closing: then nobody listens, and the database may be closed already.
-          if (!stop()) release()
-        }
+        const finished = await this.refill(product.id, stop, (count) => {
+          added += count
+        })
+        if (!finished) return added
       }
       if (added > 0) this.core.log.info('people', `${added} meeting(s) with people were added from what was read before`)
     } catch (error) {
@@ -137,11 +189,34 @@ export class PeopleSync {
     return added
   }
 
+  /** Reads everything of one product again, a piece at a time. False when `stop` ended it; a failure is logged, and the other products go on. */
+  private async refill(productId: Id, stop: () => boolean, onAdded: (count: number) => void): Promise<boolean> {
+    const release = this.book.hold()
+    try {
+      const steps = this.steps(productId, true)
+      while (!stop()) {
+        const step = steps.next()
+        if (step.done) return true
+        onAdded(step.value)
+        // The window stays alive while thousands of comments are gone through.
+        await this.core.sleep(0)
+      }
+      return false
+    } catch (error) {
+      this.failed(productId, error)
+      return true
+    } finally {
+      // Unless the application is closing: then nobody listens, and the database may be closed already.
+      if (!stop()) release()
+    }
+  }
+
   private failed(productId: Id | null, error: unknown): void {
     try {
       this.core.log.warn('people', `The people could not be filled from what was read${productId ? ` (product ${productId})` : ''}: ${errorMessage(error)}`)
-    } catch {
-      // The log is in the same database: when that is closed there is nowhere to write, and nothing to do.
+    } catch (logError) {
+      // The log is in the same database: when that is closed the console is what is left.
+      noteProblem('people', `The people could not be filled (${errorMessage(error)}), and the log did not take it`, logError)
     }
   }
 
@@ -177,21 +252,7 @@ export class PeopleSync {
         const rows = read.all(productId, channel.id, since, after, CHUNK) as CommentRow[]
         if (rows.length === 0) break
         after = rows[rows.length - 1].rid
-        const meetings: Meeting[] = []
-        const ours: string[] = []
-        for (const row of rows) {
-          const key = commentKey(row.channel_id, row.external_id)
-          if (row.is_own === 1 || own.has(normalizeIdentity(row.author))) {
-            ours.push(key)
-            continue
-          }
-          const kind: InteractionKind = row.source === 'mention' ? 'mention' : row.source === 'reply_to_me' || row.to_own === 1 ? 'reply' : 'comment'
-          // A person is met when they turn to the owner: under the owner's own post, in an answer to the owner, or by naming the owner. Somebody
-          // who wrote under a stranger's post in a community the product only watches did nothing with the owner, and is not added. The owner's own
-          // post is one a login of the product wrote, or one the product sent (a Page's post may carry the Page's name, which is no login's identity).
-          if (kind === 'comment' && row.post_sent !== 1 && !own.has(normalizeIdentity(row.post_author))) continue
-          meetings.push({ platform: channel.platform, handle: row.author, kind, channelId: row.channel_id, at: row.posted_at ?? row.first_seen_at, url: row.url, postTitle: row.post_title, text: row.body, sourceKey: key })
-        }
+        const { meetings, ours } = sortComments(rows, channel.platform, own)
         this.book.forget(productId, ours)
         yield this.book.metMany(productId, meetings)
         if (rows.length < CHUNK) break
@@ -208,35 +269,10 @@ export class PeopleSync {
           WHERE f.product_id = ? AND EXISTS (SELECT 1 FROM finding_comments fc WHERE fc.finding_id = f.id AND fc.created_at >= ?)
           ORDER BY f.rowid`
       )
-      .all(productId, since) as { id: Id; channel_id: Id; external_id: string; title: string; url: string; is_own: number; platform: string }[]
+      .all(productId, since) as FindingRow[]
     const thread = this.core.db.prepare('SELECT depth, author, text, url, created_at FROM finding_comments WHERE finding_id = ? ORDER BY position')
     for (let i = 0; i < findings.length; i += FINDINGS_CHUNK) {
-      const meetings: Meeting[] = []
-      for (const finding of findings.slice(i, i + FINDINGS_CHUNK)) {
-        // Whether the comment above each depth was the product's own: an answer to it is an answer to the owner.
-        const ownAt: boolean[] = []
-        for (const row of thread.all(finding.id) as FindingCommentRow[]) {
-          const depth = Math.max(0, row.depth)
-          const isOwn = own.has(normalizeIdentity(row.author))
-          const toOwn = depth > 0 && ownAt[depth - 1] === true
-          ownAt.length = depth
-          ownAt[depth] = isOwn
-          if (isOwn) continue
-          // The same rule as for the comments a connector reads: under the owner's own post, or in an answer to the owner.
-          if (!toOwn && finding.is_own !== 1) continue
-          meetings.push({
-            platform: finding.platform,
-            handle: row.author,
-            kind: toOwn ? 'reply' : 'comment',
-            channelId: finding.channel_id,
-            at: row.created_at,
-            url: row.url.trim() !== '' ? row.url : finding.url,
-            postTitle: finding.title,
-            text: row.text,
-            sourceKey: findingCommentKey(finding.channel_id, finding.external_id, row)
-          })
-        }
-      }
+      const meetings = findings.slice(i, i + FINDINGS_CHUNK).flatMap((finding) => threadMeetings(finding, thread.all(finding.id) as FindingCommentRow[], own))
       yield this.book.metMany(productId, meetings)
     }
   }

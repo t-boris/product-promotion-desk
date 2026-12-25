@@ -6,6 +6,38 @@ import { Kv, ReelNote } from './parts'
 import { ReelSheet } from './ReelSheet'
 import { SHAPE_NAME, hasSiteMaterial, hostOf } from './reel-view'
 
+/** What the owner agrees to: the site, the engine that reads it, what it gets and what it never gets. */
+function VisitFacts({ shape }: { shape: ReelShape }) {
+  const { reel, engine } = useDesk()
+  return (
+    <Kv
+      rows={[
+        { name: 'Site', value: <b translate="no">{hostOf(reel.site.url)}</b> },
+        {
+          name: 'AI engine',
+          value: engine ? (
+            <>
+              <b translate="no">{engine}</b>, <span>chosen in Settings</span>
+            </>
+          ) : (
+            <a href="#/settings">Choose an AI engine in Settings</a>
+          )
+        },
+        {
+          name: 'What it gets',
+          value: (
+            <>
+              <span>The content of the pages it opens by your plan,</span> <b>including what is seen after signing in</b>
+            </>
+          )
+        },
+        { name: 'What it does not get', value: 'Your password: you type it yourself, and it is in neither the screen recording nor the screenshots' },
+        { name: 'Browser window', value: `${SHAPE_NAME[shape]}, ${shape}` }
+      ]}
+    />
+  )
+}
+
 /** Before every visit: which AI reads the site, what it gets and what it never gets. Without the owner's yes nothing is opened. */
 export function ConsentSheet({ shape, onClose }: { /** The shape to take first, when the site is captured again in another one. */ shape: ReelShape; onClose: () => void }) {
   const { reel, engine, act, busy } = useDesk()
@@ -30,31 +62,7 @@ export function ConsentSheet({ shape, onClose }: { /** The shape to take first, 
         </>
       }
     >
-      <Kv
-        rows={[
-          { name: 'Site', value: <b translate="no">{hostOf(reel.site.url)}</b> },
-          {
-            name: 'AI engine',
-            value: engine ? (
-              <>
-                <b translate="no">{engine}</b>, <span>chosen in Settings</span>
-              </>
-            ) : (
-              <a href="#/settings">Choose an AI engine in Settings</a>
-            )
-          },
-          {
-            name: 'What it gets',
-            value: (
-              <>
-                <span>The content of the pages it opens by your plan,</span> <b>including what is seen after signing in</b>
-              </>
-            )
-          },
-          { name: 'What it does not get', value: 'Your password: you type it yourself, and it is in neither the screen recording nor the screenshots' },
-          { name: 'Browser window', value: `${SHAPE_NAME[shape]}, ${shape}` }
-        ]}
-      />
+      <VisitFacts shape={shape} />
       <ReelNote tone="warn" title="What the engine has read cannot be taken back.">
         <p>{`Later you can delete a screenshot or a part of the recording from this Mac, but not what ${engine ?? 'the AI engine'} has already read.`}</p>
       </ReelNote>

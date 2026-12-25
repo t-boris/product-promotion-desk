@@ -5,7 +5,7 @@ import { ControlledSession } from '../browser-session'
 import type { PageStep, PageStepResult } from '../ports'
 import { FakeClock, FakePage } from '../testing/fakes'
 import { TicketAuthority } from '../tickets'
-import type { PeopleBatch } from './audience'
+import type { PeopleBatch, PeopleSetup } from './audience'
 import type { FollowersPressOutcome } from './followers-press'
 import { BrowserToolbox } from './toolbox'
 
@@ -55,6 +55,11 @@ function setup(kind: 'followers' | 'likers', posts = 0, listPress?: { place: num
   const session = new ControlledSession('acc', async () => page, new TicketAuthority(new FakeClock()))
   const time = { now: 10_000 }
   const batches: PeopleBatch[] = []
+  const record = (batch: PeopleBatch): { stored: number } => {
+    batches.push(batch)
+    return { stored: batch.people.length }
+  }
+  const people: PeopleSetup = { kind, platform: 'instagram', posts, record, ...(listPress ? { listPress } : {}) }
   const toolbox = new BrowserToolbox({
     withPage: (work) => session.withAgentControl('watch', work),
     hosts: ['instagram.com'],
@@ -70,16 +75,7 @@ function setup(kind: 'followers' | 'likers', posts = 0, listPress?: { place: num
       maxFindings: 60,
       minGapMs: 2000,
       now: () => time.now,
-      people: {
-        kind,
-        platform: 'instagram',
-        posts,
-        record: (batch) => {
-          batches.push(batch)
-          return { stored: batch.people.length }
-        },
-        ...(listPress ? { listPress } : {})
-      }
+      people
     }
   })
   const call = (name: string, args: Record<string, unknown> = {}) => toolbox.call(name, args)

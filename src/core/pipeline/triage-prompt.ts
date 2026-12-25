@@ -162,6 +162,8 @@ const LINK = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+/i
  */
 export const NOTE_LEFT_OUT = "The AI's note was left out: it looked like a link or an instruction."
 
+const mustBeLeftOut = (text: string): boolean => LINK.test(text) || unsafe(text)
+
 /**
  * One line the AI wrote about a post: plain, clamped to `max`, without the hidden characters of a stranger's text, never empty when `required`. A line with
  * an address or unsafe wording is replaced by `NOTE_LEFT_OUT`. Null only when the value cannot be a line at all (not text, or empty when it is required):
@@ -172,8 +174,18 @@ export function safeLine(value: unknown, max: number, required: boolean): string
   if (typeof value !== 'string') return null
   const text = plainText(cleanText(value), max)
   if (required && text === '') return null
-  if (LINK.test(value) || LINK.test(text) || unsafe(value) || unsafe(text)) return NOTE_LEFT_OUT
+  if (mustBeLeftOut(value) || mustBeLeftOut(text)) return NOTE_LEFT_OUT
   return text
+}
+
+const isNumberOfBatch = (n: unknown, count: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= count
+
+/** What the answer says of the title numbered `n`. */
+function readTitleVerdict(entry: Record<string, unknown>, n: number): Parsed<TitleVerdict> {
+  if (typeof entry.relevant !== 'boolean') return { ok: false, error: `"relevant" of number ${n} must be true or false` }
+  const why = safeLine(entry.why, MAX_WHY_CHARS, false)
+  if (why === null) return { ok: false, error: `"why" of number ${n} must be one plain line of at most ${MAX_WHY_CHARS} characters` }
+  return { ok: true, value: { relevant: entry.relevant, why } }
 }
 
 /**
@@ -188,12 +200,11 @@ export function readTitleAnswer(raw: unknown, count: number): Parsed<TitleVerdic
   for (const entry of raw.posts) {
     if (!isRecord(entry)) return { ok: false, error: 'every entry of "posts" must be an object' }
     const n = entry.n
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > count) return { ok: false, error: `"n" must be a whole number from 1 to ${count}` }
+    if (!isNumberOfBatch(n, count)) return { ok: false, error: `"n" must be a whole number from 1 to ${count}` }
     if (verdicts[n - 1] !== undefined) return { ok: false, error: `the number ${n} appears twice` }
-    if (typeof entry.relevant !== 'boolean') return { ok: false, error: `"relevant" of number ${n} must be true or false` }
-    const why = safeLine(entry.why, MAX_WHY_CHARS, false)
-    if (why === null) return { ok: false, error: `"why" of number ${n} must be one plain line of at most ${MAX_WHY_CHARS} characters` }
-    verdicts[n - 1] = { relevant: entry.relevant, why }
+    const verdict = readTitleVerdict(entry, n)
+    if (!verdict.ok) return verdict
+    verdicts[n - 1] = verdict.value
   }
   return { ok: true, value: verdicts as TitleVerdict[] }
 }

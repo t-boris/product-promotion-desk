@@ -2,19 +2,22 @@
 // check puts each question to the engine with web search, with no word about the product, and keeps what it answered: the names it recommends
 // and the pages it used. Whether the product was named or cited is worked out by the application (src/shared/answer-check.ts). Checks are kept
 // over time. What the engine read on the web is strangers' text: kept as plain text and shown, never followed, never used in a post.
+import type { Statement } from 'better-sqlite3'
 import { ApiError } from '../../shared/api'
 import { CHECK_EVERY_DAYS, MAX_ANSWER, MAX_NAMED, MAX_QUESTION, MAX_QUESTIONS, MAX_SOURCES, cleanQuestions, productCited, productNamed, tally } from '../../shared/answer-check'
-import type { AnswerCheckView, AnswerResult, AnswerRun, Id } from '../../shared/types'
+import type { AnswerCheckView, AnswerResult, AnswerRun, Id, Product } from '../../shared/types'
 import { prepareAssist, readyEngine } from '../assist/gate'
 import { appLanguageRule, askWithRepair, fence, isRecord, oneLine, plainText, productBlock, unsafe, type Parsed } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId } from '../db/database'
-import { AiError, type AiTask } from '../ports'
+import { AiError, type AiEngine, type AiTask } from '../ports'
 
 const DAY_MS = 86_400_000
 const ASK_TIMEOUT_MS = 4 * 60_000
 const PROPOSED = 12
+
+const dayOf = (at: Date): string => at.toISOString().slice(0, 10)
 
 export function questionsPrompt(productId: Id, block: string): AiTask {
   const prompt = [
@@ -41,6 +44,13 @@ export function readQuestions(raw: unknown): Parsed<string[]> {
   return { ok: true, value: questions }
 }
 
+/** What the engine answered to one question. */
+export interface EngineAnswer {
+  answer: string
+  named: string[]
+  sources: string[]
+}
+
 /** The question goes alone: no product, no owner, nothing that would lead the answer. */
 export function askPrompt(productId: Id, question: string): AiTask {
   const prompt = [
@@ -56,13 +66,10 @@ export function askPrompt(productId: Id, question: string): AiTask {
   return { label: 'answers.ask', title: 'Asking a buyer question', subject: productId, prompt, search: true, timeoutMs: ASK_TIMEOUT_MS }
 }
 
-export function readAnswer(raw: unknown): Parsed<{ answer: string; named: string[]; sources: string[] }> {
-  if (!isRecord(raw) || typeof raw.answer !== 'string') return { ok: false, error: 'The answer must be a JSON object with "answer", "named" and "sources".' }
-  const answer = plainText(raw.answer, MAX_ANSWER)
-  if (answer === '') return { ok: false, error: '"answer" must say something.' }
-  const named = [...new Set((Array.isArray(raw.named) ? raw.named : []).filter((n): n is string => typeof n === 'string').map((n) => oneLine(n, 60)).filter((n) => n !== ''))].slice(0, MAX_NAMED)
+/** The web addresses in the engine's list, each once, without a name or a password in them. */
+function readSources(raw: unknown): string[] {
   const sources: string[] = []
-  for (const entry of Array.isArray(raw.sources) ? raw.sources : []) {
+  for (const entry of Array.isArray(raw) ? raw : []) {
     if (typeof entry !== 'string') continue
     try {
       const url = new URL(entry.trim())
@@ -75,7 +82,23 @@ export function readAnswer(raw: unknown): Parsed<{ answer: string; named: string
     }
     if (sources.length >= MAX_SOURCES) break
   }
-  return { ok: true, value: { answer, named, sources } }
+  return sources
+}
+
+export function readAnswer(raw: unknown): Parsed<EngineAnswer> {
+  if (!isRecord(raw) || typeof raw.answer !== 'string') return { ok: false, error: 'The answer must be a JSON object with "answer", "named" and "sources".' }
+  const answer = plainText(raw.answer, MAX_ANSWER)
+  if (answer === '') return { ok: false, error: '"answer" must say something.' }
+  const named = [...new Set((Array.isArray(raw.named) ? raw.named : []).filter((n): n is string => typeof n === 'string').map((n) => oneLine(n, 60)).filter((n) => n !== ''))].slice(0, MAX_NAMED)
+  return { ok: true, value: { answer, named, sources: readSources(raw.sources) } }
+}
+
+/** One check under way: whose it is, who answers and where the answers are kept. */
+interface OpenRun {
+  id: Id
+  product: Product
+  engine: AiEngine
+  insert: Statement
 }
 
 interface RunRow {
@@ -176,15 +199,7 @@ export class AnswerCheck {
     try {
       for (const [position, question] of questions.entries()) {
         if (stop?.()) break
-        try {
-          const read = await askWithRepair(engine, askPrompt(product.id, question), readAnswer, {})
-          insert.run(runId, position, question, 'ok', read.answer, JSON.stringify(read.named), JSON.stringify(read.sources), productNamed(product.name, read.named, read.answer) ? 1 : 0, productCited(product.websiteUrl, read.sources) ? 1 : 0, null)
-        } catch (error) {
-          if (!(error instanceof AiError)) throw error
-          insert.run(runId, position, question, 'failed', '', '[]', '[]', 0, 0, oneLine(error.message, 200))
-          // An engine that is gone or was stopped will not answer the next question either.
-          if (error.kind === 'unavailable' || error.kind === 'cancelled') break
-        }
+        if (!(await this.askOne({ id: runId, product, engine, insert }, position, question))) break
         this.core.events.changed('results')
       }
     } finally {
@@ -195,21 +210,40 @@ export class AnswerCheck {
     return this.view({ productId: product.id })
   }
 
+  /** Puts one question and keeps the answer, or the failure. Returns whether the next question is worth asking. */
+  private async askOne(run: OpenRun, position: number, question: string): Promise<boolean> {
+    const { product, engine, insert } = run
+    try {
+      const read = await askWithRepair(engine, askPrompt(product.id, question), readAnswer, {})
+      insert.run(run.id, position, question, 'ok', read.answer, JSON.stringify(read.named), JSON.stringify(read.sources), productNamed(product.name, read.named, read.answer) ? 1 : 0, productCited(product.websiteUrl, read.sources) ? 1 : 0, null)
+      return true
+    } catch (error) {
+      if (!(error instanceof AiError)) throw error
+      insert.run(run.id, position, question, 'failed', '', '[]', '[]', 0, 0, oneLine(error.message, 200))
+      // An engine that is gone or was stopped will not answer the next question either.
+      return error.kind !== 'unavailable' && error.kind !== 'cancelled'
+    }
+  }
+
+  /** Whether the schedule asks a product's questions again now. */
+  private isDue(productId: Id, now: Date): boolean {
+    if (this.running.has(productId) || this.failedOn.get(productId) === dayOf(now) || this.questions(productId).length === 0) return false
+    const last = this.core.db.prepare('SELECT started_at FROM answer_runs WHERE product_id = ? ORDER BY started_at DESC LIMIT 1').get(productId) as { started_at: string } | undefined
+    return last !== undefined && !(now.getTime() - Date.parse(last.started_at) < CHECK_EVERY_DAYS * DAY_MS)
+  }
+
   /** The scheduler's job: a product with questions whose last check is a month old is asked again; never asked before, it waits for the owner's press. */
   async askDue(stop?: () => boolean): Promise<number> {
     const now = this.core.clock.now()
-    const today = now.toISOString().slice(0, 10)
     let asked = 0
     for (const product of this.core.repos.listProducts()) {
       if (stop?.()) break
-      if (this.running.has(product.id) || this.failedOn.get(product.id) === today || this.questions(product.id).length === 0) continue
-      const last = this.core.db.prepare('SELECT started_at FROM answer_runs WHERE product_id = ? ORDER BY started_at DESC LIMIT 1').get(product.id) as { started_at: string } | undefined
-      if (!last || now.getTime() - Date.parse(last.started_at) < CHECK_EVERY_DAYS * DAY_MS) continue
+      if (!this.isDue(product.id, now)) continue
       try {
         await this.ask({ productId: product.id }, stop)
         asked += 1
       } catch (error) {
-        this.failedOn.set(product.id, today)
+        this.failedOn.set(product.id, dayOf(now))
         this.core.log.warn('results', `The buyer questions were not asked: ${error instanceof Error ? error.message : 'unknown error'}`)
       }
     }

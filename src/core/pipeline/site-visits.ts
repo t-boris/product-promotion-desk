@@ -40,6 +40,16 @@ function cleanHost(raw: unknown): string {
   return url.origin
 }
 
+type CountedSite = Pick<Row, 'source' | 'site_id' | 'host'>
+const isSameSite = (a: CountedSite, b: CountedSite): boolean => a.source === b.source && a.site_id === b.site_id && a.host === b.host
+
+/** The site as the owner named it in Plausible, or the product's own; checked. */
+function plausibleSite(args: { siteId?: string; host?: string }, websiteUrl: string | null): Pick<CountedSite, 'site_id' | 'host'> {
+  const siteId = (typeof args.siteId === 'string' ? args.siteId.trim().toLowerCase() : '') || siteIdOf(websiteUrl)
+  if (!looksLikeSiteId(siteId)) throw new ApiError('invalid_input', 'Name the site as Plausible lists it: its domain, like example.com.')
+  return { site_id: siteId, host: cleanHost(args.host) }
+}
+
 export class SiteVisits {
   constructor(private readonly core: Core) {}
 
@@ -69,37 +79,37 @@ export class SiteVisits {
     }
   }
 
+  /** Puts the key the owner typed in the vault. */
+  private async keepKey(productId: Id, key: string): Promise<void> {
+    if (key.length > MAX_KEY || /\s/.test(key)) throw new ApiError('invalid_input', 'This does not look like an API key. Copy it whole from Plausible.')
+    if (!(await this.core.secrets.available())) throw new ApiError('vault_unavailable', 'The vault of this Mac is not available, so the key cannot be kept.')
+    try {
+      await this.core.secrets.set(keyOf(productId), key)
+    } catch {
+      throw new ApiError('vault_failed', 'The key could not be saved to the vault.')
+    }
+  }
+
   /** Says where the site is counted. A key, when given, goes to the vault; an empty key keeps the one that is there. Another source or site forgets the last reading. */
   async setSource(args: { productId: Id; source: VisitSource; siteId?: string; host?: string; key?: string }): Promise<SiteVisitsView> {
     const product = found(() => this.core.repos.product(requireText(args.productId, 'The product')), 'The product')
     if (!VISIT_SOURCES.includes(args.source)) throw new ApiError('invalid_input', 'Choose where the site is counted from the list.')
     const before = this.row(product.id)
-    let siteId = ''
-    let host = PLAUSIBLE_HOST
+    let site: CountedSite = { source: args.source, site_id: '', host: PLAUSIBLE_HOST }
     if (args.source === 'plausible') {
-      siteId = (typeof args.siteId === 'string' ? args.siteId.trim().toLowerCase() : '') || siteIdOf(product.websiteUrl)
-      if (!looksLikeSiteId(siteId)) throw new ApiError('invalid_input', 'Name the site as Plausible lists it: its domain, like example.com.')
-      host = cleanHost(args.host)
+      site = { source: args.source, ...plausibleSite(args, product.websiteUrl) }
       const key = typeof args.key === 'string' ? args.key.trim() : ''
-      if (key !== '') {
-        if (key.length > MAX_KEY || /\s/.test(key)) throw new ApiError('invalid_input', 'This does not look like an API key. Copy it whole from Plausible.')
-        if (!(await this.core.secrets.available())) throw new ApiError('vault_unavailable', 'The vault of this Mac is not available, so the key cannot be kept.')
-        try {
-          await this.core.secrets.set(keyOf(product.id), key)
-        } catch {
-          throw new ApiError('vault_failed', 'The key could not be saved to the vault.')
-        }
-      }
+      if (key !== '') await this.keepKey(product.id, key)
     } else {
       this.core.secrets.delete(keyOf(product.id))
     }
-    const same = before && before.source === args.source && before.site_id === siteId && before.host === host
+    const same = before !== undefined && isSameSite(before, site)
     this.core.db
       .prepare(
         `INSERT INTO site_visits (product_id, source, site_id, host, read_at, error, total, rows_json) VALUES (?, ?, ?, ?, NULL, NULL, NULL, '[]')
          ON CONFLICT(product_id) DO UPDATE SET source = excluded.source, site_id = excluded.site_id, host = excluded.host${same ? '' : ", read_at = NULL, error = NULL, total = NULL, rows_json = '[]'"}`
       )
-      .run(product.id, args.source, siteId, host)
+      .run(product.id, site.source, site.site_id, site.host)
     this.core.log.info('results', `Site visits of ${product.name}: ${args.source === 'none' ? 'no analytics' : args.source}.`)
     this.core.events.changed('products')
     return this.view({ productId: product.id })

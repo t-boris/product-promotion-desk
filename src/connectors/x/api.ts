@@ -52,20 +52,30 @@ export interface XUpload {
 
 const words = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 
-function read<T>(response: HttpResponse, hide: string[]): XAnswer<T> {
-  let parsed: unknown
+const asObject = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' ? (value as Record<string, unknown>) : null)
+
+function parsed(text: string): unknown {
   try {
-    parsed = JSON.parse(response.text)
+    return JSON.parse(text)
   } catch {
-    parsed = null
+    return null
   }
-  const body = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+}
+
+/** What X said in a refusal. It comes as a problem (title, detail, type), as a list of errors, or, from the token address, as error and error_description. */
+function problemIn(body: Record<string, unknown>): { type: string; message: string | null } {
+  const first = (Array.isArray(body.errors) ? asObject(body.errors[0]) : null) ?? {}
+  const said = [body.detail, body.error_description, first.message, first.detail, body.title, body.error]
+  return { type: words(body.type) ?? words(first.type) ?? '', message: said.map((value) => words(value)).find((text) => text !== null) ?? null }
+}
+
+function read<T>(response: HttpResponse, hide: string[]): XAnswer<T> {
+  const body = asObject(parsed(response.text))
   if (response.status >= 200 && response.status < 300 && body) return { ok: true, result: body as T }
-  // A refusal comes as a problem (title, detail, type), as a list of errors, or, from the token address, as error and error_description.
-  const first = body && Array.isArray(body.errors) && body.errors[0] && typeof body.errors[0] === 'object' ? (body.errors[0] as Record<string, unknown>) : null
-  let message = words(body?.detail) ?? words(body?.error_description) ?? words(first?.message) ?? words(first?.detail) ?? words(body?.title) ?? words(body?.error) ?? `HTTP ${response.status}`
+  const problem = problemIn(body ?? {})
+  let message = problem.message ?? `HTTP ${response.status}`
   for (const secret of hide) if (secret) message = message.replaceAll(secret, '[key]')
-  return { ok: false, status: response.status, type: words(body?.type) ?? words(first?.type) ?? '', message }
+  return { ok: false, status: response.status, type: problem.type, message }
 }
 
 /** Asks the token address for a pair of tokens: for the code of a sign-in, or for a refresh token. It throws only when X gave no answer. */

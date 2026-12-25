@@ -7,6 +7,25 @@ import { FINDING_LABEL_WORDS, FINDING_STAGE_WORDS, FIRST_LOOK, findingBarNote, t
 import '../inbox/inbox.css'
 import './feed.css'
 
+/** What the AI judged the post to be, the channel it is in, and when it was written. */
+function FindingHead({ row }: { row: FindingRow }) {
+  const { finding, channelTarget, channelPlatform } = row.card
+  const label = row.label ? FINDING_LABEL_WORDS[row.label] : FINDING_STAGE_WORDS[finding.stage]
+  return (
+    <div className="review-head inbox-detail-head">
+      <div className="review-id">
+        <Badge>{label}</Badge>
+        {finding.firstLook && <Badge>{FIRST_LOOK}</Badge>}
+        <strong data-testid="finding-channel">{channelTarget}</strong>
+        <span className="review-account">{platformLabel(channelPlatform)}</span>
+      </div>
+      <div className="review-when">
+        <span data-testid="finding-posted">{finding.postedAt ? `Posted ${formatTime(finding.postedAt)}` : 'Posting time unknown'}</span>
+      </div>
+    </div>
+  )
+}
+
 /**
  * The right pane for a finding (DEC-040): what the AI judged of one post of a channel. The post (title, channel, author, when it was
  * written), the AI's one line on how it relates to the goal, shown as the AI's own words and as plain text (the line comes from a page the
@@ -15,22 +34,11 @@ import './feed.css'
  * an item of To decide, not here. Keyed by the finding by its parent.
  */
 export function FindingDetail({ row }: { row: FindingRow }) {
-  const { finding, channelTarget, channelPlatform } = row.card
-  const label = row.label ? FINDING_LABEL_WORDS[row.label] : FINDING_STAGE_WORDS[finding.stage]
+  const { finding } = row.card
   return (
     <div className="inbox-detail feed-detail finding-detail" data-testid="finding-detail" data-label={row.label ?? ''} data-stage={finding.stage}>
       <div className="inbox-detail-scroll">
-        <div className="review-head inbox-detail-head">
-          <div className="review-id">
-            <Badge>{label}</Badge>
-            {finding.firstLook && <Badge>{FIRST_LOOK}</Badge>}
-            <strong data-testid="finding-channel">{channelTarget}</strong>
-            <span className="review-account">{platformLabel(channelPlatform)}</span>
-          </div>
-          <div className="review-when">
-            <span data-testid="finding-posted">{finding.postedAt ? `Posted ${formatTime(finding.postedAt)}` : 'Posting time unknown'}</span>
-          </div>
-        </div>
+        <FindingHead row={row} />
         <div className="review-body">
           <div className="finding-post">
             <strong className="finding-title" data-testid="finding-title">

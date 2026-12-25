@@ -25,6 +25,12 @@ export function channelLimitOf(core: Core, productId: Id): number | null {
   return rowOf(core, productId).channel_limit
 }
 
+/** The limit the owner typed, or null for none; anything else is refused. */
+function checkedLimit(limit: number | null): number | null {
+  if (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > MAX_CHANNEL_LIMIT)) throw new ApiError('invalid_input', `The limit is a whole number from 1 to ${MAX_CHANNEL_LIMIT}, or none.`)
+  return limit
+}
+
 export class Choices {
   constructor(private readonly core: Core) {}
 
@@ -38,11 +44,7 @@ export class Choices {
   set(args: { productId: Id; channelLimit?: number | null; lowTime?: boolean; software?: boolean }): ProductChoices {
     const product = found(() => this.core.repos.product(requireText(args.productId, 'The product')), 'The product')
     const row = rowOf(this.core, product.id)
-    let limit = row.channel_limit
-    if (args.channelLimit !== undefined) {
-      if (args.channelLimit !== null && (!Number.isInteger(args.channelLimit) || args.channelLimit < 1 || args.channelLimit > MAX_CHANNEL_LIMIT)) throw new ApiError('invalid_input', `The limit is a whole number from 1 to ${MAX_CHANNEL_LIMIT}, or none.`)
-      limit = args.channelLimit
-    }
+    const limit = args.channelLimit === undefined ? row.channel_limit : checkedLimit(args.channelLimit)
     for (const key of ['lowTime', 'software'] as const) if (args[key] !== undefined && typeof args[key] !== 'boolean') throw new ApiError('invalid_input', 'The setting must be on or off.')
     const lowTime = args.lowTime ?? row.low_time === 1
     const software = args.software ?? row.software === 1

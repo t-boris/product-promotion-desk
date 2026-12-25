@@ -22,26 +22,34 @@ export const CLOUD_CONFIG: CloudConfig = {
 /** The environment variable naming a JSON file of other addresses (a live check against a test project). */
 export const CLOUD_CONFIG_ENV = 'PPD_CLOUD_CONFIG'
 
-/** A config read from a file: the three addresses, each an https address (http only for this computer's own test servers). */
-export function parseCloudConfig(text: string): CloudConfig | null {
-  let parsed: unknown
+/** The object a JSON text holds, or null when it is not JSON or holds something else. */
+function jsonObject(text: string): Record<string, unknown> | null {
   try {
-    parsed = JSON.parse(text)
+    const parsed: unknown = JSON.parse(text)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
   } catch {
     return null
   }
-  if (!parsed || typeof parsed !== 'object') return null
-  const { auth, rest, sync } = parsed as Record<string, unknown>
-  const address = (value: unknown): string | null => {
-    if (typeof value !== 'string') return null
-    try {
-      const url = new URL(value)
-      const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
-      return url.protocol === 'https:' || (url.protocol === 'http:' && local) ? value.replace(/\/+$/, '') : null
-    } catch {
-      return null
-    }
+}
+
+/** An address the application may talk to, without the slashes at its end; null when it is not one. */
+function allowedAddress(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+    return url.protocol === 'https:' || (url.protocol === 'http:' && local) ? value.replace(/\/+$/, '') : null
+  } catch {
+    return null
   }
-  const [a, r, s] = [address(auth), address(rest), address(sync)]
-  return a && r && s ? { auth: a, rest: r, sync: s } : null
+}
+
+/** A config read from a file: the three addresses, each an https address (http only for this computer's own test servers). */
+export function parseCloudConfig(text: string): CloudConfig | null {
+  const read = jsonObject(text)
+  if (!read) return null
+  const auth = allowedAddress(read.auth)
+  const rest = allowedAddress(read.rest)
+  const sync = allowedAddress(read.sync)
+  return auth && rest && sync ? { auth, rest, sync } : null
 }

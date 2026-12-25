@@ -95,35 +95,30 @@ export const PROPOSAL_LABEL: Record<FeedProposal, string> = {
   cancelled: 'Cancelled'
 }
 
+/** What the state of an item says of the AI's side by itself; null where the draft decides. A `Record`, so a state added to the pipeline cannot be left out. */
+const PROPOSAL_OF_STATE: Record<OpportunityState, FeedProposal | null> = {
+  discovered: null,
+  analyzing: 'preparing',
+  draft: null,
+  awaiting_approval: null,
+  ready: 'approved',
+  sending: 'sending',
+  needs_user: 'needs',
+  error: 'failed',
+  deferred: null,
+  unknown_result: 'unknown',
+  confirmed: 'sent',
+  no_reply: 'skip',
+  cancelled: 'cancelled'
+}
+
 /**
  * What the AI proposes for an item, from its state and its draft. "Suggests skipping" is the AI's own judgment that no reply is needed
  * (its reason is the item's reason); "Not drafted" is an item nobody has written a reply for yet. Where the state says more than the draft
  * does (approved, sending, sent, failed) the state wins: "Reply drafted" must not describe a reply that is out.
  */
 export function proposalOf(card: Pick<OpportunityCard, 'opportunity' | 'draft'>): FeedProposal {
-  switch (card.opportunity.state) {
-    case 'analyzing':
-      return 'preparing'
-    case 'ready':
-      return 'approved'
-    case 'sending':
-      return 'sending'
-    case 'unknown_result':
-      return 'unknown'
-    case 'error':
-      return 'failed'
-    case 'needs_user':
-      return 'needs'
-    case 'no_reply':
-      return 'skip'
-    case 'confirmed':
-      return 'sent'
-    case 'cancelled':
-      return 'cancelled'
-    default:
-      // discovered, draft, awaiting_approval, deferred
-      return card.draft !== null ? 'drafted' : 'undrafted'
-  }
+  return PROPOSAL_OF_STATE[card.opportunity.state] ?? (card.draft !== null ? 'drafted' : 'undrafted')
 }
 
 // ───────────── Rows ─────────────

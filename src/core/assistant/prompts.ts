@@ -1,16 +1,14 @@
-// What the assistant asks the AI and how its answers are read. The AI only writes words: numbers, states, the minimum of stories and every
-// address come from the program, and an answer that breaks a rule is corrected here or handed back once.
+// What the assistant asks the AI. The AI only writes words: numbers, states, the minimum of stories and every address come from the program.
+// How the answers are read is in answers.ts and summary-answer.ts.
 import {
   ASSISTANT_SCREENS, ASSISTANT_STEPS, CARD_LIMITS,
-  type AssistantImprovement, type AssistantProposal, type AssistantStep, type AssistantTerm, type AssistantWhere, type SearchEnd, type StudyCard, type SummaryNext, type TaughtTerm
+  type AssistantImprovement, type AssistantProposal, type AssistantStep, type AssistantTerm, type SearchEnd, type StudyCard
 } from '../../shared/assistant'
-import { MIN_DECISIVE_STORIES, STUDY_LIMITS } from '../../shared/research'
-import { excludedBy, excludedPlace, PLACE_LIMITS } from '../../shared/search-places'
+import { MIN_DECISIVE_STORIES } from '../../shared/research'
 import type { Id } from '../../shared/types'
-import { appLanguageRule, fence, isRecord, plainText, type Parsed } from '../assist/kit'
+import { appLanguageRule, fence } from '../assist/kit'
 import type { AiTask } from '../ports'
 import type { Fact } from './facts'
-import { countsIn, numbersIn, plain, repeats } from './words'
 
 export interface HistoryLine {
   role: 'owner' | 'assistant'
@@ -97,22 +95,6 @@ export interface PendingCheck {
   forgot: boolean
 }
 
-export interface ChatAnswer {
-  terms: TaughtTerm[]
-  /** Keys of the terms the owner says they know. */
-  knows: string[]
-  check: string | null
-  checked: 'remembered' | 'forgotten' | null
-  reply: string
-  question: string
-  picks: string[]
-  where: AssistantWhere | null
-  card: StudyCard | null
-  improvement: AssistantImprovement | null
-  remember: string[]
-  used: Id[]
-}
-
 export function chatTask(input: {
   productId: Id; facts: Fact[]; history: HistoryLine[]; message: string; place: string; card: StudyCard | null; proposal: AssistantProposal | null; terms: AssistantTerm[]; pending: PendingCheck | null; offered: AssistantImprovement[]; language: 'en' | 'ru'
 }): AiTask {
@@ -168,19 +150,6 @@ export interface SummaryInput {
   offered: AssistantImprovement[]
   language: 'en' | 'ru'
 }
-export interface SummaryAnswer {
-  terms: TaughtTerm[]
-  learned: { text: string; stories: Id[] }[]
-  early: { text: string; stories: Id[] }[]
-  judgement: { value: 'met' | 'not_met' | 'too_early'; text: string; stories: Id[] } | null
-  recommendation: string
-  reason: string
-  next: SummaryNext
-  where: AssistantWhere
-  card: StudyCard | null
-  improvement: AssistantImprovement | null
-}
-
 export function summaryTask(input: SummaryInput): AiTask {
   return {
     label: 'assistant.summary', subject: `assistant:${input.productId}`, timeoutMs: 240_000, system: SYSTEM,
@@ -204,208 +173,5 @@ export function summaryTask(input: SummaryInput): AiTask {
       factsBlock(input.facts),
       'Return JSON only: {"learned":[{"text":"","stories":["S1"],"assumption":1}],"early":[{"text":"","stories":[],"assumption":null}],"judgement":null,"recommendation":"","reason":"","next":"customers","where":"research","card":null,"improvement":null,"terms":[' + TERM + ']}'
     ].filter(Boolean).join('\n')
-  }
-}
-
-// ───────────── reading the answers ─────────────
-
-const words = (raw: unknown, max: number): string => (typeof raw === 'string' ? plainText(raw, max) : '')
-const list = (raw: unknown): unknown[] => (Array.isArray(raw) ? raw : [])
-const lines = (raw: unknown, count: number, max: number): string[] => [...new Set(list(raw).map((item) => words(item, max)).filter(Boolean))].slice(0, count)
-const picksOf = (raw: unknown): string[] => lines(raw, 3, 120)
-const whereOf = (raw: unknown): AssistantWhere | null => (raw === 'none' ? 'none' : ASSISTANT_SCREENS.find((screen) => screen.id === raw)?.id ?? null)
-
-/**
- * The terms of an answer as the owner gets them. The stage is the program's: a term never met or due for repeating needs its lesson, an explained one
- * comes back with the definition kept at its lesson, a remembered one with its name. `again`: the owner asked for the lesson, or failed a check.
- */
-export function readTerms(raw: unknown, taught: AssistantTerm[], check: string | null = null): Parsed<TaughtTerm[]> {
-  const byKey = new Map(taught.map((item) => [item.key, item]))
-  const out: TaughtTerm[] = []
-  let lessons = 0
-  for (const item of list(raw).filter(isRecord).slice(0, 3)) {
-    const term = words(item.term, 80)
-    // The definition beside a check would answer it.
-    if (!plain(term) || plain(term) === plain(check ?? '') || out.some((other) => plain(other.term) === plain(term))) continue
-    const met = byKey.get(plain(term))
-    if (met && met.state !== 'repeat' && item.again !== true) {
-      out.push({ term: met.term, definition: met.definition, lesson: '', remembered: met.state === 'remembered' })
-      continue
-    }
-    const lesson = words(item.lesson, 1800)
-    const definition = words(item.definition, 300) || met?.definition || ''
-    if (lesson.length < 80 || !definition) return { ok: false, error: `"${term}" needs a full explanation for the owner: give its "definition" and a full "lesson", or do not name it.` }
-    if (lessons++ > 0) return { ok: false, error: 'Teach one concept at a time: give a lesson for only one.' }
-    out.push({ term: met?.term ?? term, definition, lesson, remembered: false })
-  }
-  return { ok: true, value: out }
-}
-/** The term a message checks, by the name it was taught under. The check is the one question of the message, whose `text` may not answer it. */
-function readCheck(raw: unknown, question: string, text: string, taught: AssistantTerm[]): Parsed<string | null> {
-  const key = plain(words(raw, 80))
-  if (!key) return { ok: true, value: null }
-  const due = taught.find((item) => item.key === key && item.due)
-  if (!due) return { ok: false, error: '"check" must be empty or one of the concepts listed for it.' }
-  if (!question) return { ok: false, error: 'A check needs its question.' }
-  if (/[?？]/.test(text)) return { ok: false, error: 'With a check the text asks nothing else: the check is the only question. Leave the other question out.' }
-  if (repeats(text, due.definition) || repeats(question, due.definition)) return { ok: false, error: `Do not say what "${due.term}" means in a message that checks it.` }
-  return { ok: true, value: due.term }
-}
-
-export type ProposalAnswer = { nothing: true } | { nothing: false; terms: TaughtTerm[]; check: string | null; proposal: AssistantProposal; basedOn: string[]; improvement: AssistantImprovement | null }
-
-export function readProposal(facts: Fact[], setAside: { step: string; title: string }[], taught: AssistantTerm[], offered: AssistantImprovement[]): (raw: unknown) => Parsed<ProposalAnswer> {
-  const known = new Set(facts.map((fact) => fact.id))
-  const open = openSteps(setAside)
-  return (raw) => {
-    if (!isRecord(raw)) return { ok: false, error: 'Return one JSON object.' }
-    if (raw.nothing === true) return { ok: true, value: { nothing: true } }
-    const step = ASSISTANT_STEPS.find((item): item is AssistantStep => item === raw.step && item !== 'describe')
-    const where = whereOf(raw.where)
-    const proposal = { title: words(raw.title, 200), reason: words(raw.reason, 900), question: words(raw.question, 300), picks: picksOf(raw.picks) }
-    const basedOn = [...new Set(list(raw.basedOn).filter((id): id is string => typeof id === 'string' && known.has(id)))].slice(0, 6)
-    if (!step || !where) return { ok: false, error: '"step" and "where" must be from the lists given.' }
-    if (!proposal.title || !proposal.reason || !proposal.question) return { ok: false, error: 'Give the title, the reason and one question.' }
-    if (!basedOn.length) return { ok: false, error: '"basedOn" must name at least one fact by its id.' }
-    if (!open.includes(step)) return { ok: false, error: `The owner put the step "${step}" aside. "step" must be one of: ${open.join(', ')}; or answer {"nothing":true}.` }
-    const check = readCheck(raw.check, proposal.question, `${proposal.title} ${proposal.reason}`, taught)
-    if (!check.ok) return check
-    const terms = readTerms(raw.terms, taught, check.value)
-    if (!terms.ok) return terms
-    const improvement = readImprovement(raw.improvement, offered, false)
-    if (!improvement.ok) return improvement
-    return { ok: true, value: { nothing: false, terms: terms.value, check: check.value, proposal: { step, where, ...proposal, ...(check.value ? { picks: [] } : {}) }, basedOn, improvement: improvement.value } }
-  }
-}
-
-/** A card the application can turn into a study as it is; a problem names what to correct. */
-export function readCard(raw: unknown): Parsed<StudyCard | null> {
-  if (raw === null || raw === undefined) return { ok: true, value: null }
-  if (!isRecord(raw)) return { ok: false, error: '"card" must be an object or null.' }
-  const card: StudyCard = {
-    question: words(raw.question, STUDY_LIMITS.question),
-    assumptions: lines(raw.assumptions, CARD_LIMITS.assumptions, 240),
-    preferred: list(raw.preferred).flatMap((item) => {
-      const place = isRecord(item) ? words(item.place, PLACE_LIMITS.place) : ''
-      return place ? [{ place, why: words((item as Record<string, unknown>).why, PLACE_LIMITS.why) }] : []
-    }).slice(0, 6),
-    excluded: [],
-    condition: words(raw.condition, STUDY_LIMITS.context),
-    audience: words(raw.audience, STUDY_LIMITS.context), geography: words(raw.geography, STUDY_LIMITS.context),
-    language: words(raw.language, STUDY_LIMITS.context), period: words(raw.period, STUDY_LIMITS.context),
-    phrases: lines(raw.phrases, 6, 200)
-  }
-  if (!card.question || !card.assumptions.length || !card.preferred.length || !card.condition) {
-    return { ok: false, error: 'A card needs the question, at least one assumption, at least one preferred place and the condition.' }
-  }
-  const places = list(raw.excluded).map((item) => (typeof item === 'string' ? excludedPlace(item) : null))
-  if (places.includes(null)) return { ok: false, error: '"excluded" may hold only addresses of sites, such as reddit.com, not words.' }
-  card.excluded = [...new Set(places as string[])].slice(0, PLACE_LIMITS.places)
-  const both = card.preferred.find((item) => {
-    const address = excludedPlace(item.place)
-    return address !== null && excludedBy(`https://${address}`, card.excluded) !== null
-  })
-  if (both) return { ok: false, error: `"${both.place}" is both preferred and excluded. Keep only what the owner asked for.` }
-  return { ok: true, value: card }
-}
-
-/** A proposal to improve the application, whole or handed back. One already offered comes again only when the owner asks for it. */
-function readImprovement(raw: unknown, offered: AssistantImprovement[], conversation: boolean): Parsed<AssistantImprovement | null> {
-  if (raw === null || raw === undefined) return { ok: true, value: null }
-  if (!isRecord(raw)) return { ok: false, error: '"improvement" must be an object or null.' }
-  const basis = conversation && raw.basis === 'owner' ? 'owner' : 'assistant'
-  const value: AssistantImprovement = {
-    // Only the owner can have seen a failure.
-    kind: raw.kind === 'broken' && basis === 'owner' ? 'broken' : 'missing', basis, title: words(raw.title, 160), where: whereOf(raw.where),
-    problem: words(raw.problem, 1500), why: words(raw.why, 1000), proposal: words(raw.proposal, 2000), check: lines(raw.check, 5, 300)
-  }
-  if (!value.title || !value.problem || !value.why || !value.proposal || !value.check.length) return { ok: false, error: '"improvement" needs its title, problem, why, proposal and at least one check, or must be null.' }
-  const again = offered.some((item) => item.kind === value.kind && item.where === value.where && (repeats(value.title, item.title) || repeats(item.title, value.title)))
-  if (again && !(conversation && raw.asked === true)) return { ok: false, error: 'This "improvement" was already offered in the conversation: it must be null, and the text must not announce it.' }
-  return { ok: true, value }
-}
-
-export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: PendingCheck | null, offered: AssistantImprovement[]): (raw: unknown) => Parsed<ChatAnswer> {
-  return (raw) => {
-    if (!isRecord(raw)) return { ok: false, error: 'Return one JSON object.' }
-    const reply = typeof raw.reply === 'string' ? raw.reply.split(/\n{2,}/).map((part) => plainText(part, 1500)).filter(Boolean).slice(0, 8).join('\n\n') : ''
-    if (!reply) return { ok: false, error: '"reply" is empty.' }
-    const card = readCard(raw.card)
-    if (!card.ok) return card
-    const improvement = readImprovement(raw.improvement, offered, true)
-    if (!improvement.ok) return improvement
-    const check = readCheck(raw.check, words(raw.question, 300), reply, taught)
-    if (!check.ok) return check
-    const terms = readTerms(raw.terms, taught, check.value)
-    if (!terms.ok) return terms
-    const checked = pending?.forgot ? 'forgotten' : pending && (raw.checked === 'remembered' || raw.checked === 'forgotten') ? raw.checked : null
-    if (checked === 'forgotten' && !terms.value.some((item) => item.lesson && plain(item.term) === plain(pending!.term))) {
-      return { ok: false, error: `The owner forgot "${pending!.term}": return it in "terms" with "again" true, its definition and a full lesson.` }
-    }
-    return { ok: true, value: {
-      check: check.value, checked, terms: terms.value, knows: lines(raw.knows, 10, 80).map(plain).filter((key) => taught.some((item) => item.key === key)),
-      reply, question: words(raw.question, 300), picks: check.value ? [] : picksOf(raw.picks), where: whereOf(raw.where), card: card.value, improvement: improvement.value, remember: lines(raw.remember, 5, 400),
-      used: list(raw.used).flatMap((id) => (typeof id === 'string' ? [id.replace(/^memory\./, '')] : [])).filter((id) => memoryIds.has(id))
-    } }
-  }
-}
-
-export function readSummary(input: SummaryInput): (raw: unknown) => Parsed<SummaryAnswer> {
-  const byId = new Map(input.stories.map((story, index) => [`S${index + 1}`, story.id]))
-  const cited = (raw: unknown): Id[] => [...new Set(list(raw).flatMap((id) => (typeof id === 'string' ? byId.get(id) ?? [] : [])))]
-  const weak = (raw: unknown): boolean => {
-    const state = typeof raw === 'number' ? input.assumptions[raw - 1]?.state : undefined
-    return state === 'no_data' || state === 'insufficient'
-  }
-  const point = (raw: unknown): { text: string; stories: Id[]; weak: boolean }[] => {
-    const text = isRecord(raw) ? words(raw.text, 500) : ''
-    return text ? [{ text, stories: cited((raw as Record<string, unknown>).stories), weak: weak((raw as Record<string, unknown>).assumption) }] : []
-  }
-  return (raw) => {
-    if (!isRecord(raw)) return { ok: false, error: 'Return one JSON object.' }
-    const claimed = list(raw.learned).flatMap(point).slice(0, 6)
-    // The rule of evidence is the program's: a point below the minimum of stories, or about an undecided assumption, is not learned.
-    const holds = (item: { stories: Id[]; weak: boolean }): boolean => item.stories.length >= MIN_DECISIVE_STORIES && !item.weak
-    const bare = ({ text, stories }: { text: string; stories: Id[] }): { text: string; stories: Id[] } => ({ text, stories })
-    const learned = claimed.filter(holds).map(bare)
-    const early = [...claimed.filter((item) => !holds(item)), ...list(raw.early).flatMap(point)].slice(0, 6).map(bare)
-    const recommendation = words(raw.recommendation, 400)
-    const reason = words(raw.reason, 700)
-    if (!recommendation || !reason) return { ok: false, error: 'Give the recommendation and its reason.' }
-    if (!learned.length && !early.length) return { ok: false, error: 'Say what was learned or what it is too early to believe.' }
-    let judgement: SummaryAnswer['judgement'] = null
-    if (input.condition) {
-      const given = isRecord(raw.judgement) ? raw.judgement : {}
-      const value = (['met', 'not_met', 'too_early'] as const).find((item) => item === given.value)
-      const text = words(given.text ?? given.why ?? given.basis, 600)
-      if (!value || !text) return { ok: false, error: '"judgement" must be {"value":"met" or "not_met" or "too_early","text":"why","stories":["S1"]}.' }
-      const stories = cited(given.stories)
-      // "Met" is a verdict of its own and needs the minimum of stories behind it; "not met" may rest on the few there are of a studied sample.
-      const decided = value !== 'too_early' && input.total >= MIN_DECISIVE_STORIES && (value !== 'met' || stories.length >= MIN_DECISIVE_STORIES || !stories.length)
-      if (decided && !stories.length) return { ok: false, error: 'A judgement of "met" or "not_met" must name the stories it rests on.' }
-      // Below the minimum of stories the program judges, and its own sentence stands for the AI's reason.
-      judgement = decided || value === 'too_early' ? { value, text, stories } : { value: 'too_early', text: '', stories }
-    }
-    // A count in the AI's words could contradict the Research screen, so it is handed back. A recommendation may say in words how many to ask;
-    // a judgement may repeat a number of the owner's condition or the number of stories it names.
-    const allowed = judgement ? [...numbersIn(input.condition), judgement.stories.length] : []
-    const counted = [...learned, ...early].map((item) => item.text).concat(reason).find((text) => countsIn(text).length > 0)
-      ?? (/\d/.test(recommendation) && countsIn(recommendation).length ? recommendation : undefined)
-      ?? (judgement && countsIn(judgement.text).some((count) => !allowed.includes(count)) ? judgement.text : undefined)
-    if (counted) return { ok: false, error: `Leave counts out: "${counted.slice(0, 160)}".` }
-    // The ids are between the program and the AI: the owner sees the stories behind a point, never "S6".
-    const labelled = [...learned, ...early].map((item) => item.text).concat(reason, recommendation, judgement?.text ?? '').find((text) => (text.match(/\bS\d+\b/g) ?? []).some((id) => byId.has(id)))
-    if (labelled) return { ok: false, error: `The owner does not know the ids of the stories. Say it without them: "${labelled.slice(0, 160)}".` }
-    const next = (['customers', 'more', 'decision', 'study', 'outside'] as const).find((item) => item === raw.next)
-    const where = whereOf(raw.where) ?? 'none'
-    if (!next) return { ok: false, error: '"next" must be from the list given.' }
-    const card = readCard(next === 'study' ? raw.card : null)
-    if (!card.ok) return card
-    if (next === 'study' && !card.value) return { ok: false, error: 'A new study as the next step needs its card.' }
-    const terms = readTerms(raw.terms, input.terms)
-    if (!terms.ok) return terms
-    const improvement = readImprovement(raw.improvement, input.offered, false)
-    if (!improvement.ok) return improvement
-    return { ok: true, value: { terms: terms.value, improvement: improvement.value, learned, early, judgement, recommendation, reason, next, where: next === 'outside' ? where : 'research', card: card.value } }
   }
 }

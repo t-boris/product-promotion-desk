@@ -30,19 +30,28 @@ function questionText(value: unknown, previous?: string): string {
   return question
 }
 
+/** What a study detail shows. A line of the assumptions that shows nothing is an empty line, never an assumption of its own. */
+function shownDetail(name: keyof StudyContext, value: string): string {
+  return visibleText(name === 'hypothesis' ? value.split(/\r?\n/).map((line) => visibleText(line) && line).join('\n') : value)
+}
+
+function detailTooLong(name: keyof StudyContext, text: string): string | null {
+  if (name === 'hypothesis') {
+    return text.length > STUDY_LIMITS.hypothesis ? `The assumptions must be at most ${STUDY_LIMITS.hypothesis} characters in total.` : null
+  }
+  return text.length > STUDY_LIMITS.context ? `Each study detail must be at most ${STUDY_LIMITS.context} characters.` : null
+}
+
 /** Omitted fields survive a patch. Sending an empty string explicitly clears one. */
 function context(input: Partial<StudyContext>, previous?: StudyContext): StudyContext {
   const field = (name: keyof StudyContext): string => {
     const value = input[name]
-    if (value === undefined) return previous?.[name] ?? ''
+    const before = previous?.[name]
+    if (value === undefined) return before ?? ''
     if (typeof value !== 'string') throw new ApiError('invalid_input', 'Study details must be text.')
-    // A line that shows nothing is an empty line, never an assumption of its own.
-    const text = visibleText(name === 'hypothesis' ? value.split(/\r?\n/).map((line) => visibleText(line) && line).join('\n') : value)
-    if (text !== previous?.[name] && text.length > (name === 'hypothesis' ? STUDY_LIMITS.hypothesis : STUDY_LIMITS.context)) {
-      throw new ApiError('invalid_input', name === 'hypothesis'
-        ? `The assumptions must be at most ${STUDY_LIMITS.hypothesis} characters in total.`
-        : `Each study detail must be at most ${STUDY_LIMITS.context} characters.`)
-    }
+    const text = shownDetail(name, value)
+    const tooLong = text === before ? null : detailTooLong(name, text)
+    if (tooLong) throw new ApiError('invalid_input', tooLong)
     return text
   }
   const hypothesis = field('hypothesis')
@@ -54,6 +63,17 @@ function context(input: Partial<StudyContext>, previous?: StudyContext): StudyCo
     period: field('period'), hypothesis, pendingDecision: field('pendingDecision'), changeCondition: field('changeCondition')
   }
 }
+
+/** The study's wording, stage and details with the changes in them, checked. */
+function patched(study: ResearchStudy, changes: StudyChanges): { question: string; stage: ResearchStudy['stage']; fields: StudyContext } {
+  const question = changes.question === undefined ? study.question : questionText(changes.question, study.question)
+  const stage = changes.stage === undefined ? study.stage : changes.stage
+  if (!RESEARCH_STAGES.includes(stage)) throw new ApiError('invalid_input', 'Unknown research stage.')
+  return { question, stage, fields: context(changes, study) }
+}
+
+const sameContext = (fields: StudyContext, study: ResearchStudy): boolean =>
+  Object.entries(fields).every(([key, value]) => study[key as keyof StudyContext] === value)
 
 export class ResearchStudies {
   private readonly meters = new Map<Id, RequestMeter>()
@@ -160,36 +180,39 @@ export class ResearchStudies {
 
   update(ref: StudyRef, version: number, changes: StudyChanges): StudyDetail {
     if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new ApiError('invalid_input', 'Study details are missing.')
-    const changed = tx(this.core.db, () => {
-      const study = this.require(ref)
-      if (version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
-      const question = changes.question === undefined ? study.question : questionText(changes.question, study.question)
-      const stage = changes.stage === undefined ? study.stage : changes.stage
-      if (!RESEARCH_STAGES.includes(stage)) throw new ApiError('invalid_input', 'Unknown research stage.')
-      const fields = context(changes, study)
-      if (question === study.question && stage === study.stage &&
-        Object.entries(fields).every(([key, value]) => study[key as keyof StudyContext] === value)) return false
-      const now = this.core.clock.now().toISOString()
-      // A changed assumption set must not retarget an already collected answer or linked question.
-      const contextUsed = fields.hypothesis !== study.hypothesis && this.core.db.prepare(`
-        SELECT 1 WHERE EXISTS (SELECT 1 FROM research_evidence WHERE study_id = ?)
-          OR EXISTS (SELECT 1 FROM research_linked_threads WHERE study_id = ?)
-          OR EXISTS (SELECT 1 FROM research_searches WHERE study_id = ? AND run_id IS NOT NULL)
-          OR EXISTS (SELECT 1 FROM research_draft_versions WHERE study_id = ?)
-          OR EXISTS (SELECT 1 FROM research_assumption_states WHERE study_id = ?)
-      `).get(study.id, study.id, study.id, study.id, study.id)
-      const edited = question !== study.question || Boolean(contextUsed)
-      if (edited) this.appendQuestion(study.id, version + 1, question, now)
-      this.saveQuestionContext(study.id, edited ? version + 1 : version, fields.hypothesis)
-      this.core.db.prepare(`
-        UPDATE research_studies SET audience = @audience, geography = @geography, language = @language, period = @period,
-          hypothesis = @hypothesis, pending_decision = @pendingDecision, change_condition = @changeCondition, stage = @stage, updated_at = @now,
-          summary_stale = CASE WHEN @edited AND summary_version IS NOT NULL THEN 1 ELSE summary_stale END
-        WHERE id = @id AND product_id = @productId
-      `).run({ ...fields, stage, now, edited: Number(edited || fields.hypothesis !== study.hypothesis), id: study.id, productId: study.productId })
-      return true
-    })
+    const changed = tx(this.core.db, () => this.saveChanges(this.require(ref), version, changes))
     return changed ? this.changed(ref) : this.get(ref)
+  }
+
+  /** Writes what differs from the saved study, in the transaction of `update`. False when nothing does. */
+  private saveChanges(study: ResearchStudy, version: number, changes: StudyChanges): boolean {
+    if (version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
+    const { question, stage, fields } = patched(study, changes)
+    if (question === study.question && stage === study.stage && sameContext(fields, study)) return false
+    const now = this.core.clock.now().toISOString()
+    const assumptionsChanged = fields.hypothesis !== study.hypothesis
+    // A changed assumption set must not retarget an already collected answer or linked question.
+    const edited = (assumptionsChanged && this.contextUsed(study.id)) || question !== study.question
+    if (edited) this.appendQuestion(study.id, version + 1, question, now)
+    this.saveQuestionContext(study.id, edited ? version + 1 : version, fields.hypothesis)
+    this.core.db.prepare(`
+      UPDATE research_studies SET audience = @audience, geography = @geography, language = @language, period = @period,
+        hypothesis = @hypothesis, pending_decision = @pendingDecision, change_condition = @changeCondition, stage = @stage, updated_at = @now,
+        summary_stale = CASE WHEN @edited AND summary_version IS NOT NULL THEN 1 ELSE summary_stale END
+      WHERE id = @id AND product_id = @productId
+    `).run({ ...fields, stage, now, edited: Number(edited || assumptionsChanged), id: study.id, productId: study.productId })
+    return true
+  }
+
+  /** Whether anything was collected, asked or decided under the study's current assumptions. */
+  private contextUsed(studyId: Id): boolean {
+    return Boolean(this.core.db.prepare(`
+      SELECT 1 WHERE EXISTS (SELECT 1 FROM research_evidence WHERE study_id = ?)
+        OR EXISTS (SELECT 1 FROM research_linked_threads WHERE study_id = ?)
+        OR EXISTS (SELECT 1 FROM research_searches WHERE study_id = ? AND run_id IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM research_draft_versions WHERE study_id = ?)
+        OR EXISTS (SELECT 1 FROM research_assumption_states WHERE study_id = ?)
+    `).get(studyId, studyId, studyId, studyId, studyId))
   }
 
   setPaused(ref: StudyRef, paused: boolean): StudyDetail {

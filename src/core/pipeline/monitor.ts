@@ -8,7 +8,7 @@ import type { Account, AccountStatus, Channel } from '../../shared/types'
 import { WATCH_PARTIAL_RETRY_MIN, WATCH_RETRY_MIN } from '../browser-agent/watch'
 import { OWN_POSTS_DETAIL } from '../channels/reads'
 import type { Core } from '../core'
-import { TakeoverError, type Connector, type ConnectorContext } from '../ports'
+import { TakeoverError, type Connector, type ConnectorContext, type RemoteDiscussion } from '../ports'
 import type { MonitorOutcome, MonitorService } from '../services'
 import type { BrowserWatchFlow, WatchResult } from './browser-watch'
 import type { Ingestor } from './ingest'
@@ -24,19 +24,64 @@ const DISCUSSION_LIMIT = 25
 /** After a failure the next try comes sooner than the regular interval, but never more often than this. */
 const FAILURE_RETRY_MIN = 10
 
-type Problem = 'takeover' | 'login' | 'captcha' | 'failed'
+/** What stops the work on an account until the owner acts. */
+type SessionProblem = 'takeover' | 'login' | 'captcha'
+type Problem = SessionProblem | 'failed'
+
+/** A channel the application reads itself, with what it is read through. */
+interface ReadableChannel {
+  channel: Channel
+  account: Account
+  connector: Connector
+  ctx: ConnectorContext
+}
+
+/** What a whole check read and stored. */
+interface CheckTotals {
+  /** The first check of the channel: what is there already is stored and nothing is prepared for it. */
+  baseline: boolean
+  discussions: number
+  newComments: number
+  newOpportunities: number
+  identityUnknown: boolean
+  notes: string
+}
+
+function checkSummary(totals: CheckTotals): string {
+  const { discussions, newComments, notes } = totals
+  const summary = totals.baseline
+    ? `Baseline stored: ${discussions} discussion(s), ${newComments} existing comment(s); no replies will be prepared for them`
+    : totals.identityUnknown
+      ? `${discussions} discussion(s) read, ${newComments} new comment(s) stored; nothing queued because the account identity is unknown`
+      : `${discussions} discussion(s) read, ${newComments} new comment(s), ${totals.newOpportunities} new opportunity(ies)`
+  return notes ? `${summary}; ${notes}` : summary
+}
+
+/** What a check hands its work to: what stores what was read, who watches the sign-in, the AI's triage, and the look in the browser. */
+export interface MonitorParts {
+  ingestor: Ingestor
+  watch: LoginWatch
+  triage: TriageFlow
+  browserWatch: BrowserWatchFlow
+}
 
 export class MonitorFlow implements MonitorService {
+  private readonly ingestor: Ingestor
+  private readonly watch: LoginWatch
+  private readonly triage: TriageFlow
+  private readonly browserWatch: BrowserWatchFlow
   private readonly running = new Set<string>()
 
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
-    private readonly ingestor: Ingestor,
-    private readonly watch: LoginWatch,
-    private readonly triage: TriageFlow,
-    private readonly browserWatch: BrowserWatchFlow
-  ) {}
+    parts: MonitorParts
+  ) {
+    this.ingestor = parts.ingestor
+    this.watch = parts.watch
+    this.triage = parts.triage
+    this.browserWatch = parts.browserWatch
+  }
 
   async runChannel(channelId: string, options: { scheduled?: boolean } = {}): Promise<MonitorOutcome> {
     if (this.running.has(channelId)) return { status: 'skipped', summary: 'A check of this channel is already running', newOpportunities: 0 }
@@ -77,12 +122,7 @@ export class MonitorFlow implements MonitorService {
     if (channel.status === 'paused') return { status: 'skipped', summary: 'Channel is paused', newOpportunities: 0 }
     // A channel the app cannot read itself is looked at in the account's browser (DEC-042, DEC-045), below, once the account is known to be signed in.
 
-    if (account.status !== 'ready') {
-      // The account state is already recorded by whoever set it; only the channel is suspended here.
-      const detail = account.status === 'captcha' ? `Account "${account.label}" is waiting for a CAPTCHA to be solved` : `Account "${account.label}" is not available (${account.status}); sign in again to resume`
-      this.core.services.researchReplies?.noteChannelAccessError(channel.id, account.status === 'captcha' ? 'captcha' : account.status === 'login_required' ? 'login' : 'unreachable')
-      return this.suspend(channel, detail)
-    }
+    if (account.status !== 'ready') return this.accountUnavailable(channel, account)
     if (channel.watchedInBrowser) return this.watched(channel, account, scheduled)
 
     let connector: Connector
@@ -93,54 +133,68 @@ export class MonitorFlow implements MonitorService {
       return this.fail(channel, errorMessage(error))
     }
 
-    // Reading works without a login, so an expired session would only show up when a reply is about to go out.
-    // Channels that can send therefore check the login now and then (throttled per account).
-    if (channel.mode === 'approval' || channel.mode === 'auto') {
-      const verdict = await this.watch.checkIfDue(connector, ctx, account.id)
-      if (verdict === 'takeover') {
-        const detail = 'You are controlling the browser; the check resumes when you hand it back'
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'takeover')
-        return this.suspend(channel, detail)
-      }
-      if (verdict === 'login') {
-        const detail = `Account "${account.label}" is signed out: sign in again to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'login')
-        return this.suspend(channel, detail, 'login_required')
-      }
-      if (verdict === 'captcha') {
-        const detail = `The site asks for a CAPTCHA on account "${account.label}": solve it to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'captcha')
-        return this.suspend(channel, detail, 'captcha')
-      }
-    }
+    const readable: ReadableChannel = { channel, account, connector, ctx }
+    const problem = await this.loginProblem(readable)
+    if (problem !== null) return this.stopReading(channel, account, problem)
 
-    let discussions
+    let discussions: RemoteDiscussion[]
     try {
-      const batch = await connector.fetchActivity(ctx, { limit: DISCUSSION_LIMIT })
-      discussions = batch.discussions
-      const research = this.core.services.researchEvidence
-      if (channel.platform === 'reddit' && research) {
-        for (const id of batch.removedDiscussionIds ?? []) {
-          if (/^t3_[a-z0-9]+$/i.test(id) && research.guardsThread(channel.id, id)) {
-            research.observeRemovalForProduct(channel.productId, `https://reddit.com/comments/${id.slice(3)}`)
-          }
-        }
-      }
+      discussions = await this.readDiscussions(readable)
     } catch (error) {
-      return this.handleReadError(channel, account, connector, ctx, error)
+      return this.handleReadError(readable, error)
     }
+    return this.storeRead(readable, discussions)
+  }
 
+  /** The account state is already recorded by whoever set it; only the channel is suspended here. */
+  private accountUnavailable(channel: Channel, account: Account): MonitorOutcome {
+    const detail = account.status === 'captcha' ? `Account "${account.label}" is waiting for a CAPTCHA to be solved` : `Account "${account.label}" is not available (${account.status}); sign in again to resume`
+    this.core.services.researchReplies?.noteChannelAccessError(channel.id, account.status === 'captcha' ? 'captcha' : account.status === 'login_required' ? 'login' : 'unreachable')
+    return this.suspend(channel, detail)
+  }
+
+  /**
+   * Reading works without a login, so an expired session would only show up when a reply is about to go out.
+   * Channels that can send therefore check the login now and then (throttled per account). Null when nothing stops the check.
+   */
+  private async loginProblem({ channel, account, connector, ctx }: ReadableChannel): Promise<SessionProblem | null> {
+    if (channel.mode !== 'approval' && channel.mode !== 'auto') return null
+    const verdict = await this.watch.checkIfDue(connector, ctx, account.id)
+    return verdict === 'ok' || verdict === 'unchecked' ? null : verdict
+  }
+
+  /** The recent discussions of the channel. A research thread the site says was removed is noted on the way. */
+  private async readDiscussions({ channel, connector, ctx }: ReadableChannel): Promise<RemoteDiscussion[]> {
+    const batch = await connector.fetchActivity(ctx, { limit: DISCUSSION_LIMIT })
+    const research = this.core.services.researchEvidence
+    if (channel.platform !== 'reddit' || !research) return batch.discussions
+    for (const id of batch.removedDiscussionIds ?? []) {
+      if (/^t3_[a-z0-9]+$/i.test(id) && research.guardsThread(channel.id, id)) {
+        research.observeRemovalForProduct(channel.productId, `https://reddit.com/comments/${id.slice(3)}`)
+      }
+    }
+    return batch.discussions
+  }
+
+  /** Stores what was read, then does the rest of the check: the inbox, the triage, the research threads. */
+  private async storeRead({ channel, account, connector, ctx }: ReadableChannel, discussions: RemoteDiscussion[]): Promise<MonitorOutcome> {
     try {
       const baseline = channel.baselineDoneAt === null
       const result = this.ingestor.ingest(channel, account, discussions)
       // The account's inbox after the discussion read (DEC-039); it never throws and never fails the cycle.
-      const inbox = await collectInbox(this.core, this.store, this.ingestor, channel, account, connector, ctx)
+      const inbox = await collectInbox({ core: this.core, store: this.store, ingestor: this.ingestor, channel, account, connector, ctx })
       // The AI triage of the channel's posts (DEC-040), last: it can take minutes, and it never throws and never fails the cycle.
       const triage = await this.triage.run(channel, account, connector, ctx)
       // Linked research threads on this channel reuse the standard monitoring cadence and minimized path (REQ-021); never throws.
       const researchNote = (await this.core.services.researchReplies?.monitorChannel(channel, account, connector, ctx, discussions)) ?? ''
-      const notes = [inbox.note, triage.note, researchNote].filter((note) => note !== '').join('; ')
-      return this.succeed(channel, baseline, result.discussions, result.newComments, result.newOpportunities + inbox.newOpportunities + triage.newOpportunities, result.identityUnknown, notes)
+      return this.succeed(channel, {
+        baseline,
+        discussions: result.discussions,
+        newComments: result.newComments,
+        newOpportunities: result.newOpportunities + inbox.newOpportunities + triage.newOpportunities,
+        identityUnknown: result.identityUnknown,
+        notes: [inbox.note, triage.note, researchNote].filter((note) => note !== '').join('; ')
+      })
     } catch (error) {
       return this.fail(channel, `Could not store the collected data: ${errorMessage(error)}`)
     }
@@ -208,21 +262,12 @@ export class MonitorFlow implements MonitorService {
         this.core.log.warn('monitor', `Could not tell why the AI needs you: ${errorMessage(error)}`, channel.id)
       }
     }
-    switch (problem) {
-      case 'takeover':
-        return this.suspend(channel, 'You are controlling the browser; the check resumes when you hand it back')
-      case 'login':
-        return this.suspend(channel, `Account "${account.label}" is signed out: sign in again to resume`, 'login_required')
-      case 'captcha':
-        return this.suspend(channel, `The site asks for a CAPTCHA on account "${account.label}": solve it to resume`, 'captcha')
-      default:
-        return this.suspend(channel, result.reason)
-    }
+    return problem === 'failed' ? this.suspend(channel, result.reason) : this.suspendFor(channel, account, problem)
   }
 
   // ───────────── outcomes ─────────────
 
-  private succeed(channel: Channel, baseline: boolean, discussions: number, newComments: number, newOpportunities: number, identityUnknown: boolean, notes = ''): MonitorOutcome {
+  private succeed(channel: Channel, totals: CheckTotals): MonitorOutcome {
     const now = this.core.clock.now()
     const wasTroubled = channel.status === 'needs_user' || channel.status === 'error'
     this.store.updateChannel(channel.id, {
@@ -230,15 +275,10 @@ export class MonitorFlow implements MonitorService {
       lastSuccessAt: now.toISOString(),
       nextCheckAt: nextCheckFor(channel, now.getTime(), this.core.scheduleJitter),
       ...(wasTroubled ? { status: 'active' as const, statusDetail: '' } : {}),
-      ...(identityUnknown ? { statusDetail: 'The account identity is unknown, so nothing is queued: sign in so your own comments can be recognised.' } : {})
+      ...(totals.identityUnknown ? { statusDetail: 'The account identity is unknown, so nothing is queued: sign in so your own comments can be recognised.' } : {})
     })
-    const summary = baseline
-      ? `Baseline stored: ${discussions} discussion(s), ${newComments} existing comment(s); no replies will be prepared for them`
-      : identityUnknown
-        ? `${discussions} discussion(s) read, ${newComments} new comment(s) stored; nothing queued because the account identity is unknown`
-        : `${discussions} discussion(s) read, ${newComments} new comment(s), ${newOpportunities} new opportunity(ies)`
     this.core.events.changed('channels', 'attention')
-    return { status: 'ok', summary: notes ? `${summary}; ${notes}` : summary, newOpportunities }
+    return { status: 'ok', summary: checkSummary(totals), newOpportunities: totals.newOpportunities }
   }
 
   private fail(channel: Channel, detail: string): MonitorOutcome {
@@ -269,33 +309,32 @@ export class MonitorFlow implements MonitorService {
     return { status: 'suspended', summary: detail, newOpportunities: 0 }
   }
 
+  /** Suspends the channel for what the session of its account ran into, in the words the owner acts on. */
+  private suspendFor(channel: Channel, account: Account, problem: SessionProblem): MonitorOutcome {
+    switch (problem) {
+      case 'takeover':
+        return this.suspend(channel, 'You are controlling the browser; the check resumes when you hand it back')
+      case 'login':
+        return this.suspend(channel, `Account "${account.label}" is signed out: sign in again to resume`, 'login_required')
+      case 'captcha':
+        return this.suspend(channel, `The site asks for a CAPTCHA on account "${account.label}": solve it to resume`, 'captcha')
+    }
+  }
+
+  /** The same for a channel the application reads itself: its research threads are told why they cannot be read. */
+  private stopReading(channel: Channel, account: Account, problem: SessionProblem): MonitorOutcome {
+    this.core.services.researchReplies?.noteChannelAccessError(channel.id, problem)
+    return this.suspendFor(channel, account, problem)
+  }
 
   // ───────────── error classification ─────────────
 
-  private async handleReadError(channel: Channel, account: Account, connector: Connector, ctx: ConnectorContext, error: unknown): Promise<MonitorOutcome> {
+  private async handleReadError({ channel, account, connector, ctx }: ReadableChannel, error: unknown): Promise<MonitorOutcome> {
     const problem = await this.classify(connector, ctx, error)
-    switch (problem) {
-      case 'takeover': {
-        const detail = 'You are controlling the browser; the check resumes when you hand it back'
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'takeover')
-        return this.suspend(channel, detail)
-      }
-      case 'login': {
-        const detail = `Account "${account.label}" is signed out: sign in again to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'login')
-        return this.suspend(channel, detail, 'login_required')
-      }
-      case 'captcha': {
-        const detail = `The site asks for a CAPTCHA on account "${account.label}": solve it to resume`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'captcha')
-        return this.suspend(channel, detail, 'captcha')
-      }
-      default: {
-        const detail = `Reading the channel failed: ${errorMessage(error)}`
-        this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'unreachable')
-        return this.fail(channel, detail)
-      }
-    }
+    if (problem !== 'failed') return this.stopReading(channel, account, problem)
+    const detail = `Reading the channel failed: ${errorMessage(error)}`
+    this.core.services.researchReplies?.noteChannelAccessError(channel.id, 'unreachable')
+    return this.fail(channel, detail)
   }
 
   /**

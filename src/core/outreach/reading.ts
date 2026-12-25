@@ -2,13 +2,10 @@
 // Pure functions over a message in memory. The text of a message is data: nothing in it is followed, opened or handed to a model.
 import type { Company, HumanLabel, LinkBasis, MailKind, Send } from '../../shared/outreach'
 import type { Id } from '../../shared/types'
+import { domainOf, sharedHost } from './addresses'
 import type { MailItem } from './mail-port'
 
-/** Mail hosts that many unrelated people share: such a domain never says which company somebody works for. */
-const SHARED_HOSTS = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.net', 'mail.com', 'zoho.com', 'yandex.ru', 'yandex.com', 'mail.ru', 'fastmail.com', 'comcast.net', 'att.net', 'verizon.net'])
-export const domainOf = (address: string): string => address.slice(address.lastIndexOf('@') + 1).trim().toLowerCase()
-export const sharedHost = (domain: string): boolean => SHARED_HOSTS.has(domain.toLowerCase())
-export const plainDomain = (raw: string): string => raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0]!.replace(/\.$/, '')
+export { domainOf, plainDomain, sharedHost } from './addresses'
 
 export const bareId = (id: string | null | undefined): string => (id ?? '').trim().replace(/^<|>$/g, '').toLowerCase()
 
@@ -31,27 +28,49 @@ export function ownWords(text: string): string {
 const MAILER = /^(?:mailer-daemon|postmaster|mail-daemon|bounce[s]?|no-?reply-?bounce)\b/i
 export const fromServer = (item: MailItem): boolean => MAILER.test(item.from) || /multipart\/report/i.test(item.contentType)
 
+/** What a mail server says became of a letter. */
+function noticeKind(item: MailItem): MailKind {
+  const words = `${item.subject}\n${item.text}`
+  const failed = /^\s*action:\s*failed/im.test(item.text)
+  if (/^\s*action:\s*delayed/im.test(item.text) || (!failed && /\bdelay(?:ed)?\b|will (?:keep|continue) trying|temporar(?:y|ily)|доставка задерж/i.test(words))) return 'delayed'
+  if (failed || /\b5\.\d{1,3}\.\d{1,3}\b|\b55\d\b|address not found|undeliver|delivery (?:has )?failed|could(?:n't| not) be delivered|не (?:был[оа]? )?доставлен/i.test(words)) return 'bounced'
+  return 'unknown'
+}
+
+/** Whether the headers say that a program wrote the message. Some programs only ask for no automatic reply: that counts together with words of absence. */
+function markedAutomatic(headers: MailItem['headers'], away: boolean): boolean {
+  const auto = headers['auto-submitted'] ?? ''
+  if (auto !== '' && auto !== 'no') return true
+  if ('x-autoreply' in headers || 'x-autorespond' in headers) return true
+  return /auto[_-]?reply/i.test(headers['precedence'] ?? '') || ('x-auto-response-suppress' in headers && away)
+}
+
 export function kindOf(item: MailItem): { kind: MailKind; returnAt: string | null } {
-  const text = item.text
-  const auto = item.headers['auto-submitted'] ?? ''
-  if (fromServer(item)) {
-    if (/^\s*action:\s*delayed/im.test(text) || /\bdelay(?:ed)?\b|will (?:keep|continue) trying|temporar(?:y|ily)|доставка задерж/i.test(`${item.subject}\n${text}`) && !/^\s*action:\s*failed/im.test(text)) return { kind: 'delayed', returnAt: null }
-    if (/^\s*action:\s*failed/im.test(text) || /\b5\.\d{1,3}\.\d{1,3}\b|\b55\d\b|address not found|undeliver|delivery (?:has )?failed|could(?:n't| not) be delivered|не (?:был[оа]? )?доставлен/i.test(`${item.subject}\n${text}`)) return { kind: 'bounced', returnAt: null }
-    return { kind: 'unknown', returnAt: null }
-  }
-  const words = `${item.subject}\n${ownWords(text)}`
+  if (fromServer(item)) return { kind: noticeKind(item), returnAt: null }
+  const own = ownWords(item.text)
+  const words = `${item.subject}\n${own}`
   const away = /out of (?:the )?office|on (?:vacation|holiday|annual leave|parental leave|leave)|away from (?:the )?office|currently away|will be back|i am away|i'm away|нет на месте|в отпуске|отсутству/i.test(words)
   // A subject that opens with it is written by the mailbox, not by a person who answers.
   const said = /^(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office|away from (?:the )?office|автоответ|автоматический ответ|(?:я )?(?:вне офиса|нет на месте|в отпуске))/i.test(item.subject.trim())
-  const machine = (auto !== '' && auto !== 'no') || 'x-autoreply' in item.headers || 'x-autorespond' in item.headers || /auto[_-]?reply/i.test(item.headers['precedence'] ?? '') || 'x-auto-response-suppress' in item.headers && away
-  if (machine || said) return away ? { kind: 'away', returnAt: returnDate(words, item.at) } : { kind: 'auto', returnAt: null }
+  if (said || markedAutomatic(item.headers, away)) return away ? { kind: 'away', returnAt: returnDate(words, item.at) } : { kind: 'auto', returnAt: null }
   // Without the mark of a program an "I am away" may be written by a person: it is not counted as an automatic reply.
-  if (!ownWords(text) && !item.subject.trim()) return { kind: 'unknown', returnAt: null }
-  return { kind: 'human', returnAt: null }
+  return { kind: own || item.subject.trim() ? 'human' : 'unknown', returnAt: null }
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const RU_MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр']
+/** The month a word names, counted from 0; -1 when it names none. */
+function monthOf(name: string): number {
+  const month = MONTHS.indexOf(name.slice(0, 3))
+  return month < 0 ? RU_MONTHS.findIndex((m) => name.startsWith(m)) : month
+}
+/** The day a phrase opens with, as "March 3, 2026" or "3 March"; the year only when it is said. */
+function dayNamed(at: string): { month: number; day: number; year: string | undefined } | null {
+  const mdy = /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/.exec(at)
+  if (mdy) return { month: monthOf(mdy[1]!), day: Number(mdy[2]), year: mdy[3] }
+  const dmy = /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-zа-яё]{2,9})\.?(?:,?\s+(\d{4}))?/.exec(at)
+  return dmy && { month: monthOf(dmy[2]!), day: Number(dmy[1]), year: dmy[3] }
+}
 /** The day somebody says they are back, as YYYY-MM-DD; null when no day is said in words that can be read for sure. */
 export function returnDate(words: string, receivedAt: string): string | null {
   const near = /(?:until|till|back(?: in the office)?(?: on)?|return(?:ing)?(?: on| to the office on)?|through|до|вернусь|вернётся)\s+(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)?(?:day)?,?\s*(.{0,30})/gi
@@ -60,12 +79,9 @@ export function returnDate(words: string, receivedAt: string): string | null {
     const at = match[1]!.toLowerCase()
     const iso = /^(\d{4})-(\d\d)-(\d\d)/.exec(at)
     if (iso) return iso[0]
-    let month = -1, day = 0, year: string | undefined
-    const mdy = /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/.exec(at)
-    const dmy = /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-zа-яё]{2,9})\.?(?:,?\s+(\d{4}))?/.exec(at)
-    if (mdy) { month = MONTHS.indexOf(mdy[1]!.slice(0, 3)); day = Number(mdy[2]); year = mdy[3] }
-    else if (dmy) { month = MONTHS.indexOf(dmy[2]!.slice(0, 3)); if (month < 0) month = RU_MONTHS.findIndex((m) => dmy[2]!.startsWith(m)); day = Number(dmy[1]); year = dmy[3] }
-    if (month < 0 || day < 1 || day > 31) continue
+    const named = dayNamed(at)
+    if (!named || named.month < 0 || named.day < 1 || named.day > 31) continue
+    const { month, day, year } = named
     let y = year ? Number(year) : received.getUTCFullYear()
     if (!year && Date.UTC(y, month, day) < received.getTime() - 86_400_000) y += 1
     return new Date(Date.UTC(y, month, day)).toISOString().slice(0, 10)
@@ -118,6 +134,47 @@ export interface Match {
   sendId: Id | null
 }
 
+/** A report of a mail server: it names the letter it is about by its id or its thread, and the address the letter did not reach. */
+function matchOfReport(item: MailItem, ids: Set<string>, sends: Send[]): Match | null {
+  const text = item.text.toLowerCase()
+  const named = sends.filter((s) => (s.messageId && (ids.has(bareId(s.messageId)) || text.includes(bareId(s.messageId)))) || (s.threadId && s.threadId === item.threadId))
+  const failed = /final-recipient:\s*(?:rfc822;)?\s*<?([^\s<>;]+@[^\s<>;]+)>?/i.exec(item.text)?.[1]?.toLowerCase() ?? null
+  const exact = named.find((s) => (failed ? failed === s.to : text.includes(s.to)))
+  if (exact) return { link: 'linked', basis: 'report', companyId: exact.companyId, sendId: exact.id }
+  const guess = named[0] ?? sends.find((s) => failed === s.to || text.includes(s.to))
+  return guess ? { link: 'review', basis: named.length ? 'conflict' : 'address', companyId: guess.companyId, sendId: guess.id } : null
+}
+
+/** Two letters to different companies in one thread, or ids and thread that name different companies: the owner decides. */
+function companiesConflict(byId: Send[], byThread: Send[]): boolean {
+  const companies = new Set((byId.length ? byId : byThread).map((s) => s.companyId))
+  if (companies.size > 1) return true
+  return byId.length > 0 && byThread.length > 0 && !byThread.some((s) => companies.has(s.companyId))
+}
+
+/** An answer: the ids of the message it answers come first, then the provider's thread. Null when it answers none of the letters. */
+function matchOfAnswer(item: MailItem, ids: Set<string>, sends: Send[]): Match | null {
+  const byId = sends.filter((s) => s.messageId && ids.has(bareId(s.messageId)))
+  const byThread = sends.filter((s) => s.threadId && s.threadId === item.threadId)
+  const answered = byId.length ? byId : byThread
+  if (!answered.length) return null
+  if (companiesConflict(byId, byThread)) return { link: 'review', basis: 'conflict', companyId: null, sendId: null }
+  const exact = answered.find((s) => s.to === item.from)
+  if (exact) return { link: 'linked', basis: byId.length ? 'reply_to' : 'thread', companyId: exact.companyId, sendId: exact.id }
+  return { link: 'review', basis: 'colleague', companyId: answered[0]!.companyId, sendId: answered[0]!.id }
+}
+
+/** A message that answers no letter: its address, then its domain, may only bring it to the owner. */
+function matchOfSender(from: string, sends: Send[], companies: Company[]): Match | null {
+  const same = new Set(sends.filter((s) => s.to === from).map((s) => s.companyId))
+  if (same.size) return { link: 'review', basis: 'address', companyId: same.size === 1 ? [...same][0]! : null, sendId: null }
+  const domain = domainOf(from)
+  if (sharedHost(domain)) return null
+  const written = new Set(sends.map((s) => s.companyId))
+  const near = companies.filter((c) => written.has(c.id) && [c.domain, ...c.otherDomains, ...sends.filter((s) => s.companyId === c.id).map((s) => domainOf(s.to))].some((d) => d && !sharedHost(d) && (domain === d || domain.endsWith(`.${d}`))))
+  return near.length ? { link: 'review', basis: 'domain', companyId: near.length === 1 ? near[0]!.id : null, sendId: null } : null
+}
+
 /**
  * Which sent letter a message belongs to. The ids of the message it answers come first, then the provider's thread and the person; the same
  * subject, name, domain or address alone never link by themselves (they only bring the message to the owner). Null: it is not this campaign's.
@@ -126,34 +183,8 @@ export function matchOf(item: MailItem, sends: Send[], companies: Company[], own
   if (own.includes(item.from)) return null
   const ids = new Set([bareId(item.inReplyTo), ...item.references.map(bareId)].filter(Boolean))
   const provider = sends.filter((s) => s.confirmedBy === 'provider')
-  if (fromServer(item)) {
-    const text = item.text.toLowerCase()
-    const named = provider.filter((s) => (s.messageId && (ids.has(bareId(s.messageId)) || text.includes(bareId(s.messageId)))) || (s.threadId && s.threadId === item.threadId))
-    const failed = /final-recipient:\s*(?:rfc822;)?\s*<?([^\s<>;]+@[^\s<>;]+)>?/i.exec(item.text)?.[1]?.toLowerCase() ?? null
-    const exact = named.filter((s) => (failed ? failed === s.to : text.includes(s.to)))
-    if (exact.length) return { link: 'linked', basis: 'report', companyId: exact[0]!.companyId, sendId: exact[0]!.id }
-    const about = provider.filter((s) => failed === s.to || text.includes(s.to))
-    const guess = named[0] ?? about[0]
-    return guess ? { link: 'review', basis: named.length ? 'conflict' : 'address', companyId: guess.companyId, sendId: guess.id } : null
-  }
-  const byId = provider.filter((s) => s.messageId && ids.has(bareId(s.messageId)))
-  const byThread = provider.filter((s) => s.threadId && s.threadId === item.threadId)
-  const answered = byId.length ? byId : byThread
-  if (answered.length) {
-    const companiesOf = new Set(answered.map((s) => s.companyId))
-    // Two letters to different companies in one thread, or ids and thread that name different companies: the owner decides.
-    if (companiesOf.size > 1 || (byId.length && byThread.length && !byThread.some((s) => companiesOf.has(s.companyId)))) return { link: 'review', basis: 'conflict', companyId: null, sendId: null }
-    const exact = answered.find((s) => s.to === item.from)
-    if (exact) return { link: 'linked', basis: byId.length ? 'reply_to' : 'thread', companyId: exact.companyId, sendId: exact.id }
-    return { link: 'review', basis: 'colleague', companyId: answered[0]!.companyId, sendId: answered[0]!.id }
-  }
-  const same = provider.filter((s) => s.to === item.from)
-  if (same.length) return { link: 'review', basis: 'address', companyId: new Set(same.map((s) => s.companyId)).size === 1 ? same[0]!.companyId : null, sendId: null }
-  const domain = domainOf(item.from)
-  if (sharedHost(domain)) return null
-  const written = new Set(provider.map((s) => s.companyId))
-  const near = companies.filter((c) => written.has(c.id) && [c.domain, ...c.otherDomains, ...provider.filter((s) => s.companyId === c.id).map((s) => domainOf(s.to))].some((d) => d && !sharedHost(d) && (domain === d || domain.endsWith(`.${d}`))))
-  return near.length ? { link: 'review', basis: 'domain', companyId: near.length === 1 ? near[0]!.id : null, sendId: null } : null
+  if (fromServer(item)) return matchOfReport(item, ids, provider)
+  return matchOfAnswer(item, ids, provider) ?? matchOfSender(item.from, provider, companies)
 }
 
 /** One key of a message, so that reading it again never makes a second event: the provider's id, else its Message-ID. */

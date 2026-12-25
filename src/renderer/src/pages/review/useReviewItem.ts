@@ -1,7 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import type { DraftInput } from '../../../../shared/api'
 import { flairApproveReason } from '../../../../shared/flair'
-import type { OpportunityCard } from '../../../../shared/types'
+import type { Id, OpportunityCard, OpportunityState } from '../../../../shared/types'
 import { useQuery } from '../../hooks'
 import { useDraftForm, type DraftForm } from './DraftEditor'
 import { useQuickDraft, type QuickEdit } from './quick/use-quick-draft'
@@ -44,6 +44,29 @@ export interface ReviewItem {
   hint: string | undefined
 }
 
+/** The content is out, in flight, being prepared or cancelled. */
+const isLocked = (state: OpportunityState): boolean => LOCKED_STATES.includes(state) || state === 'analyzing' || state === 'cancelled'
+
+/** The two forms a draft can be edited in: the editor's (`classic`), and the composer's when the draft is a quick post (`quick`, else null). */
+function useDraftForms(card: OpportunityCard, standalone: boolean) {
+  const { channelId, productId } = card.opportunity
+  const classic = useDraftForm(card.draft, standalone)
+  // A quick post is edited in the composer: its form replaces the editor's, and saving it draws a new card first when the card changed.
+  const quickPost = standalone && card.draft?.postType === 'quick'
+  // Whether the post's channel publishes a Reel (a Facebook Page through its API): the composer offers the choice for its video only then.
+  const ways = useSendWays(quickPost ? channelId : null)
+  const quick = useQuickDraft(card.draft, productId, quickPost, ways === undefined ? null : ways.reels === true)
+  // What the buttons work on: the composer's form of a quick post, else the editor's, which has nothing to draw first and nothing that stops it.
+  const shown = quick ?? { dirty: classic.dirty, input: classic.input, settle: undefined, reason: null }
+  return { classic, quick, shown }
+}
+
+/** Why the community of a post stops its approval: it requires a flair and the post has none. Asked only for an article of the owner's own (the platform answers at once when it has no such form). */
+function useFlairReason(channelId: Id, flair: string | null, asked: boolean): string | null {
+  const community = useQuery('channels.postForm', { channelId }, [], { skip: !asked })
+  return asked ? flairApproveReason(community.data, flair) : null
+}
+
 /**
  * Everything a review item holds besides its looks: the draft form, the owner's actions, the "Also post to…" panel and what the state
  * says. A review card (Feed, Posts) and the Inbox's detail both read it, so the two cannot decide differently what the buttons offer or
@@ -53,37 +76,29 @@ export function useReviewItem(card: OpportunityCard, options: { frozen?: boolean
   const { frozen = false, alsoPostTo = false, onDone } = options
   const opp = card.opportunity
   const standalone = opp.kind === 'standalone'
-  const classic = useDraftForm(card.draft, standalone)
-  // A quick post is edited in the composer: its form replaces the editor's, and saving it draws a new card first when the card changed.
-  const quickPost = standalone && card.draft?.postType === 'quick'
-  // Whether the post's channel publishes a Reel (a Facebook Page through its API): the composer offers the choice for its video only then.
-  const ways = useSendWays(quickPost ? opp.channelId : null)
-  const quick = useQuickDraft(card.draft, opp.productId, quickPost, ways === undefined ? null : ways.reels === true)
+  const { classic, quick, shown } = useDraftForms(card, standalone)
   const { form, setForm } = classic
-  const dirty = quick ? quick.dirty : classic.dirty
-  const input = quick ? quick.input : classic.input
-  const actions = useReviewActions(onDone, quick ? quick.settle : undefined)
+  const actions = useReviewActions(onDone, shown.settle)
   // While the group works on this item nothing here is offered; the card shows the work as busy.
   const working = frozen || actions.busy
   const buttons = working === actions.busy ? actions : { ...actions, busy: true }
   const [alsoOpen, setAlsoOpen] = useState(false)
   const conflict = isLoginConflict(opp.reason)
-  // Whether the community of a post requires a flair: asked only for a post of the owner's own (the platform answers at once when it has no such form).
-  const community = useQuery('channels.postForm', { channelId: opp.channelId }, [], { skip: !standalone || quick !== null })
+  const approveBlocked = useFlairReason(opp.channelId, form.flair, standalone && quick === null)
   return {
     card,
     standalone,
     form,
     setForm,
     quick,
-    dirty,
-    input,
-    blocked: quick ? quick.reason : null,
-    approveBlocked: standalone && !quick ? flairApproveReason(community.data, form.flair) : null,
+    dirty: shown.dirty,
+    input: shown.input,
+    blocked: shown.reason,
+    approveBlocked,
     actions: buttons,
     error: actions.error,
     working,
-    locked: LOCKED_STATES.includes(opp.state) || opp.state === 'analyzing' || opp.state === 'cancelled',
+    locked: isLocked(opp.state),
     alsoPost: alsoPostTo && alsoPostAllowed(card),
     alsoOpen,
     setAlsoOpen,

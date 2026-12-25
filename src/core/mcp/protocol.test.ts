@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { handleMcpMessage, MCP_PROTOCOL_VERSION, type McpToolHost } from './protocol'
 
+const ECHO_INPUT: McpToolHost['tools'][number]['inputSchema'] = { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }
+
 const host = (call: McpToolHost['call']): McpToolHost => ({
   instructions: 'Use these tools.',
-  tools: [{ name: 'echo', description: 'Echoes.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }],
+  tools: [{ name: 'echo', description: 'Echoes.', inputSchema: ECHO_INPUT }],
   call
 })
 

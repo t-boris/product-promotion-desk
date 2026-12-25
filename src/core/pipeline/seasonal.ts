@@ -16,6 +16,17 @@ export const MAX_OWN_DATES = 40
 
 const isKind = (value: unknown): value is CalendarKind => (CALENDAR_KINDS as readonly unknown[]).includes(value)
 
+const isWholeWithin = (value: number, min: number, max: number): boolean => Number.isInteger(value) && value >= min && value <= max
+
+/** Refuses a day that is not in the calendar. No year means every year. */
+function requireRealDate(month: number, day: number, year: number | null): void {
+  if (!isWholeWithin(month, 1, 12) || !isWholeWithin(day, 1, 31)) throw new ApiError('invalid_input', 'Give a real day and month.')
+  if (year !== null && !isWholeWithin(year, 2000, 2100)) throw new ApiError('invalid_input', 'Give a real year, or leave it empty for every year.')
+  // A leap year stands in for "every year", so February 29 is allowed there.
+  const probe = new Date(year ?? 2024, month - 1, day)
+  if (probe.getMonth() !== month - 1 || probe.getDate() !== day) throw new ApiError('invalid_input', 'That day does not exist in that month.')
+}
+
 function kindsOf(core: Core, productId: Id): CalendarKind[] {
   const rows = core.db.prepare('SELECT kind FROM product_calendars WHERE product_id = ?').all(productId) as { kind: string }[]
   return CALENDAR_KINDS.filter((kind) => rows.some((r) => r.kind === kind))
@@ -120,11 +131,7 @@ export class SeasonalCalendar {
     const name = oneLine(requireText(args.name, 'The name of the date'), MAX_DATE_NAME)
     const year = args.year ?? null
     const { month, day } = args
-    if (!Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) throw new ApiError('invalid_input', 'Give a real day and month.')
-    if (year !== null && (!Number.isInteger(year) || year < 2000 || year > 2100)) throw new ApiError('invalid_input', 'Give a real year, or leave it empty for every year.')
-    // A leap year stands in for "every year", so February 29 is allowed there.
-    const probe = new Date(year ?? 2024, month - 1, day)
-    if (probe.getMonth() !== month - 1 || probe.getDate() !== day) throw new ApiError('invalid_input', 'That day does not exist in that month.')
+    requireRealDate(month, day, year)
     const count = (this.core.db.prepare('SELECT COUNT(*) AS n FROM product_dates WHERE product_id = ?').get(product.id) as { n: number }).n
     if (count >= MAX_OWN_DATES) throw new ApiError('invalid_state', `A product keeps at most ${MAX_OWN_DATES} dates of its own. Remove one first.`)
     this.core.db.prepare('INSERT INTO product_dates (id, product_id, name, month, day, year, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(newId(), product.id, name, month, day, year, this.core.clock.now().toISOString())

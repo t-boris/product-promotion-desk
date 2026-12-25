@@ -63,6 +63,37 @@ interface Run {
   done: Promise<void>
 }
 
+const momentOf = (at: unknown): string => {
+  const ms = typeof at === 'string' ? Date.parse(at) : Number.NaN
+  return Number.isNaN(ms) ? '' : new Date(ms).toISOString()
+}
+
+/** The rows the owner planned, each tied to an angle of the session and a channel that takes posts; no angle goes twice to one channel. */
+function knownRows(rows: readonly SeriesRow[], angles: ReadonlyMap<Id, StudioAngle>, channels: readonly SeriesChannel[]): SeriesRow[] {
+  const seen = new Set<string>()
+  return rows.map((row) => {
+    const angle = typeof row?.angleId === 'string' ? angles.get(row.angleId) : undefined
+    if (!angle) throw new ApiError('invalid_input', 'A post of the series names an angle that is not an angle of this session any more.')
+    const channel = channels.find((known) => known.id === row.channelId)
+    if (!channel) throw new ApiError('invalid_input', 'A post of the series names a channel that cannot take posts.')
+    if (seen.has(seriesRowKey(row))) throw new ApiError('invalid_input', `“${angle.title}” is planned for ${channel.name} twice.`)
+    seen.add(seriesRowKey(row))
+    return { angleId: angle.id, channelId: channel.id, at: momentOf(row.at) }
+  })
+}
+
+/** The checks of the preview, made again: how many angles the series is made of, and what is wrong with a row. */
+function requireSoundPlan(rows: readonly SeriesRow[], angles: ReadonlyMap<Id, StudioAngle>, channels: readonly SeriesChannel[], now: Date): void {
+  const chosen = new Set(rows.map((row) => row.angleId)).size
+  if (chosen < SERIES_ANGLES_MIN || chosen > SERIES_ANGLES_MAX) throw new ApiError('invalid_input', `A series is made of ${SERIES_ANGLES_MIN} to ${SERIES_ANGLES_MAX} angles.`)
+  // A picture post of a session with no picture and no video is not refused: it gets the card (see the top of this file).
+  const problems = seriesRowProblems(rows, channels, now)
+  const wrong = problems.findIndex((problem) => problem !== null)
+  if (wrong < 0) return
+  const row = rows[wrong]!
+  throw new ApiError('invalid_input', `“${angles.get(row.angleId)?.title ?? ''}” on ${channels.find((channel) => channel.id === row.channelId)?.name ?? ''}: ${SERIES_PROBLEM_WORDS[problems[wrong]!]}`)
+}
+
 export class StudioSeries {
   /** The series being written now, by its id. */
   private readonly runs = new Map<Id, Run>()
@@ -182,31 +213,13 @@ export class StudioSeries {
 
     const channels = this.channelsOf(session.productId)
     const angles = new Map(session.angles.filter((angle) => angle.status !== 'dropped').map((angle) => [angle.id, angle]))
-    const seen = new Set<string>()
-    const clean: SeriesRow[] = rows.map((row) => {
-      const angle = typeof row?.angleId === 'string' ? angles.get(row.angleId) : undefined
-      if (!angle) throw new ApiError('invalid_input', 'A post of the series names an angle that is not an angle of this session any more.')
-      const channel = channels.find((known) => known.id === row.channelId)
-      if (!channel) throw new ApiError('invalid_input', 'A post of the series names a channel that cannot take posts.')
-      if (seen.has(seriesRowKey(row))) throw new ApiError('invalid_input', `“${angle.title}” is planned for ${channel.name} twice.`)
-      seen.add(seriesRowKey(row))
-      const ms = typeof row.at === 'string' ? Date.parse(row.at) : Number.NaN
-      return { angleId: angle.id, channelId: channel.id, at: Number.isNaN(ms) ? '' : new Date(ms).toISOString() }
-    })
-    const chosen = new Set(clean.map((row) => row.angleId)).size
-    if (chosen < SERIES_ANGLES_MIN || chosen > SERIES_ANGLES_MAX) throw new ApiError('invalid_input', `A series is made of ${SERIES_ANGLES_MIN} to ${SERIES_ANGLES_MAX} angles.`)
-    // A picture post of a session with no picture and no video is not refused: it gets the card (see the top of this file).
-    const problems = seriesRowProblems(clean, channels, this.core.clock.now())
-    const wrong = problems.findIndex((problem) => problem !== null)
-    if (wrong >= 0) {
-      const row = clean[wrong]!
-      throw new ApiError('invalid_input', `“${angles.get(row.angleId)?.title ?? ''}” on ${channels.find((channel) => channel.id === row.channelId)?.name ?? ''}: ${SERIES_PROBLEM_WORDS[problems[wrong]!]}`)
-    }
+    const planned = knownRows(rows, angles, channels)
+    requireSoundPlan(planned, angles, channels, this.core.clock.now())
     // Said once, before anything is kept: without an engine or approved statements every post of the series would fail the same way.
     await readyEngine(this.core)
     if (loadKnowledge(this.core, session.productId).approved.length === 0) throw new ApiError('no_knowledge', 'There is no approved product knowledge yet. Approve claims in the product passport first.')
 
-    const ordered = [...clean].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    const ordered = [...planned].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
     const id = newId()
     const now = this.core.clock.now().toISOString()
     this.core.db.transaction(() => {
@@ -214,12 +227,7 @@ export class StudioSeries {
       const add = this.core.db.prepare("INSERT INTO studio_series_posts (id, series_id, angle_id, channel_id, planned_at, state, position) VALUES (?, ?, ?, ?, ?, 'waiting', ?)")
       ordered.forEach((row, index) => add.run(newId(), id, row.angleId, row.channelId, row.at, index + 1))
     })()
-    const run: Run = { sessionId: session.id, stop: false, done: Promise.resolve() }
-    this.runs.set(id, run)
-    run.done = this.write(id, run).finally(() => {
-      this.runs.delete(id)
-      this.core.events.changed('studio')
-    })
+    this.start(id, session.id)
     this.core.log.info('studio', `A series of ${ordered.length} post(s) was planned from a session of the workbench`)
     this.core.events.changed('studio')
     return this.series(this.row(id))
@@ -251,14 +259,7 @@ export class StudioSeries {
     if (other) throw new ApiError('busy', 'A series of this session is being written right now. Wait until it is done, or stop it.')
     this.core.db.prepare("UPDATE studio_series_posts SET state = 'waiting', error = NULL WHERE id = ?").run(post.id)
     // A series that is still being written takes the row in its turn; one that ended is started again for it.
-    if (!this.runs.has(post.series_id)) {
-      const run: Run = { sessionId: post.session_id, stop: false, done: Promise.resolve() }
-      this.runs.set(post.series_id, run)
-      run.done = this.write(post.series_id, run).finally(() => {
-        this.runs.delete(post.series_id)
-        this.core.events.changed('studio')
-      })
-    }
+    if (!this.runs.has(post.series_id)) this.start(post.series_id, post.session_id)
     this.core.events.changed('studio')
     return this.series(this.row(post.series_id))
   }
@@ -273,6 +274,16 @@ export class StudioSeries {
       .prepare('UPDATE studio_series_posts SET state = ?, opportunity_id = COALESCE(?, opportunity_id), error = ? WHERE id = ?')
       .run(state, patch.opportunityId ?? null, patch.error ?? null, postId)
     this.core.events.changed('studio')
+  }
+
+  /** Starts writing the waiting posts of a series; it goes on after the caller has its answer. */
+  private start(seriesId: Id, sessionId: Id): void {
+    const run: Run = { sessionId, stop: false, done: Promise.resolve() }
+    this.runs.set(seriesId, run)
+    run.done = this.write(seriesId, run).finally(() => {
+      this.runs.delete(seriesId)
+      this.core.events.changed('studio')
+    })
   }
 
   private async write(seriesId: Id, run: Run): Promise<void> {

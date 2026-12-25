@@ -3,6 +3,35 @@ import type { IdeaSourceItem, IdeaSourcesView } from '../../../../shared/studio'
 import { Button, ErrorNote } from '../../ui'
 import { sourceGroups, sourceParts } from './studio-view'
 
+/** One thing an idea can be made of, with the button that makes it. */
+function SourceItem({ item, busy, onAdd }: { item: IdeaSourceItem; busy: boolean; onAdd: (item: IdeaSourceItem) => void }) {
+  return (
+    <li className="studio-source-item">
+      <div className="studio-source-words" data-no-i18n>
+        <strong>{item.title}</strong>
+        {item.detail && <span className="muted">{item.detail}</span>}
+      </div>
+      <Button onClick={() => onAdd(item)} disabled={busy} data-testid={`studio-source-add-${item.key}`}>
+        Add as an idea
+      </Button>
+    </li>
+  )
+}
+
+/** The items of one kind under their heading. */
+function SourceGroup({ group, busy, onAdd }: { group: ReturnType<typeof sourceGroups>[number]; busy: boolean; onAdd: (item: IdeaSourceItem) => void }) {
+  return (
+    <section aria-label={group.heading}>
+      <h3>{group.heading}</h3>
+      <ul className="studio-source-list">
+        {group.items.map((item) => (
+          <SourceItem key={item.key} item={item} busy={busy} onAdd={onAdd} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /**
  * What the application already knows that can become an idea without the AI: one quiet line that says how much there is, and opens into the
  * items, each with "Add as an idea". Nothing when there is nothing to offer.
@@ -39,22 +68,7 @@ export function IdeaSources({
         <div id={`${id}-items`} className="studio-sources-items" data-testid="studio-sources-items">
           <ErrorNote error={error} />
           {sourceGroups(view?.items ?? []).map((group) => (
-            <section key={group.kind} aria-label={group.heading}>
-              <h3>{group.heading}</h3>
-              <ul className="studio-source-list">
-                {group.items.map((item) => (
-                  <li key={item.key} className="studio-source-item">
-                    <div className="studio-source-words" data-no-i18n>
-                      <strong>{item.title}</strong>
-                      {item.detail && <span className="muted">{item.detail}</span>}
-                    </div>
-                    <Button onClick={() => onAdd(item)} disabled={busy} data-testid={`studio-source-add-${item.key}`}>
-                      Add as an idea
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </section>
+            <SourceGroup key={group.kind} group={group} busy={busy} onAdd={onAdd} />
           ))}
         </div>
       )}

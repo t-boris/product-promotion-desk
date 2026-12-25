@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Account, AccountAccess, PlatformInfo } from '../../../../shared/types'
+import type { Account, AccountAccess, BrowserState, PlatformInfo } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { Button, ErrorNote, Hint, SegmentedControl } from '../../ui'
 import { AccountBlock } from './AccountBlock'
@@ -25,6 +25,15 @@ export function platformAccessGuidance(platform: string): string | null {
     default:
       return null
   }
+}
+
+/** Why the connection cannot be switched now, or null when it can: the switch must not take the browser from whoever is using it. */
+function switchReason(account: Account, aiWorking: boolean, browser: BrowserState | undefined): string | null {
+  if (aiWorking) return 'The AI is working on this account. Wait until it finishes, then switch.'
+  if (account.access !== 'browser') return null
+  if (browser?.holder === 'user') return 'You took control of the AI’s page. Give control back (More), then switch to API.'
+  if (browser?.windowOpen === true) return 'A window of this account’s browser is open. Close it, then switch to API.'
+  return null
 }
 
 /**
@@ -53,67 +62,97 @@ export function AccountAccess({
     onSwitched?.(shown)
   })
 
-  const working = agent.data?.status === 'running'
-  const reason = working
-    ? 'The AI is working on this account. Wait until it finishes, then switch.'
-    : account.access === 'browser' && browserState.data?.holder === 'user'
-      ? 'You took control of the AI’s page. Give control back (More), then switch to API.'
-      : account.access === 'browser' && browserState.data?.windowOpen === true
-        ? 'A window of this account’s browser is open. Close it, then switch to API.'
-        : null
+  const reason = switchReason(account, agent.data?.status === 'running', browserState.data)
 
-  const summary =
-    account.access === 'api' ? (
+  return (
+    <AccountBlock title="Connection mode" summary={<AccessState account={account} api={api} />} testId={`account-access-${account.id}`}>
+      <AccessPicker account={account} shown={shown} onPick={setPicked} onApply={() => void apply()} applying={applying.busy} reason={reason} />
+      <AccessNotes account={account} />
+      <ErrorNote error={applying.error} />
+    </AccountBlock>
+  )
+}
+
+/** How the account is connected now. */
+function AccessState({ account, api }: { account: Account; api: PlatformApi }) {
+  if (account.access === 'api') {
+    return (
       <span data-testid={`account-access-state-${account.id}`}>
         <strong>Platform API</strong> <span className="muted">· Connects via {api.accountKind} ({api.keyLabel}).</span>
       </span>
-    ) : (
-      <span data-testid={`account-access-state-${account.id}`}>
-        <strong>Web browser</strong> <span className="muted">· Signs in and works in its own browser session.</span>
-      </span>
     )
-
+  }
   return (
-    <AccountBlock title="Connection mode" summary={summary} testId={`account-access-${account.id}`}>
-      <div className="pick-row">
-        <SegmentedControl<AccountAccess>
-          label="Connection mode of this account"
-          name={`access-${account.id}`}
-          testIdPrefix={`account-access-${account.id}-`}
-          value={shown}
-          disabled={reason !== null || applying.busy}
-          describedBy={reason ? `account-access-reason-${account.id}` : undefined}
-          options={[
-            { value: 'browser', label: ACCESS_LABEL.browser },
-            { value: 'api', label: ACCESS_LABEL.api }
-          ]}
-          onChange={setPicked}
-        />
-        {shown !== account.access && (
-          <Button
-            variant="secondary"
-            onClick={() => void apply()}
-            disabled={reason !== null || applying.busy}
-            data-testid={`account-access-apply-${account.id}`}
-          >
-            {applying.busy ? 'Switching…' : `Switch to ${ACCESS_LABEL[shown]}`}
-          </Button>
-        )}
-        {reason && (
-          <Hint id={`account-access-reason-${account.id}`} data-testid={`account-access-reason-${account.id}`}>
-            {reason}
-          </Hint>
-        )}
-      </div>
+    <span data-testid={`account-access-state-${account.id}`}>
+      <strong>Web browser</strong> <span className="muted">· Signs in and works in its own browser session.</span>
+    </span>
+  )
+}
+
+/** What a switch keeps, and which accounts of the platform its API is for. */
+function AccessNotes({ account }: { account: Account }) {
+  const guidance = platformAccessGuidance(account.platform)
+  return (
+    <>
       <p className="muted small" data-testid={`account-access-note-${account.id}`}>
         Saved browser sessions, passwords, and API keys stay in your vault, so you can switch back any time. Connected channels with compatible addresses are kept and marked for re-assessment.
       </p>
-      {platformAccessGuidance(account.platform) && (
+      {guidance && (
         <p className="muted small" data-testid={`account-access-platform-note-${account.id}`}>
-          {platformAccessGuidance(account.platform)}
+          {guidance}
         </p>
       )}
-      <ErrorNote error={applying.error} />
-    </AccountBlock>
+    </>
+  )
+}
+
+/** Choosing the connection and, in a second step, applying the choice; the reason stands beside it while it is off. */
+function AccessPicker({
+  account,
+  shown,
+  onPick,
+  onApply,
+  applying,
+  reason
+}: {
+  account: Account
+  shown: AccountAccess
+  onPick: (next: AccountAccess) => void
+  onApply: () => void
+  applying: boolean
+  reason: string | null
+}) {
+  const locked = reason !== null || applying
+  return (
+    <div className="pick-row">
+      <SegmentedControl<AccountAccess>
+        label="Connection mode of this account"
+        name={`access-${account.id}`}
+        testIdPrefix={`account-access-${account.id}-`}
+        value={shown}
+        disabled={locked}
+        describedBy={reason ? `account-access-reason-${account.id}` : undefined}
+        options={[
+          { value: 'browser', label: ACCESS_LABEL.browser },
+          { value: 'api', label: ACCESS_LABEL.api }
+        ]}
+        onChange={onPick}
+      />
+      {shown !== account.access && (
+        <Button
+          variant="secondary"
+          onClick={onApply}
+          disabled={locked}
+          data-testid={`account-access-apply-${account.id}`}
+        >
+          {applying ? 'Switching…' : `Switch to ${ACCESS_LABEL[shown]}`}
+        </Button>
+      )}
+      {reason && (
+        <Hint id={`account-access-reason-${account.id}`} data-testid={`account-access-reason-${account.id}`}>
+          {reason}
+        </Hint>
+      )}
+    </div>
   )
 }

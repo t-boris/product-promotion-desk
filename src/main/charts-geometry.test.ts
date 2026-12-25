@@ -185,18 +185,18 @@ describe('stackSegments', () => {
 
 describe('roundedEndPath', () => {
   it('rounds the top of a column and keeps the baseline square', () => {
-    expect(roundedEndPath(0, 0, 10, 20, 4, 'top')).toBe('M0 20 L0 4 Q0 0 4 0 L6 0 Q10 0 10 4 L10 20 Z')
+    expect(roundedEndPath({ x: 0, y: 0, width: 10, height: 20 }, 4, 'top')).toBe('M0 20 L0 4 Q0 0 4 0 L6 0 Q10 0 10 4 L10 20 Z')
   })
   it('rounds the right end of a row and keeps the left square', () => {
-    expect(roundedEndPath(0, 0, 40, 10, 4, 'right')).toBe('M0 0 L36 0 Q40 0 40 4 L40 6 Q40 10 36 10 L0 10 Z')
+    expect(roundedEndPath({ x: 0, y: 0, width: 40, height: 10 }, 4, 'right')).toBe('M0 0 L36 0 Q40 0 40 4 L40 6 Q40 10 36 10 L0 10 Z')
   })
   it('rounds by half the width of a narrow column and by half the height of a thin row', () => {
-    expect(roundedEndPath(0, 0, 6, 20, 4, 'top')).toBe('M0 20 L0 3 Q0 0 3 0 L3 0 Q6 0 6 3 L6 20 Z')
-    expect(roundedEndPath(0, 0, 40, 6, 4, 'right')).toBe('M0 0 L37 0 Q40 0 40 3 L40 3 Q40 6 37 6 L0 6 Z')
+    expect(roundedEndPath({ x: 0, y: 0, width: 6, height: 20 }, 4, 'top')).toBe('M0 20 L0 3 Q0 0 3 0 L3 0 Q6 0 6 3 L6 20 Z')
+    expect(roundedEndPath({ x: 0, y: 0, width: 40, height: 6 }, 4, 'right')).toBe('M0 0 L37 0 Q40 0 40 3 L40 3 Q40 6 37 6 L0 6 Z')
   })
   it('never rounds more than the bar can bear', () => {
-    expect(roundedEndPath(0, 0, 10, 2, 4, 'top')).toContain('Q0 0 2 0')
-    expect(roundedEndPath(0, 0, 3, 10, 4, 'right')).toBe('M0 0 L0 0 Q3 0 3 3 L3 7 Q3 10 0 10 L0 10 Z')
+    expect(roundedEndPath({ x: 0, y: 0, width: 10, height: 2 }, 4, 'top')).toContain('Q0 0 2 0')
+    expect(roundedEndPath({ x: 0, y: 0, width: 3, height: 10 }, 4, 'right')).toBe('M0 0 L0 0 Q3 0 3 3 L3 7 Q3 10 0 10 L0 10 Z')
   })
 })
 

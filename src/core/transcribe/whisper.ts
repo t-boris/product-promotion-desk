@@ -39,6 +39,18 @@ export interface WhisperResult {
   segments: TranscriptSegment[]
 }
 
+const UNREADABLE = 'The transcription program wrote a result this application does not read.'
+
+/** One entry of the program's list as a segment; null when it has no words or only marks a sound. Throws when it is not what the program writes. */
+function segmentOf(entry: { offsets?: { from?: unknown; to?: unknown }; text?: unknown }): TranscriptSegment | null {
+  const from = entry?.offsets?.from
+  const to = entry?.offsets?.to
+  if (typeof from !== 'number' || typeof to !== 'number' || typeof entry.text !== 'string') throw new Error(UNREADABLE)
+  const text = entry.text.replace(/\s+/g, ' ').trim()
+  if (text === '' || SOUND_MARK.test(text)) return null
+  return { fromMs: Math.max(0, Math.round(from)), toMs: Math.max(0, Math.round(to)), text }
+}
+
 /**
  * Reads the JSON the program wrote: `transcription` is the list of segments (`offsets.from`, `offsets.to` in milliseconds, `text`) and
  * `result.language` the language. Segments with no words, and those that only mark a sound, are left out: when none is left nobody speaks,
@@ -46,18 +58,10 @@ export interface WhisperResult {
  */
 export function readWhisperJson(raw: unknown): WhisperResult {
   const root = raw as { result?: { language?: unknown }; transcription?: unknown } | null
-  if (root === null || typeof root !== 'object' || !Array.isArray(root.transcription)) throw new Error('The transcription program wrote a result this application does not read.')
-  const segments: TranscriptSegment[] = []
-  for (const entry of root.transcription as { offsets?: { from?: unknown; to?: unknown }; text?: unknown }[]) {
-    const from = entry?.offsets?.from
-    const to = entry?.offsets?.to
-    if (typeof from !== 'number' || typeof to !== 'number' || typeof entry.text !== 'string') throw new Error('The transcription program wrote a result this application does not read.')
-    const text = entry.text.replace(/\s+/g, ' ').trim()
-    if (text === '' || SOUND_MARK.test(text)) continue
-    segments.push({ fromMs: Math.max(0, Math.round(from)), toMs: Math.max(0, Math.round(to)), text })
-  }
-  const language = typeof root.result?.language === 'string' && root.result.language !== '' ? root.result.language : null
-  return { language: segments.length > 0 ? language : null, segments }
+  if (root === null || typeof root !== 'object' || !Array.isArray(root.transcription)) throw new Error(UNREADABLE)
+  const segments = (root.transcription as Parameters<typeof segmentOf>[0][]).map(segmentOf).filter((segment) => segment !== null)
+  const language = root.result?.language
+  return { language: segments.length > 0 && typeof language === 'string' && language !== '' ? language : null, segments }
 }
 
 /** The whole text of a transcript: its segments, one after another. */

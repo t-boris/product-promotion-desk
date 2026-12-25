@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react'
+import type { KeyboardEvent, MouseEvent } from 'react'
 import type { FrameMove, ReelVisual, VisitStep } from '../../../../../shared/reel'
 import { VISIT_WINDOW } from '../../../../../shared/reel'
 import { call } from '../../../hooks'
@@ -8,7 +8,7 @@ import { Own } from './parts'
 import { CannotTakeBack } from './RecordingTools'
 import { ShotPicture } from './ReelFrame'
 import { ReelSheet } from './ReelSheet'
-import { hostOf, sceneList, sceneNumbers, shotsOf } from './reel-view'
+import { hostOf, sceneList, scenesOfShot, shotsOf } from './reel-view'
 
 const MOVES: { value: FrameMove; label: string }[] = [
   { value: 'in', label: 'Closer' },
@@ -18,6 +18,12 @@ const MOVES: { value: FrameMove; label: string }[] = [
   { value: 'up', label: 'Upwards' },
   { value: 'down', label: 'Downwards' }
 ]
+
+/** How far an arrow key moves the point, in parts of the screenshot. */
+const NUDGES: Record<string, readonly [x: number, y: number] | undefined> = { ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0], ArrowUp: [0, -0.05], ArrowDown: [0, 0.05] }
+
+/** A place on the screenshot, in parts of it: never outside its edges. */
+const inside = (part: number): number => Math.min(1, Math.max(0, part))
 
 /** Which screenshot of the site is shown. */
 export function ShotPicker({ chosen, onChoose, disabled, only }: { chosen: number | null; onChoose: (step: number) => void; disabled?: boolean; /** The steps that may be chosen; all of them without it. */ only?: readonly number[] }) {
@@ -48,9 +54,14 @@ export function ShotMove({ name, step, move, focus, disabled, onMove, onFocus }:
     // Pressed from the keyboard there is no place on the picture: the arrows below move the point then.
     if (event.detail === 0) return
     const box = event.currentTarget.getBoundingClientRect()
-    onFocus({ x: Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)), y: Math.min(1, Math.max(0, (event.clientY - box.top) / box.height)) })
+    onFocus({ x: inside((event.clientX - box.left) / box.width), y: inside((event.clientY - box.top) / box.height) })
   }
-  const nudge = (x: number, y: number): void => onFocus({ x: Math.min(1, Math.max(0, focus.x + x)), y: Math.min(1, Math.max(0, focus.y + y)) })
+  const nudge = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    const by = NUDGES[event.key]
+    if (!by) return
+    event.preventDefault()
+    onFocus({ x: inside(focus.x + by[0]), y: inside(focus.y + by[1]) })
+  }
   return (
     <>
       <div className="field">
@@ -66,12 +77,7 @@ export function ShotMove({ name, step, move, focus, disabled, onMove, onFocus }:
             disabled={disabled}
             aria-label="The point the frame moves to. The arrow keys move it."
             onClick={point}
-            onKeyDown={(event) => {
-              const by = { ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0], ArrowUp: [0, -0.05], ArrowDown: [0, 0.05] }[event.key]
-              if (!by) return
-              event.preventDefault()
-              nudge(by[0], by[1])
-            }}
+            onKeyDown={nudge}
             data-testid="reel-focus"
           >
             <ShotPicture step={step} height={size.width > size.height ? 260 : 220} />
@@ -87,10 +93,11 @@ export function ShotMove({ name, step, move, focus, disabled, onMove, onFocus }:
 /** Before a screenshot is deleted: what it is used in, and that it is gone for good. */
 export function DeleteShotSheet({ step, onClose }: { step: VisitStep; onClose: () => void }) {
   const { reel, act, busy } = useDesk()
-  const users = sceneNumbers(
-    reel,
-    reel.visuals.filter((visual) => visual.source === 'screenshot' && visual.shotStep === step.n).flatMap((visual) => visual.sceneIds)
-  )
+  const users = scenesOfShot(reel, step.n)
+  const remove = (): void => {
+    void act(() => call('reels.shot.remove', { id: reel.id, step: step.n }))
+    onClose()
+  }
   return (
     <ReelSheet
       title="Delete the screenshot?"
@@ -99,15 +106,7 @@ export function DeleteShotSheet({ step, onClose }: { step: VisitStep; onClose: (
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button
-            variant="danger"
-            disabled={busy}
-            onClick={() => {
-              void act(() => call('reels.shot.remove', { id: reel.id, step: step.n }))
-              onClose()
-            }}
-            data-testid="reel-shot-delete-yes"
-          >
+          <Button variant="danger" disabled={busy} onClick={remove} data-testid="reel-shot-delete-yes">
             Delete
           </Button>
         </>

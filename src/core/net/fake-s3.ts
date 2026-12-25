@@ -4,6 +4,9 @@ import type { HttpPort, HttpRequest, HttpResponse } from '../ports'
 export const FAKE_STORE_PLACE = { endpoint: 'https://store.example.com', region: 'auto', bucket: 'my-files', accessKeyId: 'AKIDEXAMPLE0001' }
 export const FAKE_STORE_SECRET = 'fake-store-secret-key-0123456789'
 
+/** A refusal the way a store words it: a small XML with a code and a message. */
+const refusal = (status: number, code: string, message: string): HttpResponse => ({ status, headers: {}, text: `<?xml version="1.0"?><Error><Code>${code}</Code><Message>${message}</Message></Error>` })
+
 export class FakeStore implements HttpPort {
   /** The objects of the bucket by their key: the path of the file each was put from. */
   readonly objects = new Map<string, { path: string; mime: string }>()
@@ -32,25 +35,31 @@ export class FakeStore implements HttpPort {
   async request(req: HttpRequest): Promise<HttpResponse> {
     const key = this.keyOf(req.url)
     if (key === null) throw new Error(`Not an address of the fake store: ${req.url}`)
-    const xml = (status: number, code: string, message: string): HttpResponse => ({ status, headers: {}, text: `<?xml version="1.0"?><Error><Code>${code}</Code><Message>${message}</Message></Error>` })
-    if (this.refuses) return xml(this.refuses.status, this.refuses.code, this.refuses.message)
-    if (req.method === 'PUT') {
-      if (!req.file || !req.headers?.authorization) return xml(403, 'AccessDenied', 'Access Denied')
-      this.objects.set(key, { path: req.file.path, mime: req.file.mime })
-      this.everPut.push(key)
-      return { status: 200, headers: {}, text: '' }
-    }
-    if (req.method === 'DELETE') {
-      if (!this.mayDelete) return xml(403, 'AccessDenied', 'Access Denied')
-      this.objects.delete(key)
-      return { status: 204, headers: {}, text: '' }
-    }
-    if (req.method === 'GET') {
-      const object = this.objects.get(key)
-      if (!object || !this.serves(req.url)) return xml(object ? 403 : 404, object ? 'AccessDenied' : 'NoSuchKey', 'The object cannot be read')
-      return { status: 200, headers: { 'content-type': object.mime }, text: this.contentOf(object.path) }
-    }
+    if (this.refuses) return refusal(this.refuses.status, this.refuses.code, this.refuses.message)
+    if (req.method === 'PUT') return this.put(key, req)
+    if (req.method === 'DELETE') return this.remove(key)
+    if (req.method === 'GET') return this.read(key, req.url)
     throw new Error(`The fake store has no ${req.method}`)
+  }
+
+  private put(key: string, req: HttpRequest): HttpResponse {
+    if (!req.file || !req.headers?.authorization) return refusal(403, 'AccessDenied', 'Access Denied')
+    this.objects.set(key, { path: req.file.path, mime: req.file.mime })
+    this.everPut.push(key)
+    return { status: 200, headers: {}, text: '' }
+  }
+
+  private remove(key: string): HttpResponse {
+    if (!this.mayDelete) return refusal(403, 'AccessDenied', 'Access Denied')
+    this.objects.delete(key)
+    return { status: 204, headers: {}, text: '' }
+  }
+
+  private read(key: string, address: string): HttpResponse {
+    const object = this.objects.get(key)
+    if (!object) return refusal(404, 'NoSuchKey', 'The object cannot be read')
+    if (!this.serves(address)) return refusal(403, 'AccessDenied', 'The object cannot be read')
+    return { status: 200, headers: { 'content-type': object.mime }, text: this.contentOf(object.path) }
   }
 }
 

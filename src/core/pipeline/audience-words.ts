@@ -77,6 +77,30 @@ export function wordsPrompt(input: WordsInput): AiTask {
   return { label: 'words.collect', title: 'Collecting the audience\'s words', subject: input.productId, prompt }
 }
 
+/** Ways to reach people: a link, a site, a handle. */
+const CONTACT = /https?:\/\/|www\.|@\w{2,}|\bu\/\w+/i
+
+/** The posts an entry of the answer names, each once; a key that is not in the brief names nothing. */
+function namedPosts(keys: unknown[], posts: ReadonlyMap<string, Id>): Id[] {
+  return [
+    ...new Set(
+      keys.flatMap((key) => {
+        const id = typeof key === 'string' ? posts.get(key.trim().toLowerCase()) : undefined
+        return id === undefined ? [] : [id]
+      })
+    )
+  ]
+}
+
+/** The kind and the text of a new entry; null when it may not be kept. */
+function readNewEntry(entry: Row): { kind: WordKind; text: string } | null {
+  const kind = WORD_KINDS.find((k) => k === entry.kind)
+  const text = typeof entry.text === 'string' ? plainText(entry.text, MAX_WORD) : ''
+  // A link, a handle or anything unsafe is not kept: the bank holds words, not ways to reach people.
+  if (!kind || text === '' || unsafe(text) || CONTACT.test(text)) return null
+  return { kind, text }
+}
+
 export function readWords(raw: unknown, input: WordsInput): Parsed<WordsAnswer> {
   if (!isRecord(raw) || !Array.isArray(raw.entries)) return { ok: false, error: 'The answer must be a JSON object with an "entries" list (it may be empty).' }
   const posts = new Map(input.posts.map((p) => [p.key, p.id]))
@@ -84,18 +108,15 @@ export function readWords(raw: unknown, input: WordsInput): Parsed<WordsAnswer> 
   const entries: WordsAnswer['entries'] = []
   for (const entry of raw.entries.slice(0, 20)) {
     if (!isRecord(entry) || !Array.isArray(entry.posts)) continue
-    const postIds = [...new Set(entry.posts.flatMap((key) => (typeof key === 'string' && posts.has(key.trim().toLowerCase()) ? [posts.get(key.trim().toLowerCase()) as Id] : [])))]
+    const postIds = namedPosts(entry.posts, posts)
     if (postIds.length === 0) continue
     const existing = typeof entry.existing === 'string' ? kept.get(entry.existing.trim().toLowerCase()) : undefined
     if (existing) {
       entries.push({ existingId: existing.id, kind: existing.kind, text: existing.text, postIds })
       continue
     }
-    const kind = WORD_KINDS.find((k) => k === entry.kind)
-    const text = typeof entry.text === 'string' ? plainText(entry.text, MAX_WORD) : ''
-    // A link, a handle or anything unsafe is not kept: the bank holds words, not ways to reach people.
-    if (!kind || text === '' || unsafe(text) || /https?:\/\/|www\.|@\w{2,}|\bu\/\w+/i.test(text)) continue
-    entries.push({ existingId: null, kind, text, postIds })
+    const fresh = readNewEntry(entry)
+    if (fresh) entries.push({ existingId: null, ...fresh, postIds })
   }
   return { ok: true, value: { entries } }
 }
@@ -187,17 +208,15 @@ export class AudienceWords {
     return this.locks.run(productId, () => this.collectLocked(productId))
   }
 
-  private async collectLocked(productId: Id): Promise<AudienceWordsView> {
-    const posts = this.waiting(productId, MAX_POSTS_PER_RUN)
-    if (posts.length === 0) throw new ApiError('nothing_to_read', 'There are no newly read posts in the Feed to take words from. Posts are read when a channel is checked.')
-    const engine = await readyEngine(this.core)
+  /** What the AI is given: the product, the entries kept already and the posts to read. */
+  private wordsInput(productId: Id, posts: Finding[]): WordsInput {
     const product = this.core.repos.product(productId)
-    const kept = (this.core.db.prepare('SELECT id, kind, text FROM audience_words WHERE product_id = ? ORDER BY updated_at DESC LIMIT ?').all(productId, MAX_EXISTING) as { id: Id; kind: WordKind; text: string }[]).map((e, i) => ({ key: `e${i + 1}`, ...e }))
+    const kept = this.core.db.prepare('SELECT id, kind, text FROM audience_words WHERE product_id = ? ORDER BY updated_at DESC LIMIT ?').all(productId, MAX_EXISTING) as { id: Id; kind: WordKind; text: string }[]
     const channelName = new Map<Id, string>()
-    const input: WordsInput = {
+    return {
       productId,
       product: { name: product.name, description: product.description ?? '' },
-      existing: kept,
+      existing: kept.map((e, i) => ({ key: `e${i + 1}`, ...e })),
       posts: posts.map((f, i) => {
         if (!channelName.has(f.channelId)) channelName.set(f.channelId, this.core.repos.channel(f.channelId).target)
         return {
@@ -210,6 +229,41 @@ export class AudienceWords {
         }
       })
     }
+  }
+
+  /** The entry the AI's words belong to: the one it named, one with the same words, or a new one. */
+  private entryId(productId: Id, entry: WordsAnswer['entries'][number], now: string): Id {
+    if (entry.existingId !== null) return entry.existingId
+    const db = this.core.db
+    // The same words said again are the same entry, whatever the AI called them.
+    const same = db.prepare('SELECT id FROM audience_words WHERE product_id = ? AND kind = ? AND lower(text) = lower(?)').get(productId, entry.kind, entry.text) as { id: Id } | undefined
+    if (same) return same.id
+    const id = newId()
+    db.prepare('INSERT INTO audience_words (id, product_id, kind, text, hidden, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)').run(id, productId, entry.kind, entry.text, now, now)
+    return id
+  }
+
+  /** Keeps the answer and marks the posts as taken, in one transaction. */
+  private keep(productId: Id, answer: WordsAnswer, posts: Finding[]): void {
+    const now = this.core.clock.now().toISOString()
+    const db = this.core.db
+    db.transaction(() => {
+      const link = db.prepare('INSERT OR IGNORE INTO audience_word_posts (word_id, finding_id) VALUES (?, ?)')
+      for (const entry of answer.entries) {
+        const id = this.entryId(productId, entry, now)
+        for (const postId of entry.postIds) link.run(id, postId)
+        db.prepare('UPDATE audience_words SET updated_at = ? WHERE id = ?').run(now, id)
+      }
+      const seen = db.prepare('INSERT OR IGNORE INTO audience_word_seen (finding_id, product_id, seen_at) VALUES (?, ?, ?)')
+      for (const post of posts) seen.run(post.id, productId, now)
+    })()
+  }
+
+  private async collectLocked(productId: Id): Promise<AudienceWordsView> {
+    const posts = this.waiting(productId, MAX_POSTS_PER_RUN)
+    if (posts.length === 0) throw new ApiError('nothing_to_read', 'There are no newly read posts in the Feed to take words from. Posts are read when a channel is checked.')
+    const engine = await readyEngine(this.core)
+    const input = this.wordsInput(productId, posts)
     let answer: WordsAnswer
     try {
       answer = await this.ai.collect(engine, input)
@@ -217,24 +271,7 @@ export class AudienceWords {
       if (error instanceof AiError) throw new ApiError('collect_failed', error.message)
       throw error
     }
-    const now = this.core.clock.now().toISOString()
-    const db = this.core.db
-    db.transaction(() => {
-      const link = db.prepare('INSERT OR IGNORE INTO audience_word_posts (word_id, finding_id) VALUES (?, ?)')
-      for (const entry of answer.entries) {
-        let id = entry.existingId
-        if (id === null) {
-          // The same words said again are the same entry, whatever the AI called them.
-          const same = db.prepare('SELECT id FROM audience_words WHERE product_id = ? AND kind = ? AND lower(text) = lower(?)').get(productId, entry.kind, entry.text) as { id: Id } | undefined
-          id = same?.id ?? newId()
-          if (!same) db.prepare('INSERT INTO audience_words (id, product_id, kind, text, hidden, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)').run(id, productId, entry.kind, entry.text, now, now)
-        }
-        for (const postId of entry.postIds) link.run(id, postId)
-        db.prepare('UPDATE audience_words SET updated_at = ? WHERE id = ?').run(now, id)
-      }
-      const seen = db.prepare('INSERT OR IGNORE INTO audience_word_seen (finding_id, product_id, seen_at) VALUES (?, ?, ?)')
-      for (const post of posts) seen.run(post.id, productId, now)
-    })()
+    this.keep(productId, answer, posts)
     // The log says that words were collected, never what they are.
     this.core.log.info('pipeline', `The AI took the audience's words from ${posts.length} read post${posts.length === 1 ? '' : 's'}.`)
     this.core.events.changed('products')

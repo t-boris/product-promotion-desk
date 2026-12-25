@@ -1,6 +1,7 @@
 // Core/IPC synchronization for interface language (mirrors theme.ts).
 // Separated from state.ts so pure UI primitives (`ui.tsx`) can read the active locale in Node tests
 // without importing `transport.ts` (which expects `window`).
+import { noteProblem } from '../../../shared/problems'
 import type { UiLanguage } from '../../../shared/language'
 import { transport } from '../transport'
 import { adoptLanguageSettings, getLanguage, previewLanguage, readLanguageHint, showLanguage } from './state'
@@ -11,8 +12,9 @@ let started = false
 export async function refreshLanguage(): Promise<void> {
   try {
     adoptLanguageSettings(await transport.invoke('app.settings.get', undefined))
-  } catch {
-    // Core did not answer: keep the current choice.
+  } catch (error) {
+    // The core did not answer: the current choice stays.
+    noteProblem('window', 'The language was not read again', error)
   }
 }
 

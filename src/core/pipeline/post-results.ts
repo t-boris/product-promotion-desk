@@ -35,6 +35,16 @@ export class PostResults {
   /** Reads the posts that are due, one reading per channel. Returns how many posts got a reading. `stop` ends the scan between channels. */
   async readDue(stop?: () => boolean): Promise<number> {
     const nowMs = this.core.clock.now().getTime()
+    let read = 0
+    for (const [channelId, actions] of this.dueByChannel(nowMs)) {
+      if (stop?.()) break
+      read += await this.readDueOf(channelId, actions, nowMs)
+    }
+    return read
+  }
+
+  /** The sent posts whose age says their numbers are due, by their channel. */
+  private dueByChannel(nowMs: number): Map<Id, SendAction[]> {
     const since = new Date(nowMs - NUMBERS_WINDOW_MS).toISOString()
     const byChannel = new Map<Id, SendAction[]>()
     for (const action of this.store.confirmedSince(since)) {
@@ -43,23 +53,24 @@ export class PostResults {
       if (!numbersDue(Date.parse(action.completedAt), action.numbers ? Date.parse(action.numbers.readAt) : this.lastTry.get(action.id) ?? null, nowMs)) continue
       byChannel.set(opp.channelId, [...(byChannel.get(opp.channelId) ?? []), action])
     }
-    let read = 0
-    for (const [channelId, actions] of byChannel) {
-      if (stop?.()) break
-      const way = this.way(channelId)
-      if (way === 'connector') {
-        const withId = actions.filter((a) => a.resultExternalId !== null)
-        if (withId.length > 0) read += await this.readChannel(channelId, withId, false)
-      } else if (way === 'browser' && this.browser.due(channelId, nowMs)) {
-        // A post is due as its age says, but a look is an AI working a browser: one per channel in most of a day, for every post of it that is due.
-        try {
-          read += await this.browser.read(this.core.repos.channel(channelId), actions, false)
-        } catch (error) {
-          this.core.log.warn('results', `The look at the numbers stopped unexpectedly: ${errorText(error)}`, channelId)
-        }
-      }
+    return byChannel
+  }
+
+  /** One reading of a channel's due posts, the way the channel is read. */
+  private async readDueOf(channelId: Id, actions: SendAction[], nowMs: number): Promise<number> {
+    const way = this.way(channelId)
+    if (way === 'connector') {
+      const withId = actions.filter((a) => a.resultExternalId !== null)
+      return withId.length > 0 ? this.readChannel(channelId, withId, false) : 0
     }
-    return read
+    if (way !== 'browser' || !this.browser.due(channelId, nowMs)) return 0
+    // A post is due as its age says, but a look is an AI working a browser: one per channel in most of a day, for every post of it that is due.
+    try {
+      return await this.browser.read(this.core.repos.channel(channelId), actions, false)
+    } catch (error) {
+      this.core.log.warn('results', `The look at the numbers stopped unexpectedly: ${errorText(error)}`, channelId)
+      return 0
+    }
   }
 
   /** When a post was last tried and nothing came back (the site did not list it): it is not asked again before its next time. */
@@ -71,14 +82,7 @@ export class PostResults {
       const { connector, ctx } = this.core.connectorContext(channelId)
       if (!connector.readPostNumbers) return 0
       const found = await connector.readPostNumbers(ctx, actions.map((a) => ({ externalId: a.resultExternalId as string, url: a.resultUrl })))
-      let read = 0
-      for (const action of actions) {
-        const numbers = found[action.resultExternalId as string]
-        this.lastTry.set(action.id, now.getTime())
-        if (!numbers || (numbers.likes === null && numbers.comments === null && numbers.views === null)) continue
-        this.store.saveNumbers(action.id, clean(numbers), now.toISOString())
-        read += 1
-      }
+      const read = this.keepNumbers(actions, found, now)
       this.failureLogged.delete(channelId)
       if (read > 0) this.core.events.changed('results', 'opportunities')
       return read
@@ -93,6 +97,19 @@ export class PostResults {
       }
       return 0
     }
+  }
+
+  /** Keeps what the site showed under each post; how many posts it showed anything for. */
+  private keepNumbers(actions: SendAction[], found: Record<string, PostNumbers>, now: Date): number {
+    let read = 0
+    for (const action of actions) {
+      const numbers = found[action.resultExternalId as string]
+      this.lastTry.set(action.id, now.getTime())
+      if (!numbers || (numbers.likes === null && numbers.comments === null && numbers.views === null)) continue
+      this.store.saveNumbers(action.id, clean(numbers), now.toISOString())
+      read += 1
+    }
+    return read
   }
 
   /** The owner's "Read now": every sent post of the channel inside the window, whatever its schedule says. */

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import type { VisitStep } from '../../../../../shared/reel'
+import type { Reel, ReelRecording, VisitStep } from '../../../../../shared/reel'
 import { call } from '../../../hooks'
 import { Badge, Button } from '../../../ui'
 import { useDesk } from './desk'
@@ -92,9 +92,139 @@ export const CannotTakeBack = () => <p className="hint warn">What the AI engine 
 
 export type RecordingMode = 'look' | 'cut'
 
+/** The scenes that show a part of the recording, by their numbers. */
+const recordingScenes = (reel: Reel): number[] =>
+  sceneNumbers(
+    reel,
+    reel.visuals.filter((visual) => visual.source === 'recording').flatMap((visual) => visual.sceneIds)
+  )
+
+/** A part that can be cut out: it lies inside the recording, and something is left after it. */
+const canCut = (span: Span, seconds: number): boolean => span.from >= 0 && span.to > span.from && span.to <= seconds + 0.5 && span.to - span.from < seconds - 0.5
+
+/** In place of a deleted recording: which scenes need other material, and where to get it. */
+function RecordingGone({ onReplace }: { onReplace: () => void }) {
+  const { reel, busy, askVisit } = useDesk()
+  const users = recordingScenes(reel)
+  return (
+    <section className="card reel-sel">
+      <div className="card-head">
+        <h2>The whole screen recording</h2>
+      </div>
+      <ReelNote
+        tone="warn"
+        title="The screen recording was deleted and will not be in the video."
+        actions={
+          <>
+            {users.length > 0 && (
+              <Button variant="primary" onClick={onReplace}>
+                Choose other material
+              </Button>
+            )}
+            <Button disabled={busy} onClick={() => askVisit()}>
+              Capture the site again…
+            </Button>
+          </>
+        }
+      >
+        <p>
+          {users.length > 0 && <span>{`${upperFirst(sceneList(users))} ${users.length === 1 ? 'needs' : 'need'} other material: a screenshot or a picture.`}</span>} <span>The screenshots of the site are still here.</span>
+        </p>
+      </ReelNote>
+    </section>
+  )
+}
+
+/** The choice of a part to cut out for good. */
+function RecordingCut({ recording, span, onSpan, onCut, onCancel }: { recording: ReelRecording; span: Span; onSpan: (span: Span) => void; onCut: () => void; onCancel: () => void }) {
+  const { reel, busy } = useDesk()
+  const valid = canCut(span, recording.seconds)
+  return (
+    <div className="stack">
+      <div className="field">
+        <span className="field-label">What to cut out</span>
+        <Track steps={reel.visit?.steps ?? []} seconds={recording.seconds} cuts={recording.cuts} span={span} drop />
+      </div>
+      <div className="reel-times">
+        <MomentField label="Start" value={span.from} onChange={(from) => onSpan({ from, to: Math.max(span.to, Math.min(from + 1, recording.seconds)) })} testId="reel-cut-from" />
+        <MomentField label="End" value={span.to} onChange={(to) => onSpan({ from: Math.min(span.from, Math.max(0, to - 1)), to })} testId="reel-cut-to" />
+      </div>
+      <p className="hint">The part is deleted from this Mac. The rest of the recording can be used, but there will be a visible jump where it was cut.</p>
+      <CannotTakeBack />
+      {!valid && <p className="hint bad">Choose a part inside the recording. To drop all of it, delete the whole recording.</p>}
+      <div className="row">
+        <Button variant="danger" disabled={busy || !valid} onClick={onCut} data-testid="reel-cut-yes">{`Delete the part ${clock(span.from)}–${clock(span.to)}`}</Button>
+        <Button onClick={onCancel}>Cancel</Button>
+      </div>
+    </div>
+  )
+}
+
+/** What the owner should look for while watching, or where the cuts already are. */
+function RecordingAdvice({ recording }: { recording: ReelRecording }) {
+  const { reel } = useDesk()
+  if (recording.cuts.length > 0) {
+    return (
+      <>
+        <Track steps={reel.visit?.steps ?? []} seconds={recording.seconds} cuts={recording.cuts} />
+        <p className="hint">{recording.approvedAt ? 'A red line is a place of a cut: there will be a visible jump.' : 'A red line is a place of a cut: there will be a visible jump. The rest of the recording needs your approval.'}</p>
+      </>
+    )
+  }
+  return (
+    <>
+      <p>Watch the whole recording. The application does not look for personal data itself: cut such a part out, or delete the whole recording.</p>
+      <p className="hint">Typing a password does not get into the recording.</p>
+    </>
+  )
+}
+
+/** The decision about the recording: approve it, cut a part out, or delete it. */
+function RecordingReview({ recording, dropped, onCut, onDelete }: { recording: ReelRecording; /** What was cut out last. */ dropped: Span | null; onCut: () => void; onDelete: () => void }) {
+  const { reel, act, busy } = useDesk()
+  const approve = (approved: boolean): void => void act(() => call('reels.recording.approve', { id: reel.id, approved }))
+  return (
+    <div className="stack">
+      {dropped && (
+        <ReelNote tone="good" title={`The part ${clock(dropped.from)}–${clock(dropped.to)} was deleted.`}>
+          <p>It will not be in the video.</p>
+        </ReelNote>
+      )}
+      <RecordingAdvice recording={recording} />
+      <div className="row">
+        {recording.approvedAt ? (
+          <Button variant="quiet" disabled={busy} onClick={() => approve(false)}>
+            Take the approval back
+          </Button>
+        ) : (
+          <Button variant="secondary" disabled={busy} onClick={() => approve(true)} data-testid="reel-recording-approve">
+            Approve the recording
+          </Button>
+        )}
+        <Button onClick={onCut} data-testid="reel-cut">
+          {recording.cuts.length > 0 ? 'Cut out more…' : 'Cut out a part…'}
+        </Button>
+        <Button variant="danger" disabled={busy} onClick={onDelete} data-testid="reel-recording-delete">
+          Delete the whole recording…
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+const RecordingHead = ({ recording }: { recording: ReelRecording }) => (
+  <div className="card-head">
+    <h2>The whole screen recording</h2>
+    <span className="row">
+      <span className="muted">{clock(recording.seconds)}</span>
+      {recording.approvedAt ? <Badge tone="good">Approved</Badge> : <Badge tone="warn">Waits for you</Badge>}
+    </span>
+  </div>
+)
+
 /** The whole recording at review: watch it, cut a part out of it for good, approve it, or delete it. */
 export function WholeRecording({ mode, onMode, onReplace }: { mode: RecordingMode; onMode: (mode: RecordingMode) => void; /** Opens the choice of other material for the scenes that used it. */ onReplace: () => void }) {
-  const { reel, act, busy, askVisit } = useDesk()
+  const { reel, act } = useDesk()
   const recording = recordingOf(reel)
   const [span, setSpan] = useState<Span>({ from: 0, to: 0 })
   const [deleting, setDeleting] = useState(false)
@@ -104,128 +234,27 @@ export function WholeRecording({ mode, onMode, onReplace }: { mode: RecordingMod
   useEffect(() => {
     if (mode === 'cut' && recording) setSpan({ from: 0, to: Math.min(5, Math.floor(recording.seconds / 2)) })
   }, [mode])
-  const visit = reel.visit
-  if (!visit?.recording) return null
-  const users = sceneNumbers(
-    reel,
-    reel.visuals.filter((visual) => visual.source === 'recording').flatMap((visual) => visual.sceneIds)
-  )
-  if (!recording) {
-    return (
-      <section className="card reel-sel">
-        <div className="card-head">
-          <h2>The whole screen recording</h2>
-        </div>
-        <ReelNote
-          tone="warn"
-          title="The screen recording was deleted and will not be in the video."
-          actions={
-            <>
-              {users.length > 0 && (
-                <Button variant="primary" onClick={onReplace}>
-                  Choose other material
-                </Button>
-              )}
-              <Button disabled={busy} onClick={() => askVisit()}>
-                Capture the site again…
-              </Button>
-            </>
-          }
-        >
-          <p>
-            {users.length > 0 && <span>{`${upperFirst(sceneList(users))} ${users.length === 1 ? 'needs' : 'need'} other material: a screenshot or a picture.`}</span>} <span>The screenshots of the site are still here.</span>
-          </p>
-        </ReelNote>
-      </section>
-    )
-  }
+  if (!reel.visit?.recording) return null
+  if (!recording) return <RecordingGone onReplace={onReplace} />
   const cutting = mode === 'cut'
-  const valid = span.from >= 0 && span.to > span.from && span.to <= recording.seconds + 0.5 && span.to - span.from < recording.seconds - 0.5
   const cut = async (): Promise<void> => {
     if (await act(() => call('reels.recording.cut', { id: reel.id, from: span.from, to: Math.min(span.to, recording.seconds) }))) {
       setDropped(span)
       onMode('look')
     }
   }
-  const remove = (
-    <Button variant="danger" disabled={busy} onClick={() => setDeleting(true)} data-testid="reel-recording-delete">
-      Delete the whole recording…
-    </Button>
-  )
+  const cutInstead = (): void => {
+    setDeleting(false)
+    onMode('cut')
+  }
   return (
     <section className={`card${cutting || dropped ? ' reel-sel' : ''}`} data-testid="reel-recording">
-      <div className="card-head">
-        <h2>The whole screen recording</h2>
-        <span className="row">
-          <span className="muted">{clock(recording.seconds)}</span>
-          {recording.approvedAt ? <Badge tone="good">Approved</Badge> : <Badge tone="warn">Waits for you</Badge>}
-        </span>
-      </div>
+      <RecordingHead recording={recording} />
       <div className="reel-rec-choice">
-        {cutting && valid ? <RecordingPlayer from={span.from} to={span.to} height={260} /> : <RecordingPlayer height={260} />}
-        {cutting ? (
-          <div className="stack">
-            <div className="field">
-              <span className="field-label">What to cut out</span>
-              <Track steps={visit.steps} seconds={recording.seconds} cuts={recording.cuts} span={span} drop />
-            </div>
-            <div className="reel-times">
-              <MomentField label="Start" value={span.from} onChange={(from) => setSpan({ from, to: Math.max(span.to, Math.min(from + 1, recording.seconds)) })} testId="reel-cut-from" />
-              <MomentField label="End" value={span.to} onChange={(to) => setSpan({ from: Math.min(span.from, Math.max(0, to - 1)), to })} testId="reel-cut-to" />
-            </div>
-            <p className="hint">The part is deleted from this Mac. The rest of the recording can be used, but there will be a visible jump where it was cut.</p>
-            <CannotTakeBack />
-            {!valid && <p className="hint bad">Choose a part inside the recording. To drop all of it, delete the whole recording.</p>}
-            <div className="row">
-              <Button variant="danger" disabled={busy || !valid} onClick={() => void cut()} data-testid="reel-cut-yes">{`Delete the part ${clock(span.from)}–${clock(span.to)}`}</Button>
-              <Button onClick={() => onMode('look')}>Cancel</Button>
-            </div>
-          </div>
-        ) : (
-          <div className="stack">
-            {dropped && (
-              <ReelNote tone="good" title={`The part ${clock(dropped.from)}–${clock(dropped.to)} was deleted.`}>
-                <p>It will not be in the video.</p>
-              </ReelNote>
-            )}
-            {recording.cuts.length > 0 ? (
-              <>
-                <Track steps={visit.steps} seconds={recording.seconds} cuts={recording.cuts} />
-                <p className="hint">{recording.approvedAt ? 'A red line is a place of a cut: there will be a visible jump.' : 'A red line is a place of a cut: there will be a visible jump. The rest of the recording needs your approval.'}</p>
-              </>
-            ) : (
-              <>
-                <p>Watch the whole recording. The application does not look for personal data itself: cut such a part out, or delete the whole recording.</p>
-                <p className="hint">Typing a password does not get into the recording.</p>
-              </>
-            )}
-            <div className="row">
-              {recording.approvedAt ? (
-                <Button variant="quiet" disabled={busy} onClick={() => void act(() => call('reels.recording.approve', { id: reel.id, approved: false }))}>
-                  Take the approval back
-                </Button>
-              ) : (
-                <Button variant="secondary" disabled={busy} onClick={() => void act(() => call('reels.recording.approve', { id: reel.id, approved: true }))} data-testid="reel-recording-approve">
-                  Approve the recording
-                </Button>
-              )}
-              <Button onClick={() => onMode('cut')} data-testid="reel-cut">
-                {recording.cuts.length > 0 ? 'Cut out more…' : 'Cut out a part…'}
-              </Button>
-              {remove}
-            </div>
-          </div>
-        )}
+        {cutting && canCut(span, recording.seconds) ? <RecordingPlayer from={span.from} to={span.to} height={260} /> : <RecordingPlayer height={260} />}
+        {cutting ? <RecordingCut recording={recording} span={span} onSpan={setSpan} onCut={() => void cut()} onCancel={() => onMode('look')} /> : <RecordingReview recording={recording} dropped={dropped} onCut={() => onMode('cut')} onDelete={() => setDeleting(true)} />}
       </div>
-      {deleting && (
-        <DeleteRecordingSheet
-          onClose={() => setDeleting(false)}
-          onCut={() => {
-            setDeleting(false)
-            onMode('cut')
-          }}
-        />
-      )}
+      {deleting && <DeleteRecordingSheet onClose={() => setDeleting(false)} onCut={cutInstead} />}
     </section>
   )
 }
@@ -233,10 +262,11 @@ export function WholeRecording({ mode, onMode, onReplace }: { mode: RecordingMod
 /** Before the whole recording is deleted: what needs a replacement, and the smaller step. */
 export function DeleteRecordingSheet({ onClose, onCut }: { onClose: () => void; onCut?: () => void }) {
   const { reel, act, busy } = useDesk()
-  const users = sceneNumbers(
-    reel,
-    reel.visuals.filter((visual) => visual.source === 'recording').flatMap((visual) => visual.sceneIds)
-  )
+  const users = recordingScenes(reel)
+  const remove = (): void => {
+    void act(() => call('reels.recording.remove', { id: reel.id }))
+    onClose()
+  }
   return (
     <ReelSheet
       title="Delete the whole screen recording?"
@@ -246,15 +276,7 @@ export function DeleteRecordingSheet({ onClose, onCut }: { onClose: () => void; 
         <>
           <Button onClick={onClose}>Cancel</Button>
           {onCut && <Button onClick={onCut}>Cut out a part…</Button>}
-          <Button
-            variant="danger"
-            disabled={busy}
-            onClick={() => {
-              void act(() => call('reels.recording.remove', { id: reel.id }))
-              onClose()
-            }}
-            data-testid="reel-recording-delete-yes"
-          >
+          <Button variant="danger" disabled={busy} onClick={remove} data-testid="reel-recording-delete-yes">
             Delete the recording
           </Button>
         </>

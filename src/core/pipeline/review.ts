@@ -5,7 +5,7 @@
 // recomputes that hash from the current records at send time.
 
 import { ApiError, type DraftInput } from '../../shared/api'
-import type { Approval, Draft, Id, Opportunity, OpportunityState } from '../../shared/types'
+import type { Approval, Channel, Draft, Id, Opportunity, OpportunityState } from '../../shared/types'
 import { judgedForFit, noConnectorProblem, renderForPlatform } from '../../shared/post-format'
 import type { PipelineHooks } from '../services'
 import type { Core } from '../core'
@@ -14,7 +14,7 @@ import { attachmentProblem } from './attachments'
 import { assertInstagramMediaFits, assertQuickPlatformFits, assertTopicFits, assertVideoAsFits, inheritPostType, normalizeDraftInput } from './draft-input'
 import { contentHash, hashedIdentity } from './hash'
 import { sendFitProblems, sendWays, takesInstagramMedia, takesReel } from './send-ways'
-import { OTHER_LOGIN_SPEAKS_REASON, SEND_LOCKED_STATES, SPEAKING_STATES, type FlowStore } from './store'
+import { OTHER_LOGIN_SPEAKS_REASON, SEND_LOCKED_STATES, SPEAKING_STATES, type DraftContent, type FlowStore } from './store'
 
 export const FACTS_CHANGED_REASON = 'Product facts changed; review again'
 
@@ -25,6 +25,26 @@ const APPROVABLE: OpportunityState[] = ['draft', 'awaiting_approval', 'ready', '
  * included because the AI call in flight reads the old facts: its result is dropped and the item is prepared again.
  */
 const FACT_DEPENDENT: OpportunityState[] = ['analyzing', 'draft', 'awaiting_approval', 'ready', 'deferred']
+
+function assertApprovable(opp: Opportunity): void {
+  if (!APPROVABLE.includes(opp.state)) throw new ApiError('invalid_state', `This item cannot be approved while it is "${opp.state}".`)
+}
+
+/** What only a post can have, and a reply was given all the same; null when it holds nothing of the kind. */
+function postOnlyProblem(content: DraftContent): string | null {
+  if (content.postType === 'quick') return 'A reply cannot be a picture post: only a post is.'
+  if (content.topicTag) return 'A reply has no topic: only a post is filed under one.'
+  if (content.videoAs) return 'A reply is not a Reel: only a post is.'
+  if (content.videoCover) return 'A reply has no cover: only a post\'s video has one.'
+  if (hasInstagramMediaOptions(content)) return 'A reply cannot use Instagram Story, alt text or people tags: only a post can.'
+  return null
+}
+
+/** What an edit keeps of the draft it replaces: the AI's rationale and the facts it rests on. */
+const basisOf = (previous: Draft | null): Pick<Draft, 'knowledgeVersionId' | 'usedClaimLineageIds' | 'rationale'> =>
+  previous
+    ? { knowledgeVersionId: previous.knowledgeVersionId, usedClaimLineageIds: previous.usedClaimLineageIds, rationale: previous.rationale }
+    : { knowledgeVersionId: null, usedClaimLineageIds: [], rationale: '' }
 
 export class ReviewFlow implements PipelineHooks {
   constructor(
@@ -60,96 +80,114 @@ export class ReviewFlow implements PipelineHooks {
     const content = await normalizeDraftInput(input, { productId: opp.productId, media: this.core.services.media! })
     if (opp.kind === 'reply' && !content.text) throw new ApiError('invalid_input', 'A reply needs text.')
     const channel = this.store.requireChannel(opp.channelId)
-    if (opp.kind === 'reply' && content.postType === 'quick') throw new ApiError('invalid_input', 'A reply cannot be a picture post: only a post is.')
-    assertQuickPlatformFits(channel.platform, content)
-    if (opp.kind === 'reply' && content.topicTag) throw new ApiError('invalid_input', 'A reply has no topic: only a post is filed under one.')
-    assertTopicFits(channel.platform, content)
-    if (opp.kind === 'reply' && content.videoAs) throw new ApiError('invalid_input', 'A reply is not a Reel: only a post is.')
-    assertVideoAsFits(channel.platform, takesReel(this.core, channel), content)
-    if (opp.kind === 'reply' && content.videoCover) throw new ApiError('invalid_input', 'A reply has no cover: only a post\'s video has one.')
-    if (opp.kind === 'reply' && hasInstagramMediaOptions(content)) throw new ApiError('invalid_input', 'A reply cannot use Instagram Story, alt text or people tags: only a post can.')
-    assertInstagramMediaFits(channel.platform, takesInstagramMedia(this.core, channel), content)
+    const postOnly = opp.kind === 'reply' ? postOnlyProblem(content) : null
+    if (postOnly) throw new ApiError('invalid_input', postOnly)
+    this.assertChannelTakes(channel, content)
 
     this.core.db.transaction(() => {
       // Re-read inside the transaction: the state may have changed while attachments were being checked.
       const current = this.store.requireOpportunity(id)
       this.assertEditable(current, 'edit the draft')
-      // The draft this one replaces is the latest one NOW, not the one that was there when the call began; and a caller that wrote its text from
-      // a draft it read earlier (the AI's adaptation) says which, so that it never replaces what was written in the meantime.
-      const previous = this.core.repos.latestDraft(id)
-      if (options.expectDraftId !== undefined && previous?.id !== options.expectDraftId) throw new ApiError('conflict', 'The draft changed while this text was being written.')
-      // A draft that is already in review keeps its place; one that is not must not start a second voice.
-      if (!SPEAKING_STATES.includes(current.state) && this.store.otherLoginSpeakingFor(current)) throw new ApiError('invalid_state', OTHER_LOGIN_SPEAKS_REASON)
+      const previous = this.draftToReplace(current, options.expectDraftId)
       const nextContent = inheritPostType(content, previous)
       assertQuickPlatformFits(channel.platform, nextContent)
-      this.store.insertDraft(id, nextContent, {
-        knowledgeVersionId: previous?.knowledgeVersionId ?? null,
-        usedClaimLineageIds: previous?.usedClaimLineageIds ?? [],
-        rationale: previous?.rationale ?? '',
-        author: options.author ?? 'user'
-      })
-      const hadApproval = this.store.invalidateApprovals(id, 'The draft was edited after approval') > 0
-      const wasInReview = current.state === 'awaiting_approval' || current.state === 'ready'
-      const next = wasInReview ? this.store.reviewState(current, channel) : 'draft'
-      this.store.updateOpportunity(id, {
-        state: next,
-        reason: hadApproval ? 'Draft edited; the previous approval no longer applies. Approve again to send.' : ''
-      })
+      this.store.insertDraft(id, nextContent, { ...basisOf(previous), author: options.author ?? 'user' })
+      this.settleEdited(current, channel)
     })()
     this.store.notify()
     return this.store.requireOpportunity(id)
   }
 
+  /** Refuses what the channel's platform has no place for. */
+  private assertChannelTakes(channel: Channel, content: DraftContent): void {
+    assertQuickPlatformFits(channel.platform, content)
+    assertTopicFits(channel.platform, content)
+    assertVideoAsFits(channel.platform, takesReel(this.core, channel), content)
+    assertInstagramMediaFits(channel.platform, takesInstagramMedia(this.core, channel), content)
+  }
+
+  /**
+   * The draft an edit replaces is the latest one NOW, not the one that was there when the call began; and a caller that wrote its text from
+   * a draft it read earlier (the AI's adaptation) says which, so that it never replaces what was written in the meantime.
+   */
+  private draftToReplace(current: Opportunity, expectDraftId: Id | undefined): Draft | null {
+    const previous = this.core.repos.latestDraft(current.id)
+    if (expectDraftId !== undefined && previous?.id !== expectDraftId) throw new ApiError('conflict', 'The draft changed while this text was being written.')
+    // A draft that is already in review keeps its place; one that is not must not start a second voice.
+    if (!SPEAKING_STATES.includes(current.state) && this.store.otherLoginSpeakingFor(current)) throw new ApiError('invalid_state', OTHER_LOGIN_SPEAKS_REASON)
+    return previous
+  }
+
+  /** After an edit no earlier approval holds; an item that was in review stays there, any other is a draft. */
+  private settleEdited(current: Opportunity, channel: Channel): void {
+    const hadApproval = this.store.invalidateApprovals(current.id, 'The draft was edited after approval') > 0
+    const wasInReview = current.state === 'awaiting_approval' || current.state === 'ready'
+    const next = wasInReview ? this.store.reviewState(current, channel) : 'draft'
+    this.store.updateOpportunity(current.id, {
+      state: next,
+      reason: hadApproval ? 'Draft edited; the previous approval no longer applies. Approve again to send.' : ''
+    })
+  }
+
   /** The owner approves the latest draft exactly as it is now. */
   async approve(id: Id): Promise<Opportunity> {
     const opp = this.store.requireOpportunity(id)
-    if (!APPROVABLE.includes(opp.state)) throw new ApiError('invalid_state', `This item cannot be approved while it is "${opp.state}".`)
+    assertApprovable(opp)
     const draft = this.core.repos.latestDraft(id)
     if (!draft) throw new ApiError('no_draft', 'There is no draft to approve. Write or prepare one first.')
     if (opp.kind === 'reply' && !draft.text.trim()) throw new ApiError('invalid_input', 'The reply is empty.')
     // The frame chosen as the video's cover is sent too, so it is read again like every file of the post.
     const problem = await attachmentProblem(draft.videoCover ? [...draft.attachments, draft.videoCover.picture] : draft.attachments)
     if (problem) throw new ApiError('invalid_attachment', problem)
-    // A post written in the post editor, and a quick post, is approved only when its platform can show it and this application can send it (DEC-030, DEC-044).
-    if (judgedForFit(draft)) {
-      const channel = this.store.requireChannel(opp.channelId)
-      const platform = channel.platform
-      const unfit = sendFitProblems(this.core, draft, platform, sendWays(this.core, undefined, channel))
-      if (unfit.length > 0) throw new ApiError('post_does_not_fit', unfit.join(' '))
-    } else {
-      const channel = this.store.requireChannel(opp.channelId)
-      // An older draft is judged by its connector, as before; the one thing the render says of it is that a link added to the end of the text
-      // (a platform with no link field, DEC-036) took it over the limit, which did not count while the link was a part of its own.
-      const overLimit = renderForPlatform(draft, channel.platform).problems
-      if (overLimit.length > 0) throw new ApiError('post_does_not_fit', overLimit.join(' '))
-      if (opp.kind === 'standalone') {
-        // An older post (a suggestion of the AI, a mix draft) on a channel with no connector is carried by the AI browser or by nothing:
-        // what stops that is said now, at the approval, and not as a connector's failure after the press.
-        const stopped = noConnectorProblem(sendWays(this.core, undefined, channel))
-        if (stopped) throw new ApiError('post_does_not_fit', stopped)
-      }
-    }
+    this.assertPostFits(opp, draft)
 
-    this.core.db.transaction(() => {
-      const current = this.store.requireOpportunity(id)
-      if (!APPROVABLE.includes(current.state)) throw new ApiError('invalid_state', `This item cannot be approved while it is "${current.state}".`)
-      if (this.store.otherLoginSpeakingFor(current)) throw new ApiError('invalid_state', OTHER_LOGIN_SPEAKS_REASON)
-      const latest = this.core.repos.latestDraft(id)
-      if (!latest || latest.id !== draft.id) throw new ApiError('conflict', 'The draft changed while you were approving. Review it again.')
-      const { hash, accountId, identity, destination } = this.currentHash(current, latest)
-      const existing = this.core.repos.activeApproval(latest.id)
-      const reusable = existing && existing.approvedBy === 'user' && existing.contentHash === hash && existing.accountId === accountId && existing.destination === destination
-      if (!reusable) {
-        if (existing) this.store.invalidateApprovals(id, 'Superseded by a new approval')
-        this.store.insertApproval({ draftId: latest.id, contentHash: hash, accountId, identity, destination, approvedBy: 'user', ruleId: null })
-      }
-      // Approving never publishes by itself. A publication whose planned time is already behind us is not picked
-      // up by the scheduler either (it only sends what was approved before its time): the owner presses Send.
-      const lateSchedule = current.scheduledAt !== null && Date.parse(current.scheduledAt) <= this.core.clock.now().getTime()
-      this.store.updateOpportunity(id, { state: 'ready', reason: lateSchedule ? 'The scheduled time has already passed; press Send to publish it now.' : '' })
-    })()
+    this.core.db.transaction(() => this.approveChecked(id, draft.id))()
     this.store.notify()
     return this.store.requireOpportunity(id)
+  }
+
+  /** The approval of the draft that was checked. Runs inside a transaction and reads everything again: the files were checked in between. */
+  private approveChecked(id: Id, checkedDraftId: Id): void {
+    const current = this.store.requireOpportunity(id)
+    assertApprovable(current)
+    if (this.store.otherLoginSpeakingFor(current)) throw new ApiError('invalid_state', OTHER_LOGIN_SPEAKS_REASON)
+    const latest = this.core.repos.latestDraft(id)
+    if (!latest || latest.id !== checkedDraftId) throw new ApiError('conflict', 'The draft changed while you were approving. Review it again.')
+    this.bindOwnerApproval(current, latest)
+    // Approving never publishes by itself. A publication whose planned time is already behind us is not picked
+    // up by the scheduler either (it only sends what was approved before its time): the owner presses Send.
+    const lateSchedule = current.scheduledAt !== null && Date.parse(current.scheduledAt) <= this.core.clock.now().getTime()
+    this.store.updateOpportunity(id, { state: 'ready', reason: lateSchedule ? 'The scheduled time has already passed; press Send to publish it now.' : '' })
+  }
+
+  /** Refuses the approval of what the platform cannot show or this application cannot send. */
+  private assertPostFits(opp: Opportunity, draft: Draft): void {
+    const channel = this.store.requireChannel(opp.channelId)
+    // A post written in the post editor, and a quick post, is approved only when its platform can show it and this application can send it (DEC-030, DEC-044).
+    if (judgedForFit(draft)) {
+      const unfit = sendFitProblems(this.core, draft, channel.platform, sendWays(this.core, undefined, channel))
+      if (unfit.length > 0) throw new ApiError('post_does_not_fit', unfit.join(' '))
+      return
+    }
+    // An older draft is judged by its connector, as before; the one thing the render says of it is that a link added to the end of the text
+    // (a platform with no link field, DEC-036) took it over the limit, which did not count while the link was a part of its own.
+    const overLimit = renderForPlatform(draft, channel.platform).problems
+    if (overLimit.length > 0) throw new ApiError('post_does_not_fit', overLimit.join(' '))
+    if (opp.kind !== 'standalone') return
+    // An older post (a suggestion of the AI, a mix draft) on a channel with no connector is carried by the AI browser or by nothing:
+    // what stops that is said now, at the approval, and not as a connector's failure after the press.
+    const stopped = noConnectorProblem(sendWays(this.core, undefined, channel))
+    if (stopped) throw new ApiError('post_does_not_fit', stopped)
+  }
+
+  /** Records the owner's approval of exactly this content, account and destination; one that already says so is kept. */
+  private bindOwnerApproval(opp: Opportunity, draft: Draft): void {
+    const { hash, accountId, identity, destination } = this.currentHash(opp, draft)
+    const existing = this.core.repos.activeApproval(draft.id)
+    const reusable = existing && existing.approvedBy === 'user' && existing.contentHash === hash && existing.accountId === accountId && existing.destination === destination
+    if (reusable) return
+    if (existing) this.store.invalidateApprovals(opp.id, 'Superseded by a new approval')
+    this.store.insertApproval({ draftId: draft.id, contentHash: hash, accountId, identity, destination, approvedBy: 'user', ruleId: null })
   }
 
   /**

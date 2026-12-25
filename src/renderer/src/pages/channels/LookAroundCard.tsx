@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
-import { QUICK_ANGLE_MAX, QUICK_SEARCH_WISH_MAX, quickTrendsSubject, type QuickLookMode, type QuickTrendsResult } from '../../../../shared/quick-ai'
+import { QUICK_SEARCH_WISH_MAX, quickTrendsSubject, type QuickLookMode, type QuickTrendsResult } from '../../../../shared/quick-ai'
 import type { Channel } from '../../../../shared/types'
 import { AiProgressPanel } from '../../AiProgress'
+import type { Blocked } from '../../assist/block'
 import { useAssistBlock } from '../../assist/useAssistBlock'
 import { call, useAction } from '../../hooks'
 import { Button, Card, ErrorNote, Hint } from '../../ui'
+import { LookAroundResult } from './LookAroundResult'
 import { LOOK_AROUND_INTRO, LOOK_BUTTONS, lookArgs, lookBlockedReason, lookButtonOf, lookView } from './look-around'
 import '../../assist/assist.css'
-import { AddressLink } from '../AddressLink'
 
 /**
  * Look around (DEC-045): on any channel, the owner asks the AI to look at the place in the browser of the channel's account and report what it saw:
@@ -33,24 +34,11 @@ export function LookAroundCard({ channel }: { channel: Channel }) {
   })
 
   const off = blocked !== null || paused !== null || state.busy
-  const view = result ? lookView(result) : null
-  const button = lookButtonOf(asked)
 
   return (
     <Card title="Look around with the AI">
       <Hint>{LOOK_AROUND_INTRO}</Hint>
-      <div className="ai-wish">
-        <input
-          className="input"
-          value={wish}
-          onChange={(e) => setWish(e.target.value)}
-          disabled={state.busy}
-          maxLength={QUICK_SEARCH_WISH_MAX}
-          placeholder="What to look for? Optional: the channel's own topics are used"
-          aria-label="What to look for"
-          data-testid="look-wish"
-        />
-      </div>
+      <WishInput value={wish} onChange={setWish} disabled={state.busy} />
       <div className="row">
         {LOOK_BUTTONS.map((b) => (
           <Button key={b.mode} variant="secondary" onClick={() => void look(b.mode)} disabled={off} data-testid={`look-${b.mode}`}>
@@ -58,57 +46,50 @@ export function LookAroundCard({ channel }: { channel: Channel }) {
           </Button>
         ))}
       </div>
-      {blocked && (
-        <Hint tone="warn" data-testid="look-blocked">
-          {blocked.text} <a href={blocked.fix.href}>{blocked.fix.label}</a>
-        </Hint>
-      )}
-      {!blocked && paused && <Hint data-testid="look-paused">{paused}</Hint>}
-      {state.busy && button && <Hint>Looking at {button.what}. You can watch it in the account's browser and stop it any time.</Hint>}
-      {state.busy && <AiProgressPanel subject={quickTrendsSubject(channel.id)} />}
+      <LookBlocked blocked={blocked} paused={paused} />
+      {state.busy && <LookProgress channelId={channel.id} asked={asked} />}
       <ErrorNote error={state.error} />
-      {view?.kind === 'message' && (
-        <Hint tone={view.tone === 'warn' ? 'warn' : undefined} data-testid="look-message" data-state={view.state}>
-          {view.text}
-        </Hint>
-      )}
-      {view?.kind === 'topics' && (
-        <div className="look-result" data-testid="look-result">
-          <ul className="look-topics" data-testid="look-topics">
-            {view.topics.map((topic, index) => (
-              <li key={`${index}-${topic.topic}`}>
-                <strong>{topic.topic}</strong>
-                <span>{topic.what}</span>
-                {topic.url && (
-                  <AddressLink className="small" url={topic.url} channelId={channel.id}>
-                    Open the page
-                  </AddressLink>
-                )}
-              </li>
-            ))}
-          </ul>
-          {view.searched && <span className="hint">{view.searched}</span>}
-          {view.note && (
-            <Hint tone="warn" data-testid="look-note">
-              {view.note}
-            </Hint>
-          )}
-          {view.angle ? (
-            <div className="look-angle" data-testid="look-angle">
-              <span className="field-label">A way into your own post, if you want one</span>
-              <textarea className="input" rows={2} readOnly value={view.angle.text.slice(0, QUICK_ANGLE_MAX)} aria-label="The angle the AI proposes" data-testid="look-angle-text" />
-              <span className="hint">{view.angle.why} Nothing is saved or posted: it is only something to write from.</span>
-            </div>
-          ) : (
-            <span className="hint">The AI could not form an angle from this. Read it and write your own.</span>
-          )}
-          <div className="row">
-            <Button variant="quiet" onClick={() => setResult(null)} data-testid="look-hide">
-              Hide
-            </Button>
-          </div>
-        </div>
-      )}
+      {result && <LookAroundResult view={lookView(result)} channelId={channel.id} onHide={() => setResult(null)} />}
     </Card>
+  )
+}
+
+/** The owner's words (optional) that steer the look. */
+function WishInput({ value, onChange, disabled }: { value: string; onChange: (wish: string) => void; disabled: boolean }) {
+  return (
+    <div className="ai-wish">
+      <input
+        className="input"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        maxLength={QUICK_SEARCH_WISH_MAX}
+        placeholder="What to look for? Optional: the channel's own topics are used"
+        aria-label="What to look for"
+        data-testid="look-wish"
+      />
+    </div>
+  )
+}
+
+/** Why the buttons are off: the AI cannot help here (with the link that fixes it), or else the channel is paused. */
+function LookBlocked({ blocked, paused }: { blocked: Blocked | null; paused: string | null }) {
+  if (blocked) {
+    return (
+      <Hint tone="warn" data-testid="look-blocked">
+        {blocked.text} <a href={blocked.fix.href}>{blocked.fix.label}</a>
+      </Hint>
+    )
+  }
+  return paused && <Hint data-testid="look-paused">{paused}</Hint>
+}
+
+function LookProgress({ channelId, asked }: { channelId: string; asked: QuickLookMode | null }) {
+  const button = lookButtonOf(asked)
+  return (
+    <>
+      {button && <Hint>Looking at {button.what}. You can watch it in the account's browser and stop it any time.</Hint>}
+      <AiProgressPanel subject={quickTrendsSubject(channelId)} />
+    </>
   )
 }

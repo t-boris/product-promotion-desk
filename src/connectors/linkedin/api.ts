@@ -31,18 +31,22 @@ export interface LinkedInAsset {
   recipes?: { recipe?: string; status?: string }[]
 }
 
-function read<T>(response: HttpResponse, token: string, bodyless = false): LinkedInAnswer<T> {
-  let parsed: unknown
+/** The JSON object an answer carries, an empty one for an answer with no text; null when it is anything else. */
+function bodyOf(text: string): Record<string, unknown> | null {
   try {
-    parsed = response.text === '' ? {} : JSON.parse(response.text)
+    const parsed: unknown = text === '' ? {} : JSON.parse(text)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
   } catch {
-    parsed = null
+    return null
   }
-  const body = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+}
+
+function read<T>(response: HttpResponse, token: string, bodyless = false): LinkedInAnswer<T> {
+  const body = bodyOf(response.text)
   if (response.status >= 200 && response.status < 300 && (body || bodyless)) {
     return { ok: true, result: (body ?? {}) as T, header: (name) => response.headers[name] ?? null }
   }
-  const said = body && typeof body.message === 'string' && body.message !== '' ? body.message : `HTTP ${response.status}`
+  const said = typeof body?.message === 'string' && body.message !== '' ? body.message : `HTTP ${response.status}`
   return { ok: false, status: response.status, message: said.replaceAll(token, '[token]') }
 }
 

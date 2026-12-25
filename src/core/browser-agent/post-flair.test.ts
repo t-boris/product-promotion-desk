@@ -83,16 +83,23 @@ class ComposePage extends FakePage {
     }
     if (step.do !== 'click') return { status: 'done', detail: 'ok' }
     this.clicked.push(`${item.ref} ${item.name}`)
-    if (this.ignoresClicks) return { status: 'done', detail: 'ok' }
+    if (!this.ignoresClicks) this.press(item)
+    return { status: 'done', detail: 'ok' }
+  }
+
+  /** What the page does on a real press of one of its controls. */
+  private press(item: Item): void {
     if (item.name === 'Add flair and tags *') this.pickerOpen = true
     else if (item.name === 'View all flairs') this.showAll = true
-    else if (item.role === 'radio') {
-      this.chosen = item.name === 'No flair' ? null : item.name
-      if (this.plain) this.apply()
-    } else if (item.name === 'Add') this.apply()
+    else if (item.role === 'radio') this.choose(item.name)
+    else if (item.name === 'Add') this.apply()
     else if (item.name === 'Cancel') this.pickerOpen = false
     else if (item.name === 'Post') this.published.push({ title: this.fields.get('e1') ?? '', body: this.fields.get('e2') ?? '', flair: this.applied })
-    return { status: 'done', detail: 'ok' }
+  }
+
+  private choose(name: string): void {
+    this.chosen = name === 'No flair' ? null : name
+    if (this.plain) this.apply()
   }
 
   private apply(): void {

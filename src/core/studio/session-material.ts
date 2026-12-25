@@ -46,6 +46,15 @@ const cleanText = (value: unknown): string =>
         .trim()
     : ''
 
+/** Every frame must say its moment of the video, and no two the same one. */
+function requireOwnMoments(frames: readonly { atMs: number }[]): void {
+  const seen = new Set<number>()
+  for (const frame of frames) {
+    if (typeof frame?.atMs !== 'number' || !Number.isSafeInteger(frame.atMs) || frame.atMs < 0 || seen.has(frame.atMs)) throw new ApiError('invalid_input', 'Each frame says its own moment of the video.')
+    seen.add(frame.atMs)
+  }
+}
+
 export class StudioMaterials {
   constructor(private readonly core: Core) {}
 
@@ -159,7 +168,7 @@ export class StudioMaterials {
       }
       try {
         if (mimeOfPath(path) !== undefined || mayBeAudio(path)) {
-          ids.push(this.keep(session.id, await this.media.addFile(session.productId, path, name, 'picked', '', true)))
+          ids.push(this.keep(session.id, await this.media.addFile(path, { productId: session.productId, name, origin: 'picked', description: '' }, true)))
         } else if (classifyDocument(path) === 'text') {
           assertReadableFile(path)
           const read = readDocumentText(path)
@@ -230,11 +239,7 @@ export class StudioMaterials {
     if (this.framesOf(video.id).length > 0) return this.get(row.id as string)
     const frames = Array.isArray(args.frames) ? args.frames : []
     if (frames.length === 0 || frames.length > FRAMES_PER_VIDEO) throw new ApiError('invalid_input', `Between one and ${FRAMES_PER_VIDEO} frames are taken of a video.`)
-    const seen = new Set<number>()
-    for (const frame of frames) {
-      if (typeof frame?.atMs !== 'number' || !Number.isSafeInteger(frame.atMs) || frame.atMs < 0 || seen.has(frame.atMs)) throw new ApiError('invalid_input', 'Each frame says its own moment of the video.')
-      seen.add(frame.atMs)
-    }
+    requireOwnMoments(frames)
     for (const frame of frames) {
       const picture = await this.media.add({ productId: video.productId, name: `${video.name} at ${clockOf(frame.atMs).replace(/:/g, '-')}.jpg`, base64: frame.base64, origin: 'frame' })
       this.core.db.prepare('INSERT OR IGNORE INTO media_frames (media_id, at_ms, frame_media_id) VALUES (?, ?, ?)').run(video.id, frame.atMs, picture.id)

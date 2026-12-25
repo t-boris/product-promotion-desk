@@ -11,106 +11,41 @@
 //  - One angle at a time is chosen for the post. Choosing keeps it; dropping it clears the choice.
 
 import { ApiError } from '../../shared/api'
+import type { UiLanguage } from '../../shared/language'
 import {
-  ANGLE_FORMATS,
   ANGLE_STATUSES,
   CROSS_MAX,
   CROSS_MIN,
-  IDEA_SCORE_KEYS,
   MAX_IDEA_WISH,
   MAX_SESSION_TEXT,
   MAX_SESSION_TOPIC,
   SESSIONS_LISTED,
   SESSION_ASKS,
   type AngleStatus,
-  type IdeaScores,
-  type PlatformFit,
   type SessionAsk,
   type StudioAngle,
   type StudioIdea,
   type StudioSessionDetail,
   type StudioSessionListItem,
-  type StudioTurn,
   type TurnAsk
 } from '../../shared/studio'
 import type { Id, Product } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
-import { askWithRepair, isRecord } from '../assist/kit'
+import { askWithRepair } from '../assist/kit'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
 import { newId } from '../db/database'
 import { ownerLine } from '../pipeline/draft-help'
 import { KeyedMutex } from '../pipeline/util'
-import { AiError } from '../ports'
+import { AiError, type AiEngine } from '../ports'
 import type { StudioIdeas } from './ideas'
 import type { StudioMaterials } from './session-material'
-import { studioKnowledge } from './knowledge'
+import type { MaterialForPrompt } from './session-material-prompt'
+import { studioKnowledge, type StudioKnowledge } from './knowledge'
 import { readSessionAnswer, sessionPrompt, type AngleForPrompt, type SessionAnswer, type SessionRequest } from './session-prompt'
+import { readAngles, readTurns } from './session-rows'
 
 type Row = Record<string, unknown>
-
-const ASKS_KEPT: readonly TurnAsk[] = [...SESSION_ASKS, 'cross']
-
-function parseList(json: unknown): string[] {
-  try {
-    const value: unknown = JSON.parse(typeof json === 'string' ? json : '[]')
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-/** The scores of an angle as they were stored: the four judgements, and the fit per platform. A row that cannot be read whole has plain middles. */
-function parseAngleScores(json: unknown): {
-  scores: IdeaScores
-  fit: PlatformFit[]
-} {
-  const scores = {} as IdeaScores
-  for (const key of IDEA_SCORE_KEYS) scores[key] = { value: 5, reason: '' }
-  let fit: PlatformFit[] = []
-  try {
-    const value: unknown = JSON.parse(typeof json === 'string' ? json : '{}')
-    if (isRecord(value)) {
-      for (const key of IDEA_SCORE_KEYS) {
-        const entry = value[key]
-        if (isRecord(entry) && typeof entry.value === 'number')
-          scores[key] = {
-            value: entry.value,
-            reason: typeof entry.reason === 'string' ? entry.reason : ''
-          }
-      }
-      if (Array.isArray(value.fit)) {
-        fit = (value.fit as unknown[]).flatMap((entry) =>
-          isRecord(entry) && typeof entry.platform === 'string' && typeof entry.value === 'number'
-            ? [
-                {
-                  platform: entry.platform,
-                  value: entry.value,
-                  reason: typeof entry.reason === 'string' ? entry.reason : ''
-                }
-              ]
-            : []
-        )
-      }
-    }
-  } catch {
-    // The plain middles stand.
-  }
-  return { scores, fit }
-}
-
-/** The uses of an angle as they were stored; what cannot be read is left out. */
-function parseUses(json: unknown): { materialId: string; atMs: number | null; why: string }[] {
-  try {
-    const value: unknown = JSON.parse(typeof json === 'string' ? json : '[]')
-    if (!Array.isArray(value)) return []
-    return (value as unknown[]).flatMap((entry) =>
-      isRecord(entry) && typeof entry.materialId === 'string' ? [{ materialId: entry.materialId, atMs: typeof entry.atMs === 'number' ? entry.atMs : null, why: typeof entry.why === 'string' ? entry.why : '' }] : []
-    )
-  } catch {
-    return []
-  }
-}
 
 const forPrompt = (angle: StudioAngle): AngleForPrompt => ({
   title: angle.title,
@@ -122,6 +57,48 @@ const forPrompt = (angle: StudioAngle): AngleForPrompt => ({
   needs: angle.needs,
   scores: angle.scores
 })
+
+interface OwnerTurn {
+  ask: TurnAsk
+  text: string
+  /** For a cross: the angles to join. */
+  cross?: StudioAngle[]
+}
+
+/** What one call of the AI is told about the session besides what the session itself holds. */
+interface Told {
+  knowledge: StudioKnowledge
+  summary: string
+  material: MaterialForPrompt
+  language: UiLanguage
+}
+
+function requestOf(session: StudioSessionDetail, turn: OwnerTurn, told: Told): SessionRequest {
+  return {
+    productId: session.productId,
+    sessionId: session.id,
+    knowledge: told.knowledge,
+    idea: {
+      title: session.idea?.title ?? session.title,
+      detail: session.idea?.detail ?? ''
+    },
+    summary: told.summary,
+    turns: session.turns.map((t) => ({
+      role: t.role,
+      text: t.text,
+      ask: t.ask,
+      angles: t.angles.map((angle) => angle.title)
+    })),
+    kept: session.angles.filter((angle) => angle.status === 'kept').map(forPrompt),
+    dropped: session.angles.filter((angle) => angle.status === 'dropped').map((angle) => angle.title),
+    chosen: session.angles.find((angle) => angle.id === session.chosenAngleId)?.title ?? null,
+    ask: turn.ask,
+    text: turn.text,
+    ...(turn.cross ? { cross: turn.cross.map(forPrompt) } : {}),
+    language: told.language,
+    ...(told.material.lines.length > 0 ? { material: told.material } : {})
+  }
+}
 
 /** The most text of the kept angles one writer of the post form is given. */
 const KEPT_ANGLES_CHARS = 2_000
@@ -149,46 +126,10 @@ export class StudioSessions {
     return row
   }
 
-  private anglesOf(sessionId: Id): StudioAngle[] {
-    const rows = this.core.db.prepare('SELECT a.* FROM studio_angles a JOIN studio_turns t ON t.id = a.turn_id WHERE a.session_id = ? ORDER BY t.position DESC, a.position, a.rowid').all(sessionId) as Row[]
-    const title = new Map(rows.map((r) => [r.id as string, r.title as string]))
-    const material = new Map(rows.length > 0 ? this.materials.list({ sessionId }).map((item) => [item.id, item.kind === 'note' ? 'a note' : item.title] as const) : [])
-    return rows.map((r) => {
-      const { scores, fit } = parseAngleScores(r.scores_json)
-      return {
-        id: r.id as string,
-        sessionId,
-        turnId: r.turn_id as string,
-        title: r.title as string,
-        hook: r.hook as string,
-        sketch: r.sketch as string,
-        audience: r.audience as string,
-        format: ANGLE_FORMATS.find((format) => format === r.format) ?? 'text',
-        platforms: parseList(r.platforms_json),
-        scores,
-        fit,
-        risks: r.risks as string,
-        needs: r.needs as string,
-        parents: parseList(r.parents_json).flatMap((id) => (title.has(id) ? [{ id, title: title.get(id) as string }] : [])),
-        uses: parseUses(r.uses_json).flatMap((use) => (material.has(use.materialId) ? [{ ...use, title: material.get(use.materialId) as string }] : [])),
-        status: ANGLE_STATUSES.find((status) => status === r.status) ?? 'new',
-        createdAt: r.created_at as string
-      }
-    })
-  }
-
   private detail(row: Row): StudioSessionDetail {
     const id = row.id as string
-    const angles = this.anglesOf(id)
-    const turns = (this.core.db.prepare('SELECT * FROM studio_turns WHERE session_id = ? ORDER BY position').all(id) as Row[]).map((r): StudioTurn => ({
-      id: r.id as string,
-      role: r.role === 'ai' ? 'ai' : 'owner',
-      text: r.text as string,
-      ask: ASKS_KEPT.find((ask) => ask === r.ask) ?? 'free',
-      // In the order the AI gave them.
-      angles: angles.filter((angle) => angle.turnId === r.id),
-      createdAt: r.created_at as string
-    }))
+    const angles = readAngles(this.core, this.materials, id)
+    const turns = readTurns(this.core, id, angles)
     let idea: StudioIdea | null = null
     if (typeof row.idea_id === 'string') {
       try {
@@ -232,7 +173,7 @@ export class StudioSessions {
     if (!row || row.product_id !== productId) return ''
     const lines: string[] = []
     let size = 0
-    for (const angle of this.anglesOf(row.id)) {
+    for (const angle of readAngles(this.core, this.materials, row.id)) {
       if (angle.status !== 'kept' || angle.id === row.chosen_angle_id) continue
       const line = `- ${angle.title}${angle.hook ? `: ${angle.hook}` : ''}`
       if (size + line.length > KEPT_ANGLES_CHARS) break
@@ -335,7 +276,7 @@ export class StudioSessions {
   /** One angle as its card shows it, for what reads a single card (Translate). */
   angle(args: { id: Id }): StudioAngle {
     const row = this.angleRow(args?.id)
-    const angle = this.anglesOf(row.session_id as string).find((known) => known.id === row.id)
+    const angle = readAngles(this.core, this.materials, row.session_id as string).find((known) => known.id === row.id)
     if (!angle) throw new ApiError('not_found', 'That angle is not kept any more.')
     return angle
   }
@@ -383,75 +324,64 @@ export class StudioSessions {
     })
   }
 
-  private async answer(session: StudioSessionDetail, turn: { ask: TurnAsk; text: string; cross?: StudioAngle[] }): Promise<StudioSessionDetail> {
+  private async answer(session: StudioSessionDetail, turn: OwnerTurn): Promise<StudioSessionDetail> {
     const engine = await readyEngine(this.core)
     const knowledge = studioKnowledge(this.core, session.productId)
     // As for the ideas: the honesty of an angle is judged against the approved statements.
     if (knowledge.approved.length === 0) throw new ApiError('no_knowledge', 'There is no approved product knowledge yet. Approve claims in the product passport first.')
     const stored = this.core.db.prepare('SELECT summary FROM studio_sessions WHERE id = ?').get(session.id) as { summary: string }
-    const platforms = [...new Set(knowledge.channels.map((channel) => channel.platform))]
-    // What the owner gave the session to work from: read by the AI as data, its pictures and the frames of its videos shown.
-    const material = this.materials.forPrompt(session.id)
-    const request: SessionRequest = {
-      productId: session.productId,
-      sessionId: session.id,
-      knowledge,
-      idea: {
-        title: session.idea?.title ?? session.title,
-        detail: session.idea?.detail ?? ''
-      },
-      summary: stored.summary,
-      turns: session.turns.map((t) => ({
-        role: t.role,
-        text: t.text,
-        ask: t.ask,
-        angles: t.angles.map((angle) => angle.title)
-      })),
-      kept: session.angles.filter((angle) => angle.status === 'kept').map(forPrompt),
-      dropped: session.angles.filter((angle) => angle.status === 'dropped').map((angle) => angle.title),
-      chosen: session.angles.find((angle) => angle.id === session.chosenAngleId)?.title ?? null,
-      ask: turn.ask,
-      text: turn.text,
-      ...(turn.cross ? { cross: turn.cross.map(forPrompt) } : {}),
-      // Read at every call: the owner may switch the application's language between two turns.
-      language: this.core.settings.app().language,
-      ...(material.lines.length > 0 ? { material } : {})
+    const answer = await this.asked(
+      engine,
+      requestOf(session, turn, {
+        knowledge,
+        summary: stored.summary,
+        // What the owner gave the session to work from: read by the AI as data, its pictures and the frames of its videos shown.
+        material: this.materials.forPrompt(session.id),
+        // Read at every call: the owner may switch the application's language between two turns.
+        language: this.core.settings.app().language
+      })
+    )
+    // The session may have been removed with its idea's product while the AI worked: then there is nothing to add to.
+    this.row(session.id)
+    this.keepAnswer(session.id, turn, answer)
+    this.core.log.info('studio', `The AI answered in a session of the workbench with ${answer.angles.length} angle(s)${turn.ask === 'cross' ? ' from a cross' : ''}`)
+    this.core.events.changed('studio')
+    return this.get({ id: session.id })
+  }
+
+  /** The one call of the AI for a turn, and its answer checked. Nothing is stored here. */
+  private async asked(engine: AiEngine, request: SessionRequest): Promise<SessionAnswer> {
+    const context = {
+      ask: request.ask,
+      platforms: [...new Set(request.knowledge.channels.map((channel) => channel.platform))],
+      prohibited: request.knowledge.prohibited,
+      materialKeys: request.material?.keys
     }
-    let answer: SessionAnswer
     try {
-      answer = await askWithRepair(
-        engine,
-        sessionPrompt(request),
-        (raw) =>
-          readSessionAnswer(raw, {
-            ask: turn.ask,
-            platforms,
-            prohibited: knowledge.prohibited,
-            materialKeys: material.keys
-          }),
-        {}
-      )
+      return await askWithRepair(engine, sessionPrompt(request), (raw) => readSessionAnswer(raw, context), {})
     } catch (error) {
       if (error instanceof AiError) throw new ApiError('proposal_failed', error.message)
       throw error
     }
-    // The session may have been removed with its idea's product while the AI worked: then there is nothing to add to.
-    this.row(session.id)
+  }
+
+  /** Keeps the owner's turn, the AI's turn with its angles, and the new summary: all of it or nothing. */
+  private keepAnswer(sessionId: Id, turn: OwnerTurn, answer: SessionAnswer): void {
     const now = this.core.clock.now().toISOString()
     const parents = JSON.stringify(turn.cross?.map((angle) => angle.id) ?? [])
     this.core.db.transaction(() => {
-      const last = (this.core.db.prepare('SELECT COALESCE(MAX(position), 0) AS n FROM studio_turns WHERE session_id = ?').get(session.id) as { n: number }).n
+      const last = (this.core.db.prepare('SELECT COALESCE(MAX(position), 0) AS n FROM studio_turns WHERE session_id = ?').get(sessionId) as { n: number }).n
       const add = this.core.db.prepare('INSERT INTO studio_turns (id, session_id, role, ask, text, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      add.run(newId(), session.id, 'owner', turn.ask, turn.text, last + 1, now)
+      add.run(newId(), sessionId, 'owner', turn.ask, turn.text, last + 1, now)
       const aiTurn = newId()
-      add.run(aiTurn, session.id, 'ai', 'free', answer.reply, last + 2, now)
+      add.run(aiTurn, sessionId, 'ai', 'free', answer.reply, last + 2, now)
       const keep = this.core.db.prepare(
         "INSERT INTO studio_angles (id, session_id, turn_id, title, hook, sketch, audience, format, platforms_json, scores_json, risks, needs, parents_json, uses_json, status, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)"
       )
       answer.angles.forEach((angle, index) =>
         keep.run(
           newId(),
-          session.id,
+          sessionId,
           aiTurn,
           angle.title,
           angle.hook,
@@ -468,10 +398,7 @@ export class StudioSessions {
           now
         )
       )
-      this.core.db.prepare('UPDATE studio_sessions SET summary = ?, updated_at = ? WHERE id = ?').run(answer.summary, now, session.id)
+      this.core.db.prepare('UPDATE studio_sessions SET summary = ?, updated_at = ? WHERE id = ?').run(answer.summary, now, sessionId)
     })()
-    this.core.log.info('studio', `The AI answered in a session of the workbench with ${answer.angles.length} angle(s)${turn.ask === 'cross' ? ' from a cross' : ''}`)
-    this.core.events.changed('studio')
-    return this.get({ id: session.id })
   }
 }

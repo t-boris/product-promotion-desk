@@ -59,18 +59,24 @@ export interface PinterestPinNumbers {
   lifetime_metrics?: Record<string, number>
 }
 
-function read<T>(response: HttpResponse, hide: string[]): PinterestAnswer<T> {
-  let parsed: unknown
+/** The JSON object an answer carries; null when it is anything else. */
+function bodyOf(text: string): Record<string, unknown> | null {
   try {
-    parsed = JSON.parse(response.text)
+    const parsed: unknown = JSON.parse(text)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
   } catch {
-    parsed = null
+    return null
   }
-  const body = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+}
+
+const wordsOf = (body: Record<string, unknown> | null): string | null => (typeof body?.message === 'string' && body.message !== '' ? body.message : null)
+
+function read<T>(response: HttpResponse, hide: string[]): PinterestAnswer<T> {
+  const body = bodyOf(response.text)
   if (response.status >= 200 && response.status < 300 && body) return { ok: true, result: body as T }
-  let message = body && typeof body.message === 'string' && body.message !== '' ? body.message : `HTTP ${response.status}`
+  let message = wordsOf(body) ?? `HTTP ${response.status}`
   for (const secret of hide) if (secret) message = message.replaceAll(secret, '[key]')
-  return { ok: false, status: response.status, code: body && typeof body.code === 'number' ? body.code : 0, message }
+  return { ok: false, status: response.status, code: typeof body?.code === 'number' ? body.code : 0, message }
 }
 
 /** Asks Pinterest for a token for the account that owns the app. It throws only when Pinterest gave no answer. */

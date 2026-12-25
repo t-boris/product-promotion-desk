@@ -139,48 +139,72 @@ export const cleanFocus = (value: unknown): { x: number; y: number } => (isRecor
 /** The words as they are spoken and shown: one line, nothing a voice would read as a symbol. */
 export const cleanWords = (raw: string): string => oneLine(raw.replace(/\p{Extended_Pictographic}|\uFE0F/gu, ''), WORDS_MAX + 200).trim()
 
+/** A text of the AI's answer; '' when it is not one. */
+const textOf = (value: unknown, max: number): string => plainText(typeof value === 'string' ? value : '', max)
+const refuse = (error: string): { ok: false; error: string } => ({ ok: false, error })
+
+/** Animated scenes are always possible; the site's material only when a site was visited. */
+const kindPossible = (kind: SceneKind, site: ScriptInput['site']): boolean => kind === 'animated' || (site !== null && (kind === 'screenshot' || kind === 'recording'))
+const lengthAllowed = (seconds: number): boolean => Number.isFinite(seconds) && seconds >= SCENE_MIN_SECONDS && seconds <= SCENE_MAX_SECONDS
+
+/** The part of a recording of `length` seconds that a scene shows, kept inside the recording and at least half a second long. */
+function fragment(item: Record<string, unknown>, seconds: number, length: number): { from: number; to: number } {
+  const from = Math.min(Math.max(0, Number(item.from) || 0), Math.max(0, length - 0.5))
+  const to = Number(item.to)
+  return { from: Math.round(from * 10) / 10, to: Math.round(Math.min(length, Number.isFinite(to) && to > from + 0.5 ? to : from + seconds) * 10) / 10 }
+}
+
+/** Adds to a scene of the site what it shows of it: the frame, and the step or the part of the recording. */
+function withMaterial(draft: SceneDraft, item: Record<string, unknown>, n: number, site: ScriptInput['site']): Parsed<SceneDraft> {
+  draft.move = isMove(item.move) ? item.move : 'in'
+  draft.focus = cleanFocus(item.focus)
+  if (draft.kind === 'screenshot') {
+    const step = site?.steps.find((s) => s.n === Number(item.step) && s.shot)
+    if (!step) return refuse(`scene ${n} names a step without a screenshot`)
+    draft.step = step.n
+  }
+  if (draft.kind === 'recording') {
+    const length = site?.recordingSeconds ?? null
+    if (length === null) return refuse(`scene ${n} shows a recording and there is none`)
+    Object.assign(draft, fragment(item, draft.seconds, length))
+  }
+  return { ok: true, value: draft }
+}
+
+function wordsProblem(words: string, n: number): string | null {
+  if (words === '') return `scene ${n} has no words`
+  return words.length > WORDS_MAX ? `the words of scene ${n} are too long` : null
+}
+
+function readScene(item: unknown, n: number, site: ScriptInput['site']): Parsed<SceneDraft> {
+  if (!isRecord(item)) return refuse(`scene ${n} is not an object`)
+  const kind = item.kind === undefined ? 'animated' : (item.kind as SceneKind)
+  if (!kindPossible(kind, site)) return refuse(`scene ${n} has a kind that is not possible here`)
+  const seconds = Number(item.seconds)
+  if (!lengthAllowed(seconds)) return refuse(`scene ${n} lasts ${String(item.seconds)} seconds; ${SCENE_MIN_SECONDS} to ${SCENE_MAX_SECONDS} are allowed`)
+  const words = cleanWords(textOf(item.words, WORDS_MAX + 200))
+  const problem = wordsProblem(words, n)
+  if (problem !== null) return refuse(problem)
+  const shown = textOf(item.shown, SHOWN_MAX)
+  if (shown === '') return refuse(`scene ${n} does not say what is shown`)
+  const draft: SceneDraft = { kind, seconds: Math.round(seconds), title: textOf(item.title, TITLE_MAX) || plainText(shown, 40), shown, happens: textOf(item.happens, SHOWN_MAX), words }
+  if (typeof item.id === 'string') draft.id = item.id
+  return kind === 'animated' ? { ok: true, value: draft } : withMaterial(draft, item, n, site)
+}
+
 export function readScript(site: ScriptInput['site']): (raw: unknown) => Parsed<{ title: string; scenes: SceneDraft[] }> {
   return (raw) => {
-    if (!isRecord(raw) || !Array.isArray(raw.scenes)) return { ok: false, error: 'there is no "scenes" list' }
-    if (raw.scenes.length === 0 || raw.scenes.length > REEL_MAX_SCENES) return { ok: false, error: `the script has ${raw.scenes.length} scenes; 1 to ${REEL_MAX_SCENES} are allowed` }
+    if (!isRecord(raw) || !Array.isArray(raw.scenes)) return refuse('there is no "scenes" list')
+    if (raw.scenes.length === 0 || raw.scenes.length > REEL_MAX_SCENES) return refuse(`the script has ${raw.scenes.length} scenes; 1 to ${REEL_MAX_SCENES} are allowed`)
     const scenes: SceneDraft[] = []
     for (const [index, item] of (raw.scenes as unknown[]).entries()) {
-      const n = index + 1
-      if (!isRecord(item)) return { ok: false, error: `scene ${n} is not an object` }
-      const text = (key: string): string => (typeof item[key] === 'string' ? item[key] : '')
-      const kind = item.kind === undefined ? 'animated' : (item.kind as SceneKind)
-      if (kind !== 'animated' && !(site && (kind === 'screenshot' || kind === 'recording'))) return { ok: false, error: `scene ${n} has a kind that is not possible here` }
-      const seconds = Number(item.seconds)
-      if (!Number.isFinite(seconds) || seconds < SCENE_MIN_SECONDS || seconds > SCENE_MAX_SECONDS) return { ok: false, error: `scene ${n} lasts ${String(item.seconds)} seconds; ${SCENE_MIN_SECONDS} to ${SCENE_MAX_SECONDS} are allowed` }
-      const words = cleanWords(plainText(text('words'), WORDS_MAX + 200))
-      if (words === '') return { ok: false, error: `scene ${n} has no words` }
-      if (words.length > WORDS_MAX) return { ok: false, error: `the words of scene ${n} are too long` }
-      const shown = plainText(text('shown'), SHOWN_MAX)
-      if (shown === '') return { ok: false, error: `scene ${n} does not say what is shown` }
-      const draft: SceneDraft = { kind, seconds: Math.round(seconds), title: plainText(text('title'), TITLE_MAX) || plainText(shown, 40), shown, happens: plainText(text('happens'), SHOWN_MAX), words }
-      if (typeof item.id === 'string') draft.id = item.id
-      if (kind !== 'animated') {
-        draft.move = isMove(item.move) ? item.move : 'in'
-        draft.focus = cleanFocus(item.focus)
-      }
-      if (kind === 'screenshot') {
-        const step = site?.steps.find((s) => s.n === Number(item.step) && s.shot)
-        if (!step) return { ok: false, error: `scene ${n} names a step without a screenshot` }
-        draft.step = step.n
-      }
-      if (kind === 'recording') {
-        const length = site?.recordingSeconds ?? null
-        if (length === null) return { ok: false, error: `scene ${n} shows a recording and there is none` }
-        const from = Math.min(Math.max(0, Number(item.from) || 0), Math.max(0, length - 0.5))
-        const to = Number(item.to)
-        draft.from = Math.round(from * 10) / 10
-        draft.to = Math.round(Math.min(length, Number.isFinite(to) && to > from + 0.5 ? to : from + draft.seconds) * 10) / 10
-      }
-      scenes.push(draft)
+      const scene = readScene(item, index + 1, site)
+      if (!scene.ok) return scene
+      scenes.push(scene.value)
     }
     const total = scriptSeconds(scenes)
-    if (total > REEL_MAX_SECONDS) return { ok: false, error: `the script lasts ${total} seconds; at most ${REEL_MAX_SECONDS} are allowed. Shorten or drop scenes` }
-    return { ok: true, value: { title: plainText(typeof raw.title === 'string' ? raw.title : '', TITLE_MAX), scenes } }
+    if (total > REEL_MAX_SECONDS) return refuse(`the script lasts ${total} seconds; at most ${REEL_MAX_SECONDS} are allowed. Shorten or drop scenes`)
+    return { ok: true, value: { title: textOf(raw.title, TITLE_MAX), scenes } }
   }
 }
 
@@ -209,28 +233,45 @@ export function visualsPrompt(scenes: readonly ReelScene[], existing: readonly {
   ].join('\n')
 }
 
+type PlannedVisual = VisualPlan['visuals'][number]
+
+/** One picture of the plan; it names only the animated scenes that there are, each once. */
+function readVisual(item: unknown, scenes: readonly ReelScene[]): Parsed<PlannedVisual> {
+  if (!isRecord(item)) return refuse('a picture is not an object')
+  const name = textOf(item.name, 60)
+  const description = textOf(item.description, DESCRIPTION_MAX)
+  const kind = item.kind
+  if (name === '' || description === '') return refuse('a picture has no name or no description')
+  if (kind !== 'character' && kind !== 'background' && kind !== 'object') return refuse(`"${name}" has an unknown kind`)
+  const numbers = Array.isArray(item.scenes) ? [...new Set((item.scenes as unknown[]).map(Number))].filter((n) => scenes[n - 1]?.kind === 'animated') : []
+  return { ok: true, value: { id: typeof item.id === 'string' ? item.id : null, name, kind, scenes: numbers.sort((a, b) => a - b), description } }
+}
+
+/** What is wrong with the pictures of the animated scenes; null when every one has its place and not too many pictures. */
+function sceneProblem(scenes: readonly ReelScene[], visuals: readonly PlannedVisual[]): string | null {
+  for (const [i, scene] of scenes.entries()) {
+    if (scene.kind !== 'animated') continue
+    const own = visuals.filter((visual) => visual.scenes.includes(i + 1))
+    if (own.filter((visual) => visual.kind === 'background').length !== 1) return `scene ${i + 1} must have exactly one background`
+    if (own.length > 5) return `scene ${i + 1} has more than five pictures`
+  }
+  return null
+}
+
 export function readVisuals(scenes: readonly ReelScene[]): (raw: unknown) => Parsed<VisualPlan> {
   return (raw) => {
-    if (!isRecord(raw) || !Array.isArray(raw.visuals)) return { ok: false, error: 'there is no "visuals" list' }
-    const visuals: VisualPlan['visuals'] = []
+    if (!isRecord(raw) || !Array.isArray(raw.visuals)) return refuse('there is no "visuals" list')
+    const visuals: PlannedVisual[] = []
     for (const item of raw.visuals as unknown[]) {
-      if (!isRecord(item)) return { ok: false, error: 'a picture is not an object' }
-      const name = plainText(typeof item.name === 'string' ? item.name : '', 60)
-      const description = plainText(typeof item.description === 'string' ? item.description : '', DESCRIPTION_MAX)
-      const kind = item.kind
-      if (name === '' || description === '') return { ok: false, error: 'a picture has no name or no description' }
-      if (kind !== 'character' && kind !== 'background' && kind !== 'object') return { ok: false, error: `"${name}" has an unknown kind` }
-      const numbers = Array.isArray(item.scenes) ? [...new Set((item.scenes as unknown[]).map(Number))].filter((n) => scenes[n - 1]?.kind === 'animated') : []
-      if (numbers.length > 0) visuals.push({ id: typeof item.id === 'string' ? item.id : null, name, kind, scenes: numbers.sort((a, b) => a - b), description })
+      const visual = readVisual(item, scenes)
+      if (!visual.ok) return visual
+      // A picture no scene needs is left out.
+      if (visual.value.scenes.length > 0) visuals.push(visual.value)
     }
-    if (visuals.length > VISUALS_MAX) return { ok: false, error: `there are ${visuals.length} pictures; at most ${VISUALS_MAX} are allowed` }
-    for (const [i, scene] of scenes.entries()) {
-      if (scene.kind !== 'animated') continue
-      const own = visuals.filter((visual) => visual.scenes.includes(i + 1))
-      if (own.filter((visual) => visual.kind === 'background').length !== 1) return { ok: false, error: `scene ${i + 1} must have exactly one background` }
-      if (own.length > 5) return { ok: false, error: `scene ${i + 1} has more than five pictures` }
-    }
-    return { ok: true, value: { style: plainText(typeof raw.style === 'string' ? raw.style : '', 240), visuals } }
+    if (visuals.length > VISUALS_MAX) return refuse(`there are ${visuals.length} pictures; at most ${VISUALS_MAX} are allowed`)
+    const problem = sceneProblem(scenes, visuals)
+    if (problem !== null) return refuse(problem)
+    return { ok: true, value: { style: textOf(raw.style, 240), visuals } }
   }
 }
 

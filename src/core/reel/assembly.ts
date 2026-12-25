@@ -61,14 +61,21 @@ export async function probe(tools: Pick<ReelTools, 'ffmpeg' | 'run'>, path: stri
 /** Fills the frame and cuts what stands out: never a bar, never a stretched picture. */
 const fill = (size: Size): string => `scale=${size.width}:${size.height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${size.width}:${size.height},setsar=1`
 
+/** The clip to make: how long it lasts, the size of its frame and the file it goes to. */
+export interface ClipFile {
+  seconds: number
+  size: Size
+  out: string
+}
+
 /** A clip of a moving picture (a scene of the video service, a fragment of the recording): cropped to the frame, exactly `seconds` long, without sound. */
-export async function movingClip(tools: ReelTools, source: { path: string; from?: number }, seconds: number, size: Size, out: string, signal?: AbortSignal): Promise<void> {
+export async function movingClip(tools: ReelTools, source: { path: string; from?: number }, { seconds, size, out }: ClipFile, signal?: AbortSignal): Promise<void> {
   const filter = `fps=${FPS},${fill(size)},tpad=stop_mode=clone:stop_duration=${n(seconds)},trim=duration=${n(seconds)},setpts=PTS-STARTPTS`
   await runFfmpeg(tools, [...(source.from ? ['-ss', n(source.from)] : []), '-i', source.path, '-an', '-vf', filter, ...encode(size), '-t', n(seconds), out], signal)
 }
 
 /** A clip of a screenshot: the picture as it is, with the frame moving slowly over it. */
-export async function stillClip(tools: ReelTools, picture: { path: string } & Size, way: { move: FrameMove; focus: { x: number; y: number } }, seconds: number, size: Size, out: string, signal?: AbortSignal): Promise<void> {
+export async function stillClip(tools: ReelTools, picture: { path: string } & Size, way: { move: FrameMove; focus: { x: number; y: number } }, { seconds, size, out }: ClipFile, signal?: AbortSignal): Promise<void> {
   const frames = Math.round(seconds * FPS)
   const { from, to } = frameWay(picture, size, way.move, way.focus)
   // The picture is first cut to the part the frame ever shows, in the frame's shape, and enlarged: zoompan moves by whole pixels of its input, so
@@ -134,8 +141,15 @@ export function subtitlesOf(words: string, seconds: number, maxChars: number): {
 /** The most characters of one subtitle: two lines that are read at a glance, fewer in a narrow frame. */
 export const subtitleChars = (size: Size): number => (size.width > size.height ? 80 : 52)
 
+/** The video to put together: the size of its frame, a folder to work in (emptied before and removed after) and the file it goes to. */
+export interface VideoFile {
+  size: Size
+  work: string
+  out: string
+}
+
 /** The finished file: the clips one after another, the words of each scene spoken from its beginning, the same words as subtitles, no music. */
-export async function assemble(tools: ReelTools, scenes: readonly AssemblyScene[], size: Size, work: string, out: string, signal?: AbortSignal): Promise<{ seconds: number }> {
+export async function assemble(tools: ReelTools, scenes: readonly AssemblyScene[], { size, work, out }: VideoFile, signal?: AbortSignal): Promise<{ seconds: number }> {
   await rm(work, { recursive: true, force: true })
   await mkdir(work, { recursive: true })
   try {

@@ -4,7 +4,7 @@
 import { useMemo, useRef } from 'react'
 import { cardAltText, slideAltText } from './preview-model'
 import { cardDataUrl } from './card-canvas'
-import { cardSignature, drawnCard, drawnSlides, isCardPicture, isCarousel, slideSignature, type QuickForm } from './quick-form'
+import { cardSignature, drawnCard, drawnSlides, isCardPicture, isCarousel, slideSignature, type DrawnSlide, type QuickForm } from './quick-form'
 import type { LivePicture } from '../PostPreview'
 
 /** How wide the small card is drawn: twice what the screen shows it at, so it stays sharp on a Retina display. */
@@ -31,6 +31,15 @@ export function useLiveCard(form: QuickForm): LivePicture | null {
 /** How wide a slide is drawn for the screen: the strip shows it small and the preview at the card's width, so one drawing serves both. */
 const LIVE_SLIDE_WIDTH = 540
 
+/** One slide as a data address, or '' in a window with no canvas: it draws nothing there, and the slides are drawn when the post is saved. */
+function slideUrl(slide: DrawnSlide): string {
+  try {
+    return cardDataUrl(slide, LIVE_SLIDE_WIDTH)
+  } catch {
+    return ''
+  }
+}
+
 /**
  * The slides of the form's carousel as pictures, in order; empty while the post is not a carousel. A slide is drawn again only when it would look
  * different: typing in one slide leaves the pictures of the others as they are.
@@ -45,15 +54,7 @@ export function useLiveSlides(form: QuickForm): LivePicture[] {
     const kept = new Map<string, string>()
     const pictures = slides.map((slide, index): LivePicture => {
       const signature = signatures[index]
-      let url = drawn.current.get(signature) ?? kept.get(signature)
-      if (url === undefined) {
-        try {
-          url = cardDataUrl(slide, LIVE_SLIDE_WIDTH)
-        } catch {
-          // A window with no canvas draws nothing; the slides are drawn when the post is saved.
-          url = ''
-        }
-      }
+      const url = drawn.current.get(signature) ?? kept.get(signature) ?? slideUrl(slide)
       kept.set(signature, url)
       return { url, alt: slideAltText(slide, index + 1, slides.length) }
     })

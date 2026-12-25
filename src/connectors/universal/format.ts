@@ -88,30 +88,41 @@ function flowLine(what: string, flow: PublishFlow): string {
   return `Can publish ${what} in ${flow.steps.length} steps (${flow.steps.map(stepWords).join(', then ')}). Success is recognized when ${recognized.join(' and ')}${rejection}.`
 }
 
+function signInLine({ login, loginUrl }: SiteProfile): string {
+  const identity = login.identitySelector ? `the account name is read from "${login.identitySelector}"` : 'the account name is not read'
+  const captcha = login.captchaSelector ? `a human check is recognized by "${login.captchaSelector}"` : 'a human check is not recognized'
+  return `Sign-in check: signed in when "${login.loggedInSelector}" is on the page; ${identity}; ${captcha}.${loginUrl ? ` Sign-in page: ${loginUrl}.` : ''}`
+}
+
+function ownContentLine({ ownContent }: SiteProfile): string {
+  if (!ownContent) return "No page with the account's own posts: an unconfirmed send could not be looked up automatically."
+  const { url, reader } = ownContent
+  const gap = reader.time ? '' : ' It shows no time, so an unconfirmed send could not be told from older posts.'
+  return `Looks up the account's own posts at ${url} (reads ${fieldsOf(reader)}) to find out whether a message went out.${gap}`
+}
+
+function publishLines({ publish }: SiteProfile): string[] {
+  const post = publish?.post
+  const reply = publish?.reply
+  if (!post && !reply) return ['Cannot publish anything: no publishing steps are described, so the app only reads this site.']
+  const lines: string[] = []
+  if (post) lines.push(flowLine('a new post', post))
+  if (reply) lines.push(flowLine('a reply', reply))
+  if (!post || !reply) lines.push(`Cannot publish ${post ? 'replies' : 'new posts'}: no steps are described for it.`)
+  return lines
+}
+
 /** What a valid profile says, as plain lines for the owner to read before saving it. */
 export function summarizeProfile(profile: SiteProfile): string[] {
-  const lines: string[] = [`Site: ${profile.name} (${profile.host}, including its subdomains).`]
-  lines.push(`Channel pages: ${profile.channelUrls.join(', ')}.`)
-  lines.push(`Discussion pages: ${profile.discussionUrls.join(', ')}.`)
-  const login = profile.login
-  lines.push(
-    `Sign-in check: signed in when "${login.loggedInSelector}" is on the page; ` +
-      `${login.identitySelector ? `the account name is read from "${login.identitySelector}"` : 'the account name is not read'}; ` +
-      `${login.captchaSelector ? `a human check is recognized by "${login.captchaSelector}"` : 'a human check is not recognized'}.` +
-      `${profile.loginUrl ? ` Sign-in page: ${profile.loginUrl}.` : ''}`
-  )
-  lines.push(readerLine('discussions', profile.discussions))
-  lines.push(readerLine('comments', profile.comments))
-  if (profile.ownContent) {
-    const { url, reader } = profile.ownContent
-    const gap = reader.time ? '' : ' It shows no time, so an unconfirmed send could not be told from older posts.'
-    lines.push(`Looks up the account's own posts at ${url} (reads ${fieldsOf(reader)}) to find out whether a message went out.${gap}`)
-  } else lines.push("No page with the account's own posts: an unconfirmed send could not be looked up automatically.")
-  const publish = profile.publish
-  if (publish?.post) lines.push(flowLine('a new post', publish.post))
-  if (publish?.reply) lines.push(flowLine('a reply', publish.reply))
-  if (!publish?.post && !publish?.reply) lines.push('Cannot publish anything: no publishing steps are described, so the app only reads this site.')
-  else if (!publish.post || !publish.reply) lines.push(`Cannot publish ${publish.post ? 'replies' : 'new posts'}: no steps are described for it.`)
-  lines.push(profile.metrics && profile.metrics.length > 0 ? `Metrics: ${profile.metrics.map((m) => m.label).join(', ')}.` : 'No metrics are read.')
-  return lines
+  return [
+    `Site: ${profile.name} (${profile.host}, including its subdomains).`,
+    `Channel pages: ${profile.channelUrls.join(', ')}.`,
+    `Discussion pages: ${profile.discussionUrls.join(', ')}.`,
+    signInLine(profile),
+    readerLine('discussions', profile.discussions),
+    readerLine('comments', profile.comments),
+    ownContentLine(profile),
+    ...publishLines(profile),
+    profile.metrics && profile.metrics.length > 0 ? `Metrics: ${profile.metrics.map((m) => m.label).join(', ')}.` : 'No metrics are read.'
+  ]
 }

@@ -43,15 +43,11 @@ function HandoverNote({ view }: { view: CloudView }) {
   )
 }
 
-function SignedIn({ view }: { view: CloudView }) {
-  const [save, saving] = useAction(() => call('cloud.saveNow', undefined))
-  const [leave, leaving] = useAction(() => call('cloud.leave', undefined))
-  const [signOut, signingOut] = useAction(() => call('cloud.signOut', undefined))
+/** Whether this computer holds the work, and as whom it is signed in. */
+function WhereTheWorkIs({ view }: { view: CloudView }) {
   const holder = view.role === 'holder'
-  const handing = view.handover !== null
-  const savingNow = view.progress?.kind === 'save'
   return (
-    <div className="stack" data-testid="cloud-card" data-role={view.role}>
+    <>
       {holder ? (
         <p className="dot-line" data-testid="cloud-working-here">
           <span className="dot good" aria-hidden="true" />
@@ -76,8 +72,14 @@ function SignedIn({ view }: { view: CloudView }) {
           {holderSavedLine(view.savedAt ? formatTime(view.savedAt) : null)}
         </p>
       )}
-      <HandoverNote view={view} />
-      {view.progress && <CloudProgressBlock progress={view.progress} note={savingNow ? 'You can keep working; the copy finishes in the background.' : undefined} />}
+    </>
+  )
+}
+
+/** What went wrong with the cloud copy: an ended session with the way back in, passwords that did not open, or a problem in words. */
+function CloudTroubles({ view }: { view: CloudView }) {
+  return (
+    <>
       {view.sessionEnded && (
         <div className="stack" data-testid="cloud-session-ended">
           <div className="note warn" role="status">
@@ -92,22 +94,47 @@ function SignedIn({ view }: { view: CloudView }) {
         </div>
       )}
       {!view.sessionEnded && <ErrorNote error={view.problem} />}
+    </>
+  )
+}
+
+/** Save now and Leave this computer (the holder's only), and Sign out; all closed while the work is being handed over. */
+function CloudActions({ view, savingNow }: { view: CloudView; savingNow: boolean }) {
+  const [save, saving] = useAction(() => call('cloud.saveNow', undefined))
+  const [leave, leaving] = useAction(() => call('cloud.leave', undefined))
+  const [signOut, signingOut] = useAction(() => call('cloud.signOut', undefined))
+  const handing = view.handover !== null
+  return (
+    <>
       <div className="row">
-        {holder && (
-          <Button onClick={() => void save()} disabled={saving.busy || savingNow || handing || view.sessionEnded} data-testid="cloud-save-now">
-            Save now
-          </Button>
-        )}
-        {holder && (
-          <Button onClick={() => void leave()} disabled={leaving.busy || handing || view.sessionEnded} data-testid="cloud-leave">
-            Leave this computer
-          </Button>
+        {view.role === 'holder' && (
+          <>
+            <Button onClick={() => void save()} disabled={saving.busy || savingNow || handing || view.sessionEnded} data-testid="cloud-save-now">
+              Save now
+            </Button>
+            <Button onClick={() => void leave()} disabled={leaving.busy || handing || view.sessionEnded} data-testid="cloud-leave">
+              Leave this computer
+            </Button>
+          </>
         )}
         <Button onClick={() => void signOut()} disabled={signingOut.busy || handing} data-testid="cloud-sign-out">
           Sign out
         </Button>
       </div>
       <ErrorNote error={saving.error ?? leaving.error ?? signingOut.error} />
+    </>
+  )
+}
+
+function SignedIn({ view }: { view: CloudView }) {
+  const savingNow = view.progress?.kind === 'save'
+  return (
+    <div className="stack" data-testid="cloud-card" data-role={view.role}>
+      <WhereTheWorkIs view={view} />
+      <HandoverNote view={view} />
+      {view.progress && <CloudProgressBlock progress={view.progress} note={savingNow ? 'You can keep working; the copy finishes in the background.' : undefined} />}
+      <CloudTroubles view={view} />
+      <CloudActions view={view} savingNow={savingNow} />
     </div>
   )
 }

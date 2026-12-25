@@ -1,125 +1,15 @@
 // The AI video from the request to the finished file, against services that are played here: the order that is held (no picture before the script is
 // accepted, nothing sent before the approval and the price), what is paid for once, what a failure keeps, who may be drawn, and what is deleted.
-
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { frameWay, type Reel, type ReelScope } from '../../shared/reel'
-import type { FakeEngine } from '../testing/fakes'
-import { MemorySecretStore, sizedMp4Bytes } from '../testing/fakes'
-import { closeWorld, makeWorld, type World } from '../pipeline/test-fixture'
-import type { HttpPort, HttpRequest, ProcessRunner } from '../ports'
-import { subtitlesOf, timing } from './assembly'
-import { failureOf } from './google'
+import type { Reel, ReelScope } from '../../shared/reel'
 import { readScript } from './prompts'
-import { hashOf, ReelStore } from './store'
+import { approved, call, closeReels, dataDir, drawn, engine, KEY, keys, make, openReels, paid, PICTURE, play, scene, scripted, sent, until, world } from './reel-fixture'
+import { ReelStore } from './store'
 
-const PICTURE = join(__dirname, '..', '..', 'ai', 'fixtures', 'words.png')
-const KEY = 'AQ.test-key-0123456789abcdefghij'
-
-let world: World
-let dataDir: string
-let secrets: MemorySecretStore
-let sent: HttpRequest[]
-/** What the played services do; tests change it. */
-let play: { spoken: number; video: 'ok' | 'refused' | 'silent' | 'money'; voice: 'ok' | 'refused'; assembly: 'ok' | 'fails' }
-let lengths: Map<string, number>
-
-const answer = (status: number, body: unknown) => ({ status, text: JSON.stringify(body), headers: {} })
-const http: HttpPort = {
-  request: async (request: HttpRequest) => {
-    sent.push(request)
-    const body = request.json as { model?: string } | undefined
-    if (request.url.includes('/models/')) return request.headers?.['x-goog-api-key'] === KEY ? answer(200, { name: 'm' }) : answer(401, { error: { code: 401, message: `API key not valid: ${request.headers?.['x-goog-api-key']}` } })
-    if (body?.model?.includes('tts')) return play.voice === 'ok' ? answer(200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'audio', data: Buffer.from('RIFF').toString('base64') }] }] }) : answer(400, { error: { code: 'prohibited_content', message: 'The words are not allowed.' } })
-    if (request.method === 'POST') return play.video === 'money' ? answer(402, { error: { code: 'payment_required', message: 'Your prepayment credits are depleted.' } }) : answer(200, { id: `order-${sent.length}`, status: 'in_progress' })
-    if (play.video === 'refused') return answer(200, { status: 'failed', errors: [{ code: 'safety', message: 'Shows a recognizable person.' }] })
-    if (play.video === 'silent') return answer(503, { error: { code: 'unavailable', message: 'busy' } })
-    return answer(200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'video', data: sizedMp4Bytes(720, 1280, { tag: String(sent.length) }).toString('base64') }] }] })
-  }
-} as HttpPort
-
-/** ffmpeg, stood in for: it writes a file of the asked length and reads the lengths of the files it wrote. */
-const program: ProcessRunner = async (options) => {
-  const { args } = options
-  const out = args.at(-1) as string
-  const input = args[args.indexOf('-i') + 1] as string
-  if (out === '-') return { outcome: 'exited', exitCode: 0, stdout: '', stderr: `Stream #0:0: Video: h264, yuv420p, 720x1280\nframe=1 time=00:00:${(lengths.get(input) ?? 5).toFixed(2)} bitrate` }
-  if (args.includes('-/filter_complex') && play.assembly === 'fails') return { outcome: 'exited', exitCode: 1, stdout: '', stderr: 'No space left on device' }
-  writeFileSync(out, out.endsWith('.wav') ? 'RIFF' : sizedMp4Bytes(1080, 1920, { tag: args.filter((arg, i) => args[i - 1] === '-i').join() }))
-  const tempo = /atempo=([\d.]+)/.exec(args.join(' '))
-  lengths.set(out, out.endsWith('.wav') ? play.spoken / Number(tempo?.[1] ?? 1) : Number(args[args.indexOf('-t') + 1]))
-  return { outcome: 'exited', exitCode: 0, stdout: '', stderr: '' }
-}
-
-const scene = (n: number, extra: object = {}) => ({ kind: 'animated', seconds: 5, title: `Scene ${n}`, shown: `Anna in the living room ${n}`, happens: 'She looks around', words: `Words of scene number ${n}.`, ...extra })
-const engine = (): FakeEngine => world.engine
-
-beforeEach(async () => {
-  dataDir = mkdtempSync(join(tmpdir(), 'ppd-reel-'))
-  secrets = new MemorySecretStore()
-  sent = []
-  lengths = new Map()
-  play = { spoken: 3, video: 'ok', voice: 'ok', assembly: 'ok' }
-  open()
-})
-function open(dbPath?: string): void {
-  world = makeWorld({ deps: { dataDir, secrets, http, ...(dbPath ? { dbPath } : {}), sleep: () => new Promise((resolve) => setTimeout(resolve, 1)), reel: { ffmpeg: '/app/ffmpeg', run: program, subtitle: async () => Buffer.from('png') } } })
-  engine()
-    .on('reel.script', JSON.stringify({ title: 'A party at home', scenes: [scene(1), scene(2)] }))
-    .on('reel.visuals', JSON.stringify({ style: 'Warm light', visuals: [{ id: null, name: 'Anna', kind: 'character', scenes: [1, 2], description: 'A woman of 35, dark hair' }, { id: null, name: 'Living room', kind: 'background', scenes: [1, 2], description: 'A bright living room' }] }))
-    .on('reel.people', JSON.stringify({ refused: [] }))
-    .on('reel.directions', JSON.stringify({ scenes: [{ n: 1, direction: 'She looks around.' }, { n: 2, direction: 'She smiles.' }] }))
-    .on('reel.picture', (task) => {
-      writeFileSync(join(task.makeFiles?.dir as string, 'picture.png'), readFileSync(PICTURE))
-      return 'done'
-    })
-}
-afterEach(async () => {
-  await closeWorld(world)
-  rmSync(dataDir, { recursive: true, force: true })
-})
-
-type Call = World['core']['router']['call']
-const call = ((method: never, args: never) => world.core.router.call(method, args)) as Call
-async function until(id: string, done: (reel: Reel) => boolean): Promise<Reel> {
-  for (let i = 0; i < 400; i++) {
-    const reel = await call('reels.get', { id })
-    if (done(reel)) return reel
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-  throw new Error(`The video did not get there: ${JSON.stringify(await call('reels.get', { id }), null, 1)}`)
-}
-const paid = (what: 'tts' | 'omni'): HttpRequest[] => sent.filter((r) => r.method === 'POST' && ((r.json as { model?: string }).model ?? '').includes(what))
-
-async function scripted(): Promise<Reel> {
-  const reel = await call('reels.create', { productId: world.product.id, origin: { kind: 'none' } })
-  await call('reels.update', { id: reel.id, brief: 'A birthday at home without trouble', language: 'ru' })
-  await call('reels.shape', { id: reel.id, shape: '9:16' })
-  await call('reels.script.write', { id: reel.id })
-  return until(reel.id, (r) => r.scriptWork === null)
-}
-async function drawn(): Promise<Reel> {
-  const reel = await scripted()
-  await call('reels.script.accept', { id: reel.id })
-  await call('reels.visuals.prepare', { id: reel.id })
-  return until(reel.id, (r) => r.visuals.every((v) => v.state === 'ready' || v.state === 'failed'))
-}
-async function approved(): Promise<Reel> {
-  const reel = await drawn()
-  for (const visual of reel.visuals) await call('reels.visuals.approve', { id: reel.id, visualId: visual.id, approved: true })
-  return call('reels.approve', { id: reel.id })
-}
-async function keys(): Promise<void> {
-  await call('reels.services.setKey', { role: 'video', serviceId: 'google-gemini', key: KEY })
-  await call('reels.services.setKey', { role: 'voice', serviceId: 'google-gemini', key: KEY })
-}
-async function make(id: string, scope: ReelScope = { kind: 'video' }): Promise<Reel> {
-  const { key } = await call('reels.estimate', { id, scope })
-  await call('reels.make', { id, scope, key })
-  return until(id, (r) => r.making?.state !== 'running' && r.redo?.state !== 'making')
-}
+beforeEach(openReels)
+afterEach(closeReels)
 
 describe('the script', () => {
   it('is written from the request, changed by hand, and accepted only within 30 seconds and with words in every scene', async () => {
@@ -444,90 +334,6 @@ describe('making the video', () => {
   })
 })
 
-/** The visit itself is tested apart; here a finished one is written down with its files. */
-function visited(id: string): void {
-  const store = new ReelStore(world.core)
-  store.edit(id, (doc) => {
-    for (const n of [1, 2]) {
-      writeFileSync(store.path(id, `shot-${n}.png`), readFileSync(PICTURE))
-      doc.own.shots[String(n)] = `shot-${n}.png`
-    }
-    writeFileSync(store.path(id, 'recording.mp4'), 'x')
-    doc.own.recording = 'recording.mp4'
-    doc.site = { on: true, url: 'https://example.com/', plan: 'Look at the calendar' }
-    doc.visit = {
-      state: 'done', shape: '9:16', engine: 'Fake', startedAt: '', url: null, permission: null, stop: null, recordingNow: false, recordedSeconds: 20, carriedOn: null,
-      recording: { seconds: 20, width: 1080, height: 1920, cuts: [], approvedAt: null, removed: false },
-      steps: [1, 2].map((n) => ({ n, title: `Step ${n}`, state: 'done' as const, saw: `Secret thing ${n}`, url: null, shot: { width: 900, height: 200 }, shotRemoved: false, from: n * 5, to: n * 5 + 4 }))
-    }
-  })
-}
-
-describe('a video of the site alone', () => {
-  async function site(): Promise<Reel> {
-    const { id } = await call('reels.create', { productId: world.product.id, origin: { kind: 'none' } })
-    await new ReelStore(world.core).ensureFolder(id)
-    await call('reels.update', { id, brief: 'How to book' })
-    await call('reels.shape', { id, shape: '9:16' })
-    visited(id)
-    engine().on('reel.script', JSON.stringify({ title: 'Booking', scenes: [scene(1, { kind: 'screenshot', step: 1, move: 'in', focus: { x: 0.5, y: 0.5 } }), scene(2, { kind: 'recording', from: 5, to: 10 })] }))
-    await call('reels.script.write', { id })
-    await until(id, (r) => r.scriptWork === null)
-    return call('reels.script.accept', { id })
-  }
-
-  it('needs no video service, sends it nothing, and asks for the approval of the screenshot and the recording', async () => {
-    await call('reels.services.setKey', { role: 'voice', serviceId: 'google-gemini', key: KEY })
-    const reel = await site()
-    expect(engine().calls.find((c) => c.label === 'reel.script')?.prompt).toContain('Secret thing 1')
-    const [shot, film] = reel.visuals
-    expect([shot?.source, film?.source, shot?.state, film?.state]).toEqual(['screenshot', 'recording', 'ready', 'ready'])
-    await call('reels.visuals.approve', { id: reel.id, visualId: shot?.id as string, approved: true })
-    await expect(call('reels.visuals.approve', { id: reel.id, visualId: film?.id as string, approved: true })).rejects.toThrow('Watch the recording')
-    await call('reels.recording.approve', { id: reel.id, approved: true })
-    await call('reels.visuals.approve', { id: reel.id, visualId: film?.id as string, approved: true })
-    await call('reels.approve', { id: reel.id })
-    expect(await call('reels.estimate', { id: reel.id, scope: { kind: 'video' } })).toMatchObject({ video: null, missing: null, localSceneNumbers: [1, 2] })
-    const done = await make(reel.id)
-    expect(done.video).toMatchObject({ siteOnly: true })
-    expect(paid('omni')).toHaveLength(0)
-
-    // The same scene shown another way costs nothing and is chosen by looking at it.
-    const sceneId = done.script?.scenes[0]?.id as string
-    await call('reels.redoLocal', { id: reel.id, sceneId, move: 'left' })
-    const compare = await until(reel.id, (r) => r.redo?.state === 'compare')
-    await expect(call('reels.redoLocal', { id: reel.id, sceneId, shotStep: 2 })).rejects.toThrow('Only a screenshot you approved')
-    await call('reels.chooseTake', { id: reel.id, sceneId, takeId: compare.redo?.newTakeId as string })
-    const chosen = await until(reel.id, (r) => r.making?.state === 'done')
-    expect(chosen.visuals[0]?.move).toBe('left')
-    expect(chosen.approval.state).toBe('approved')
-
-    // Removed material is deleted, with the record of its step and every scene that shows it.
-    const store = new ReelStore(world.core)
-    const file = store.path(reel.id, 'shot-1.png')
-    const removed = await call('reels.shot.remove', { id: reel.id, step: 1 })
-    expect(existsSync(file)).toBe(false)
-    expect(removed.visit?.steps[0]).toMatchObject({ saw: '', shot: null, shotRemoved: true })
-    expect(removed.visuals[0]).toMatchObject({ state: 'removed', approvedAt: null })
-    expect(removed.takes.some((t) => t.sceneId === sceneId)).toBe(false)
-    expect(removed.approval.state).toBe('stale')
-    expect(JSON.stringify(store.get(reel.id).doc)).not.toContain('Secret thing 1')
-    await call('reels.recording.remove', { id: reel.id })
-    expect(readdirSync(store.folder(reel.id)).some((name) => name.startsWith('recording'))).toBe(false)
-  })
-
-  it('a scene turned into an animated one needs the video service, and back again it does not', async () => {
-    const reel = await site()
-    const visualId = reel.visuals[0]?.id as string
-    const drawnOne = await call('reels.visuals.update', { id: reel.id, visualId, source: 'ai' })
-    expect(drawnOne.script?.scenes[0]?.kind).toBe('animated')
-    expect(drawnOne.visuals[0]).toMatchObject({ kind: 'background', state: 'empty', description: 'Anna in the living room 1' })
-    const back = await call('reels.visuals.update', { id: reel.id, visualId, source: 'screenshot' })
-    expect(back.script?.scenes[0]?.kind).toBe('screenshot')
-    expect(back.visuals[0]?.state).toBe('ready')
-  })
-})
-
 describe('leaving and coming back', () => {
   it('what the application left in the middle says so and can be started again', async () => {
     const reel = await scripted()
@@ -564,46 +370,5 @@ describe('leaving and coming back', () => {
     expect(after.script?.acceptedAt).not.toBeNull()
     expect(after.visuals.every((v) => v.state === 'ready' && v.approvedAt === null)).toBe(true)
     expect(after.stage).toBe('visuals')
-  })
-})
-
-describe('time, frame and words', () => {
-  it('gives every scene the time its words need and never more than the video has', () => {
-    expect(timing([5, 5], [4, 6], 30)).toEqual({ seconds: [5, 6.3], tempo: 1 })
-    const tight = timing([10, 10, 10], [9, 9, 10.5], 30)
-    expect(tight?.tempo).toBe(1)
-    expect((tight?.seconds ?? []).reduce((a, b) => a + b, 0)).toBeCloseTo(30, 5)
-    expect(timing([10, 10, 10], [10.5, 10.5, 10.5], 30)?.tempo).toBeGreaterThan(1)
-    expect(timing([10, 10, 10], [12, 12, 12], 30)).toBeNull()
-  })
-
-  it('moves the frame only inside the picture', () => {
-    for (const move of ['in', 'out', 'left', 'right', 'up', 'down'] as const)
-      for (const focus of [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 0.4, y: 0.6 }]) {
-        const way = frameWay({ width: 1080, height: 1920 }, { width: 1920, height: 1080 }, move, focus)
-        for (const at of [way.from, way.to]) {
-          const height = (at.width * 1080 * 1080) / 1920 / 1920
-          expect(at.x).toBeGreaterThanOrEqual(0)
-          expect(at.x + at.width).toBeLessThanOrEqual(1.0001)
-          expect(at.y).toBeGreaterThanOrEqual(0)
-          expect(at.y + height).toBeLessThanOrEqual(1.0001)
-        }
-      }
-  })
-
-  it('shows every word once, in order, for the whole time it is spoken', () => {
-    const text = 'Завтра у сына день рождения, а дома ещё ничего не готово? Команда приедет утром и сама украсит дом.'
-    const parts = subtitlesOf(text, 7, 52)
-    expect(parts.map((p) => p.text).join(' ')).toBe(text)
-    expect(parts[0]?.from).toBe(0)
-    expect(parts.at(-1)?.to).toBe(7)
-    expect(parts.every((p) => p.text.length <= 52 && p.to > p.from)).toBe(true)
-  })
-
-  it('never repeats a key in what it says about a failure', () => {
-    expect(failureOf(400, 'x', 'bad key AIzaSyD-abc_123').message).not.toContain('AIza')
-    expect(failureOf(402, 'payment_required', '').kind).toBe('money')
-    expect(failureOf(429, '', '').kind).toBe('limit')
-    expect(hashOf([1])).toBe(hashOf([1]))
   })
 })

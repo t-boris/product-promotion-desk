@@ -59,12 +59,17 @@ export function readLabels(raw: unknown): LabelInput | undefined {
   const scenario = STORY_SCENARIOS.find((v) => v === raw.scenario)
   if (!payment || !scenario || typeof raw.price !== 'string' || typeof raw.theme !== 'string' ||
       EVIDENCE_FIELDS.some((f) => typeof raw[f] !== 'string')) return undefined
-  const stances = Array.isArray(raw.stances) ? raw.stances.flatMap((item) => {
+  return { payment, price: raw.price, scenario, theme: raw.theme, stances: readStances(raw.stances) }
+}
+
+/** The stances that name an assumption and one of the known answers; the others are left out. */
+function readStances(raw: unknown): LabelInput['stances'] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item) => {
     if (!isRecord(item) || typeof item.assumptionId !== 'string') return []
     const stance = STANCES.find((v) => v === item.stance)
     return stance ? [{ assumptionId: item.assumptionId, stance }] : []
-  }) : []
-  return { payment, price: raw.price, scenario, theme: raw.theme, stances }
+  })
 }
 
 /** Accept only explicitly written price tokens (or empty unknown); free text must never enter this field. */
