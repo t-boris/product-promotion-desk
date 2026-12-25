@@ -36,6 +36,41 @@ interface Props {
   blocked?: Readonly<Record<Id, string>>
 }
 
+/** One channel to tick: its name and account, and whether the post fits it. `stopped`: why it cannot be ticked now, said instead of the fit. */
+function ChannelTick({ row, stopped, checked, disabled, onToggle }: { row: WhereRow; stopped: string | undefined; checked: boolean; disabled: boolean; onToggle: () => void }) {
+  const reasonId = `where-blocked-${row.channelId}`
+  return (
+    <label className={`where-row${stopped ? ' blocked' : ''}`} data-testid={`where-${row.channelId}`}>
+      <input type="checkbox" checked={checked} disabled={disabled || stopped !== undefined} aria-describedby={stopped ? reasonId : undefined} onChange={onToggle} data-testid={`where-check-${row.channelId}`} />
+      <span className="where-main">
+        <span className="where-name">
+          <strong>{rowName(row)}</strong>
+          <span className="where-account">as {row.accountLabel}</span>
+          {!stopped && <FitBadges row={row} />}
+        </span>
+        {stopped ? (
+          <span className="where-reason off" id={reasonId} data-testid={reasonId}>
+            {stopped}
+          </span>
+        ) : (
+          <span className={`where-reason${row.fits ? '' : ' off'}`} data-testid={`where-reason-${row.channelId}`}>
+            {row.reason}
+          </span>
+        )}
+      </span>
+    </label>
+  )
+}
+
+function FitBadges({ row }: { row: WhereRow }) {
+  return (
+    <>
+      <Badge tone={row.fits ? 'good' : 'warn'}>{row.fits ? 'Fits' : 'Does not fit'}</Badge>
+      {row.suggested && <Badge tone="info">Suggested</Badge>}
+    </>
+  )
+}
+
 /**
  * "Where to post": the channels of the product, one tick each. Nothing is ticked for the owner but the channel the screen is on; the app
  * only marks the ones it suggests. A channel the post does not fit may still be ticked: its version will say what is wrong.
@@ -51,32 +86,9 @@ export function WhereToPost({ heading, note, rows, loading, error, chosen, onTog
       {rows === undefined && loading && <Loading what="Looking at the channels" />}
       {rows !== undefined && (
         <div className="where-list" role="group" aria-label={heading}>
-          {rows.map((row) => {
-            const stopped = blocked?.[row.channelId]
-            const reasonId = `where-blocked-${row.channelId}`
-            return (
-              <label key={row.channelId} className={`where-row${stopped ? ' blocked' : ''}`} data-testid={`where-${row.channelId}`}>
-                <input type="checkbox" checked={chosen.includes(row.channelId)} disabled={disabled || stopped !== undefined} aria-describedby={stopped ? reasonId : undefined} onChange={() => onToggle(row.channelId)} data-testid={`where-check-${row.channelId}`} />
-                <span className="where-main">
-                  <span className="where-name">
-                    <strong>{rowName(row)}</strong>
-                    <span className="where-account">as {row.accountLabel}</span>
-                    {!stopped && <Badge tone={row.fits ? 'good' : 'warn'}>{row.fits ? 'Fits' : 'Does not fit'}</Badge>}
-                    {!stopped && row.suggested && <Badge tone="info">Suggested</Badge>}
-                  </span>
-                  {stopped ? (
-                    <span className="where-reason off" id={reasonId} data-testid={reasonId}>
-                      {stopped}
-                    </span>
-                  ) : (
-                    <span className={`where-reason${row.fits ? '' : ' off'}`} data-testid={`where-reason-${row.channelId}`}>
-                      {row.reason}
-                    </span>
-                  )}
-                </span>
-              </label>
-            )
-          })}
+          {rows.map((row) => (
+            <ChannelTick key={row.channelId} row={row} stopped={blocked?.[row.channelId]} checked={chosen.includes(row.channelId)} disabled={disabled} onToggle={() => onToggle(row.channelId)} />
+          ))}
         </div>
       )}
       {rows !== undefined && alone && rows.length <= 1 && <Hint data-testid="where-alone">{alone}</Hint>}

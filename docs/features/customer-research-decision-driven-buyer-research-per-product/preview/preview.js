@@ -17,8 +17,8 @@
     'questions-uncertain': '<span class="tag warn">Send uncertain</span>'
   };
 
-  function show() {
-    var id = (location.hash || '#list').slice(1);
+  // Shows the section of this screen and hides the others; null when no section has it.
+  function openSection(id) {
     var found = null;
     sections.forEach(function (s) {
       var ids = s.getAttribute('data-screen').split(' ');
@@ -26,8 +26,10 @@
       s.style.display = on ? '' : 'none';
       if (on) found = s;
     });
-    if (!found) { id = 'list'; found = sections[0]; found.style.display = ''; }
-    var study = found.hasAttribute('data-study');
+    return found;
+  }
+  // The head, tabs and toolbar of one study, or those of the list of studies.
+  function showStudyFrame(study) {
     head.style.display = study ? 'block' : 'none';
     tabs.style.display = study ? 'flex' : 'none';
     tbList.style.display = study ? 'none' : 'flex';
@@ -35,6 +37,13 @@
     crumbs.innerHTML = study
       ? '<a class="page-title" href="#list">Research</a><span class="sep">›</span><span class="crumb-sub">What should VIVAA offer Miami parents first…</span>'
       : '<span class="page-title">Research</span>';
+  }
+
+  function show() {
+    var id = (location.hash || '#list').slice(1);
+    var found = openSection(id);
+    if (!found) { id = 'list'; found = sections[0]; found.style.display = ''; }
+    showStudyFrame(found.hasAttribute('data-study'));
     status.innerHTML = STATUS[id] || '<span class="tag info">Collecting replies</span>';
     var tab = found.getAttribute('data-tab');
     document.querySelectorAll('.segmented-option[data-tab]').forEach(function (t) {

@@ -57,6 +57,105 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+const JSON_TYPE = { 'content-type': 'application/json' }
+
+/** Every refusal has the same body: what went wrong as a code and in words. */
+function refuse(res: ServerResponse, status: number, error: { code: string; message: string }, headers?: Record<string, string>): void {
+  send(res, status, { ok: false, error }, headers)
+}
+
+/** What a request handler needs of the running server. */
+interface Site {
+  core: Core
+  token: string
+  staticDir: string
+  sseClients: Set<ServerResponse>
+  /** The Host headers the server answers to: its own loopback names, with the port it really got. */
+  allowedHosts(): string[]
+}
+
+/** Refuses a request that names a foreign host or comes from a foreign page; true when it was refused. */
+function refusedAsForeign(site: Site, req: IncomingMessage, res: ServerResponse): boolean {
+  if (!site.allowedHosts().includes(req.headers.host ?? '')) {
+    refuse(res, 403, { code: 'forbidden_host', message: 'Host not allowed' })
+    return true
+  }
+  const origin = req.headers.origin
+  const allowedOrigins = site.allowedHosts().map((h) => `http://${h}`)
+  if (origin !== undefined && !allowedOrigins.includes(origin)) {
+    refuse(res, 403, { code: 'forbidden_origin', message: 'Origin not allowed' })
+    return true
+  }
+  return false
+}
+
+async function handle(site: Site, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refusedAsForeign(site, req, res)) return
+  const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
+  if (req.method === 'POST' && url.pathname.startsWith('/api/')) return answerCall(site, url, req, res)
+  if (req.method === 'GET' && url.pathname === '/events') return streamEvents(site, url, req, res)
+  if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(site.staticDir, url.pathname, res)
+  return refuse(res, 405, { code: 'method_not_allowed', message: 'Method not allowed' })
+}
+
+function tokenOf(req: IncomingMessage): string | undefined {
+  const given = req.headers[WEB_TOKEN_HEADER]
+  return Array.isArray(given) ? given[0] : given
+}
+
+async function answerCall(site: Site, url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!tokenMatches(tokenOf(req), site.token)) return refuse(res, 401, { code: 'unauthorized', message: 'Missing or wrong token' })
+  const method = url.pathname.slice('/api/'.length) as ApiMethod
+  // A secret never travels over the loopback web mode (DEC-014); only the Electron window may ask for it.
+  if (LOCAL_ONLY_METHODS.has(method)) return refuse(res, 403, { code: 'local_only', message: 'This is only available in the application window.' }, JSON_TYPE)
+  const raw = await readBody(req)
+  let args: unknown
+  try {
+    args = raw ? (JSON.parse(raw) as { args?: unknown }).args : undefined
+  } catch {
+    return refuse(res, 400, { code: 'bad_request', message: 'Body is not valid JSON' })
+  }
+  try {
+    const result = await site.core.router.call(method, args as never)
+    return send(res, 200, { ok: true, result: result ?? null }, JSON_TYPE)
+  } catch (error) {
+    const e = error instanceof ApiError ? error : new ApiError('internal', error instanceof Error ? error.message : String(error))
+    return refuse(res, e.code === 'not_implemented' ? 404 : 400, { code: e.code, message: e.message }, JSON_TYPE)
+  }
+}
+
+/** Keeps the response open as an event stream; the server writes every event of the core to it until the client goes away. */
+function streamEvents(site: Site, url: URL, req: IncomingMessage, res: ServerResponse): void {
+  if (!tokenMatches(url.searchParams.get('token') ?? undefined, site.token)) return refuse(res, 401, { code: 'unauthorized', message: 'Missing or wrong token' })
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+  res.write(': connected\n\n')
+  site.sseClients.add(res)
+  const ping = setInterval(() => res.write(': ping\n\n'), 20000)
+  req.on('close', () => {
+    clearInterval(ping)
+    site.sseClients.delete(res)
+  })
+}
+
+async function serveStatic(staticDir: string, pathname: string, res: ServerResponse): Promise<void> {
+  const requested = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '')
+  let file = join(staticDir, requested)
+  if (!file.startsWith(staticDir + sep) && file !== staticDir) return send(res, 403, 'Forbidden', { 'content-type': 'text/plain' })
+  try {
+    const info = await stat(file)
+    if (info.isDirectory()) file = join(file, 'index.html')
+  } catch {
+    // Unknown path: single-page app fallback.
+    file = join(staticDir, 'index.html')
+  }
+  try {
+    const data = await readFile(file)
+    send(res, 200, data, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
+  } catch {
+    send(res, 404, 'The UI has not been built (run npm run build).', { 'content-type': 'text/plain' })
+  }
+}
+
 /**
  * Loopback web mode (DEC-006): serves the same UI to a browser tab. It binds to 127.0.0.1 only, requires the
  * per-launch token for every API call and event stream, and rejects foreign Host and Origin headers
@@ -72,81 +171,15 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
   })
 
   let boundPort = options.port
-  const allowedHosts = (): string[] => [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`]
-  const allowedOrigins = (): string[] => allowedHosts().map((h) => `http://${h}`)
+  const site: Site = { core, token, staticDir, sseClients, allowedHosts: () => [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`] }
 
   const server: Server = createServer((req, res) => {
-    void handle(req, res).catch((error: unknown) => {
+    void handle(site, req, res).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
-      if (!res.headersSent) send(res, 500, { ok: false, error: { code: 'internal', message } })
+      if (!res.headersSent) refuse(res, 500, { code: 'internal', message })
       else res.end()
     })
   })
-
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!allowedHosts().includes(req.headers.host ?? '')) return send(res, 403, { ok: false, error: { code: 'forbidden_host', message: 'Host not allowed' } })
-    const origin = req.headers.origin
-    if (origin !== undefined && !allowedOrigins().includes(origin)) return send(res, 403, { ok: false, error: { code: 'forbidden_origin', message: 'Origin not allowed' } })
-
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
-
-    if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
-      const given = req.headers[WEB_TOKEN_HEADER]
-      if (!tokenMatches(Array.isArray(given) ? given[0] : given, token)) return send(res, 401, { ok: false, error: { code: 'unauthorized', message: 'Missing or wrong token' } })
-      const method = url.pathname.slice('/api/'.length) as ApiMethod
-      // A secret never travels over the loopback web mode (DEC-014); only the Electron window may ask for it.
-      if (LOCAL_ONLY_METHODS.has(method)) return send(res, 403, { ok: false, error: { code: 'local_only', message: 'This is only available in the application window.' } }, { 'content-type': 'application/json' })
-      const raw = await readBody(req)
-      let args: unknown
-      try {
-        args = raw ? (JSON.parse(raw) as { args?: unknown }).args : undefined
-      } catch {
-        return send(res, 400, { ok: false, error: { code: 'bad_request', message: 'Body is not valid JSON' } })
-      }
-      try {
-        const result = await core.router.call(method, args as never)
-        return send(res, 200, { ok: true, result: result ?? null }, { 'content-type': 'application/json' })
-      } catch (error) {
-        const e = error instanceof ApiError ? error : new ApiError('internal', error instanceof Error ? error.message : String(error))
-        return send(res, e.code === 'not_implemented' ? 404 : 400, { ok: false, error: { code: e.code, message: e.message } }, { 'content-type': 'application/json' })
-      }
-    }
-
-    if (req.method === 'GET' && url.pathname === '/events') {
-      if (!tokenMatches(url.searchParams.get('token') ?? undefined, token)) return send(res, 401, { ok: false, error: { code: 'unauthorized', message: 'Missing or wrong token' } })
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
-      res.write(': connected\n\n')
-      sseClients.add(res)
-      const ping = setInterval(() => res.write(': ping\n\n'), 20000)
-      req.on('close', () => {
-        clearInterval(ping)
-        sseClients.delete(res)
-      })
-      return
-    }
-
-    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(url.pathname, res)
-    return send(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'Method not allowed' } })
-  }
-
-  async function serveStatic(pathname: string, res: ServerResponse): Promise<void> {
-    const requested = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '')
-    let file = join(staticDir, requested)
-    if (!file.startsWith(staticDir + sep) && file !== staticDir) return send(res, 403, 'Forbidden', { 'content-type': 'text/plain' })
-    try {
-      const info = await stat(file)
-      if (info.isDirectory()) file = join(file, 'index.html')
-    } catch {
-      // Unknown path: single-page app fallback.
-      file = join(staticDir, 'index.html')
-    }
-    try {
-      const data = await readFile(file)
-      send(res, 200, data, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
-    } catch {
-      send(res, 404, 'The UI has not been built (run npm run build).', { 'content-type': 'text/plain' })
-    }
-  }
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

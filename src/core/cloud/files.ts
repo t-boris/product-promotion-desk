@@ -19,15 +19,25 @@ export interface WorkFile {
   sha256: string
 }
 
+/** An empty part, a step out of the folder, or a hidden file or folder. */
+const isUnsafePart = (part: string): boolean => part === '' || part === '.' || part === '..' || part.startsWith('.')
+
+/** A file that is still being written. */
+const isUnfinished = (rel: string): boolean => rel.endsWith('.cloud-part') || rel.endsWith('.tmp')
+
+/** What stays on this computer inside media/: the AI's work folder, the work on AI videos, and a file still being added. */
+function staysInMedia(parts: string[]): boolean {
+  const name = parts[1]
+  return name === 'work' || name === 'reels' || (parts.length === 2 && Boolean(name?.startsWith('incoming-')))
+}
+
 /** Whether a path inside the data folder travels with the cloud copy. */
 export function travels(rel: string): boolean {
   const parts = rel.split('/')
-  const [top, name] = parts
+  const top = parts[0]
   if (!UPLOADED_FOLDERS.includes(top as (typeof UPLOADED_FOLDERS)[number]) || parts.length < 2) return false
-  if (parts.some((part) => part === '' || part === '.' || part === '..' || part.startsWith('.'))) return false
-  if (rel.endsWith('.cloud-part') || rel.endsWith('.tmp')) return false
-  if (top === 'media' && (name === 'work' || name === 'reels' || (parts.length === 2 && name?.startsWith('incoming-')))) return false
-  return true
+  if (parts.some(isUnsafePart) || isUnfinished(rel)) return false
+  return !(top === 'media' && staysInMedia(parts))
 }
 
 /** The absolute path of a manifest's key, or null when the key would leave the data folder or is not a file that travels. */

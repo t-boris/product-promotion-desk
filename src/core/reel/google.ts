@@ -70,16 +70,40 @@ const REFUSED = /safety|prohibited|blocklist|content_blocked|recitation|policy|r
 /** What the service said, short and without anything that looks like a key. */
 const said = (message: string | undefined): string => (message ?? '').replace(/\b(?:AIza|AQ\.)[\w.-]+/g, '…').replace(/\s+/g, ' ').trim().slice(0, 240)
 
+/** What tells a failure the owner can do something about from the others, and what is said about it. The first that matches counts. */
+const FAILURES: { kind: ServiceFailure; matches: (status: number, code: string, words: string) => boolean; message: string }[] = [
+  {
+    kind: 'key',
+    matches: (status, code, words) => status === 401 || status === 403 || /api[_ ]key/i.test(`${code} ${words}`),
+    message: 'Google did not accept the key. Check that it was copied whole.'
+  },
+  {
+    kind: 'money',
+    matches: (status, code) => status === 402 || /payment_required/i.test(code),
+    message: 'Google asks for money on the account of this key: add a prepayment in Google AI Studio and try again.'
+  },
+  {
+    kind: 'limit',
+    matches: (status, code) => status === 429 || /quota|resource_exhausted/i.test(code),
+    message: "Google's limit for this key is reached for now (new accounts may make a few scenes a minute and some tens a day). Try again later."
+  },
+  // The service is out of order for a moment: what was ordered there is still being made.
+  { kind: 'no_answer', matches: (status) => status >= 500, message: 'Google is overloaded or out of order now. Try again in a few minutes.' }
+]
+
 /** The service's own words about a problem, sorted into what the owner can do about it. */
 export function failureOf(status: number, code: string, message: string | undefined): ServiceError {
   const words = said(message)
   if (REFUSED.test(code) || (status === 400 && REFUSED.test(words))) return new ServiceError('refused', words || 'The service did not say why.')
-  if (status === 401 || status === 403 || /api[_ ]key/i.test(`${code} ${words}`)) return new ServiceError('key', 'Google did not accept the key. Check that it was copied whole.')
-  if (status === 402 || /payment_required/i.test(code)) return new ServiceError('money', 'Google asks for money on the account of this key: add a prepayment in Google AI Studio and try again.')
-  if (status === 429 || /quota|resource_exhausted/i.test(code)) return new ServiceError('limit', "Google's limit for this key is reached for now (new accounts may make a few scenes a minute and some tens a day). Try again later.")
-  // The service is out of order for a moment: what was ordered there is still being made.
-  if (status >= 500) return new ServiceError('no_answer', 'Google is overloaded or out of order now. Try again in a few minutes.')
+  const known = FAILURES.find((failure) => failure.matches(status, code, words))
+  if (known) return new ServiceError(known.kind, known.message)
   return new ServiceError('failed', words ? `Google answered: ${words}` : `Google answered with an error (${status}).`)
+}
+
+/** Why something that was ordered was not made: the first problem the service names in its answer. */
+function orderFailure(body: Interaction): ServiceError {
+  const problem = body.errors?.[0]
+  return failureOf(200, problem?.code ?? '', problem?.message)
 }
 
 export interface VideoRequest {
@@ -123,6 +147,11 @@ export class GoogleMedia {
     return body
   }
 
+  /** Orders something of a model: a scene or spoken words. */
+  private async order(key: string, json: { model: string } & Record<string, unknown>): Promise<Interaction> {
+    return this.read(await this.call(key, 'POST', 'interactions', json, VOICE_TIMEOUT_MS))
+  }
+
   /** Whether the key works and sees the model; free. That the account can pay is known only when something is made. */
   async check(key: string, role: 'video' | 'voice'): Promise<void> {
     const answer = await this.call(key, 'GET', `models/${role === 'video' ? VIDEO_MODEL : VOICE_MODEL}`, undefined, 30_000)
@@ -140,21 +169,13 @@ export class GoogleMedia {
    */
   async startVideo(key: string, request: VideoRequest): Promise<string> {
     const pictures = await Promise.all(request.pictures.slice(0, VIDEO_MAX_PICTURES).map(async (picture) => ({ type: 'image', data: (await readFile(picture.path)).toString('base64'), mime_type: picture.mime })))
-    const body = this.read(
-      await this.call(
-        key,
-        'POST',
-        'interactions',
-        {
-          model: VIDEO_MODEL,
-          input: [...pictures, { type: 'text', text: request.prompt }],
-          response_format: { type: 'video', aspect_ratio: request.shape, resolution: '720p', duration: `${request.seconds}s` },
-          background: true,
-          store: true
-        },
-        VOICE_TIMEOUT_MS
-      )
-    )
+    const body = await this.order(key, {
+      model: VIDEO_MODEL,
+      input: [...pictures, { type: 'text', text: request.prompt }],
+      response_format: { type: 'video', aspect_ratio: request.shape, resolution: '720p', duration: `${request.seconds}s` },
+      background: true,
+      store: true
+    })
     if (!body.id) throw new ServiceError('failed', 'Google took the scene but gave no number to ask about it.')
     return body.id
   }
@@ -173,37 +194,35 @@ export class GoogleMedia {
         // Asking again costs nothing: a lost connection is no reason to give up a scene that is being made.
         if (!(error instanceof ServiceError) || error.kind !== 'no_answer' || ++silent > 5) throw error
       }
-      if (body && (body.status === 'failed' || body.status === 'cancelled')) throw failureOf(200, body.errors?.[0]?.code ?? '', body.errors?.[0]?.message)
-      if (body?.status === 'completed') {
-        const part = this.lastPart(body, 'video')
-        if (part?.data) return Buffer.from(part.data, 'base64')
-        // Only an address of the service itself is given the key.
-        if (part?.uri?.startsWith(`${BASE}/`)) return this.fetchFile(part.uri, { 'x-goog-api-key': key })
-        throw new ServiceError('refused', 'Google returned no video for this scene.')
-      }
+      const film = body && (await this.film(key, body))
+      if (film) return film
       await this.sleep(POLL_MS)
     }
     throw new ServiceError('no_answer', 'Google did not return the scene in time.')
   }
 
+  /** The file of a scene once it is made; null while the service is still at work on it. */
+  private async film(key: string, body: Interaction): Promise<Buffer | null> {
+    if (body.status === 'failed' || body.status === 'cancelled') throw orderFailure(body)
+    if (body.status !== 'completed') return null
+    const part = this.lastPart(body, 'video')
+    if (part?.data) return Buffer.from(part.data, 'base64')
+    // Only an address of the service itself is given the key.
+    if (part?.uri?.startsWith(`${BASE}/`)) return this.fetchFile(part.uri, { 'x-goog-api-key': key })
+    throw new ServiceError('refused', 'Google returned no video for this scene.')
+  }
+
   /** Speaks one text, word for word; a WAV file. */
   async speak(key: string, text: string, voice: string, style = 'a calm, friendly narrator'): Promise<Buffer> {
-    const body = this.read(
-      await this.call(
-        key,
-        'POST',
-        'interactions',
-        {
-          model: VOICE_MODEL,
-          input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }] }],
-          response_format: { type: 'audio' },
-          generation_config: { speech_config: [{ voice }] }
-        },
-        VOICE_TIMEOUT_MS
-      )
-    )
+    const words = { type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }
+    const body = await this.order(key, {
+      model: VOICE_MODEL,
+      input: [{ type: 'user_input', content: [words] }],
+      response_format: { type: 'audio' },
+      generation_config: { speech_config: [{ voice }] }
+    })
     const part = this.lastPart(body, 'audio')
-    if (!part?.data) throw body.errors?.length ? failureOf(200, body.errors[0]?.code ?? '', body.errors[0]?.message) : new ServiceError('refused', 'Google returned no sound for these words.')
+    if (!part?.data) throw body.errors?.length ? orderFailure(body) : new ServiceError('refused', 'Google returned no sound for these words.')
     return Buffer.from(part.data, 'base64')
   }
 }

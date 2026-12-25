@@ -2,7 +2,7 @@
 // model is offered, and the moments at which frames of a video are taken.
 
 import { FRAMES_PER_VIDEO, type MaterialForPost, type MaterialGiven, type StudioMaterial } from '../../../../shared/studio'
-import { clockOf, speechLanguageName, type MediaTranscript, type TranscriptionState } from '../../../../shared/transcripts'
+import { clockOf, speechLanguageName, type MediaTranscript, type TranscriptState, type TranscriptionState } from '../../../../shared/transcripts'
 
 export const KIND_LABEL: Record<StudioMaterial['kind'], string> = { picture: 'Picture', video: 'Video', audio: 'Recording', note: 'Note', document: 'Document' }
 
@@ -37,6 +37,19 @@ export function givenLine(given: MaterialGiven | null): string | null {
 export const NOT_TRANSCRIBED = 'The speech is not transcribed yet.'
 export const NO_SPEECH = 'No speech was found in it.'
 
+/** Said while nothing was transcribed: why it cannot be on this computer, when that is known. */
+const notTranscribed = (speech: TranscriptionState | null): string => (speech && !speech.available ? (speech.reason ?? NOT_TRANSCRIBED) : NOT_TRANSCRIBED)
+
+/** What each state of a transcript says about itself; a finished one is shown whole and needs no line. */
+const STATE_LINE: Record<TranscriptState, (transcript: MediaTranscript, speech: TranscriptionState | null) => string | null> = {
+  waiting: (_, speech) => (speech && speech.model.at !== 'ready' ? NOT_TRANSCRIBED : 'Waiting to be transcribed…'),
+  running: (transcript) => `Transcribing on this computer: ${transcript.progress}%`,
+  no_speech: (transcript) => transcript.error ?? NO_SPEECH,
+  failed: (transcript) => transcript.error ?? 'The speech could not be transcribed.',
+  cancelled: () => 'The transcription was stopped.',
+  done: () => null
+}
+
 /**
  * Where the speech of a video or a recording stands, in one line. `speech` is the state of transcription on this computer (null while it is not
  * known). Null for an item that has no speech to say anything about.
@@ -44,21 +57,7 @@ export const NO_SPEECH = 'No speech was found in it.'
 export function speechLine(item: StudioMaterial, speech: TranscriptionState | null): string | null {
   if (item.kind !== 'video' && item.kind !== 'audio') return null
   const transcript = item.transcript
-  if (!transcript) return speech && !speech.available ? (speech.reason ?? NOT_TRANSCRIBED) : NOT_TRANSCRIBED
-  switch (transcript.state) {
-    case 'waiting':
-      return speech && speech.model.at !== 'ready' ? NOT_TRANSCRIBED : 'Waiting to be transcribed…'
-    case 'running':
-      return `Transcribing on this computer: ${transcript.progress}%`
-    case 'no_speech':
-      return transcript.error ?? NO_SPEECH
-    case 'failed':
-      return transcript.error ?? 'The speech could not be transcribed.'
-    case 'cancelled':
-      return 'The transcription was stopped.'
-    case 'done':
-      return null
-  }
+  return transcript ? STATE_LINE[transcript.state](transcript, speech) : notTranscribed(speech)
 }
 
 /** The heading of a finished transcript: its language and whether the owner corrected it. */

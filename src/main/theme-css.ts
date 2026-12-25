@@ -20,18 +20,23 @@ function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, '')
 }
 
+/** The characters of `text` from `from` on that stand outside quotes, each with its index; the quotes themselves are left out. */
+function* outsideQuotes(text: string, from = 0): Generator<[index: number, ch: string]> {
+  let quote: string | null = null
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i]
+    if (quote) {
+      if (ch === quote) quote = null
+    } else if (ch === '"' || ch === "'") quote = ch
+    else yield [i, ch]
+  }
+}
+
 /** Index of the character that closes the block opened at `open` (the index of a `{`), skipping strings and nested blocks. */
 function closingBrace(css: string, open: number): number {
   let depth = 0
-  let quote: string | null = null
-  for (let i = open; i < css.length; i++) {
-    const ch = css[i]
-    if (quote) {
-      if (ch === quote) quote = null
-      continue
-    }
-    if (ch === '"' || ch === "'") quote = ch
-    else if (ch === '{') depth++
+  for (const [i, ch] of outsideQuotes(css, open)) {
+    if (ch === '{') depth++
     else if (ch === '}' && --depth === 0) return i
   }
   throw new Error('Unbalanced braces in the stylesheet')
@@ -41,14 +46,9 @@ function closingBrace(css: string, open: number): number {
 function splitTop(text: string, separator: string): string[] {
   const parts: string[] = []
   let depth = 0
-  let quote: string | null = null
   let start = 0
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (quote) {
-      if (ch === quote) quote = null
-    } else if (ch === '"' || ch === "'") quote = ch
-    else if (ch === '(' || ch === '[') depth++
+  for (const [i, ch] of outsideQuotes(text)) {
+    if (ch === '(' || ch === '[') depth++
     else if (ch === ')' || ch === ']') depth--
     else if (ch === separator && depth === 0) {
       parts.push(text.slice(start, i))
@@ -70,6 +70,13 @@ function declarationsOf(body: string): [string, string][] {
   return out
 }
 
+/** The at-rules whose block holds style rules. */
+const CONDITION = /^@(?:media|container|supports)/
+
+function selectorsOf(prelude: string): string[] {
+  return splitTop(prelude, ',').map((s) => s.trim().replace(/\s+/g, ' '))
+}
+
 /** Every style rule of the stylesheet, `@media` and `@container` blocks flattened with their conditions; `@keyframes` and other at-rules are skipped. */
 export function parseRules(css: string): Rule[] {
   const rules: Rule[] = []
@@ -86,10 +93,8 @@ export function parseRules(css: string): Rule[] {
       const prelude = text.slice(i, open).trim()
       const close = closingBrace(text, open)
       const body = text.slice(open + 1, close)
-      if (prelude.startsWith('@media') || prelude.startsWith('@container') || prelude.startsWith('@supports')) walk(body, [...conditions, prelude])
-      else if (!prelude.startsWith('@')) {
-        rules.push({ selectors: splitTop(prelude, ',').map((s) => s.trim().replace(/\s+/g, ' ')), conditions, declarations: declarationsOf(body), order: rules.length })
-      }
+      if (CONDITION.test(prelude)) walk(body, [...conditions, prelude])
+      else if (!prelude.startsWith('@')) rules.push({ selectors: selectorsOf(prelude), conditions, declarations: declarationsOf(body), order: rules.length })
       i = close + 1
     }
   }
@@ -127,76 +132,75 @@ function mediaMatches(prelude: string, env: Environment): boolean {
     })
 }
 
-interface Matched {
-  /** a, b, c of the specificity. */
-  specificity: [number, number, number]
-}
+/** a, b, c of the specificity. */
+type Specificity = [number, number, number]
 
 const ATTRIBUTE = /^\[([a-z-]+)(?:=(?:'([^']*)'|"([^"]*)"))?\]/
+const NOT_ATTRIBUTE = /^:not\(\s*(\[[^\]]*\])\s*\)/
 const SIMPLE_TOKEN = /^(?:html|:root)/
 
-/** Matches a compound selector against the root element; null when the selector is not about the root element at all. */
-function matchRoot(selector: string, env: Environment): Matched | null {
-  let rest = selector.trim()
-  const specificity: [number, number, number] = [0, 0, 0]
-  let matches = true
-  let any = false
-  while (rest.length > 0) {
-    any = true
-    const simple = SIMPLE_TOKEN.exec(rest)
-    if (simple) {
-      if (simple[0] === 'html') specificity[2]++
-      else specificity[1]++
-      rest = rest.slice(simple[0].length)
-      continue
-    }
-    const attribute = ATTRIBUTE.exec(rest)
-    if (attribute) {
-      const [whole, name, single, double] = attribute
-      const wanted = single ?? double
-      const actual = env.attrs[name]
-      if (wanted === undefined ? actual === undefined : actual !== wanted) matches = false
-      specificity[1]++
-      rest = rest.slice(whole.length)
-      continue
-    }
-    if (rest.startsWith(':not(')) {
-      const end = rest.indexOf(')')
-      const inner = /^:not\(\s*(\[[^\]]*\])\s*\)/.exec(rest)
-      const attributeInner = inner ? ATTRIBUTE.exec(inner[1]) : null
-      if (end < 0 || !inner || !attributeInner) return null
-      const [, name, single, double] = attributeInner
-      const wanted = single ?? double
-      const actual = env.attrs[name]
-      if (wanted === undefined ? actual !== undefined : actual === wanted) matches = false
-      specificity[1]++
-      rest = rest.slice(inner[0].length)
-      continue
-    }
-    return null
-  }
-  if (!any) return null
-  return matches ? { specificity } : { specificity: [-1, -1, -1] }
+/** One part of a compound selector (`html`, `[data-theme='x']`, `:not([data-theme])`) and whether the root element fits it. */
+interface SelectorPart {
+  length: number
+  isElement: boolean
+  fits: boolean
 }
 
-function compareSpecificity(x: [number, number, number], y: [number, number, number]): number {
+function hasAttribute([, name, single, double]: RegExpExecArray, env: Environment): boolean {
+  const wanted = single ?? double
+  const actual = env.attrs[name]
+  return wanted === undefined ? actual !== undefined : actual === wanted
+}
+
+/** The part `text` begins with; null when it is not one the root element can be asked about. */
+function firstPart(text: string, env: Environment): SelectorPart | null {
+  const simple = SIMPLE_TOKEN.exec(text)
+  if (simple) return { length: simple[0].length, isElement: simple[0] === 'html', fits: true }
+  const attribute = ATTRIBUTE.exec(text)
+  if (attribute) return { length: attribute[0].length, isElement: false, fits: hasAttribute(attribute, env) }
+  const not = NOT_ATTRIBUTE.exec(text)
+  const refused = not && ATTRIBUTE.exec(not[1])
+  return refused ? { length: not[0].length, isElement: false, fits: !hasAttribute(refused, env) } : null
+}
+
+/** The specificity a compound selector reaches the root element with; null when it does not match it or is not about the root element at all. */
+function matchRoot(selector: string, env: Environment): Specificity | null {
+  let rest = selector.trim()
+  if (rest === '') return null
+  const specificity: Specificity = [0, 0, 0]
+  let matches = true
+  while (rest.length > 0) {
+    const part = firstPart(rest, env)
+    if (!part) return null
+    if (!part.fits) matches = false
+    specificity[part.isElement ? 2 : 1]++
+    rest = rest.slice(part.length)
+  }
+  return matches ? specificity : null
+}
+
+function compareSpecificity(x: Specificity, y: Specificity): number {
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+}
+
+/** The specificity a rule reaches the root element with, by the strongest of its selectors; null when it does not reach it. */
+function reachesRoot(rule: Rule, env: Environment): Specificity | null {
+  if (!rule.conditions.every((c) => mediaMatches(c, env))) return null
+  const matched = rule.selectors.map((selector) => matchRoot(selector, env)).filter((s) => s !== null)
+  return matched.sort(compareSpecificity).at(-1) ?? null
 }
 
 /** The declared values of the root element for one environment: custom properties and `color-scheme`, after the cascade. */
 export function rootValues(rules: Rule[], env: Environment, wanted: (property: string) => boolean = (p) => p.startsWith('--') || p === 'color-scheme'): Map<string, string> {
-  const winners = new Map<string, { specificity: [number, number, number]; order: number; value: string }>()
+  const winners = new Map<string, { specificity: Specificity; order: number; value: string }>()
   for (const rule of rules) {
-    if (!rule.conditions.every((c) => mediaMatches(c, env))) continue
-    for (const selector of rule.selectors) {
-      const matched = matchRoot(selector, env)
-      if (!matched || matched.specificity[0] < 0) continue
-      for (const [property, value] of rule.declarations) {
-        if (!wanted(property)) continue
-        const current = winners.get(property)
-        const better = !current || compareSpecificity(matched.specificity, current.specificity) > 0 || (compareSpecificity(matched.specificity, current.specificity) === 0 && rule.order >= current.order)
-        if (better) winners.set(property, { specificity: matched.specificity, order: rule.order, value })
-      }
+    const specificity = reachesRoot(rule, env)
+    if (!specificity) continue
+    for (const [property, value] of rule.declarations) {
+      if (!wanted(property)) continue
+      const current = winners.get(property)
+      const stronger = current ? compareSpecificity(specificity, current.specificity) || rule.order - current.order : 0
+      if (stronger >= 0) winners.set(property, { specificity, order: rule.order, value })
     }
   }
   return new Map([...winners].map(([property, entry]) => [property, entry.value]))
@@ -220,28 +224,33 @@ function argumentsOf(call: string, name: string): string[] {
   return splitTop(call.slice(name.length + 1, call.lastIndexOf(')')), ',').map((a) => a.trim())
 }
 
+/** Index of the bracket that closes the one at `open`; the end of the text when none does. */
+function closingBracket(text: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '(') depth++
+    else if (text[i] === ')' && --depth === 0) return i
+  }
+  return text.length
+}
+
 /** Substitutes `var(--x)` (with its fallback) until nothing is left to substitute. */
 export function substituteVars(value: string, values: Map<string, string>, seen: string[] = []): string {
   let out = ''
   let i = 0
   while (i < value.length) {
-    if (value.startsWith('var(', i)) {
-      let depth = 0
-      let j = i + 3
-      for (; j < value.length; j++) {
-        if (value[j] === '(') depth++
-        else if (value[j] === ')' && --depth === 0) break
-      }
-      const [name, ...fallback] = argumentsOf(value.slice(i, j + 1), 'var')
-      if (seen.includes(name)) throw new Error(`Circular token reference: ${[...seen, name].join(' -> ')}`)
-      const replacement = values.get(name) ?? (fallback.length ? fallback.join(',') : undefined)
-      if (replacement === undefined) throw new Error(`Token ${name} is used but not declared`)
-      out += substituteVars(replacement, values, [...seen, name])
-      i = j + 1
-    } else {
+    if (!value.startsWith('var(', i)) {
       out += value[i]
       i++
+      continue
     }
+    const end = closingBracket(value, i + 3) + 1
+    const [name, ...fallback] = argumentsOf(value.slice(i, end), 'var')
+    if (seen.includes(name)) throw new Error(`Circular token reference: ${[...seen, name].join(' -> ')}`)
+    const replacement = values.get(name) ?? (fallback.length ? fallback.join(',') : undefined)
+    if (replacement === undefined) throw new Error(`Token ${name} is used but not declared`)
+    out += substituteVars(replacement, values, [...seen, name])
+    i = end
   }
   return out
 }

@@ -1,7 +1,7 @@
 // Builds what the review UI needs about one opportunity or publication.
 
 import { channelDisplayName } from '../../shared/channel-name'
-import type { Comment, Opportunity, OpportunityCard } from '../../shared/types'
+import type { Account, Comment, Discussion, Id, Opportunity, OpportunityCard } from '../../shared/types'
 import type { Core } from '../core'
 import { mapComment } from '../repos'
 import { commentHiding } from './comment-hiding'
@@ -9,6 +9,21 @@ import type { FlowStore } from './store'
 
 const MAX_CHILDREN = 5
 const MAX_ANCESTORS = 8
+
+/** The post a card is about; null when it has none, or it is no longer stored. */
+function discussionOf(core: Core, discussionId: Id | null | undefined): Discussion | null {
+  if (!discussionId) return null
+  try {
+    return core.repos.discussion(discussionId)
+  } catch {
+    return null
+  }
+}
+
+function accountLabel(account: Account | null | undefined): string {
+  if (!account) return '(removed account)'
+  return account.identity ? `${account.label} (${account.identity})` : account.label
+}
 
 export function buildCard(core: Core, store: FlowStore, opp: Opportunity): OpportunityCard {
   const channel = store.requireChannel(opp.channelId)
@@ -18,16 +33,7 @@ export function buildCard(core: Core, store: FlowStore, opp: Opportunity): Oppor
   const account = sentWith ? core.repos.findAccount(sentWith) : core.repos.account(channel.accountId)
   const draft = core.repos.latestDraft(opp.id)
   const comment = opp.commentId ? store.comment(opp.commentId) : null
-
-  let discussion = null
-  const discussionId = comment?.discussionId ?? opp.discussionId
-  if (discussionId) {
-    try {
-      discussion = core.repos.discussion(discussionId)
-    } catch {
-      discussion = null
-    }
-  }
+  const discussion = discussionOf(core, comment?.discussionId ?? opp.discussionId)
 
   return {
     opportunity: opp,
@@ -35,7 +41,7 @@ export function buildCard(core: Core, store: FlowStore, opp: Opportunity): Oppor
     channelPlatform: channel.platform,
     channelReads: channel.reads,
     channelPostingSlots: channel.settings.postingSlots.length,
-    accountLabel: !account ? '(removed account)' : account.identity ? `${account.label} (${account.identity})` : account.label,
+    accountLabel: accountLabel(account),
     comment,
     commentHiding: commentHiding(core, channel, comment, discussion),
     discussion,

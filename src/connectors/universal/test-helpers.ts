@@ -4,6 +4,51 @@ import { FakePage } from '../../core/testing/fakes'
 import type { SiteProfile } from './profile'
 import type { RawItem } from './reader'
 
+/** The page of the account's own posts and comments. */
+function ownContent(): Record<string, unknown> {
+  return {
+    url: 'https://forum.example.com/u/{{identity}}/posts',
+    reader: {
+      containerSelector: 'div.mine',
+      itemSelector: 'div.post',
+      id: { attr: 'data-id' },
+      title: { selector: '.title' },
+      body: { selector: '.body' },
+      permalink: { selector: 'a.permalink', attr: 'href' },
+      time: { selector: 'time', attr: 'datetime' },
+      parentId: { attr: 'data-parent' }
+    }
+  }
+}
+
+function postFlow(): Record<string, unknown> {
+  return {
+    steps: [
+      { type: 'goto', url: '{{channelUrl}}' },
+      { type: 'waitFor', selector: 'button.new-topic' },
+      { type: 'click', selector: 'button.new-topic' },
+      { type: 'fill', selector: 'input.title', value: '{{title}}' },
+      { type: 'fill', selector: 'textarea.editor', value: '{{text}}' },
+      { type: 'click', selector: 'button.submit' }
+    ],
+    verify: { urlGlob: 'https://forum.example.com/t/{id}', textIncludes: '{{title}}', errorSelector: '.alert-error' }
+  }
+}
+
+function replyFlow(): Record<string, unknown> {
+  return {
+    steps: [
+      { type: 'goto', url: '{{destination}}' },
+      { type: 'waitFor', selector: 'div.post[data-id="{{parentId}}"]' },
+      { type: 'click', selector: 'div.post[data-id="{{parentId}}"] button.reply' },
+      { type: 'fill', selector: 'textarea.editor', value: '{{text}}' },
+      { type: 'click', selector: 'button.submit' }
+    ],
+    verify: { selector: 'div.post.mine', errorSelector: '.alert-error' }
+  }
+}
+
+/** A complete valid profile of the example forum, built anew on every call so a test may change it. */
 export function validProfileDefinition(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     schema: 1,
@@ -33,42 +78,8 @@ export function validProfileDefinition(over: Record<string, unknown> = {}): Reco
       time: { selector: 'time', attr: 'datetime' },
       parentId: { attr: 'data-parent' }
     },
-    ownContent: {
-      url: 'https://forum.example.com/u/{{identity}}/posts',
-      reader: {
-        containerSelector: 'div.mine',
-        itemSelector: 'div.post',
-        id: { attr: 'data-id' },
-        title: { selector: '.title' },
-        body: { selector: '.body' },
-        permalink: { selector: 'a.permalink', attr: 'href' },
-        time: { selector: 'time', attr: 'datetime' },
-        parentId: { attr: 'data-parent' }
-      }
-    },
-    publish: {
-      post: {
-        steps: [
-          { type: 'goto', url: '{{channelUrl}}' },
-          { type: 'waitFor', selector: 'button.new-topic' },
-          { type: 'click', selector: 'button.new-topic' },
-          { type: 'fill', selector: 'input.title', value: '{{title}}' },
-          { type: 'fill', selector: 'textarea.editor', value: '{{text}}' },
-          { type: 'click', selector: 'button.submit' }
-        ],
-        verify: { urlGlob: 'https://forum.example.com/t/{id}', textIncludes: '{{title}}', errorSelector: '.alert-error' }
-      },
-      reply: {
-        steps: [
-          { type: 'goto', url: '{{destination}}' },
-          { type: 'waitFor', selector: 'div.post[data-id="{{parentId}}"]' },
-          { type: 'click', selector: 'div.post[data-id="{{parentId}}"] button.reply' },
-          { type: 'fill', selector: 'textarea.editor', value: '{{text}}' },
-          { type: 'click', selector: 'button.submit' }
-        ],
-        verify: { selector: 'div.post.mine', errorSelector: '.alert-error' }
-      }
-    },
+    ownContent: ownContent(),
+    publish: { post: postFlow(), reply: replyFlow() },
     metrics: [{ key: 'members', label: 'Members', selector: '.member-count' }],
     ...over
   }

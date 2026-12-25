@@ -19,20 +19,21 @@ export interface SignsInThrough {
 export function nextStep(account: Account, hasPassword: boolean, vaultAvailable: boolean, through?: SignsInThrough, signInLabel?: string): NextStep {
   // A login with no credentials of its own (Threads): the account it signs in through, then the sign-in. It never asks for an address or a password.
   if (through) return nextStepThrough(account, through)
-  // An account that works through its platform's API has one thing to do: its key, or, where the platform is signed in to through its own window (X), that sign-in.
-  if (account.access === 'api' && signInLabel) {
-    return account.status === 'ready'
-      ? { block: null, text: 'All set. The app works with this account through the platform, with no browser.' }
-      : { block: 'key', text: hasPassword ? `Next: the platform does not accept the saved sign-in. Press “${signInLabel}” again, or check again.` : `Next: press “${signInLabel}” (the steps are below).` }
-  }
-  if (account.access === 'api') {
-    return account.status === 'ready' ? { block: null, text: 'All set. The app works with this account through the platform, with no browser.' } : { block: 'key', text: hasPassword ? 'Next: the platform does not accept the saved key. Save a new one, or check again.' : 'Next: save its key (the steps are below).' }
-  }
+  if (account.access === 'api') return nextStepApi(account, hasPassword, signInLabel)
   if (!account.email) return { block: 'email', text: 'Next: give this account an e-mail address (step 3). Type one, or let the app propose one from your base mailbox.' }
   if (vaultAvailable && !hasPassword) return { block: 'password', text: 'Next: save its password (step 4). Generate a strong one, or type the one you already use on the site.' }
   if (account.status === 'captcha') return { block: 'signin', text: 'Next: solve the check the site is asking for, in the account’s browser (step 5).' }
   if (account.status !== 'ready') return { block: 'signin', text: 'Next: sign in on the site (step 5). If the account does not exist there yet, create it on the platform.' }
   return { block: null, text: 'All set. This account is signed in and ready to use.' }
+}
+
+/** An account that works through its platform's API has one thing to do: its key, or, where the platform is signed in to through its own window (X), that sign-in. */
+function nextStepApi(account: Account, hasPassword: boolean, signInLabel: string | undefined): NextStep {
+  if (account.status === 'ready') return { block: null, text: 'All set. The app works with this account through the platform, with no browser.' }
+  if (signInLabel) {
+    return { block: 'key', text: hasPassword ? `Next: the platform does not accept the saved sign-in. Press “${signInLabel}” again, or check again.` : `Next: press “${signInLabel}” (the steps are below).` }
+  }
+  return { block: 'key', text: hasPassword ? 'Next: the platform does not accept the saved key. Save a new one, or check again.' : 'Next: save its key (the steps are below).' }
 }
 
 function nextStepThrough(account: Account, through: SignsInThrough): NextStep {

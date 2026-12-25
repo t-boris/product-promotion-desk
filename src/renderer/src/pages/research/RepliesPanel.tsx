@@ -1,20 +1,19 @@
-import { useState } from 'react'
-import {
-  EVIDENCE_LIMITS,
-  type ResearchClarificationDraft,
-  type ResearchLinkedThreadStatus,
-  type ResearchRepliesView,
-  type ResearchReplyStory,
-  type ResearchStudy
-} from '../../../../shared/research'
+import type { ResearchLinkedThreadStatus, ResearchRepliesView, ResearchReplyMessage, ResearchReplyStory, ResearchStudy } from '../../../../shared/research'
 import type { Id } from '../../../../shared/types'
 import { call, useAction, useQuery } from '../../hooks'
 import { usePaging } from '../../list-paging'
 import { AiProgressPanel } from '../../AiProgress'
-import { Badge, Button, Card, Disclosure, ErrorNote, Field, Hint, Loading, formatTime } from '../../ui'
+import { Badge, Button, Card, Disclosure, ErrorNote, Hint, Loading, formatTime } from '../../ui'
+import { clarificationEditorKey } from './clarification-draft'
+import { ClarificationEditor } from './ClarificationEditor'
 import { EvidenceSummary, ResearchAddressLink, studyStoppedReason } from './labels'
+import { ManualLinkCard } from './ManualLinkCard'
 import { ShowMore } from '../ShowMore'
 import { DraftAuthor } from './QuestionsPanel'
+
+export { clarificationEditorKey, latestClarification } from './clarification-draft'
+export { ClarificationEditor } from './ClarificationEditor'
+export { ManualLinkCard } from './ManualLinkCard'
 
 export function RepliesPanel({ study }: { study: ResearchStudy }) {
   const ref = { productId: study.productId, studyId: study.id }
@@ -33,12 +32,7 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
       <Card
         title="Linked thread replies"
         actions={view.threads.length > 1 && (
-          <Button
-            type="button"
-            disabled={refreshing.busy || !!stopped}
-            onClick={() => void refreshThread()}
-            data-testid="research-replies-refresh-all"
-          >
+          <Button type="button" disabled={refreshing.busy || !!stopped} onClick={() => void refreshThread()} data-testid="research-replies-refresh-all">
             Refresh all threads
           </Button>
         )}
@@ -48,39 +42,38 @@ export function RepliesPanel({ study }: { study: ResearchStudy }) {
         </Hint>
         {refreshing.busy && <><Hint>Refreshing replies…</Hint><AiProgressPanel subject={study.id} /></>}
         <ErrorNote error={refreshing.error} />
-        {view.threads.length === 0 ? (
-          <Hint>Link an existing Reddit thread above to collect replies here, or attach a verifiable link manually below.</Hint>
-        ) : (
-          <div className="stack">
-            {view.threads.map((thread) => (
-              <LinkedThreadCard
-                key={thread.id}
-                study={study}
-                thread={thread}
-                suggestion={thread.clarificationSuggestion ?? view.clarificationSuggestion}
-                busy={refreshing.busy}
-                stopped={stopped}
-                onRefresh={() => void refreshThread(thread.id)}
-                reload={query.reload}
-              />
-            ))}
-          </div>
-        )}
+        <LinkedThreads study={study} view={view} busy={refreshing.busy} stopped={stopped} onRefresh={(id) => void refreshThread(id)} reload={query.reload} />
       </Card>
       <ManualLinkCard study={study} view={view} stopped={stopped} reload={query.reload} />
     </div>
   )
 }
 
-export function LinkedThreadCard({
-  study,
-  thread,
-  suggestion,
-  busy,
-  stopped,
-  onRefresh,
-  reload
-}: {
+function LinkedThreads({ study, view, busy, stopped, onRefresh, reload }: {
+  study: ResearchStudy; view: ResearchRepliesView; busy: boolean; stopped: string | null; onRefresh: (linkedThreadId: Id) => void; reload: () => void
+}) {
+  if (view.threads.length === 0) {
+    return <Hint>Link an existing Reddit thread above to collect replies here, or attach a verifiable link manually below.</Hint>
+  }
+  return (
+    <div className="stack">
+      {view.threads.map((thread) => (
+        <LinkedThreadCard
+          key={thread.id}
+          study={study}
+          thread={thread}
+          suggestion={thread.clarificationSuggestion ?? view.clarificationSuggestion}
+          busy={busy}
+          stopped={stopped}
+          onRefresh={() => onRefresh(thread.id)}
+          reload={reload}
+        />
+      ))}
+    </div>
+  )
+}
+
+interface LinkedThreadCardProps {
   study: ResearchStudy
   thread: ResearchLinkedThreadStatus
   suggestion: string
@@ -89,7 +82,9 @@ export function LinkedThreadCard({
   stopped: string | null
   onRefresh: () => void
   reload: () => void
-}) {
+}
+
+export function LinkedThreadCard({ study, thread, suggestion, busy, stopped, onRefresh, reload }: LinkedThreadCardProps) {
   const stories = usePaging(thread.stories, thread.id)
   return (
     <section className="stack source-row" data-testid="research-reply-thread">
@@ -98,49 +93,22 @@ export function LinkedThreadCard({
         {thread.incompleteLastRead && <Badge tone="warn">Incomplete read</Badge>}
         <span className="muted small"><span>Question version</span> {thread.questionVersion}</span>
         <span className="source-actions">
-          <Button
-            type="button"
-            disabled={busy || !!stopped}
-            onClick={onRefresh}
-            data-testid="research-replies-refresh"
-          >
+          <Button type="button" disabled={busy || !!stopped} onClick={onRefresh} data-testid="research-replies-refresh">
             Refresh replies
           </Button>
         </span>
       </div>
       {stopped && <Hint data-testid="research-replies-refresh-reason">{stopped}</Hint>}
-      <div className="row muted small source-counts" data-testid="research-reply-thread-meta">
-        <span><span>Last verified</span> · {formatTime(thread.verifiedAt)}</span>
-        <span><span>Last successful read</span> · {thread.lastSuccessAt ? formatTime(thread.lastSuccessAt) : <span>Not refreshed yet</span>}</span>
-        <span><span>New replies</span> · {thread.newReplies}</span>
-        <span><span>Stories</span> · {thread.storyCount}</span>
-        <span><span>Unique messages</span> · {thread.activeMessages}</span>
-        {thread.ownMessages > 0 && <span><span>Own messages excluded</span> · {thread.ownMessages}</span>}
-        {thread.deletedMessages > 0 && <span><span>Deleted or unavailable</span> · {thread.deletedMessages}</span>}
-      </div>
+      <ThreadCounts thread={thread} />
       <ResearchAddressLink url={thread.url} />
       <DraftAuthor target={thread.target} />
-      {thread.lastError && (
-        <div data-testid="research-reply-error">
-          <Hint tone="warn"><span>{thread.lastError}</span></Hint>
-        </div>
-      )}
-      {thread.incompleteLastRead && (
-        <Hint tone="warn">Some replies could not be expanded in the last read. Missing replies were not marked deleted.</Hint>
-      )}
+      <ReadProblems thread={thread} />
       {thread.stories.length === 0 ? (
         <Hint>No buyer replies collected from this thread yet.</Hint>
       ) : (
         <ul className="source-list" data-testid="research-reply-stories">
           {stories.visible.map((story) => (
-            <ReplyStoryRow
-              key={story.storyKey}
-              study={study}
-              thread={thread}
-              story={story}
-              suggestion={suggestion}
-              reload={reload}
-            />
+            <ReplyStoryRow key={story.storyKey} study={study} thread={thread} story={story} suggestion={suggestion} reload={reload} />
           ))}
         </ul>
       )}
@@ -149,19 +117,38 @@ export function LinkedThreadCard({
   )
 }
 
-function ClarificationStatus({ draft }: { draft: ResearchClarificationDraft }) {
-  if (draft.rejectedAt) return <Badge tone="warn">Rejected</Badge>
-  if (!draft.authorCurrent || !draft.targetActive || draft.review?.invalidatedAt) return <Badge tone="warn">Review again</Badge>
-  return draft.review ? <Badge tone="good">Reviewed locally</Badge> : <Badge tone="info">Draft</Badge>
+/** When the thread was read and what was found in it. */
+function ThreadCounts({ thread }: { thread: ResearchLinkedThreadStatus }) {
+  return (
+    <div className="row muted small source-counts" data-testid="research-reply-thread-meta">
+      <span><span>Last verified</span> · {formatTime(thread.verifiedAt)}</span>
+      <span><span>Last successful read</span> · {thread.lastSuccessAt ? formatTime(thread.lastSuccessAt) : <span>Not refreshed yet</span>}</span>
+      <span><span>New replies</span> · {thread.newReplies}</span>
+      <span><span>Stories</span> · {thread.storyCount}</span>
+      <span><span>Unique messages</span> · {thread.activeMessages}</span>
+      {thread.ownMessages > 0 && <span><span>Own messages excluded</span> · {thread.ownMessages}</span>}
+      {thread.deletedMessages > 0 && <span><span>Deleted or unavailable</span> · {thread.deletedMessages}</span>}
+    </div>
+  )
 }
 
-function ReplyStoryRow({
-  study,
-  thread,
-  story,
-  suggestion,
-  reload
-}: {
+/** What went wrong in the last read of the thread. */
+function ReadProblems({ thread }: { thread: ResearchLinkedThreadStatus }) {
+  return (
+    <>
+      {thread.lastError && (
+        <div data-testid="research-reply-error">
+          <Hint tone="warn"><span>{thread.lastError}</span></Hint>
+        </div>
+      )}
+      {thread.incompleteLastRead && (
+        <Hint tone="warn">Some replies could not be expanded in the last read. Missing replies were not marked deleted.</Hint>
+      )}
+    </>
+  )
+}
+
+function ReplyStoryRow({ study, thread, story, suggestion, reload }: {
   study: ResearchStudy
   thread: ResearchLinkedThreadStatus
   story: ResearchReplyStory
@@ -188,22 +175,7 @@ function ReplyStoryRow({
       <Disclosure title="Reply context" aside={String(story.context.length)} testId="research-reply-context">
         <div className="stack">
           <ol className="reply-context-list">
-            {story.context.map((msg) => (
-              <li key={msg.id} className={`reply-context-item${msg.isOwn ? ' reply-context-own' : ''}`} data-testid="research-reply-message">
-                <div className="row">
-                  <Badge tone={msg.isOwn ? 'good' : 'info'}>{msg.isOwn ? 'Your message' : 'Buyer reply'}</Badge>
-                  {msg.state === 'deleted' && <Badge tone="warn">Deleted</Badge>}
-                  {msg.state === 'unavailable' && <Badge tone="warn">Unavailable</Badge>}
-                  <span className="muted small">{msg.postedAt ? formatTime(msg.postedAt) : formatTime(msg.firstSeenAt)}</span>
-                  <ResearchAddressLink url={msg.url} />
-                </div>
-                {msg.excerpt ? (
-                  <p translate="no">{msg.excerpt}</p>
-                ) : (
-                  <p className="muted small">{msg.state === 'active' ? 'Open the original for the full reply.' : 'Original text is no longer available.'}</p>
-                )}
-              </li>
-            ))}
+            {story.context.map((message) => <ContextMessage key={message.id} message={message} />)}
           </ol>
           <ClarificationEditor
             key={clarificationEditorKey(story)}
@@ -219,315 +191,22 @@ function ReplyStoryRow({
   )
 }
 
-export function latestClarification(story: ResearchReplyStory) {
-  return story.clarifications.find((draft) => draft.targetMessageId === story.clarifyTargetMessageId)
-}
-
-export function clarificationEditorKey(story: ResearchReplyStory): string {
-  const latest = latestClarification(story)
-  return `${story.evidenceId}:${story.clarifyTargetMessageId ?? ''}:${latest?.id ?? ''}:${latest?.rejectedAt ?? ''}`
-}
-
-export function ClarificationEditor({
-  study,
-  thread,
-  story,
-  suggestion,
-  reload
-}: {
-  study: ResearchStudy
-  thread: ResearchLinkedThreadStatus
-  story: ResearchReplyStory
-  suggestion: string
-  reload: () => void
-}) {
-  const ref = { productId: study.productId, studyId: study.id }
-  const latest = latestClarification(story)
-  const current = latest && !latest.rejectedAt && latest.targetActive ? latest : undefined
-  const [text, setText] = useState(current?.text ?? thread.clarificationSuggestion ?? suggestion)
-  const unchanged = !!current && current.text === text.trim()
-  const saveReason = !text.trim() ? 'Enter a clarification question.' : unchanged ? 'No changes to save.' : null
-  const reviewReason = !current || !unchanged
-    ? 'Save a clarification version before marking it reviewed.'
-    : current.review && !current.review.invalidatedAt ? 'This version is already reviewed locally.' : null
-
-  const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
-    if (operation === 'save') {
-      if (!story.clarifyTargetMessageId) return
-      await call('research.clarifications.save', {
-        ...ref,
-        linkedThreadId: thread.id,
-        targetMessageId: story.clarifyTargetMessageId,
-        expectedDraftId: latest?.id ?? null,
-        text
-      })
-    } else if (operation === 'review' && current) {
-      await call('research.clarifications.review', { ...ref, clarificationId: current.id })
-    } else if (operation === 'reject' && latest) {
-      await call('research.clarifications.reject', { ...ref, clarificationId: latest.id })
-    }
-    reload()
-  })
-
+/** One message of the conversation around a story, the owner's own included. */
+function ContextMessage({ message }: { message: ResearchReplyMessage }) {
   return (
-    <div className="stack reply-clarification" data-testid="research-clarification">
-      <div className="row source-top">
-        <strong>Clarification draft</strong>
-        {current && !unchanged ? <Badge tone="warn">Unsaved edits</Badge> : latest && <ClarificationStatus draft={latest} />}
+    <li className={`reply-context-item${message.isOwn ? ' reply-context-own' : ''}`} data-testid="research-reply-message">
+      <div className="row">
+        <Badge tone={message.isOwn ? 'good' : 'info'}>{message.isOwn ? 'Your message' : 'Buyer reply'}</Badge>
+        {message.state === 'deleted' && <Badge tone="warn">Deleted</Badge>}
+        {message.state === 'unavailable' && <Badge tone="warn">Unavailable</Badge>}
+        <span className="muted small">{message.postedAt ? formatTime(message.postedAt) : formatTime(message.firstSeenAt)}</span>
+        <ResearchAddressLink url={message.url} />
       </div>
-      <Hint>
-        Clarification sending is disabled. Drafts are reviewed locally from the original author account only; automatic replies are disabled.
-      </Hint>
-      {!thread.canClarify ? (
-        <Hint tone="warn">{thread.canClarifyReason}</Hint>
-      ) : !story.clarifyTargetMessageId ? (
-        <Hint tone="warn">No active reply available to clarify.</Hint>
+      {message.excerpt ? (
+        <p translate="no">{message.excerpt}</p>
       ) : (
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (!action.busy && !saveReason) void invoke('save')
-          }}
-        >
-          <div className="muted small">
-            <span>Original author</span> · <strong translate="no">{thread.target.author}</strong>
-            {thread.target.role && <> · <span translate="no">{thread.target.role}</span></>}
-            {' · '}<span translate="no">{thread.target.target}</span>
-          </div>
-          <Field label="Clarification question">
-            <textarea
-              className="input"
-              name="clarificationText"
-              rows={3}
-              maxLength={10000}
-              value={text}
-              disabled={action.busy}
-              data-testid="research-clarification-text"
-              onChange={(event) => setText(event.target.value)}
-            />
-          </Field>
-          <ErrorNote error={action.error} />
-          <div className="row study-form-actions research-draft-actions">
-            {latest && !latest.rejectedAt && (
-              <Button
-                type="button"
-                variant="quiet"
-                disabled={action.busy}
-                onClick={() => void invoke('reject')}
-                data-testid="research-clarification-reject"
-              >
-                Reject draft
-              </Button>
-            )}
-            <Button
-              type="submit"
-              disabled={action.busy || !!saveReason}
-              data-testid="research-clarification-save"
-            >
-              Save clarification version
-            </Button>
-            <Button
-              type="button"
-              disabled={action.busy || !!reviewReason}
-              onClick={() => void invoke('review')}
-              data-testid="research-clarification-review"
-            >
-              Mark reviewed
-            </Button>
-          </div>
-          {saveReason && <Hint>{saveReason}</Hint>}
-          {reviewReason && <Hint>{reviewReason}</Hint>}
-        </form>
+        <p className="muted small">{message.state === 'active' ? 'Open the original for the full reply.' : 'Original text is no longer available.'}</p>
       )}
-      {story.clarifications.length > 0 && (
-        <Disclosure title="Clarification history" aside={String(story.clarifications.length)} testId="research-clarification-history">
-          <ol className="study-history" reversed>
-            {story.clarifications.map((draft) => (
-              <li key={draft.id} value={draft.version} className="stack">
-                <div className="row">
-                  <ClarificationStatus draft={draft} />
-                  <span translate="no">{draft.author.author}</span>
-                  <span className="muted small">{formatTime(draft.createdAt)}</span>
-                </div>
-                <div className="research-draft-copy" translate="no">{draft.text}</div>
-              </li>
-            ))}
-          </ol>
-        </Disclosure>
-      )}
-    </div>
-  )
-}
-
-export function ManualLinkCard({
-  study,
-  view,
-  stopped,
-  reload
-}: {
-  study: ResearchStudy
-  view: ResearchRepliesView
-  /** Why the study starts no new work (paused or ended), or null. */
-  stopped: string | null
-  reload: () => void
-}) {
-  const ref = { productId: study.productId, studyId: study.id }
-  const [channelId, setChannelId] = useState('')
-  const [channelName, setChannelName] = useState('')
-  const [url, setUrl] = useState('')
-  const [summary, setSummary] = useState('')
-  const [quote, setQuote] = useState('')
-  const [region, setRegion] = useState('')
-  const attachReason = stopped ?? (!url.trim() ? 'Enter a verifiable URL.' : !summary.trim() ? 'Enter a summary.' : null)
-  const links = usePaging(view.manualLinks, '')
-
-  const [attach, action] = useAction(async () => {
-    await call('research.replies.attachManualLink', {
-      ...ref,
-      input: {
-        channelId: channelId || null,
-        channel: channelId ? undefined : channelName,
-        url,
-        summary,
-        quote,
-        region
-      }
-    })
-    setUrl('')
-    setSummary('')
-    setQuote('')
-    setRegion('')
-    reload()
-  })
-
-  const selectedChannel = view.manualChannels.find((ch) => ch.id === channelId)
-  return (
-    <Card title="Manual verifiable links">
-      <Hint>
-        For a channel without comment reading, attach a verifiable link manually. Only the summary, one short quote without personal data and the link are stored.
-      </Hint>
-      {view.manualLinks.length > 0 && (
-        <ul className="source-list" data-testid="research-manual-links">
-          {links.visible.map((item) => (
-            <li key={item.id} className="source-row">
-              <div className="row source-top">
-                <Badge tone="info">Link you added</Badge>
-                <strong><EvidenceSummary text={item.summary} /></strong>
-                {item.source === 'unverifiable' && <Badge tone="warn">No longer verifiable</Badge>}
-                {item.channel && <span className="muted small" translate="no">{item.channel}</span>}
-              </div>
-              <ResearchAddressLink url={item.url} />
-            </li>
-          ))}
-        </ul>
-      )}
-      <ShowMore hidden={links.hidden} total={links.total} onMore={links.more} testId="research-manual-links-more" />
-      <form
-        className="stack"
-        data-testid="research-manual-form"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!action.busy && !attachReason) void attach()
-        }}
-      >
-        <fieldset className="search-fields" disabled={action.busy || !!stopped}>
-          <div className="form-row search-pair">
-            <Field label="Channel">
-              <select
-                className="input"
-                name="manualChannel"
-                value={channelId}
-                data-testid="research-manual-channel"
-                onChange={(event) => setChannelId(event.target.value)}
-              >
-                <option value="">Other public source</option>
-                {view.manualChannels.map((ch) => (
-                  <option key={ch.id} value={ch.id} translate="no">
-                    {ch.target} · {ch.account}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {!channelId && (
-              <Field label="Source name (optional)">
-                <input
-                  className="input"
-                  name="manualChannelName"
-                  maxLength={EVIDENCE_LIMITS.channel}
-                  value={channelName}
-                  onChange={(event) => setChannelName(event.target.value)}
-                />
-              </Field>
-            )}
-          </div>
-          {selectedChannel && !selectedChannel.readsComments && (
-            <Hint>This channel does not support automated comment reading; attaching links manually keeps them verifiable.</Hint>
-          )}
-          <Field label="Verifiable URL">
-            <input
-              className="input"
-              name="manualUrl"
-              type="url"
-              required
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="https://…"
-              maxLength={2000}
-              value={url}
-              data-testid="research-manual-url"
-              onChange={(event) => setUrl(event.target.value)}
-            />
-          </Field>
-          <Field label="Summary">
-            <textarea
-              className="input"
-              name="manualSummary"
-              rows={3}
-              required
-              maxLength={EVIDENCE_LIMITS.summary}
-              value={summary}
-              data-testid="research-manual-summary"
-              onChange={(event) => setSummary(event.target.value)}
-            />
-          </Field>
-          <div className="form-row search-pair">
-            <Field label="Key quote (optional)">
-              <input
-                className="input"
-                name="manualQuote"
-                maxLength={EVIDENCE_LIMITS.quote}
-                value={quote}
-                data-testid="research-manual-quote"
-                onChange={(event) => setQuote(event.target.value)}
-              />
-            </Field>
-            <Field label="Region (optional)">
-              <input
-                className="input"
-                name="manualRegion"
-                maxLength={EVIDENCE_LIMITS.region}
-                value={region}
-                data-testid="research-manual-region"
-                onChange={(event) => setRegion(event.target.value)}
-              />
-            </Field>
-          </div>
-        </fieldset>
-        {action.busy && <><Hint>Attaching link…</Hint><AiProgressPanel subject={study.id} /></>}
-        <ErrorNote error={action.error} />
-        <div className="row study-form-actions">
-          <Button
-            type="submit"
-            disabled={action.busy || !!attachReason}
-            data-testid="research-manual-attach"
-          >
-            Attach verifiable link
-          </Button>
-        </div>
-        {attachReason && <Hint>{attachReason}</Hint>}
-      </form>
-    </Card>
+    </li>
   )
 }

@@ -377,6 +377,19 @@ export function readTopics(raw: unknown): FindingTopic[] {
   return topics
 }
 
+/** The address of a picture, given as an address or as an object that holds one; empty when there is none. */
+function pictureUrl(entry: unknown): string {
+  if (typeof entry === 'string') return entry.trim()
+  return isRecord(entry) && typeof entry.url === 'string' ? entry.url.trim() : ''
+}
+
+function pictureAlt(entry: unknown): string {
+  return isRecord(entry) && typeof entry.alt === 'string' ? oneLine(cleanText(entry.alt).replace(ADDRESS, ''), WATCH_IMAGE_ALT_MAX) : ''
+}
+
+/** Whether the address is one a snapshot listed and the application may fetch. */
+const isShownPicture = (url: string, shown: ReadonlySet<string>): boolean => url !== '' && url.length <= WATCH_IMAGE_URL_MAX && url.startsWith('https://') && shown.has(url)
+
 /**
  * The pictures of a post: at most `WATCH_IMAGES_MAX`, each an https address that a snapshot the AI got listed (`shown`), so that an address a page made the AI
  * invent, or one from a comment, is never fetched. A picture is given as an address or as an object with the address and what it shows.
@@ -387,11 +400,10 @@ export function readImages(raw: unknown, shown: ReadonlySet<string>): WatchPictu
   const seen = new Set<string>()
   for (const entry of raw) {
     if (pictures.length >= WATCH_IMAGES_MAX) break
-    const url = typeof entry === 'string' ? entry.trim() : isRecord(entry) && typeof entry.url === 'string' ? entry.url.trim() : ''
-    if (url === '' || url.length > WATCH_IMAGE_URL_MAX || !url.startsWith('https://') || !shown.has(url) || seen.has(url)) continue
+    const url = pictureUrl(entry)
+    if (!isShownPicture(url, shown) || seen.has(url)) continue
     seen.add(url)
-    const alt = isRecord(entry) && typeof entry.alt === 'string' ? oneLine(cleanText(entry.alt).replace(ADDRESS, ''), WATCH_IMAGE_ALT_MAX) : ''
-    pictures.push({ url, alt })
+    pictures.push({ url, alt: pictureAlt(entry) })
   }
   return pictures
 }

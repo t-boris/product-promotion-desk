@@ -59,7 +59,39 @@ export function AccountCheckRows({
   checkError?: string | null
 }) {
   const { places, postsAs, canReject, onlyWatched, cannotCheck, lastCheck } = view
-  const alsoOpensAs = places.length > 0 && (
+  // Somebody else's page that is only watched: nobody acts there, so one plain line stands where the check's rows and its button would be.
+  if (onlyWatched) {
+    return (
+      <>
+        <AlsoOpensAs places={places} />
+        <dt>Account check</dt>
+        <dd className="muted" data-testid="channel-only-watched">
+          {cannotCheck}
+        </dd>
+      </>
+    )
+  }
+  return (
+    <>
+      <AlsoOpensAs places={places} />
+      {postsAs && <PostsAs label={postsAs.label} canReject={canReject} onReject={onReject} rejecting={rejecting} error={error} />}
+      <dt>Last account check</dt>
+      <dd data-testid="channel-account-check" data-passed={lastCheck ? lastCheck.passed : undefined}>
+        <LastCheckResult lastCheck={lastCheck} />
+        <div className="row">
+          <Button variant="ghost" onClick={onCheck} disabled={checking || cannotCheck !== null} title={cannotCheck ?? undefined} aria-busy={checking} data-testid="channel-check-now">
+            {checking ? 'Checking…' : 'Check the account now'}
+          </Button>
+        </div>
+        <ErrorNote error={checkError} />
+      </dd>
+    </>
+  )
+}
+
+function AlsoOpensAs({ places }: { places: ChannelAccountView['places'] }) {
+  if (places.length === 0) return null
+  return (
     <>
       <dt>Also opens as</dt>
       <dd className="small" data-testid="channel-places">
@@ -72,57 +104,36 @@ export function AccountCheckRows({
       </dd>
     </>
   )
-  // Somebody else's page that is only watched: nobody acts there, so one plain line stands where the check's rows and its button would be.
-  if (onlyWatched) {
-    return (
-      <>
-        {alsoOpensAs}
-        <dt>Account check</dt>
-        <dd className="muted" data-testid="channel-only-watched">
-          {cannotCheck}
-        </dd>
-      </>
-    )
-  }
+}
+
+function PostsAs({ label, canReject, onReject, rejecting, error }: { label: string; canReject: boolean; onReject: () => void; rejecting: boolean; error?: string | null }) {
   return (
     <>
-      {alsoOpensAs}
-      {postsAs && (
-        <>
-          <dt>Posts as</dt>
-          <dd data-testid="channel-posts-as">
-            <span className="row">
-              <span data-no-i18n>{postsAs.label}</span>
-              {canReject && <span className="muted" aria-hidden="true">·</span>}
-              {canReject && (
-                <Button variant="quiet" onClick={onReject} disabled={rejecting} data-testid="channel-not-this-identity">
-                  Not this one
-                </Button>
-              )}
-            </span>
-            <ErrorNote error={error} />
-          </dd>
-        </>
-      )}
-      <dt>Last account check</dt>
-      <dd data-testid="channel-account-check" data-passed={lastCheck ? lastCheck.passed : undefined}>
-        {lastCheck ? (
-          <>
-            <Badge tone={lastCheck.passed ? 'good' : 'warn'}>{lastCheck.passed ? 'Passed' : 'Did not pass'}</Badge> <span className="muted">{formatTime(lastCheck.at)}</span>
-            <div className="small" data-testid="channel-account-check-result">
-              {lastCheck.result}
-            </div>
-          </>
-        ) : (
-          <span className="muted">Not checked yet</span>
-        )}
-        <div className="row">
-          <Button variant="ghost" onClick={onCheck} disabled={checking || cannotCheck !== null} title={cannotCheck ?? undefined} aria-busy={checking} data-testid="channel-check-now">
-            {checking ? 'Checking…' : 'Check the account now'}
-          </Button>
-        </div>
-        <ErrorNote error={checkError} />
+      <dt>Posts as</dt>
+      <dd data-testid="channel-posts-as">
+        <span className="row">
+          <span data-no-i18n>{label}</span>
+          {canReject && <span className="muted" aria-hidden="true">·</span>}
+          {canReject && (
+            <Button variant="quiet" onClick={onReject} disabled={rejecting} data-testid="channel-not-this-identity">
+              Not this one
+            </Button>
+          )}
+        </span>
+        <ErrorNote error={error} />
       </dd>
+    </>
+  )
+}
+
+function LastCheckResult({ lastCheck }: { lastCheck: ChannelAccountView['lastCheck'] }) {
+  if (!lastCheck) return <span className="muted">Not checked yet</span>
+  return (
+    <>
+      <Badge tone={lastCheck.passed ? 'good' : 'warn'}>{lastCheck.passed ? 'Passed' : 'Did not pass'}</Badge> <span className="muted">{formatTime(lastCheck.at)}</span>
+      <div className="small" data-testid="channel-account-check-result">
+        {lastCheck.result}
+      </div>
     </>
   )
 }

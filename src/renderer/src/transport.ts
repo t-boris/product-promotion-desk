@@ -52,6 +52,35 @@ function webToken(): string {
   }
 }
 
+/** Gives an event of the stream, as it was sent, to every handler. */
+function handOut(data: string, handlers: Set<(event: ApiEvent) => void>): void {
+  const event = jsonOrUndefined(data) as ApiEvent | undefined
+  if (event === undefined) {
+    noteProblem('window', 'An event of the core could not be read')
+    return
+  }
+  for (const h of handlers) {
+    try {
+      h(event)
+    } catch (error) {
+      // One part of the screen that fails must not keep the event from the others.
+      noteProblem('window', `A part of the screen failed on the event "${event.type}"`, error)
+    }
+  }
+}
+
+async function post(method: ApiMethod, args: unknown, token: string): Promise<Response> {
+  try {
+    return await fetch(`/api/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [WEB_TOKEN_HEADER]: token },
+      body: JSON.stringify({ args: args ?? null })
+    })
+  } catch {
+    throw new ApiError('offline', 'The application is not reachable.')
+  }
+}
+
 /** Loopback web mode: same API over HTTP, events over Server-Sent Events (DEC-006). */
 function httpTransport(): Transport {
   const token = webToken()
@@ -61,35 +90,12 @@ function httpTransport(): Transport {
   const ensureSource = (): void => {
     if (source) return
     source = new EventSource(`/events?token=${encodeURIComponent(token)}`)
-    source.onmessage = (message) => {
-      const event = jsonOrUndefined(message.data as string) as ApiEvent | undefined
-      if (event === undefined) {
-        noteProblem('window', 'An event of the core could not be read')
-        return
-      }
-      for (const h of handlers) {
-        try {
-          h(event)
-        } catch (error) {
-          // One part of the screen that fails must not keep the event from the others.
-          noteProblem('window', `A part of the screen failed on the event "${event.type}"`, error)
-        }
-      }
-    }
+    source.onmessage = (message) => handOut(message.data as string, handlers)
   }
 
   return {
     async invoke<M extends ApiMethod>(method: M, args: ApiArgs<M>): Promise<ApiResult<M>> {
-      let response: Response
-      try {
-        response = await fetch(`/api/${method}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', [WEB_TOKEN_HEADER]: token },
-          body: JSON.stringify({ args: args ?? null })
-        })
-      } catch {
-        throw new ApiError('offline', 'The application is not reachable.')
-      }
+      const response = await post(method, args, token)
       return unwrap<M>((await response.json()) as Envelope)
     },
     subscribe(handler) {

@@ -6,7 +6,7 @@
 //
 //  - A mission exists only for a gate grant (`GateGrant` comes from `SendGate.authorize` and nowhere else) and only for the attempt the
 //    flow has reserved. There is no other caller.
-//  - The AI never holds a ticket. The authority below asks the gate for a fresh single-use ticket at the moment of the submit (a renewal
+//  - The AI never holds a ticket. The authority (mission-authority.ts) asks the gate for a fresh single-use ticket at the moment of the submit (a renewal
 //    re-checks the approval, the limits, the owner's hold on the browser...), checks that the ticket is bound to exactly the
 //    content the mission will type, this account and this destination, hands it to the one submit step, and revokes it when the step ends.
 //    It never gives a second ticket after the press.
@@ -17,7 +17,6 @@
 //    then used a sign-in or sign-out page of the session (`identityEpoch` moved) the check is out of date: the mission is refused every step that
 //    writes, and when it ends without a press the application reads the sign-in again and says what is true. Nothing is submitted.
 
-import { renderForPlatform } from '../../shared/post-format'
 import type { LocationOutcome } from '../../shared/post-location'
 import { isVideoMime, type Comment, type Discussion } from '../../shared/types'
 import type { Core } from '../core'
@@ -25,9 +24,9 @@ import { TakeoverError, type Connector, type ConnectorContext, type LoginState, 
 import { EXTENSION_BY_MIME } from './attachments'
 import { chooseExecutor, scheduledByOwner, sendWays, type Executor } from './send-ways'
 import { stillSendingWords } from '../browser-agent/post-sending'
-import type { AccountCheckStop, ApprovedContent, ApprovedFile, LeaseResult, PostAuthority, PostMissionOutcome, PostMissionRequest, SubmitLease } from '../browser-agent/post-submit'
+import type { AccountCheckStop, ApprovedContent, ApprovedFile, PostMissionOutcome, PostMissionRequest, PostMissionService } from '../browser-agent/post-submit'
 import type { GateGrant, SendGate } from './gate'
-import { contentHash } from './hash'
+import { MissionAuthority, MissionContentError, type SessionWatch } from './mission-authority'
 import type { FlowStore } from './store'
 import { errorMessage, normalizeIdentity } from './util'
 
@@ -43,10 +42,13 @@ export const READ_BACK_DELAY_MS = 2000
  */
 const VIDEO_NOT_FOUND = ' A video can take a few minutes to appear, and a site may show it only under its video or Reels tab, where the application does not look: it checks again by itself, and you can look at the page and say whether it was published.'
 
+const videoHint = (request: PublishRequest): string => (request.attachments.some((a) => isVideoMime(a.mime)) ? VIDEO_NOT_FOUND : '')
+
 /** What the mission service refuses with before anything was started: the AI browser cannot be used right now, and nothing happened. */
 const NOT_STARTED_CODES = ['agent_running', 'no_engine', 'engine_cannot_drive', 'engine_unavailable', 'no_agent_bridge']
 
 export type { Executor }
+export { MissionAuthority, MissionContentError, type SessionWatch }
 
 /**
  * The answer of a mission, in the shape the send flow settles:
@@ -74,14 +76,6 @@ function withPlace(result: MissionResult, content: ApprovedContent, outcome: Pos
   return { ...result, location }
 }
 
-/** What the authority says when the owner used a sign-in or sign-out page of the session after the sign-in was checked. */
-const SESSION_DOUBT = 'A sign-in or sign-out page was used in the account\'s browser after the sign-in was checked, so it is not known who is signed in.'
-
-/** Whether the owner did something in the account's session since the sign-in was checked (a number that moved: `BrowserSession.identityEpoch`). */
-export interface SessionWatch {
-  moved(): boolean
-}
-
 /** The longest piece of free text (the AI's reason, a site's warning) that goes next to an error. */
 const NOTE_MAX = 300
 const bounded = (text: string, max = NOTE_MAX): string => {
@@ -96,7 +90,6 @@ const HOST_ALIASES: readonly (readonly string[])[] = [
   ['facebook.com', 'fb.com']
 ]
 
-/** The hosts a mission may work on: the platform of the destination and of the channel, without the decoration of one of its sub-domains. */
 /**
  * How a send ends when the account check stopped its mission (DEC-105). A sign-in the saved password could not make, or a human check, is a failure like a
  * connector's, so the account waits for the owner; the wrong identity is a hold: nothing was sent, the approval is kept, and Send tries again once the
@@ -107,111 +100,19 @@ function checkStopped(stop: AccountCheckStop): MissionResult {
   return { status: 'not_started', error: stop.message }
 }
 
+/** The hosts a mission may work on: the platform of the destination and of the channel, without the decoration of one of its sub-domains. */
 export function missionHosts(...urls: string[]): string[] {
   const hosts = new Set<string>()
-  for (const url of urls) {
-    // An address that is not one adds no host.
-    const host = URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/^(?:www|old|new|m|mobile|np)\./, '') : ''
-    if (!host) continue
+  // An address that is not one adds no host.
+  for (const host of urls.map(siteHost).filter(Boolean)) {
     hosts.add(host)
     for (const alias of HOST_ALIASES.filter((group) => group.includes(host)).flat()) hosts.add(alias)
   }
   return [...hosts]
 }
 
-/** The content a mission was given is not the approved draft as its platform shows it: a programming error, refused before any step. */
-export class MissionContentError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'MissionContentError'
-  }
-}
-
-/**
- * The authority one mission is given. It is built for one grant and one attempt, from the content the mission will type, and it is the
- * only holder of a ticket: the toolbox sees a lease on one for the length of one submit step.
- */
-export class MissionAuthority implements PostAuthority {
-  committed = false
-  sealed = false
-  readonly content: ApprovedContent
-  private readonly typedHash: string
-  private readonly watch: SessionWatch
-
-  /**
-   * `typed` is what the mission will put into the form. Two things bind it. The ticket the gate gives is bound to the hash of the APPROVED
-   * DRAFT (what the owner saw and approved: a post written in the post editor is hashed as its Markdown source, with its markup), so the
-   * ticket is checked against that hash, computed here with the same function the gate and the approval use. And what the mission types must
-   * be exactly what the application renders from that draft for this platform (the preview, the check and the send use the same function),
-   * so a mission that was handed anything else is refused here, before it can press anything.
-   */
-  constructor(
-    private readonly core: Core,
-    private readonly gate: Pick<SendGate, 'renewTicket'>,
-    private readonly grant: GateGrant,
-    content: ApprovedContent,
-    typed: { attachments: PublishRequest['attachments'] },
-    private readonly automatic: boolean,
-    watch: SessionWatch = { moved: () => false }
-  ) {
-    this.watch = watch
-    const shown = renderForPlatform(grant.draft, grant.channel.platform)
-    const same = shown.title === content.title && shown.text === content.text && shown.link === content.link && JSON.stringify(shown.attachments) === JSON.stringify(typed.attachments)
-    // The flair and the topic are not rendered into the text: they are compared with the draft's own.
-    if (!same || (content.flair ?? null) !== (grant.draft.flair ?? null) || (content.topicTag ?? null) !== (grant.draft.topicTag ?? null)) throw new MissionContentError('What the mission would type is not what was approved for this platform. Nothing was submitted.')
-    // A copy nobody can change afterwards: what the mission types is what was checked above, and the ticket must be bound to the approved draft.
-    this.content = Object.freeze({ ...content })
-    this.typedHash = contentHash(grant.draft, grant.account, content.destination, grant.channel.platform)
-  }
-
-  seal(): void {
-    this.sealed = true
-  }
-
-  /** The owner used a sign-in or sign-out page of the session since the sign-in was checked. Once seen, it stays seen: the check does not become current again. */
-  get sessionMoved(): boolean {
-    if (!this.moved && this.watch.moved()) this.moved = true
-    return this.moved
-  }
-
-  private moved = false
-
-  async lease<T>(use: (lease: SubmitLease) => Promise<T>): Promise<LeaseResult<T>> {
-    if (this.sealed) return { ok: false, reason: 'The mission is over; nothing is submitted any more.' }
-    if (this.committed) return { ok: false, reason: 'The control was already pressed; nothing more is submitted in this mission.' }
-    if (this.sessionMoved) return { ok: false, reason: SESSION_DOUBT }
-    // A fresh ticket for the attempt that is running, after the gate has looked at everything that can change meanwhile.
-    const renewal = this.gate.renewTicket(this.grant, this.automatic)
-    if (!renewal.allowed) return { ok: false, reason: renewal.reasons.join(' ') }
-    const ticket = renewal.ticket
-    try {
-      // The ticket must be for exactly this content, account and destination. One for anything else is thrown away unused.
-      this.core.tickets.assertValid(ticket, { accountId: this.grant.account.id, destination: this.content.destination, contentHash: this.typedHash })
-    } catch (error) {
-      this.core.tickets.revoke(ticket)
-      return { ok: false, reason: `The send ticket is not for this content: ${errorMessage(error)}` }
-    }
-    const lease: SubmitLease = {
-      ticket,
-      commit: () => {
-        // The last word before a press: a mission that was ended meanwhile (Stop, the engine, the time) presses nothing, however far this step got.
-        if (this.sealed) throw new Error('The mission is over; nothing is pressed.')
-        if (this.committed) throw new Error('The control was already pressed.')
-        if (this.sessionMoved) throw new Error(SESSION_DOUBT)
-        this.committed = true
-      },
-      release: () => {
-        this.committed = false
-      }
-    }
-    try {
-      return { ok: true, value: await use(lease) }
-    } finally {
-      // Single use: whatever happened, this ticket opens nothing from here on.
-      this.core.tickets.revoke(ticket)
-    }
-  }
-}
+/** The host of an address without the decoration of a sub-domain of the same site; empty when it is not an address. */
+const siteHost = (url: string): string => (URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/^(?:www|old|new|m|mobile|np)\./, '') : '')
 
 /**
  * The files of the approved post as the mission is given them: each by a name the application chose ("picture-1.png", "video-1.mp4", numbered
@@ -225,6 +126,73 @@ export function approvedFilesOf(attachments: PublishRequest['attachments']): App
     counts[kind] += 1
     return { name: `${kind}-${counts[kind]}${EXTENSION_BY_MIME[a.mime] ?? ''}`, path: a.path, sha256: a.sha256 }
   })
+}
+
+/** What the mission will type, from the request the gate granted. */
+function approvedContentOf(request: PublishRequest): ApprovedContent {
+  return {
+    kind: request.kind,
+    title: request.title,
+    text: request.text,
+    link: request.link,
+    destination: request.destination,
+    attachments: approvedFilesOf(request.attachments),
+    flair: request.flair ?? null,
+    topicTag: request.topicTag ?? null,
+    location: request.kind === 'post' ? (request.location?.name ?? null) : null
+  }
+}
+
+/** The account's connector and the context it works in. */
+interface ConnectorPair {
+  connector: Connector
+  ctx: ConnectorContext
+}
+
+/** One reserved attempt to send: what the gate granted, the way to the site, and when the attempt began. */
+interface SendAttempt {
+  pair: ConnectorPair
+  grant: GateGrant
+  attemptedAt: string
+}
+
+/** How a mission that started ended: its outcome, or the error it died of. */
+interface MissionEnd {
+  outcome: PostMissionOutcome | null
+  crash: string | null
+}
+
+const aiSays = (reason: string): string => `The AI says: ${bounded(reason)}`
+
+const NOTHING_SUBMITTED = 'Nothing was submitted.'
+
+/** What the application itself saw on the page that kept the post from being published, or null. */
+function stoppedByPage(outcome: PostMissionOutcome): MissionResult | null {
+  if (outcome.humanCheck) return { status: 'failed', auth: 'captcha', error: `CAPTCHA required: the site showed a human check. ${NOTHING_SUBMITTED}`, note: `The page shows: ${bounded(outcome.humanCheck, 160)}` }
+  if (outcome.warning) return { status: 'failed', error: `The site shows a warning, so nothing was published. ${NOTHING_SUBMITTED}`, note: `The site says: "${bounded(outcome.warning)}"` }
+  // The application's own finding, not the AI's words: the form asks for something the approved post does not have (a flair), so the site would have refused it.
+  if (outcome.required) return { status: 'failed', error: `The form requires "${bounded(outcome.required, 80)}", which this post does not answer, so the site would have refused it. ${NOTHING_SUBMITTED} Choose it in the post (a flair is a line of its own in the editor), approve the post again and send it.` }
+  return null
+}
+
+/** How a mission that met nothing on the page came to end without a press. */
+function endedUnpressed(outcome: PostMissionOutcome): MissionResult {
+  if (outcome.ended === 'stopped') return { status: 'failed', error: `You stopped the AI before it published. ${NOTHING_SUBMITTED}` }
+  // The application's own finding too: the post has a topic and the form did not take it. The post is never published without a part of what was approved.
+  if (outcome.topic) return { status: 'failed', error: `The topic of the post could not be put into the form: ${outcome.topic} ${NOTHING_SUBMITTED} To publish it without a topic, empty the “Topic” line of the post, approve it again and send it.` }
+  if (outcome.ended === 'timeout') return { status: 'failed', error: `The AI did not finish in time. ${NOTHING_SUBMITTED}` }
+  if (outcome.ended === 'error') return { status: 'failed', error: `The AI stopped because of an error (${outcome.error ?? 'unknown error'}). ${NOTHING_SUBMITTED}` }
+  const reason = outcome.reported?.reason
+  return reason ? { status: 'failed', error: `The AI could not publish. ${NOTHING_SUBMITTED}`, note: aiSays(reason) } : { status: 'failed', error: `The AI ended without publishing. ${NOTHING_SUBMITTED}` }
+}
+
+/**
+ * Whether the application can look for the publication on the site. Not in a channel the app does not read (DEC-034), and not for the owner's own answer from a
+ * post of the Feed: it is made on a page the application cannot read, whatever the channel's connector can do.
+ * A connector that finds the account's own posts without reading the channel (Reddit, from the account's profile) does look.
+ */
+function canLookFor(grant: GateGrant, connector: Connector): boolean {
+  return (grant.channel.reads || connector.findsOwnPosts?.(grant.channel) === true) && grant.opportunity.findingId === null
 }
 
 export class MissionPublisher {
@@ -247,66 +215,83 @@ export class MissionPublisher {
   }
 
   /** One mission for one reserved attempt, and the application's own reading of the site afterwards. Never throws for what it can name. */
-  async publish(pair: { connector: Connector; ctx: ConnectorContext }, grant: GateGrant, attemptedAt: string, automatic: boolean): Promise<MissionResult> {
+  async publish(pair: ConnectorPair, grant: GateGrant, attemptedAt: string, automatic: boolean): Promise<MissionResult> {
     const missions = this.core.services.postMissions
     if (!missions) return { status: 'not_started', error: 'The AI browser is not available in this build.' }
-    const { connector, ctx } = pair
 
-    // The session first: a CAPTCHA or another identity is a definite failure that suspends the account, as for a connector. A signed-out account is the
-    // mission's account check's to put right with the saved password (DEC-105): its stop is the failure when it cannot. What the owner does in the session
-    // from here on is counted from before this check, so a sign-out during it is not missed.
-    const session = ctx.session
+    // What the owner does in the session from here on is counted from before the check of the sign-in, so a sign-out during it is not missed.
+    const session = pair.ctx.session
     const checkedAt = session.identityEpoch()
+    const refusal = await this.refusedBySignIn(pair, grant)
+    if (refusal) return refusal
+
+    const authority = this.authorityFor(grant, automatic, { moved: () => session.identityEpoch() !== checkedAt })
+    if (!(authority instanceof MissionAuthority)) return authority
+    const end = await this.runMission(missions, grant, authority)
+    if ('status' in end) return end
+
+    const { outcome } = end
+    // The account check stopped the mission before the AI was given the post (DEC-105): nothing was pressed, and its words say why.
+    if (!authority.committed && outcome?.accountCheck) return checkStopped(outcome.accountCheck)
+    const result = await this.resultOf({ pair, grant, attemptedAt }, authority, end)
+    this.logSteps(result, outcome, grant)
+    return result
+  }
+
+  /**
+   * The session first: a CAPTCHA or another identity is a definite failure that suspends the account, as for a connector. A signed-out account is the
+   * mission's account check's to put right with the saved password (DEC-105): its stop is the failure when it cannot. Null when the mission may start.
+   */
+  private async refusedBySignIn({ connector, ctx }: ConnectorPair, grant: GateGrant): Promise<MissionResult | null> {
     try {
       const state = await connector.checkLogin(ctx)
-      const refusal = state.loggedIn || state.captcha ? this.signInProblem(state, grant) : null
-      if (refusal) return refusal
-      if (!state.loggedIn && !state.captcha) this.core.log.info('send', 'The account is signed out on the site: the account check of the AI browser signs it in with its saved password first.', grant.channel.id)
+      if (state.loggedIn || state.captcha) return this.signInProblem(state, grant)
+      this.core.log.info('send', 'The account is signed out on the site: the account check of the AI browser signs it in with its saved password first.', grant.channel.id)
     } catch (error) {
       if (error instanceof TakeoverError) return { status: 'not_started', error: 'The account browser is under your control. Hand it back so the application can send.' }
       // The check itself failed (the site did not answer): the mission looks at the page anyway and the gate re-checks at the submit.
       this.core.log.warn('send', `Could not check the login before the AI browser started: ${errorMessage(error)}`, grant.channel.id)
     }
+    return null
+  }
 
+  /** The authority of this mission, or the refusal when what it would type is not the approved draft. */
+  private authorityFor(grant: GateGrant, automatic: boolean, watch: SessionWatch): MissionAuthority | MissionResult {
     const request = grant.request
     // The place is not part of what was approved (it is read from the settings at the send, DEC-002), so the authority does not compare it with the draft.
-    const content: ApprovedContent = {
-      kind: request.kind,
-      title: request.title,
-      text: request.text,
-      link: request.link,
-      destination: request.destination,
-      attachments: approvedFilesOf(request.attachments),
-      flair: request.flair ?? null,
-      topicTag: request.topicTag ?? null,
-      location: request.kind === 'post' ? (request.location?.name ?? null) : null
-    }
-    let authority: MissionAuthority
+    const content = approvedContentOf(request)
     try {
-      authority = new MissionAuthority(this.core, this.gate, grant, content, { attachments: request.attachments }, automatic, { moved: () => session.identityEpoch() !== checkedAt })
+      return new MissionAuthority(this.core, this.gate, grant, content, { attachments: request.attachments, automatic, watch })
     } catch (error) {
       if (error instanceof MissionContentError) return { status: 'not_started', error: error.message }
       throw error
     }
-    let outcome: PostMissionOutcome | null = null
-    let crash: string | null = null
+  }
+
+  /** Runs the mission to its end. A `MissionResult` only when the AI browser could not be used at all and nothing was pressed. */
+  private async runMission(missions: PostMissionService, grant: GateGrant, authority: MissionAuthority): Promise<MissionEnd | MissionResult> {
     try {
-      outcome = await missions.run(this.missionRequest(grant, authority))
+      return { outcome: await missions.run(this.missionRequest(grant, authority)), crash: null }
     } catch (error) {
       if (!authority.committed && error && typeof error === 'object' && 'code' in error && NOT_STARTED_CODES.includes(String((error as { code: unknown }).code))) {
         return { status: 'not_started', error: `The AI browser could not start: ${errorMessage(error)}` }
       }
-      crash = errorMessage(error)
+      return { outcome: null, crash: errorMessage(error) }
     }
+  }
 
-    // The account check stopped the mission before the AI was given the post (DEC-105): nothing was pressed, and its words say why.
-    if (!authority.committed && outcome?.accountCheck) return checkStopped(outcome.accountCheck)
-    // The authority's word decides whether the control was pressed. The AI's report is a note and is only ever shown.
-    const result = !authority.committed ? (authority.sessionMoved ? await this.afterSessionChange(pair, grant) : this.notSubmitted(outcome, crash)) : withPlace(await this.readBack(pair, grant, attemptedAt, outcome, crash), content, outcome)
-    // A publication that did not go through (it failed, was stopped, or is not known) leaves what the AI did in the log, in one event: the run keeps one line, and
-    // a refusal without the steps before it does not say what the AI tried. Labels, addresses and the application's own sentences only (see `StepTrace`).
+  /**
+   * A publication that did not go through (it failed, was stopped, or is not known) leaves what the AI did in the log, in one event: the run keeps one line, and
+   * a refusal without the steps before it does not say what the AI tried. Labels, addresses and the application's own sentences only (see `StepTrace`).
+   */
+  private logSteps(result: MissionResult, outcome: PostMissionOutcome | null, grant: GateGrant): void {
     if ((result.status === 'failed' || result.status === 'unknown') && outcome?.steps) this.core.log.warn('send', outcome.steps, grant.channel.id)
-    return result
+  }
+
+  /** The authority's word decides whether the control was pressed. The AI's report is a note and is only ever shown. */
+  private async resultOf(attempt: SendAttempt, authority: MissionAuthority, end: MissionEnd): Promise<MissionResult> {
+    if (authority.committed) return withPlace(await this.readBack(attempt, end), authority.content, end.outcome)
+    return authority.sessionMoved ? this.afterSessionChange(attempt.pair, attempt.grant) : this.notSubmitted(end)
   }
 
   /**
@@ -331,7 +316,7 @@ export class MissionPublisher {
    * account is suspended, or the owner is told whose account it is), and the same account ends as "not started", with the approval kept: press
    * Send again.
    */
-  private async afterSessionChange(pair: { connector: Connector; ctx: ConnectorContext }, grant: GateGrant): Promise<MissionResult> {
+  private async afterSessionChange(pair: ConnectorPair, grant: GateGrant): Promise<MissionResult> {
     const why = "A sign-in or sign-out page was used in the account's browser while the AI worked. Nothing was submitted."
     try {
       const refusal = this.signInProblem(await pair.connector.checkLogin(pair.ctx), grant, why)
@@ -371,20 +356,9 @@ export class MissionPublisher {
    * site said travels apart, as a bounded `note`, for the owner to read and never for the log. Only what the application itself saw on
    * the page (a human check) makes the flow check the session; the AI's own words are shown and never classified.
    */
-  private notSubmitted(outcome: PostMissionOutcome | null, crash: string | null): MissionResult {
-    const none = 'Nothing was submitted.'
-    if (outcome?.humanCheck) return { status: 'failed', auth: 'captcha', error: `CAPTCHA required: the site showed a human check. ${none}`, note: `The page shows: ${bounded(outcome.humanCheck, 160)}` }
-    if (outcome?.warning) return { status: 'failed', error: `The site shows a warning, so nothing was published. ${none}`, note: `The site says: "${bounded(outcome.warning)}"` }
-    // The application's own finding, not the AI's words: the form asks for something the approved post does not have (a flair), so the site would have refused it.
-    if (outcome?.required) return { status: 'failed', error: `The form requires "${bounded(outcome.required, 80)}", which this post does not answer, so the site would have refused it. ${none} Choose it in the post (a flair is a line of its own in the editor), approve the post again and send it.` }
-    if (!outcome) return { status: 'failed', error: `The AI browser stopped with an error. ${none} ${crash ?? ''}`.trim() }
-    if (outcome.ended === 'stopped') return { status: 'failed', error: `You stopped the AI before it published. ${none}` }
-    // The application's own finding too: the post has a topic and the form did not take it. The post is never published without a part of what was approved.
-    if (outcome.topic) return { status: 'failed', error: `The topic of the post could not be put into the form: ${outcome.topic} ${none} To publish it without a topic, empty the “Topic” line of the post, approve it again and send it.` }
-    if (outcome.ended === 'timeout') return { status: 'failed', error: `The AI did not finish in time. ${none}` }
-    if (outcome.ended === 'error') return { status: 'failed', error: `The AI stopped because of an error (${outcome.error ?? 'unknown error'}). ${none}` }
-    const reason = outcome.reported?.reason
-    return reason ? { status: 'failed', error: `The AI could not publish. ${none}`, note: `The AI says: ${bounded(reason)}` } : { status: 'failed', error: `The AI ended without publishing. ${none}` }
+  private notSubmitted({ outcome, crash }: MissionEnd): MissionResult {
+    if (!outcome) return { status: 'failed', error: `The AI browser stopped with an error. ${NOTHING_SUBMITTED} ${crash ?? ''}`.trim() }
+    return stoppedByPage(outcome) ?? endedUnpressed(outcome)
   }
 
   /**
@@ -392,47 +366,38 @@ export class MissionPublisher {
    * the account's own publications, matched on destination and text and created after this attempt began, and not one that belongs to
    * another confirmed send. Not found, or a site that cannot be read back: unknown, which blocks a resend.
    */
-  private async readBack(pair: { connector: Connector; ctx: ConnectorContext }, grant: GateGrant, attemptedAt: string, outcome: PostMissionOutcome | null, crash: string | null): Promise<MissionResult> {
-    const { connector, ctx } = pair
+  private async readBack(attempt: SendAttempt, { outcome, crash }: MissionEnd): Promise<MissionResult> {
     const pressed = crash ? `The AI browser pressed the control and then stopped with an error (${crash}).` : 'The AI browser pressed the control.'
-    const request = { ...grant.request, attemptedAt }
-    const note = outcome?.reported ? `The AI says: ${bounded(outcome.reported.reason)}` : undefined
+    const note = outcome?.reported ? aiSays(outcome.reported.reason) : undefined
+    const unknown = (error: string): MissionResult => ({ status: 'unknown', error, note })
     // The site was still sending when the wait ended, and its page was left open to finish: nothing is looked for yet, because the post is not out
     // yet. The check of unknown results that runs every few minutes looks for it later.
-    if (outcome?.sending?.state === 'still_sending') return { status: 'unknown', error: stillSendingWords(outcome.sending.boundMs), note }
-    // A channel the app does not read cannot be read back (DEC-034): say so, and leave the finding to the owner, who looks at the page. The same for the owner's
-    // own answer from a post of the Feed: it is made on a page the application cannot read, whatever the channel's connector can do.
-    // A connector that finds the account's own posts without reading the channel (Reddit, from the account's profile) does look.
-    const canLook = grant.channel.reads || connector.findsOwnPosts?.(grant.channel) === true
-    if (!canLook || grant.opportunity.findingId !== null) {
-      return {
-        status: 'unknown',
-        error: `${pressed} The app does not read this channel, so it cannot check that the post is up. Look at the page and tell the app whether it was published.`,
-        note
-      }
+    if (outcome?.sending?.state === 'still_sending') return unknown(stillSendingWords(outcome.sending.boundMs))
+    // What cannot be read back is said so, and the finding is left to the owner, who looks at the page.
+    if (!canLookFor(attempt.grant, attempt.pair.connector)) {
+      return unknown(`${pressed} The app does not read this channel, so it cannot check that the post is up. Look at the page and tell the app whether it was published.`)
     }
-    let ref: PublishedRef | null = null
+    let ref: PublishedRef | null
     try {
-      for (let attempt = 0; attempt < READ_BACK_TRIES && !ref; attempt++) {
-        if (attempt > 0) await this.core.sleep(READ_BACK_DELAY_MS)
-        ref = await connector.findPublished(ctx, request)
-        // A match that belongs to another confirmed send of this account is that other publication, not this one.
-        if (ref?.externalId && this.store.externalIdUsed(ref.externalId, grant.account.id, grant.actionId)) ref = null
-      }
+      ref = await this.findPublication(attempt)
     } catch (error) {
       // The AI's own words are kept here as well: when the page could not be read they are the only account of what the press did.
-      return {
-        status: 'unknown',
-        error: `${pressed} The application could not check that the text is on the site (${errorMessage(error)}), so it is not known whether it was published.`,
-        note
-      }
+      return unknown(`${pressed} The application could not check that the text is on the site (${errorMessage(error)}), so it is not known whether it was published.`)
     }
     if (ref) return { status: 'confirmed', url: ref.url, externalId: ref.externalId }
-    return {
-      status: 'unknown',
-      error: `${pressed} The application did not find the text on the site afterwards, so it is not known whether it was published.${request.attachments.some((a) => isVideoMime(a.mime)) ? VIDEO_NOT_FOUND : ''}`,
-      note
+    return unknown(`${pressed} The application did not find the text on the site afterwards, so it is not known whether it was published.${videoHint(attempt.grant.request)}`)
+  }
+
+  /** Looks for the publication a few times: a site shows it a moment later. */
+  private async findPublication({ pair, grant, attemptedAt }: SendAttempt): Promise<PublishedRef | null> {
+    const request = { ...grant.request, attemptedAt }
+    for (let attempt = 0; attempt < READ_BACK_TRIES; attempt++) {
+      if (attempt > 0) await this.core.sleep(READ_BACK_DELAY_MS)
+      const ref = await pair.connector.findPublished(pair.ctx, request)
+      // A match that belongs to another confirmed send of this account is that other publication, not this one.
+      if (ref && !(ref.externalId && this.store.externalIdUsed(ref.externalId, grant.account.id, grant.actionId))) return ref
     }
+    return null
   }
 }
 

@@ -76,6 +76,8 @@ interface CycleResult {
   retryAt?: string
 }
 
+const failedCycle = (error: string): CycleResult => ({ run: { status: 'failed', summary: error }, verdict: 'failed', error })
+
 interface Inflight {
   /** Set when the run timed out: it no longer counts as active but still blocks a second run of the channel. */
   timedOut: boolean
@@ -265,14 +267,7 @@ export class Scheduler {
     const entry: Inflight = { timedOut: false, done: Promise.resolve() }
     this.inflight.set(channel.id, entry)
     entry.done = this.execute(channel, entry)
-      .catch((error: unknown) => {
-        try {
-          this.core.log.error('scheduler', `Run bookkeeping for ${channel.target} failed: ${message(error)}`, channel.id)
-        } catch (logError) {
-          // Database already closed during shutdown: the console is what is left.
-          noteProblem('scheduler', `Run bookkeeping for ${channel.target} failed (${message(error)}), and the log did not take it`, logError)
-        }
-      })
+      .catch((error: unknown) => this.logBookkeepingFailure(channel, error))
       .finally(() => {
         if (this.inflight.get(channel.id) === entry) this.inflight.delete(channel.id)
         this.onChange()
@@ -280,19 +275,27 @@ export class Scheduler {
     this.onChange()
   }
 
+  private logBookkeepingFailure(channel: Channel, error: unknown): void {
+    try {
+      this.core.log.error('scheduler', `Run bookkeeping for ${channel.target} failed: ${message(error)}`, channel.id)
+    } catch (logError) {
+      // Database already closed during shutdown: the console is what is left.
+      noteProblem('scheduler', `Run bookkeeping for ${channel.target} failed (${message(error)}), and the log did not take it`, logError)
+    }
+  }
+
   private async execute(channel: Channel, entry: Inflight): Promise<void> {
     let cycleDone: Promise<unknown> = Promise.resolve()
-    let result: CycleResult = { run: { status: 'failed', summary: 'The run did not complete' }, verdict: 'failed', error: 'The run did not complete' }
+    let result = failedCycle('The run did not complete')
 
     await this.core.runs.track('monitor', { channelId: channel.id, productId: channel.productId }, async () => {
       const cycle = this.cycle(channel)
       cycleDone = cycle
       // A look at a channel in the browser may take as long as the AI's own limit (DEC-042): the cycle is not cut short before that.
       const limit = channel.watchedInBrowser ? Math.max(this.options.runTimeoutMs, WATCH_TIMEOUT_MS + WATCH_CYCLE_MARGIN_MS) : this.options.runTimeoutMs
-      const timeoutError = `Timed out after ${formatDuration(limit)}`
       result = await raceTimeout(cycle, limit, this.options.timers, (): CycleResult => {
         entry.timedOut = true
-        return { run: { status: 'failed', summary: timeoutError }, verdict: 'failed', error: timeoutError }
+        return failedCycle(`Timed out after ${formatDuration(limit)}`)
       })
       return result.run
     })
@@ -311,7 +314,7 @@ export class Scheduler {
     try {
       outcome = await monitor.runChannel(channel.id, { scheduled: true })
     } catch (error) {
-      return { run: { status: 'failed', summary: message(error) }, verdict: 'failed', error: message(error) }
+      return failedCycle(message(error))
     }
     const summary = outcome.summary || `${plural(outcome.newOpportunities, 'new opportunity', 'new opportunities')}`
     if (outcome.status !== 'ok') return { run: { status: outcome.status, summary }, verdict: verdictOf(outcome.status), error: summary, retryAt: outcome.retryAt }
@@ -332,7 +335,6 @@ export class Scheduler {
   private applyVerdict(channel: Channel, result: CycleResult): void {
     const nowMs = this.nowMs()
     const nowIso = new Date(nowMs).toISOString()
-    const at = (ms: number): string => new Date(ms).toISOString()
     // The same function the monitor uses, so the two writers of the next check never disagree (DEC-040).
     const regular = nextCheckFor(channel, nowMs, this.core.scheduleJitter)
 
@@ -343,25 +345,35 @@ export class Scheduler {
       case 'skipped':
         this.store.recordSkipped(channel.id, nowIso, result.retryAt ?? regular)
         break
-      case 'failed': {
-        const streak = this.store.recordFailure(channel.id, nowIso, result.error, (n) => {
-          const delay = backoffDelayMs(n, this.options.backoffBaseMs, this.options.backoffCapMs)
-          return { nextCheckAt: at(nowMs + delay), detail: `${FAILURE_DETAIL_PREFIX} (${plural(n, 'time', 'times')} in a row): ${result.error}. Retrying in ${formatDuration(delay)}.` }
-        })
-        this.core.log.warn('scheduler', `Check of ${channel.target} failed (${streak} in a row): ${result.error}`, channel.id)
+      case 'failed':
+        this.backOff(channel, nowMs, result.error)
         break
-      }
-      case 'suspended': {
-        const current = this.core.repos.channel(channel.id)
-        // A user who paused the channel meanwhile keeps their choice; otherwise it waits for the person.
-        if (current.status === 'active' || current.status === 'needs_user') {
-          const account = this.core.repos.listAccounts().find((a) => a.id === current.accountId)
-          this.store.suspend(channel.id, result.error || 'The platform needs your input', permissionProblem(current, account) !== null)
-        }
-        this.core.log.warn('scheduler', `Channel ${channel.target} suspended: ${result.error}`, channel.id)
+      case 'suspended':
+        this.suspend(channel, result.error)
         break
-      }
     }
     this.core.events.changed('channels')
+  }
+
+  /** Each failure in a row puts the next check further away. */
+  private backOff(channel: Channel, nowMs: number, error: string): void {
+    const streak = this.store.recordFailure(channel.id, new Date(nowMs).toISOString(), error, (n) => {
+      const delay = backoffDelayMs(n, this.options.backoffBaseMs, this.options.backoffCapMs)
+      return {
+        nextCheckAt: new Date(nowMs + delay).toISOString(),
+        detail: `${FAILURE_DETAIL_PREFIX} (${plural(n, 'time', 'times')} in a row): ${error}. Retrying in ${formatDuration(delay)}.`
+      }
+    })
+    this.core.log.warn('scheduler', `Check of ${channel.target} failed (${streak} in a row): ${error}`, channel.id)
+  }
+
+  private suspend(channel: Channel, error: string): void {
+    const current = this.core.repos.channel(channel.id)
+    // A user who paused the channel meanwhile keeps their choice; otherwise it waits for the person.
+    if (current.status === 'active' || current.status === 'needs_user') {
+      const account = this.core.repos.listAccounts().find((a) => a.id === current.accountId)
+      this.store.suspend(channel.id, error || 'The platform needs your input', permissionProblem(current, account) !== null)
+    }
+    this.core.log.warn('scheduler', `Channel ${channel.target} suspended: ${error}`, channel.id)
   }
 }

@@ -16,6 +16,7 @@ import type { Core } from '../core'
 import { newId, tx } from '../db/database'
 import { contentHash } from '../pipeline/hash'
 import { normalizeIdentity, sha256 } from '../pipeline/util'
+import type { RemoteDiscussion } from '../ports'
 import type { ResearchEvidence } from './evidence'
 import { publicAddress, redditThread } from './search-reader'
 import { childNames, withoutPersonalData } from './scrub'
@@ -46,6 +47,57 @@ function reviewHash(draft: ResearchDraftVersion): string {
   return contentHash({
     title: draft.title, text: researchDraftText(draft.text, target.disclosure), link: null, attachments: []
   }, { id: target.accountId, identity: target.identity }, target.destination, target.platform)
+}
+
+/** The title and the text of a draft: refused when they are too long or hold personal data. */
+function draftTexts(input: ResearchDraftInput, disclosure: string): { title: string; text: string } {
+  const title = requireText(input.title, 'The title')
+  const text = requireText(input.text, 'The question text')
+  if (title.length > 300 || researchDraftText(text, disclosure).length > 40000) {
+    throw new ApiError('invalid_input', 'The research question is too long.')
+  }
+  const exactText = [title, text, disclosure]
+  const names = exactText.flatMap(childNames)
+  if (exactText.some((value) => withoutPersonalData(value, { names }) !== value)) {
+    throw new ApiError('invalid_input', 'Research drafts must not contain personal data. Remove names, contacts and exact birth dates before saving.')
+  }
+  return { title, text }
+}
+
+/** True when saving would only repeat the latest draft, which was not rejected. */
+function sameDraft(previous: ResearchDraftVersion | undefined, next: Pick<ResearchDraftVersion, 'title' | 'text' | 'target' | 'questionVersion'>): boolean {
+  return previous !== undefined && !previous.rejectedAt && previous.questionVersion === next.questionVersion && previous.title === next.title && previous.text === next.text &&
+    previous.target.key === next.target.key && previous.target.disclosure === next.target.disclosure
+}
+
+/** A thread the owner says a question was asked in, and the community and author the question was prepared for. */
+interface ThreadToLink {
+  ref: StudyRef
+  study: ResearchStudy
+  target: ResearchDraftTarget
+  externalId: string
+  address: string
+}
+
+/** Whose thread it is, as the site shows it. */
+interface ThreadOwnership {
+  originalAuthorMatches: boolean
+  originalIsOwn: boolean
+  ownCommentIds: string[]
+}
+
+/** The returned permalink must identify the actual community, not merely the supplied post id. */
+function isThatThread(post: RemoteDiscussion, { externalId, target }: ThreadToLink): boolean {
+  return post.externalId === externalId && Boolean(publicAddress(post.url)) &&
+    redditThread(post.url, target.target) === externalId &&
+    parseSubreddit(post.url)?.toLowerCase() === parseSubreddit(target.target)?.toLowerCase()
+}
+
+function requireReadable(channel: Channel, { connector, ctx }: ReturnType<Core['connectorContext']>): void {
+  if (ctx.account.status === 'login_required') throw new ApiError('invalid_state', 'Sign in to the selected Reddit account before verifying the thread.')
+  if (!channel.reads || channel.status === 'paused' || ctx.account.status !== 'ready' || connector.readsChannel?.(channel) === false) {
+    throw new ApiError('invalid_state', 'The selected channel cannot read the thread.')
+  }
 }
 
 export class ResearchQuestions {
@@ -127,23 +179,9 @@ export class ResearchQuestions {
         throw new ApiError('conflict', 'The question or draft changed. Reopen the latest version.')
       }
       if (!input || typeof input !== 'object') throw new ApiError('invalid_input', 'The draft is missing.')
-      const target = this.choice(study, input.channelId, input.targetKey)
-      if (target.disclosureRequired) {
-        target.disclosure = requireText(input.disclosure, 'The affiliation disclosure')
-        if (target.disclosure.length > 1000) throw new ApiError('invalid_input', 'The affiliation disclosure is too long.')
-      }
-      const title = requireText(input.title, 'The title')
-      const text = requireText(input.text, 'The question text')
-      if (title.length > 300 || researchDraftText(text, target.disclosure).length > 40000) {
-        throw new ApiError('invalid_input', 'The research question is too long.')
-      }
-      const exactText = [title, text, target.disclosure]
-      const names = exactText.flatMap(childNames)
-      if (exactText.some((value) => withoutPersonalData(value, { names }) !== value)) {
-        throw new ApiError('invalid_input', 'Research drafts must not contain personal data. Remove names, contacts and exact birth dates before saving.')
-      }
-      if (previous && !previous.rejectedAt && previous.questionVersion === study.version &&
-        previous.title === title && previous.text === text && previous.target.key === target.key && previous.target.disclosure === target.disclosure) return
+      const target = this.draftTarget(study, input)
+      const { title, text } = draftTexts(input, target.disclosure)
+      if (sameDraft(previous, { title, text, target, questionVersion: study.version })) return
       this.core.db.prepare(`
         INSERT INTO research_draft_versions (id, study_id, version, question_version, channel_id, account_id, target_json, title, text, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -151,6 +189,15 @@ export class ResearchQuestions {
         JSON.stringify(target), title, text, this.core.clock.now().toISOString())
     })
     return this.touched(ref)
+  }
+
+  /** The chosen community and author, with the owner's own disclosure where the application has none in the language of the channel. */
+  private draftTarget(study: ResearchStudy, input: ResearchDraftInput): ResearchDraftTarget {
+    const target = this.choice(study, input.channelId, input.targetKey)
+    if (!target.disclosureRequired) return target
+    target.disclosure = requireText(input.disclosure, 'The affiliation disclosure')
+    if (target.disclosure.length > 1000) throw new ApiError('invalid_input', 'The affiliation disclosure is too long.')
+    return target
   }
 
   review(ref: StudyRef, draftId: Id): ResearchQuestionsView {
@@ -187,70 +234,76 @@ export class ResearchQuestions {
     const address = publicAddress(url)
     const externalId = address && redditThread(url, target.target)
     if (!address || !externalId) throw new ApiError('invalid_input', 'Use a Reddit thread from the selected community.')
-    const existing = () => this.core.db.prepare(`
-      SELECT l.study_id AS studyId, l.target_json AS targetJson FROM research_linked_threads l
-      JOIN research_studies s ON s.id = l.study_id WHERE s.product_id = ? AND l.external_id = ?
-    `).get(study.productId, externalId) as { studyId: Id; targetJson: string } | undefined
-    const verifyOwner = () => {
-      const previous = existing()
-      if (previous) {
-        const saved = JSON.parse(previous.targetJson) as ResearchDraftTarget
-        if (previous.studyId !== study.id || saved.channelId !== target.channelId || saved.accountId !== target.accountId ||
-          saved.identity !== target.identity || saved.destination !== target.destination) {
-          throw new ApiError('invalid_state', 'That thread is already linked with a different study or author.')
-        }
-      }
-      return previous
-    }
-    if (verifyOwner()) return this.view(ref)
+    const thread: ThreadToLink = { ref, study, target, externalId, address }
+    if (this.alreadyLinked(thread)) return this.view(ref)
     const channel = this.studies.requireChannel(ref, channelId)
-    const { connector, ctx } = this.core.connectorContext(channelId)
-    if (ctx.account.status === 'login_required') throw new ApiError('invalid_state', 'Sign in to the selected Reddit account before verifying the thread.')
-    if (!channel.reads || channel.status === 'paused' || ctx.account.status !== 'ready' || connector.readsChannel?.(channel) === false) {
-      throw new ApiError('invalid_state', 'The selected channel cannot read the thread.')
-    }
+    const reader = this.core.connectorContext(channelId)
+    requireReadable(channel, reader)
     const verified = await this.evidence.checkThread(ref, { channelId, externalId, url: address }, async () => {
       try {
-        const post = await connector.fetchThread(ctx, externalId, (removedId) => {
-          this.studies.startJob(ref, () => undefined)
-          if (removedId === externalId) this.evidence.observeRemoval(ref, address)
-          else if (/^t1_/.test(removedId)) this.evidence.observeRemoval(ref, address, removedId)
-        }, { requireCompleteComments: true })
-        // The returned permalink must identify the actual community, not merely the supplied post id.
-        if (!post || post.externalId !== externalId || !publicAddress(post.url) ||
-          redditThread(post.url, target.target) !== externalId ||
-          parseSubreddit(post.url)?.toLowerCase() !== parseSubreddit(target.target)?.toLowerCase()) return null
-        const author = normalizeIdentity(target.identity)
-        const flowStore = new FlowStore(this.core)
-        const productAuthors = new Set(flowStore.productAccounts(study.productId, channel.accountId)
-          .filter((account) => account.platform === channel.platform).map((account) => normalizeIdentity(account.identity)).filter(Boolean))
-        const ownIds = new Set([...flowStore.confirmedExternalIds(channel.accountId), ...flowStore.productConfirmedExternalIds(channel)])
-        const originalIsOwn = productAuthors.has(normalizeIdentity(post.author)) || ownIds.has(post.externalId) || this.evidence.knownOwn(study.productId, address)
-        const ownCommentIds = post.comments.filter((comment) =>
-          productAuthors.has(normalizeIdentity(comment.author)) || ownIds.has(comment.externalId)).map((comment) => comment.externalId)
-        return { originalAuthorMatches: !!author && author === normalizeIdentity(post.author), originalIsOwn, ownCommentIds }
+        const post = await this.fetchThread(thread, reader)
+        return post && isThatThread(post, thread) ? this.ownership(thread, channel, post) : null
       } catch (error) {
         throw new ApiError('invalid_state', authIssueOf(error) === 'login'
           ? 'Sign in to the selected Reddit account before verifying the thread.'
           : 'The thread could not be verified. Try again when it is accessible.')
       }
-    }, (verified) => {
+    }, (ownership) => {
       const current = this.studies.startJob(ref, (s) => s)
       if (current.version !== version) throw new ApiError('conflict', 'The question or draft changed. Reopen the latest version.')
       this.choice(current, channelId, targetKey)
-      if (verifyOwner()) return
-      this.core.db.prepare(`
-        INSERT INTO research_linked_threads (id, study_id, question_version, target_json, external_id, url, provenance, original_author_matches, verified_at, original_is_own)
-        VALUES (?, ?, ?, ?, ?, ?, 'owner_link', ?, ?, ?)
-      `).run(newId(), study.id, version, JSON.stringify(target), externalId, address,
-        Number(verified.originalAuthorMatches), this.core.clock.now().toISOString(), Number(verified.originalIsOwn))
-      if (verified.originalIsOwn) this.evidence.observeOwn(ref, address)
-      for (const id of verified.ownCommentIds) {
-        if (/^t1_[a-z0-9]+$/i.test(id)) this.evidence.observeOwn(ref, `${address}/_/${id.slice(3)}`)
-      }
-      this.evidence.quarantineGenericThread(study.productId, channelId, externalId)
+      if (!this.alreadyLinked(thread)) this.saveLink(thread, version, ownership)
     })
     if (!verified) throw new ApiError('invalid_state', 'The thread could not be verified. Try again when it is accessible.')
     return this.touched(ref)
+  }
+
+  /** True when the thread is linked with this study and author already; a link with another study or author is refused. */
+  private alreadyLinked({ study, target, externalId }: ThreadToLink): boolean {
+    const previous = this.core.db.prepare(`
+      SELECT l.study_id AS studyId, l.target_json AS targetJson FROM research_linked_threads l
+      JOIN research_studies s ON s.id = l.study_id WHERE s.product_id = ? AND l.external_id = ?
+    `).get(study.productId, externalId) as { studyId: Id; targetJson: string } | undefined
+    if (!previous) return false
+    const saved = JSON.parse(previous.targetJson) as ResearchDraftTarget
+    if (previous.studyId !== study.id || saved.channelId !== target.channelId || saved.accountId !== target.accountId ||
+      saved.identity !== target.identity || saved.destination !== target.destination) {
+      throw new ApiError('invalid_state', 'That thread is already linked with a different study or author.')
+    }
+    return true
+  }
+
+  private fetchThread({ ref, externalId, address }: ThreadToLink, { connector, ctx }: ReturnType<Core['connectorContext']>): Promise<RemoteDiscussion | null> {
+    return connector.fetchThread(ctx, externalId, (removedId) => {
+      this.studies.startJob(ref, () => undefined)
+      if (removedId === externalId) this.evidence.observeRemoval(ref, address)
+      else if (/^t1_/.test(removedId)) this.evidence.observeRemoval(ref, address, removedId)
+    }, { requireCompleteComments: true })
+  }
+
+  /** Which parts of the thread were written by the product's own accounts, and whether the chosen author started it. */
+  private ownership({ study, target, address }: ThreadToLink, channel: Channel, post: RemoteDiscussion): ThreadOwnership {
+    const author = normalizeIdentity(target.identity)
+    const flowStore = new FlowStore(this.core)
+    const productAuthors = new Set(flowStore.productAccounts(study.productId, channel.accountId)
+      .filter((account) => account.platform === channel.platform).map((account) => normalizeIdentity(account.identity)).filter(Boolean))
+    const ownIds = new Set([...flowStore.confirmedExternalIds(channel.accountId), ...flowStore.productConfirmedExternalIds(channel)])
+    const originalIsOwn = productAuthors.has(normalizeIdentity(post.author)) || ownIds.has(post.externalId) || this.evidence.knownOwn(study.productId, address)
+    const ownCommentIds = post.comments.filter((comment) =>
+      productAuthors.has(normalizeIdentity(comment.author)) || ownIds.has(comment.externalId)).map((comment) => comment.externalId)
+    return { originalAuthorMatches: !!author && author === normalizeIdentity(post.author), originalIsOwn, ownCommentIds }
+  }
+
+  private saveLink({ ref, study, target, externalId, address }: ThreadToLink, version: number, ownership: ThreadOwnership): void {
+    this.core.db.prepare(`
+        INSERT INTO research_linked_threads (id, study_id, question_version, target_json, external_id, url, provenance, original_author_matches, verified_at, original_is_own)
+        VALUES (?, ?, ?, ?, ?, ?, 'owner_link', ?, ?, ?)
+      `).run(newId(), study.id, version, JSON.stringify(target), externalId, address,
+      Number(ownership.originalAuthorMatches), this.core.clock.now().toISOString(), Number(ownership.originalIsOwn))
+    if (ownership.originalIsOwn) this.evidence.observeOwn(ref, address)
+    for (const id of ownership.ownCommentIds) {
+      if (/^t1_[a-z0-9]+$/i.test(id)) this.evidence.observeOwn(ref, `${address}/_/${id.slice(3)}`)
+    }
+    this.evidence.quarantineGenericThread(study.productId, target.channelId, externalId)
   }
 }

@@ -73,6 +73,13 @@ function trackSize(b: Buffer, from: number, to: number): VideoSize | null {
   return turned ? sane(height, width) : sane(width, height)
 }
 
+/** What a track says it is played by ('vide', 'soun'…), or null when it does not say. */
+function trackHandler(b: Buffer, trak: Box): string | null {
+  const mdia = firstBox(b, trak.from, trak.to, 'mdia')
+  const hdlr = mdia ? firstBox(b, mdia.from, mdia.to, 'hdlr') : undefined
+  return hdlr && hdlr.from + 12 <= hdlr.to ? b.toString('latin1', hdlr.from + 8, hdlr.from + 12) : null
+}
+
 /** The shown size of the first video track of a `moov` box's body (`b` is the whole box or more; `[from, to)` its body). */
 export function moovVideoSize(b: Buffer, from = 8, to = b.length): VideoSize | null {
   let fallback: VideoSize | null = null
@@ -81,9 +88,7 @@ export function moovVideoSize(b: Buffer, from = 8, to = b.length): VideoSize | n
     const tkhd = firstBox(b, trak.from, trak.to, 'tkhd')
     const size = tkhd ? trackSize(b, tkhd.from, tkhd.to) : null
     if (!size) continue
-    const mdia = firstBox(b, trak.from, trak.to, 'mdia')
-    const hdlr = mdia ? firstBox(b, mdia.from, mdia.to, 'hdlr') : undefined
-    const handler = hdlr && hdlr.from + 12 <= hdlr.to ? b.toString('latin1', hdlr.from + 8, hdlr.from + 12) : null
+    const handler = trackHandler(b, trak)
     if (handler === 'vide') return size
     // A track that says no handler but has a picture size is a video's (a sound track has none); one that names another handler is not.
     if (handler === null) fallback ??= size
@@ -128,42 +133,66 @@ const uint = (b: Buffer, from: number, to: number): number => {
   return value
 }
 
+interface EbmlElement {
+  id: number
+  /** Its body: `[from, to)` of the buffer, cut where what was read ends. */
+  from: number
+  to: number
+  /** The size it says it has. */
+  size: number
+}
+
+/**
+ * The elements inside `[start, end)` of `b`, one at a time (at most `MAX_BOXES`). They end at one that cannot be read, at the first cluster of
+ * frames (the tracks are described before it), and after one whose size is not known: that one runs to the end of what was read.
+ */
+function* elements(b: Buffer, start: number, end: number): Generator<EbmlElement> {
+  let at = start
+  for (let seen = 0; seen < MAX_BOXES && at < end; seen += 1) {
+    const id = vint(b, at)
+    const size = id ? vint(b, at + id.length) : null
+    if (!id || !size || id.marked === CLUSTER) return
+    const from = at + id.length + size.length
+    yield { id: id.marked, from, to: size.unknown ? end : Math.min(from + size.value, end), size: size.value }
+    if (size.unknown) return
+    at = from + size.value
+  }
+}
+
+/** The numbers a `Video` element holds, by the id of each; they end at one that cannot be read or runs past the element. */
+function videoFields(b: Buffer, from: number, to: number): Map<number, number> {
+  const fields = new Map<number, number>()
+  let at = from
+  while (at < to) {
+    const id = vint(b, at)
+    const size = id ? vint(b, at + id.length) : null
+    if (!id || !size || size.unknown) break
+    const body = at + id.length + size.length
+    if (body + size.value > to) break
+    // A number is at most eight bytes; anything longer is not a size.
+    if (size.value <= 8) fields.set(id.marked, uint(b, body, body + size.value))
+    at = body + size.value
+  }
+  return fields
+}
+
+/** The size a `Video` element gives: the display size when it is given in pixels, else the coded one. */
+function shownSize(fields: Map<number, number>): VideoSize | null {
+  const width = fields.get(DISPLAY_WIDTH)
+  const height = fields.get(DISPLAY_HEIGHT)
+  const inPixels = (fields.get(DISPLAY_UNIT) ?? 0) === 0
+  const shown = inPixels && width !== undefined && height !== undefined ? sane(width, height) : null
+  return shown ?? sane(fields.get(PIXEL_WIDTH) ?? 0, fields.get(PIXEL_HEIGHT) ?? 0)
+}
+
 /** The size of the first video track of a WebM (Matroska) file from its first bytes: the display size when it is given in pixels, else the coded one. */
 export function webmVideoSize(b: Buffer): VideoSize | null {
   const walk = (from: number, to: number, depth: number): VideoSize | null => {
     if (depth > MAX_EBML_DEPTH) return null
-    let at = from
-    for (let seen = 0; seen < MAX_BOXES && at < to; seen += 1) {
-      const id = vint(b, at)
-      if (!id) return null
-      const size = vint(b, at + id.length)
-      if (!size) return null
-      const body = at + id.length + size.length
-      // A size that is not known runs to the end of what was read.
-      const end = size.unknown ? to : Math.min(body + size.value, to)
-      if (id.marked === CLUSTER) return null
-      if (CONTAINERS.has(id.marked)) {
-        const found = walk(body, end, depth + 1)
-        if (found) return found
-      } else if (id.marked === VIDEO) {
-        const fields = new Map<number, number>()
-        let inner = body
-        while (inner < end) {
-          const fid = vint(b, inner)
-          const fsize = fid ? vint(b, inner + fid.length) : null
-          if (!fid || !fsize || fsize.unknown) break
-          const fbody = inner + fid.length + fsize.length
-          if (fbody + fsize.value > end) break
-          // A number is at most eight bytes; anything longer is not a size.
-          if (fsize.value <= 8) fields.set(fid.marked, uint(b, fbody, fbody + fsize.value))
-          inner = fbody + fsize.value
-        }
-        const unit = fields.get(DISPLAY_UNIT) ?? 0
-        const shown = unit === 0 && fields.has(DISPLAY_WIDTH) && fields.has(DISPLAY_HEIGHT) ? sane(fields.get(DISPLAY_WIDTH)!, fields.get(DISPLAY_HEIGHT)!) : null
-        return shown ?? sane(fields.get(PIXEL_WIDTH) ?? 0, fields.get(PIXEL_HEIGHT) ?? 0)
-      }
-      if (size.unknown) return null
-      at = body + size.value
+    for (const element of elements(b, from, to)) {
+      if (element.id === VIDEO) return shownSize(videoFields(b, element.from, element.to))
+      const found = CONTAINERS.has(element.id) ? walk(element.from, element.to, depth + 1) : null
+      if (found) return found
     }
     return null
   }
@@ -181,19 +210,10 @@ export function webmSoundOnly(b: Buffer): boolean {
   const types: number[] = []
   const walk = (from: number, to: number, depth: number): void => {
     if (depth > MAX_EBML_DEPTH) return
-    let at = from
-    for (let seen = 0; seen < MAX_BOXES && at < to; seen += 1) {
-      const id = vint(b, at)
-      const size = id ? vint(b, at + id.length) : null
-      if (!id || !size) return
-      const body = at + id.length + size.length
-      const end = size.unknown ? to : Math.min(body + size.value, to)
-      if (id.marked === CLUSTER) return
-      if (CONTAINERS.has(id.marked)) walk(body, end, depth + 1)
-      else if (id.marked === TRACK_TYPE && size.value <= 8) types.push(uint(b, body, end))
-      else if (id.marked === VIDEO) types.push(TRACK_TYPE_VIDEO)
-      if (size.unknown) return
-      at = body + size.value
+    for (const element of elements(b, from, to)) {
+      if (CONTAINERS.has(element.id)) walk(element.from, element.to, depth + 1)
+      else if (element.id === TRACK_TYPE && element.size <= 8) types.push(uint(b, element.from, element.to))
+      else if (element.id === VIDEO) types.push(TRACK_TYPE_VIDEO)
     }
   }
   walk(0, b.length, 0)
@@ -202,6 +222,39 @@ export function webmSoundOnly(b: Buffer): boolean {
 
 /** The first bytes of a WebM file in which its tracks are listed. */
 export const WEBM_HEAD_BYTES = WEBM_HEAD
+
+async function webmFileSize(file: FileHandle, total: number): Promise<VideoSize | null> {
+  const head = Buffer.alloc(Math.min(WEBM_HEAD, total))
+  await file.read(head, 0, head.length, 0)
+  return webmVideoSize(head)
+}
+
+/** The type and the whole size of the top box whose first bytes are in `header`; `left` is what the file holds from there on. */
+function topBox(header: Buffer, bytesRead: number, left: number): { type: string; size: number } {
+  const said = header.readUInt32BE(0)
+  const type = header.toString('latin1', 4, 8)
+  if (said === 1 && bytesRead >= 16) return { type, size: Number(header.readBigUInt64BE(8)) }
+  return { type, size: said === 0 ? left : said }
+}
+
+async function moovFileSize(file: FileHandle, total: number): Promise<VideoSize | null> {
+  const header = Buffer.alloc(16)
+  let at = 0
+  for (let seen = 0; seen < MAX_BOXES && at + 8 <= total; seen += 1) {
+    const { bytesRead } = await file.read(header, 0, 16, at)
+    if (bytesRead < 8) return null
+    const { type, size } = topBox(header, bytesRead, total - at)
+    if (size < 8 || at + size > total) return null
+    if (type === 'moov') {
+      if (size > MAX_MOOV) return null
+      const moov = Buffer.alloc(size)
+      await file.read(moov, 0, size, at)
+      return moovVideoSize(moov, header.readUInt32BE(0) === 1 ? 16 : 8, size)
+    }
+    at += size
+  }
+  return null
+}
 
 /**
  * The shown size of a video file, read from its header only: the `moov` box of an MP4/MOV/M4V file is found among the top boxes wherever it is
@@ -216,30 +269,7 @@ export async function videoSize(path: string, mime: string): Promise<VideoSize |
   }
   try {
     const { size: total } = await file.stat()
-    if (mime === 'video/webm') {
-      const head = Buffer.alloc(Math.min(WEBM_HEAD, total))
-      await file.read(head, 0, head.length, 0)
-      return webmVideoSize(head)
-    }
-    const header = Buffer.alloc(16)
-    let at = 0
-    for (let seen = 0; seen < MAX_BOXES && at + 8 <= total; seen += 1) {
-      const { bytesRead } = await file.read(header, 0, 16, at)
-      if (bytesRead < 8) return null
-      let size = header.readUInt32BE(0)
-      const type = header.toString('latin1', 4, 8)
-      if (size === 1 && bytesRead >= 16) size = Number(header.readBigUInt64BE(8))
-      else if (size === 0) size = total - at
-      if (size < 8 || at + size > total) return null
-      if (type === 'moov') {
-        if (size > MAX_MOOV) return null
-        const moov = Buffer.alloc(size)
-        await file.read(moov, 0, size, at)
-        return moovVideoSize(moov, header.readUInt32BE(0) === 1 ? 16 : 8, size)
-      }
-      at += size
-    }
-    return null
+    return mime === 'video/webm' ? await webmFileSize(file, total) : await moovFileSize(file, total)
   } catch {
     // A header that cannot be read never stops a video from being kept: its size is only not known.
     return null

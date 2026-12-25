@@ -3,6 +3,9 @@ import { call } from '../../../hooks'
 
 const EVERY_MS = 1000
 
+/** The page as it looks now; null when the core cannot show it, which is no reason to stop asking. */
+const lookAt = (id: string) => call('reels.visit.look', { id }).catch(() => null)
+
 /** What the AI sees now: the picture of the page, asked for about once a second, only while the visit runs and the window is in sight. */
 export function useLook(id: string, on: boolean): string | null {
   const [picture, setPicture] = useState<string | null>(null)
@@ -12,7 +15,7 @@ export function useLook(id: string, on: boolean): string | null {
     let timer: ReturnType<typeof setTimeout> | undefined
     const ask = async (): Promise<void> => {
       if (!document.hidden) {
-        const look = await call('reels.visit.look', { id }).catch(() => null)
+        const look = await lookAt(id)
         if (!current) return
         if (look) setPicture(look.picture)
       }

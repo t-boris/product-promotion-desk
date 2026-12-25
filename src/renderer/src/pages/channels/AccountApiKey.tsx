@@ -1,17 +1,11 @@
-import { useMemo, useState, type FormEvent } from 'react'
 import { keyNameOf, type Account, type PlatformInfo, type VaultUnavailable } from '../../../../shared/types'
 import { vaultUnavailableText } from '../../../../shared/vault-message'
 import { call, useAction } from '../../hooks'
-import { Button, ErrorNote, Field, formatTime, useMainVariant, useOpenForm } from '../../ui'
+import { Button, ErrorNote, formatTime, useMainVariant } from '../../ui'
 import { AccountBlock } from './AccountBlock'
-import { GuideSteps } from './ConnectionGuide'
-import { ACCOUNT_STATUS_LABEL } from './model'
-import { defaultDeveloperBrowserId, developerBrowserCandidates, platformBrowserCandidates, setupBrowserForUrl } from './setup-browser'
-
-function browserOptionLabel(candidate: Account): string {
-  const mode = candidate.access === 'api' ? 'API' : 'Browser'
-  return `${candidate.label} (${mode} · ${ACCOUNT_STATUS_LABEL[candidate.status]})`
-}
+import { ApiKeyForm } from './ApiKeyForm'
+import { useApiKeyForm, type PlatformApi } from './useApiKeyForm'
+import { useSetupBrowsers } from './useSetupBrowsers'
 
 /**
  * The key of an account that works through its platform's API (a Telegram bot's token, DEC-055): what the owner does on the platform's side,
@@ -32,220 +26,84 @@ export function AccountApiKey({
   endsAt?: string | null
   accounts?: Account[]
 }) {
-  const [editing, setEditing] = useState(!hasKey)
-  const [key, setKey] = useState('')
-  const [secret, setSecret] = useState('')
-  const [keyId, setKeyId] = useState('')
-
-  const devCandidates = useMemo(() => developerBrowserCandidates(account, accounts), [account.id, account.platform, account.profileId, account.productId, accounts])
-  const platCandidates = useMemo(() => platformBrowserCandidates(account, accounts), [account.id, account.platform, account.profileId, accounts])
-
-  const [pickedDev, setPickedDev] = useState<{ forAccountId: string; id: string } | null>(null)
-  const [pickedPlat, setPickedPlat] = useState<{ forAccountId: string; id: string } | null>(null)
-
-  const pickedDevId = pickedDev?.forAccountId === account.id ? pickedDev.id : null
-  const pickedPlatId = pickedPlat?.forAccountId === account.id ? pickedPlat.id : null
-
-  const activeDevId =
-    pickedDevId !== null
-      ? devCandidates.some((c) => c.id === pickedDevId)
-        ? pickedDevId
-        : ''
-      : defaultDeveloperBrowserId(account, devCandidates)
-  const activePlatId =
-    pickedPlatId !== null
-      ? platCandidates.some((c) => c.id === pickedPlatId)
-        ? pickedPlatId
-        : ''
-      : (platCandidates[0]?.id ?? '')
-
-  const devBrowser = devCandidates.find((c) => c.id === activeDevId) ?? null
-  const platBrowser = platCandidates.find((c) => c.id === activePlatId) ?? null
-
-  const saveVariant = useOpenForm(editing)
+  const form = useApiKeyForm(account, api, hasKey)
+  const browsers = useSetupBrowsers(account, accounts)
   const main = useMainVariant()
-  const [save, saving] = useAction(async () => {
-    await call('vault.saveApiKey', { accountId: account.id, key, ...(api.onceSecret && secret.trim() !== '' ? { secret } : {}), ...(api.keyId ? { keyId } : {}) })
-    setKeyId('')
-    setKey('')
-    setSecret('')
-    setEditing(false)
-  })
-  // An account whose platform is signed in to through its own window (X): the application opens the page and waits for the owner there.
-  const [signIn, signingIn] = useAction(async () => {
-    await call('vault.signIn', { accountId: account.id, keyId })
-    setKeyId('')
-    setEditing(false)
-  })
-  const [stopWaiting] = useAction(() => call('vault.stopSignIn', { accountId: account.id }))
   const [check, checking] = useAction(() => call('accounts.checkLogin', { accountId: account.id }))
-  const name = keyNameOf(api)
 
   if (unavailable) {
     return <AccountBlock step={1} title={api.keyLabel} testId={`vault-unavailable-${account.id}`} summary={<span className="muted">{vaultUnavailableText(unavailable)}</span>} />
   }
-
-  function submit(event: FormEvent): void {
-    event.preventDefault()
-    if (api.signIn) {
-      if (keyId.trim() !== '' && !signingIn.busy) void signIn()
-      return
-    }
-    if (key.trim() !== '' && (!api.keyId || keyId.trim() !== '')) void save()
-  }
-
-  const summary = hasKey ? (
-    <span data-testid={`api-key-state-${account.id}`}>
-      Saved in the keychain vault{account.status === 'ready' && account.identity ? (
-        <>
-          {' '}
-          · connected as <strong>{account.identity}</strong>
-          {api.renews && <span data-testid={`api-key-renews-${account.id}`}> · the application renews it by itself before it ends</span>}
-          {!api.renews && api.keyDays !== undefined && endsAt && (
-            <span data-testid={`api-key-ends-${account.id}`}>
-              {' '}
-              · it lasts until about {endsAt.slice(0, 10)} ({api.keyDays} days from the day it was saved) and is not renewed: make a new one before then
-            </span>
-          )}
-        </>
-      ) : (
-        ` · the platform does not accept it now: ${api.signIn ? `press “${api.signIn.label}” again` : `save a new ${name}`}, or check again`
-      )}
-    </span>
-  ) : (
-    <span className="muted" data-testid={`api-key-state-${account.id}`}>
-      Not saved yet. {api.work ?? `The app posts, reads comments and answers through this ${api.accountKind}, with no browser.`}
-    </span>
-  )
-
   return (
     <AccountBlock
       step={1}
       title={api.keyLabel}
-      summary={summary}
+      summary={hasKey ? <SavedKey account={account} api={api} endsAt={endsAt} /> : <NoKey account={account} api={api} />}
       testId={`api-key-${account.id}`}
       actions={
-        !editing && (
+        !form.editing && (
           <>
             <Button onClick={() => void check()} disabled={checking.busy} data-testid={`api-key-check-${account.id}`}>
               {checking.busy ? 'Checking…' : 'Check again'}
             </Button>
-            <Button variant={account.status === 'ready' ? 'ghost' : main} onClick={() => setEditing(true)} data-testid={`api-key-edit-${account.id}`}>
+            <Button variant={account.status === 'ready' ? 'ghost' : main} onClick={form.open} data-testid={`api-key-edit-${account.id}`}>
               Change
             </Button>
           </>
         )
       }
     >
-      {account.lastCheckedAt && (
-        <p className="muted small" data-testid={`api-key-last-check-${account.id}`}>
-          Last checked {formatTime(account.lastCheckedAt)}
-          {account.lastCheckSignal ? ` · ${account.lastCheckSignal}` : ''}.
-        </p>
-      )}
-      {editing && (
-        <form onSubmit={submit} className="stack" data-testid={`api-key-form-${account.id}`}>
-          {devCandidates.length > 0 && (
-            <Field
-              label={account.platform === 'facebook' ? 'Open setup pages in' : 'Open Meta Developer pages in'}
-              hint={
-                account.platform === 'facebook'
-                  ? 'A Facebook Page has no separate login — setup links open in your personal Facebook browser so you stay signed in.'
-                  : account.platform === 'instagram'
-                    ? 'Meta Developer Portal links open in your Facebook developer browser; Instagram links always open in this account’s own browser so accounts never mix.'
-                    : 'Meta Developer Portal links open in your Facebook developer browser so sessions stay separate.'
-              }
-            >
-              <select
-                className="input"
-                value={activeDevId}
-                onChange={(e) => setPickedDev({ forAccountId: account.id, id: e.target.value })}
-                data-testid={`api-setup-browser-${account.id}`}
-              >
-                {devCandidates.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {browserOptionLabel(c)}
-                  </option>
-                ))}
-                <option value="">This account’s own browser (separate session)</option>
-              </select>
-            </Field>
-          )}
-          {platCandidates.length > 0 && (
-            <Field
-              label={account.platform === 'threads' ? 'Open Threads pages in' : 'Open setup pages in'}
-              hint={
-                account.platform === 'threads'
-                  ? 'Threads signs in through Instagram in the browser — defaults to the Instagram account of this profile so you land in the right account.'
-                  : 'Reuse an existing browser session when opening setup pages below.'
-              }
-            >
-              <select
-                className="input"
-                value={activePlatId}
-                onChange={(e) => setPickedPlat({ forAccountId: account.id, id: e.target.value })}
-                data-testid={`api-platform-browser-${account.id}`}
-              >
-                {platCandidates.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {browserOptionLabel(c)}
-                  </option>
-                ))}
-                <option value="">This account’s own browser (separate session)</option>
-              </select>
-            </Field>
-          )}
-          <GuideSteps
-            account={account}
-            browserForUrl={(url) => setupBrowserForUrl(account, url, devBrowser, platBrowser)}
-            steps={api.steps}
-            testId={`api-key-steps-${account.id}`}
-          />
-          {api.keyId && (
-            <Field label={api.keyId.label} hint={api.keyId.hint}>
-              <input className="input" value={keyId} onChange={(e) => setKeyId(e.target.value)} autoComplete="off" spellCheck={false} data-testid={`api-key-id-${account.id}`} />
-            </Field>
-          )}
-          {!api.signIn && (
-            <Field label={api.keyLabel} hint="Stored encrypted by the macOS keychain, only on this Mac. It is checked with the platform when you save it.">
-              <input className="input" type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} data-testid={`api-key-input-${account.id}`} />
-            </Field>
-          )}
-          {api.onceSecret && (
-            <Field label={`${api.onceSecret.label} (optional)`} hint={api.onceSecret.hint}>
-              <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" spellCheck={false} data-testid={`api-key-secret-${account.id}`} />
-            </Field>
-          )}
-          {api.signIn ? (
-            <>
-              <div className="row">
-                <Button variant={saveVariant} type="submit" disabled={keyId.trim() === '' || signingIn.busy} data-testid={`api-sign-in-${account.id}`}>
-                  {signingIn.busy ? 'Waiting for you in the browser window…' : api.signIn.label}
-                </Button>
-                {signingIn.busy && (
-                  <Button onClick={() => void stopWaiting()} data-testid={`api-sign-in-stop-${account.id}`}>
-                    Stop waiting
-                  </Button>
-                )}
-                {hasKey && !signingIn.busy && <Button onClick={() => setEditing(false)}>Cancel</Button>}
-              </div>
-              {signingIn.busy && (
-                <p className="muted small" data-testid={`api-sign-in-waiting-${account.id}`}>
-                  The platform’s page is open in this account’s browser. Allow the application there; this waits ten minutes.
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="row">
-              <Button variant={saveVariant} type="submit" disabled={key.trim() === '' || (api.keyId !== undefined && keyId.trim() === '') || saving.busy} data-testid={`api-key-save-${account.id}`}>
-                {saving.busy ? 'Saving…' : `Save the ${name}`}
-              </Button>
-              {hasKey && <Button onClick={() => setEditing(false)}>Cancel</Button>}
-            </div>
-          )}
-        </form>
-      )}
-      <ErrorNote error={saving.error ?? signingIn.error ?? checking.error} />
+      <LastKeyCheck account={account} />
+      {form.editing && <ApiKeyForm account={account} api={api} hasKey={hasKey} form={form} browsers={browsers} />}
+      <ErrorNote error={form.saving.error ?? form.signingIn.error ?? checking.error} />
     </AccountBlock>
+  )
+}
+
+function NoKey({ account, api }: { account: Account; api: PlatformApi }) {
+  return (
+    <span className="muted" data-testid={`api-key-state-${account.id}`}>
+      Not saved yet. {api.work ?? `The app posts, reads comments and answers through this ${api.accountKind}, with no browser.`}
+    </span>
+  )
+}
+
+/** The saved key as the platform took it: whom it connects and how long it lasts, or what to do when it is not accepted. */
+function SavedKey({ account, api, endsAt }: { account: Account; api: PlatformApi; endsAt?: string | null }) {
+  const again = api.signIn ? `press “${api.signIn.label}” again` : `save a new ${keyNameOf(api)}`
+  return (
+    <span data-testid={`api-key-state-${account.id}`}>
+      Saved in the keychain vault{account.status === 'ready' && account.identity ? (
+        <>
+          {' '}
+          · connected as <strong>{account.identity}</strong>
+          <KeyLifetime accountId={account.id} api={api} endsAt={endsAt} />
+        </>
+      ) : (
+        ` · the platform does not accept it now: ${again}, or check again`
+      )}
+    </span>
+  )
+}
+
+/** Said only for a key that ends: the application renews it, or the owner makes a new one before the day. */
+function KeyLifetime({ accountId, api, endsAt }: { accountId: string; api: PlatformApi; endsAt?: string | null }) {
+  if (api.renews) return <span data-testid={`api-key-renews-${accountId}`}> · the application renews it by itself before it ends</span>
+  if (api.keyDays === undefined || !endsAt) return null
+  return (
+    <span data-testid={`api-key-ends-${accountId}`}>
+      {' '}
+      · it lasts until about {endsAt.slice(0, 10)} ({api.keyDays} days from the day it was saved) and is not renewed: make a new one before then
+    </span>
+  )
+}
+
+function LastKeyCheck({ account }: { account: Account }) {
+  if (!account.lastCheckedAt) return null
+  return (
+    <p className="muted small" data-testid={`api-key-last-check-${account.id}`}>
+      Last checked {formatTime(account.lastCheckedAt)}
+      {account.lastCheckSignal ? ` · ${account.lastCheckSignal}` : ''}.
+    </p>
   )
 }

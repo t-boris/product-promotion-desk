@@ -52,7 +52,6 @@ function PlaceRow({ place }: { place: PlaceStatus }) {
   const [link, setLink] = useState('')
   const [find, finding] = useAction(() => call('places.find', { name: place.name }))
   const [keep, keeping] = useAction((value: string) => call('places.setLink', { name: place.name, link: value }))
-  const known = place.facebookId !== null
 
   return (
     <div className="place-row" data-testid="place-row">
@@ -60,7 +59,7 @@ function PlaceRow({ place }: { place: PlaceStatus }) {
         <strong>{place.name}</strong>
         <span className="muted">Used by {place.usedBy.join(', ')}</span>
       </div>
-      {known ? (
+      {place.facebookId !== null ? (
         <div className="place-status">
           <Badge tone="good">Facebook place</Badge>
           <span>{place.facebookName ?? place.facebookId}</span>
@@ -81,23 +80,31 @@ function PlaceRow({ place }: { place: PlaceStatus }) {
               Look for it
             </Button>
           </div>
-          <form
-            className="location-form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (link.trim() !== '') void keep(link).then((done) => done && setLink(''))
-            }}
-          >
-            <Field label="Address of its Facebook page" hint="Open the place on Facebook and copy its address; it must end in the page's number.">
-              <input className="input" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://www.facebook.com/pages/…/108…" data-testid="place-link" />
-            </Field>
-            <Button type="submit" disabled={link.trim() === '' || keeping.busy} data-testid="place-link-save">
-              Save
-            </Button>
-          </form>
+          <PlaceLinkForm link={link} onChange={setLink} busy={keeping.busy} onSave={() => void keep(link).then((done) => done && setLink(''))} />
         </>
       )}
       <ErrorNote error={finding.error ?? keeping.error} />
     </div>
+  )
+}
+
+/** The owner's own answer to which Facebook place it is: the address of its page. */
+function PlaceLinkForm({ link, onChange, busy, onSave }: { link: string; onChange: (link: string) => void; busy: boolean; onSave: () => void }) {
+  const empty = link.trim() === ''
+  return (
+    <form
+      className="location-form"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!empty) onSave()
+      }}
+    >
+      <Field label="Address of its Facebook page" hint="Open the place on Facebook and copy its address; it must end in the page's number.">
+        <input className="input" value={link} onChange={(e) => onChange(e.target.value)} placeholder="https://www.facebook.com/pages/…/108…" data-testid="place-link" />
+      </Field>
+      <Button type="submit" disabled={empty || busy} data-testid="place-link-save">
+        Save
+      </Button>
+    </form>
   )
 }

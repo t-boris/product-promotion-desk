@@ -5,8 +5,36 @@
 import type { DraftInput } from '../../../../../shared/api'
 import { normalizeAltText } from '../../../../../shared/instagram-media'
 import { characterCount } from '../../../../../shared/post-format'
-import { CARD_HEADLINE_MAX, CAROUSEL_MAX_SLIDES, CAROUSEL_MIN_SLIDES, cardHeadline, DEFAULT_CARD, SLIDE_HEADLINE_MAX, SLIDE_TEXT_MAX, type CardColour, type CardShape, type CardSlide, type CardStyle, type QuickCard } from '../../../../../shared/quick-post'
+import { CARD_HEADLINE_MAX, cardHeadline, DEFAULT_CARD, type CardColour, type CardShape, type CardSlide, type CardStyle, type QuickCard } from '../../../../../shared/quick-post'
 import { isVideoMime, type Attachment, type Draft, type InstagramPostForm, type InstagramUserTag, type VideoAs, type VideoCover } from '../../../../../shared/types'
+import { carouselCard, carouselReason, drawnSlides, slideSignature, slidesToDraw } from './carousel-form'
+
+export {
+  addSlide,
+  canAddSlide,
+  canRemoveSlide,
+  carouselCard,
+  carouselReason,
+  chooseCarousel,
+  clampSlideHeadline,
+  clampSlideText,
+  drawnSlides,
+  moveSlide,
+  removeSlide,
+  selectedAfterMove,
+  slideNeedsHeadline,
+  slidesEmpty,
+  slideSignature,
+  slidesSignature,
+  slidesToDraw,
+  slideTooLong,
+  TOO_FEW_SLIDES,
+  TOO_MANY_SLIDES,
+  withProposedSlides,
+  withSlide,
+  withSlides,
+  type DrawnSlide
+} from './carousel-form'
 
 /**
  * `card`: the app draws the picture from the headline (the default). `picture`: the owner's own, an AI illustration, a file or a library picture.
@@ -65,6 +93,26 @@ export const emptyQuickForm = (): QuickForm => ({
   userTags: []
 })
 
+/** The look a saved post gives the form's card. A carousel keeps its look in the card and its slides beside it: the card's own headline is free again for the owner's one card. */
+function savedLook(card: QuickCard | null | undefined): QuickCard {
+  if (!card) return { ...DEFAULT_CARD }
+  return card.slides ? { style: card.style, colour: card.colour, shape: card.shape, headline: '', headlineEdited: false } : { ...card }
+}
+
+/** What makes the picture of a saved post; a post with nothing to show is given the card again. */
+function savedSource(card: QuickCard | null | undefined, first: Attachment | null): PictureSource {
+  if (card) return card.slides ? 'carousel' : 'card'
+  if (!first) return 'card'
+  return isVideoMime(first.mime) ? 'video' : 'picture'
+}
+
+/** The video of a saved post, with how it is published and its cover; none of the three when the post has no video. */
+function savedVideo(draft: Draft): Pick<QuickForm, 'video' | 'videoAs' | 'videoCover'> {
+  const first = draft.attachments[0]
+  if (!first || !isVideoMime(first.mime)) return { video: null, videoAs: null, videoCover: null }
+  return { video: first, videoAs: draft.videoAs ?? null, videoCover: draft.videoCover ?? null }
+}
+
 /**
  * A saved quick post as the form: its card parameters when the picture is a card, its slides when it is a carousel, its video when it has one, its
  * picture otherwise. A draft that is not a quick post (or none) gives the empty form, so the form never shows an article's title as a caption.
@@ -72,20 +120,14 @@ export const emptyQuickForm = (): QuickForm => ({
 export function quickFormOf(draft: Draft | null): QuickForm {
   if (!draft || draft.postType !== 'quick') return emptyQuickForm()
   const first = draft.attachments[0] ?? null
-  const video = first && isVideoMime(first.mime) ? first : null
-  const picture = draft.card || video ? null : first
-  // A carousel keeps its look in the card and its slides beside it: the card's own headline is free again for the owner's one card.
-  const slides = draft.card?.slides
-  const card: QuickCard = draft.card ? (slides ? { style: draft.card.style, colour: draft.card.colour, shape: draft.card.shape, headline: '', headlineEdited: false } : { ...draft.card }) : { ...DEFAULT_CARD }
+  const source = savedSource(draft.card, first)
   return {
     caption: draft.text,
-    card,
-    source: slides ? 'carousel' : draft.card ? 'card' : video ? 'video' : picture ? 'picture' : 'card',
-    picture,
-    video,
-    slides: slides ? slides.map((slide) => ({ ...slide })) : [],
-    videoAs: video ? (draft.videoAs ?? null) : null,
-    videoCover: video ? (draft.videoCover ?? null) : null,
+    card: savedLook(draft.card),
+    source,
+    picture: source === 'picture' ? first : null,
+    ...savedVideo(draft),
+    slides: (draft.card?.slides ?? []).map((slide) => ({ ...slide })),
     link: draft.link,
     angle: '',
     illustrationWish: '',
@@ -158,119 +200,6 @@ export function pictureSourceOf(form: Pick<QuickForm, 'source' | 'picture' | 'vi
 
 /** The card makes the picture again (the default). */
 export const chooseCard = (form: QuickForm): QuickForm => ({ ...form, source: 'card' })
-
-// ───────────────────────────── the carousel ─────────────────────────────
-
-const EMPTY_SLIDE: CardSlide = { headline: '', text: '' }
-
-/** The most a slide's headline and text hold, counted like every limit (an emoji is one character): what the core refuses to store beyond. */
-export const clampSlideHeadline = (headline: string): string => [...headline].slice(0, SLIDE_HEADLINE_MAX).join('')
-export const clampSlideText = (text: string): string => [...text].slice(0, SLIDE_TEXT_MAX).join('')
-
-/**
- * The slides make the pictures. The first time, the carousel starts with the fewest slides it can have, and the first of them carries the
- * headline the card shows now, so what the owner already has is not typed again.
- */
-export function chooseCarousel(form: QuickForm): QuickForm {
-  if (form.slides.length >= CAROUSEL_MIN_SLIDES) return { ...form, source: 'carousel' }
-  const first = form.slides[0] ?? { headline: clampSlideHeadline(drawnCard(form).headline), text: '' }
-  const slides = [first, ...form.slides.slice(1)]
-  while (slides.length < CAROUSEL_MIN_SLIDES) slides.push({ ...EMPTY_SLIDE })
-  return { ...form, source: 'carousel', slides }
-}
-
-/** The owner typed in a slide: its headline is one line, its text a short one, each within what a slide shows. */
-export function withSlide(form: QuickForm, index: number, change: Partial<CardSlide>): QuickForm {
-  if (index < 0 || index >= form.slides.length) return form
-  const next = { ...form.slides[index], ...change }
-  return { ...form, slides: form.slides.map((slide, at) => (at === index ? { headline: clampSlideHeadline(next.headline.replace(/[\r\n]+/g, ' ')), text: clampSlideText(next.text.replace(/[\r\n]+/g, ' ')) } : slide)) }
-}
-
-export const canAddSlide = (form: Pick<QuickForm, 'slides'>): boolean => form.slides.length < CAROUSEL_MAX_SLIDES
-/** A carousel never goes below two slides: one slide is a card, and the owner has "Card" for that. */
-export const canRemoveSlide = (form: Pick<QuickForm, 'slides'>): boolean => form.slides.length > CAROUSEL_MIN_SLIDES
-
-/** A new empty slide after `after` (at the end when left out); nothing once the carousel is full. */
-export function addSlide(form: QuickForm, after: number = form.slides.length - 1): QuickForm {
-  if (!canAddSlide(form)) return form
-  const at = Math.max(0, Math.min(form.slides.length, after + 1))
-  return { ...form, slides: [...form.slides.slice(0, at), { ...EMPTY_SLIDE }, ...form.slides.slice(at)] }
-}
-
-/** The slide is taken out; nothing while the carousel has only two. */
-export function removeSlide(form: QuickForm, index: number): QuickForm {
-  if (!canRemoveSlide(form) || index < 0 || index >= form.slides.length) return form
-  return { ...form, slides: form.slides.filter((_, at) => at !== index) }
-}
-
-/** The slide at `from` takes the place `to`, and the ones between move over: what a drag and the two arrow buttons both do. */
-export function moveSlide(form: QuickForm, from: number, to: number): QuickForm {
-  const last = form.slides.length - 1
-  if (from === to || from < 0 || from > last || to < 0 || to > last) return form
-  const slides = [...form.slides]
-  const [moved] = slides.splice(from, 1)
-  slides.splice(to, 0, moved)
-  return { ...form, slides }
-}
-
-/** Where the slide the owner is on is after a move from `from` to `to`: the selection follows its slide. */
-export function selectedAfterMove(selected: number, from: number, to: number): number {
-  if (selected === from) return to
-  if (from < selected && to >= selected) return selected - 1
-  if (from > selected && to <= selected) return selected + 1
-  return selected
-}
-
-/** The slides as given (the AI's cut, or an undo of it), each within the limits, no more than a carousel holds. */
-export const withSlides = (form: QuickForm, slides: readonly CardSlide[]): QuickForm => ({
-  ...form,
-  slides: slides.slice(0, CAROUSEL_MAX_SLIDES).map((slide) => ({ headline: clampSlideHeadline(slide.headline), text: clampSlideText(slide.text) }))
-})
-
-/** No slide holds a word yet: nothing of the owner's is there to write over. */
-export const slidesEmpty = (form: Pick<QuickForm, 'slides'>): boolean => form.slides.every((slide) => slide.headline.trim() === '' && slide.text.trim() === '')
-
-/** The slides as one string, to tell slides the owner changed from the ones a question was asked about. */
-export const slidesSignature = (slides: readonly CardSlide[]): string => JSON.stringify(slides.map((slide) => [slide.headline, slide.text]))
-
-/**
- * The slides the AI gave with a post it wrote whole from an idea of the Studio (its suggestion was a carousel). They go into slides that hold
- * nothing of the owner's, and the post shows them at once unless the owner (or the session's material) already gave it a picture or a video:
- * then they wait under "Carousel", one press away, and what was chosen is not replaced.
- */
-export function withProposedSlides(form: QuickForm, slides: readonly CardSlide[]): QuickForm {
-  if (!slidesEmpty(form) || slides.length < CAROUSEL_MIN_SLIDES) return form
-  const filled = withSlides(form, slides)
-  return form.source === 'card' && form.picture === null && form.video === null ? { ...filled, source: 'carousel' } : filled
-}
-
-/** A slide as it is drawn: the look all slides share, its own words, and its place among the others. */
-export interface DrawnSlide {
-  style: CardStyle
-  colour: CardColour
-  shape: CardShape
-  headline: string
-  text: string
-  counter: string
-}
-
-const tidy = (text: string): string => text.replace(/\s+/g, ' ').trim()
-
-/** The slides as they are drawn and stored, in order. */
-export const drawnSlides = (form: Pick<QuickForm, 'card' | 'slides'>): DrawnSlide[] =>
-  form.slides.map((slide, index) => ({ style: form.card.style, colour: form.card.colour, shape: form.card.shape, headline: tidy(slide.headline), text: tidy(slide.text), counter: `${index + 1} / ${form.slides.length}` }))
-
-/** What the picture of a slide is made of: it changes when the slide would look different (its number among the others is a part of the picture). */
-export const slideSignature = (slide: DrawnSlide): string => JSON.stringify([slide.style, slide.colour, slide.shape, slide.headline, slide.text, slide.counter])
-
-/** The card record a carousel is saved with: the look, the slides, and the first slide's headline as the card's own (it names the post where a card would). */
-export function carouselCard(form: Pick<QuickForm, 'card' | 'slides'>): QuickCard {
-  const slides = form.slides.map((slide) => ({ headline: tidy(slide.headline), text: tidy(slide.text) }))
-  return { style: form.card.style, colour: form.card.colour, shape: form.card.shape, headline: slides[0]?.headline ?? '', headlineEdited: true, slides }
-}
-
-/** Stand for the slides that are drawn when the post is saved, one each, so the questions asked before that count every picture of the carousel. */
-export const slidesToDraw = (form: Pick<QuickForm, 'slides'>): Attachment[] => form.slides.map((_, index) => ({ name: `slide-${index + 1}.png`, path: `slide:${index + 1}`, mime: 'image/png', sha256: '' }))
 
 /** The owner's own picture makes the picture: an illustration, a file or a library picture. */
 export const choosePicture = (form: QuickForm, picture: Attachment | null = form.picture): QuickForm => ({ ...form, source: 'picture', picture })
@@ -345,20 +274,42 @@ const isPicturePost = (form: Pick<QuickForm, 'source'>): boolean => form.source 
 /** Stands for the card that is drawn when the post is saved: the questions asked before that (where it fits, whether it can be saved) count it as the one picture. */
 export const CARD_TO_DRAW: Attachment = { name: 'card.png', path: '', mime: 'image/png', sha256: '' }
 
+/** How the video is published and its cover, as they are sent: only with the video itself, and nothing while another source is shown. */
+function sentVideo(form: QuickForm): Pick<QuickForm, 'videoAs' | 'videoCover'> {
+  if (form.source !== 'video' || !form.video) return { videoAs: null, videoCover: null }
+  return { videoAs: form.videoAs, videoCover: form.videoCover }
+}
+
+/**
+ * The alt text and the people tags as they are sent. Set for a picture, they stay in the form but do not go with a video: hidden there, they could
+ * only stop the save. A Story carries neither.
+ */
+function sentTags(form: QuickForm, isStory: boolean): { altText: string | null; userTags: InstagramUserTag[] } {
+  if (isStory || !isPicturePost(form)) return { altText: null, userTags: [] }
+  return { altText: normalizeAltText(form.altText), userTags: form.userTags }
+}
+
+/** The card record the draft is saved with; null for a picture or a video of the owner's own. */
+function sentCard(form: QuickForm): QuickCard | null {
+  if (isCarousel(form)) return carouselCard(form)
+  return isCardPicture(form) ? drawnCard(form) : null
+}
+
+/** The files the draft carries: what was drawn for a card or a carousel, the owner's own file otherwise. */
+function sentFiles(form: QuickForm, drawn: Attachment | readonly Attachment[]): Attachment[] {
+  if (isCardPicture(form) || isCarousel(form)) return Array.isArray(drawn) ? [...(drawn as readonly Attachment[])] : [drawn as Attachment]
+  const own = ownFile(form)
+  return own ? [own] : []
+}
+
 /**
  * The draft this form makes. `drawn` is the picture of the card once it was drawn and stored (a save renders it first); without it the card is
  * `CARD_TO_DRAW`, which is enough to ask a question but is never saved. For a carousel `drawn` is the pictures of its slides, in order
  * (`slidesToDraw` stands for them until they are drawn).
  */
 export function quickInput(form: QuickForm, drawn: Attachment | readonly Attachment[] = isCarousel(form) ? slidesToDraw(form) : CARD_TO_DRAW): DraftInput {
-  const card = isCardPicture(form)
-  const carousel = isCarousel(form)
-  const own = ownFile(form)
-  const pictures = Array.isArray(drawn) ? [...(drawn as readonly Attachment[])] : [drawn as Attachment]
-  const attachments = card || carousel ? pictures : own ? [own] : []
+  const attachments = sentFiles(form, drawn)
   const isStory = form.postForm === 'story' && attachments.length === 1
-  // Alt text and people tags set for a picture stay in the form but are not sent with a video: hidden there, they could only stop the save.
-  const tagged = !isStory && isPicturePost(form)
   return {
     title: null,
     text: form.caption.trim(),
@@ -366,12 +317,10 @@ export function quickInput(form: QuickForm, drawn: Attachment | readonly Attachm
     attachments,
     markup: 'legacy',
     postType: 'quick',
-    card: carousel ? carouselCard(form) : card ? drawnCard(form) : null,
-    videoAs: form.source === 'video' && form.video ? form.videoAs : null,
-    videoCover: form.source === 'video' && form.video ? form.videoCover : null,
+    card: sentCard(form),
+    ...sentVideo(form),
     postForm: isStory ? 'story' : null,
-    altText: tagged ? normalizeAltText(form.altText) : null,
-    userTags: tagged ? form.userTags : []
+    ...sentTags(form, isStory)
   }
 }
 
@@ -397,21 +346,30 @@ export function cardAttachment(form: QuickForm, saved: Draft | null): Attachment
 /** What the picture of the card is made of: it changes when the picture would look different, and for nothing else. */
 export const cardSignature = (card: QuickCard): string => JSON.stringify([card.style, card.colour, card.shape, card.headline])
 
+/** What the picture or the video of the form is, to compare: how the card or the slides would look, or which file it is. */
+function pictureSignature(form: QuickForm): unknown {
+  if (isCardPicture(form)) return [cardSignature(drawnCard(form)), form.card.headlineEdited]
+  if (isCarousel(form)) return drawnSlides(form).map(slideSignature)
+  const own = ownFile(form)
+  return own ? keyOf(own) : null
+}
+
 /** The whole form as one string, to tell a changed form from the saved one. */
 export function quickSignature(form: QuickForm): string {
   const isStory = form.postForm === 'story'
+  const { videoAs, videoCover } = sentVideo(form)
   // What is sent, and nothing that is not: alt text and people tags count only for a picture (`quickInput`).
-  const tagged = !isStory && isPicturePost(form)
+  const { altText, userTags } = sentTags(form, isStory)
   return JSON.stringify([
     form.caption.trim(),
     form.link,
     form.source,
-    form.source === 'card' ? [cardSignature(drawnCard(form)), form.card.headlineEdited] : form.source === 'carousel' ? drawnSlides(form).map(slideSignature) : (ownFile(form)?.mediaId ?? ownFile(form)?.path ?? null),
-    form.source === 'video' && form.video ? form.videoAs : null,
-    form.source === 'video' && form.video && form.videoCover ? [form.videoCover.atMs, form.videoCover.picture.mediaId ?? form.videoCover.picture.sha256] : null,
+    pictureSignature(form),
+    videoAs,
+    videoCover ? [videoCover.atMs, videoCover.picture.mediaId ?? videoCover.picture.sha256] : null,
     isStory ? 'story' : null,
-    tagged ? normalizeAltText(form.altText) : null,
-    tagged ? form.userTags : []
+    altText,
+    userTags
   ])
 }
 
@@ -423,17 +381,20 @@ export function quickSignature(form: QuickForm): string {
 export const quickDirty = (form: QuickForm, saved: Draft | null): boolean =>
   quickSignature(form) !== quickSignature(quickFormOf(saved)) || (saved?.postType === 'quick' && needsNewCard(form, saved))
 
+/** The slides are drawn again unless the saved post is this very carousel: the same look, the same slides, a picture for each. */
+function needsNewSlides(form: QuickForm, saved: Draft | null): boolean {
+  if (!saved || saved.postType !== 'quick' || !saved.card?.slides) return true
+  const kept = saved.card.slides
+  if (saved.attachments.length !== kept.length) return true
+  return JSON.stringify(drawnSlides(form).map(slideSignature)) !== JSON.stringify(drawnSlides({ card: saved.card, slides: kept }).map(slideSignature))
+}
+
 /**
  * True when saving must draw the card again: the picture is a card, and either the saved draft has no card or the card would look different
  * from the saved one. A changed caption alone does not draw it again when the headline is the owner's own.
  */
 export function needsNewCard(form: QuickForm, saved: Draft | null): boolean {
-  if (isCarousel(form)) {
-    // The slides are drawn again unless the saved post is this very carousel: the same look, the same slides, a picture for each.
-    const kept = saved?.postType === 'quick' ? saved.card?.slides : undefined
-    if (!saved || !saved.card || !kept || saved.attachments.length !== kept.length) return true
-    return JSON.stringify(drawnSlides(form).map(slideSignature)) !== JSON.stringify(drawnSlides({ card: saved.card, slides: kept }).map(slideSignature))
-  }
+  if (isCarousel(form)) return needsNewSlides(form, saved)
   if (!isCardPicture(form)) return false
   if (!saved || saved.postType !== 'quick' || !saved.card || !saved.attachments[0]) return true
   return cardSignature(drawnCard(form)) !== cardSignature(saved.card)
@@ -446,21 +407,6 @@ export const CHOOSE_A_PICTURE = 'Choose a picture, or go back to the card.'
 export const CHOOSE_A_VIDEO = 'Choose a video, or go back to the card.'
 export const WRITE_A_HEADLINE = 'Write a headline for the card, or choose a picture of your own.'
 export const HEADLINE_TOO_LONG = `The headline is longer than ${CARD_HEADLINE_MAX} characters. Shorten it before saving.`
-export const TOO_FEW_SLIDES = `A carousel has at least ${CAROUSEL_MIN_SLIDES} slides. Add a slide, or choose one card.`
-export const TOO_MANY_SLIDES = `A carousel has at most ${CAROUSEL_MAX_SLIDES} slides. Remove a slide before saving.`
-export const slideNeedsHeadline = (number: number): string => `Slide ${number} has no headline. Write one, or remove the slide.`
-export const slideTooLong = (number: number): string => `Slide ${number} is too long: a headline holds ${SLIDE_HEADLINE_MAX} characters and a text ${SLIDE_TEXT_MAX}. Shorten it before saving.`
-
-/** Why the carousel cannot be saved as it is, or null: checked before anything is drawn or added to the library, by the rules the core stores by. */
-export function carouselReason(form: Pick<QuickForm, 'slides'>): string | null {
-  if (form.slides.length < CAROUSEL_MIN_SLIDES) return TOO_FEW_SLIDES
-  if (form.slides.length > CAROUSEL_MAX_SLIDES) return TOO_MANY_SLIDES
-  for (const [index, slide] of form.slides.entries()) {
-    if (slide.headline.trim() === '') return slideNeedsHeadline(index + 1)
-    if (characterCount(tidy(slide.headline)) > SLIDE_HEADLINE_MAX || characterCount(tidy(slide.text)) > SLIDE_TEXT_MAX) return slideTooLong(index + 1)
-  }
-  return null
-}
 
 /**
  * Why the post cannot be saved yet, or null: nothing to say (no caption and no headline on the card), a card without a headline, or a picture or a

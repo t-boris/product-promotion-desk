@@ -23,10 +23,9 @@
 // How much a pass does is bounded: five batches of titles, ten threads read (failed tries beside them, up to 30), and a wall-clock budget (`PASS_BUDGET_MS`)
 // after which no new call is started; what is left stays pending, uncharged, for the next pass.
 
-import type { Account, Channel, Finding, Id } from '../../shared/types'
+import type { Account, Channel, Finding } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { askWithRepair, oneLine } from '../assist/kit'
-import { MAX_LOOK_BACK_DAYS } from '../channels/settings'
 import type { Core } from '../core'
 import { AiError, TakeoverError, type AiEngine, type Connector, type ConnectorContext, type RemoteDiscussion } from '../ports'
 import { roleView } from './context'
@@ -34,6 +33,8 @@ import { MAX_ATTEMPTS, POST_GONE, type FindingStore } from './findings'
 import type { Ingestor } from './ingest'
 import { INBOX_PACING_MS } from './inbox'
 import type { FlowStore } from './store'
+import { PostListing } from './triage-listing'
+import { Tally, guardedThread, outcomeOf, type TriageOutcome, type TriagePass } from './triage-pass'
 import {
   MAX_TITLES_PER_CALL,
   buildReadTask,
@@ -42,10 +43,13 @@ import {
   readTitleAnswer,
   type TriageContext
 } from './triage-prompt'
+import { VerdictKeeper } from './triage-verdict'
 import { errorMessage } from './util'
 
-/** Posts asked of one listing: what Reddit's listing can give at most (10 pages of 100). A listing that comes back full was cut: see `outcome`. */
-export const LIST_MAX = 1000
+export { OVERLAP_MS } from './triage-listing'
+export { LIST_MAX, type TriageOutcome } from './triage-pass'
+export { OLD_POST_PREFIX, blockedRelation } from './triage-verdict'
+
 /** Titles judged in one pass (five batches), the newest first: the rest of a long listing waits as pending and is worked off over the next passes. */
 export const MAX_TITLES_PER_PASS = 200
 /** Threads read in one pass, the newest first (those that failed the least first); the rest are read in the next passes. */
@@ -60,8 +64,6 @@ export const MAX_READ_TRIES_PER_PASS = 30
  * scheduler gives a whole cycle ten minutes and one engine call may take three, so the pass stops early enough for the cycle to end in time.
  */
 export const PASS_BUDGET_MS = 6 * 60 * 1000
-/** A post older than this when it is read can no longer be a `reply`: a thread that old is not worth joining (the look-back never goes further either). */
-export const OLD_POST_PREFIX = 'Older than a month: '
 /**
  * How often a batch of titles whose answer cannot be used is cut in halves and each half tried once more, in the same pass: 40 titles, then 20, 10 and
  * 5. One bad title then costs the posts of one piece of about five an attempt, not all 40 (owner-delegated decision of DEC-040). A cut goes on only while
@@ -70,66 +72,32 @@ export const OLD_POST_PREFIX = 'Older than a month: '
 export const MAX_SPLIT_DEPTH = 3
 /** The gap between two reads of a thread in one pass, as the connectors keep it. */
 export const TRIAGE_PACING_MS = INBOX_PACING_MS
-/** Posts of the last check are read again by this much, so one written while it ran is not missed. */
-export const OVERLAP_MS = 60 * 60 * 1000
-const DAY_MS = 24 * 60 * 60 * 1000
 
 export { POST_GONE }
 /** A finding labelled by a real judgment within this long shows that the engine works (`proven`). */
 export const PROOF_WINDOW_MS = 24 * 60 * 60 * 1000
 
-export interface TriageOutcome {
-  /** Posts that left the "not judged" state in this pass (by their title, or by being read), each counted once. */
-  judged: number
-  /** Posts labelled `reply` in this pass (an opportunity opened, or the one the post had already). */
-  replies: number
-  noticed: number
-  /** Opportunities this pass opened. */
-  newOpportunities: number
-  /** One piece of the cycle's summary, e.g. "triage: 7 judged, 1 reply, 2 noticed"; empty when there is nothing to say. */
-  note: string
-}
-
 const NOTHING: TriageOutcome = { judged: 0, replies: 0, noticed: 0, newOpportunities: 0, note: '' }
 
-class Tally {
-  constructor(readonly startedAt: number) {}
-  readonly touched = new Set<Id>()
-  /** Threads fetched in this pass (a thread, or the answer that the post is gone): proof that the connector works, so a thread that failed is the post's fault. */
-  reads = 0
-  /** Posts whose thread could not be fetched: counted at the end if `reads > 0`. */
-  readonly unreadable: Finding[] = []
-  /** The pass stopped starting calls because its time was up (`PASS_BUDGET_MS`). */
-  budgetHit = false
-  /** When the listing came back full (cut at `LIST_MAX`): the time of the oldest post it holds, or '' when no post says; null when the listing was whole. */
-  cutAt: string | null = null
-  /** The engine gave a usable answer in this pass (about titles or about a post): proof that it works, so a post it could not answer for is the one at fault. */
-  answered = false
-  /** Whether a finding was labelled by a real judgment within `PROOF_WINDOW_MS` (read lazily, once per pass). */
-  history: boolean | null = null
-  /** Posts the engine answered for unusably, down to the last cut (one title and the pieces of five around it, or one read post): counted at the end if the engine is `proven`. */
-  readonly unusable: Finding[] = []
-  /** Both halves of a batch failed and nothing else was judged in the pass: the engine, not the titles, is at fault. The pass ended without blaming a post. */
-  systemic = false
-  replies = 0
-  noticed = 0
-  newOpportunities = 0
-  /** The listing of posts failed, so this pass saw no new post. */
-  listFailed = false
-}
-
-/** The reason of a post that was labelled `reply` and then could not be queued: it is only worth noticing, and says why. */
-export function blockedRelation(reason: string, relation: string): string {
-  return oneLine(`Not queued (${reason}). ${relation}`, 200)
+/** The engine that judges, and what it is told of the product and the channel. */
+interface Judge {
+  engine: AiEngine
+  context: TriageContext
 }
 
 export class TriageFlow {
+  private readonly listing: PostListing
+  private readonly verdicts: VerdictKeeper
+
   constructor(
     private readonly core: Core,
-    private readonly store: FlowStore,
+    store: FlowStore,
     private readonly findings: FindingStore,
-    private readonly ingestor: Ingestor
-  ) {}
+    ingestor: Ingestor
+  ) {
+    this.listing = new PostListing(core, store, findings, ingestor)
+    this.verdicts = new VerdictKeeper(core, findings, ingestor)
+  }
 
   /**
    * One triage pass for a channel the monitor has just read successfully. Only for a channel the app reads whose connector can list posts. Never throws:
@@ -138,25 +106,18 @@ export class TriageFlow {
   async run(channel: Channel, account: Account, connector: Connector, ctx: ConnectorContext): Promise<TriageOutcome> {
     if (!channel.reads || typeof connector.listPosts !== 'function') return NOTHING
     try {
-      return await this.pass(channel, account, connector, ctx)
+      return await this.pass({ channel, account, connector, ctx, tally: new Tally(this.core.clock.now().getTime()) })
     } catch (error) {
       this.core.log.error('triage', `Triage stopped unexpectedly: ${oneLine(errorMessage(error), 300)}`, channel.id)
       return { ...NOTHING, note: 'triage stopped unexpectedly' }
     }
   }
 
-  private async pass(channel: Channel, account: Account, connector: Connector, ctx: ConnectorContext): Promise<TriageOutcome> {
-    const tally = new Tally(this.core.clock.now().getTime())
+  private async pass(pass: TriagePass): Promise<TriageOutcome> {
+    const { channel, tally } = pass
     try {
-      await this.discover(channel, account, connector, ctx, tally)
-
-      if (this.findings.unlabelled(channel.id) > 0) {
-        const engine = await this.engine(channel)
-        if (engine) {
-          const context = this.context(channel, account)
-          if (await this.judgeTitles(channel, engine, context, tally)) await this.readPosts(channel, account, connector, ctx, engine, context, tally)
-        }
-      }
+      await this.listing.discover(pass)
+      if (this.findings.unlabelled(channel.id) > 0) await this.judge(pass)
     } catch (error) {
       // The owner took the browser: what was judged so far stands, the rest is made at the next check, and nothing is wrong.
       if (!(error instanceof TakeoverError)) throw error
@@ -168,74 +129,15 @@ export class TriageFlow {
     // Only what the owner never asked to see is forgotten: a post judged not relevant, long past the look-back.
     this.findings.pruneSkipped()
     if (tally.touched.size > 0 || tally.replies > 0 || tally.noticed > 0) this.findings.notify()
-    return this.outcome(channel, tally)
+    return outcomeOf(tally, this.findings.unlabelled(channel.id))
   }
 
-  // ───────────── which posts ─────────────
-
-  /**
-   * Lists the posts of the look-back (the first pass) or of the time since the cursor and stores the new ones as `pending`. The cursor
-   * (`listed_through`) moves only after a listing that was read whole, to the moment it STARTED: a listing that fails or is taken over changes nothing, so
-   * the next pass lists the same window again, and a post written while a listing ran is listed again by the next one (the hour of overlap).
-   * `looked_back_at` is only the mark that the first look was made.
-   */
-  private async discover(channel: Channel, account: Account, connector: Connector, ctx: ConnectorContext, tally: Tally): Promise<void> {
-    const now = this.core.clock.now().getTime()
-    const startedAt = new Date(now).toISOString()
-    const cursor = this.findings.listedThrough(channel.id)
-    const firstLook = cursor === null
-    const markLookedBack = (): void => {
-      if (channel.lookedBackAt === null) this.store.updateChannel(channel.id, { lookedBackAt: startedAt })
-    }
-    let since: number
-    if (cursor === null) {
-      const days = Math.min(channel.settings.lookBackDays, MAX_LOOK_BACK_DAYS)
-      if (!(days > 0)) {
-        // No look-back wanted: the channel starts from now, and the next checks list what is new.
-        this.core.db.transaction(() => {
-          this.findings.setListedThrough(channel.id, startedAt)
-          markLookedBack()
-        })()
-        return
-      }
-      since = now - days * DAY_MS
-    } else {
-      const last = Date.parse(cursor)
-      // Never further back than the look-back can go, so a post whose finding was forgotten (60 days) cannot be found and judged again.
-      since = Math.max((Number.isFinite(last) ? last : now - DAY_MS) - OVERLAP_MS, now - MAX_LOOK_BACK_DAYS * DAY_MS)
-    }
-
-    let posts: RemoteDiscussion[]
-    try {
-      posts = await (connector.listPosts as NonNullable<Connector['listPosts']>)(ctx, { since: new Date(since).toISOString(), max: LIST_MAX })
-    } catch (error) {
-      if (error instanceof TakeoverError) throw error
-      this.core.log.warn('triage', `The posts could not be listed: ${oneLine(errorMessage(error), 200)}`, channel.id)
-      tally.listFailed = true
-      return
-    }
-
-    const isOwn = this.ingestor.ownPostTest(channel, account)
-    const listed = posts.slice(0, LIST_MAX)
-    this.core.db.transaction(() => {
-      for (const post of listed) {
-        if (!post.externalId || !post.url || isOwn(post)) continue
-        if (this.core.services.researchEvidence?.guardsThread(channel.id, post.externalId)) continue
-        // The connector filters by time; a post it let through that is older than what was asked for is not judged.
-        const written = post.postedAt === null ? Number.NaN : Date.parse(post.postedAt)
-        if (Number.isFinite(written) && written < since) continue
-        this.findings.addPending(channel.productId, channel.id, post, firstLook)
-      }
-      this.findings.setListedThrough(channel.id, startedAt)
-      markLookedBack()
-    })()
-
-    // A listing that came back full holds the NEWEST posts of the window and not the older ones: say how far back it really looked.
-    if (listed.length >= LIST_MAX) {
-      const times = listed.map((post) => (post.postedAt === null ? Number.NaN : Date.parse(post.postedAt))).filter((time) => Number.isFinite(time))
-      tally.cutAt = times.length > 0 ? new Date(Math.min(...times)).toISOString().slice(0, 10) : ''
-      this.core.log.warn('triage', `The list of posts was cut at ${LIST_MAX}: the posts older than ${tally.cutAt || 'the oldest listed'} were not listed.`, channel.id)
-    }
+  /** Both steps of the judging, when an engine is ready: the titles, then the posts that matter. */
+  private async judge(pass: TriagePass): Promise<void> {
+    const engine = await this.engine(pass.channel)
+    if (!engine) return
+    const judge: Judge = { engine, context: this.context(pass.channel, pass.account) }
+    if (await this.judgeTitles(pass, judge)) await this.readPosts(pass, judge)
   }
 
   // ───────────── the engine and what it is told ─────────────
@@ -281,7 +183,8 @@ export class TriageFlow {
    * is cut (`cut`); any other failure of the engine ends the step, and so does a fault found to be the engine's. Returns false when the step ended early,
    * so no further batch is asked and the next step is not tried.
    */
-  private async judgeTitles(channel: Channel, engine: AiEngine, context: TriageContext, tally: Tally): Promise<boolean> {
+  private async judgeTitles(pass: TriagePass, judge: Judge): Promise<boolean> {
+    const { channel, tally } = pass
     const pending = this.findings.pending(channel.id, MAX_TITLES_PER_PASS)
     for (let start = 0; start < pending.length; start += MAX_TITLES_PER_CALL) {
       // A later batch is asked only when THIS pass has judged something already. The last 24 hours may let a failing batch be counted (`proven`), but
@@ -291,19 +194,20 @@ export class TriageFlow {
         return false
       }
       const batch = pending.slice(start, start + MAX_TITLES_PER_CALL)
-      const asked = await this.askPiece(channel, engine, context, batch, tally)
+      const asked = await this.askPiece(pass, judge, batch)
       if (asked === 'failed') return false
-      if (asked === 'unusable' && !(await this.cut(channel, engine, context, batch, 0, tally))) return false
+      if (asked === 'unusable' && !(await this.cut(pass, judge, batch, 0))) return false
     }
     return true
   }
 
   /** One call (with its one repair) for a piece of titles: 'judged' (the verdicts are stored), 'unusable' (the engine answered, not usably) or 'failed' (the engine itself). */
-  private async askPiece(channel: Channel, engine: AiEngine, context: TriageContext, piece: Finding[], tally: Tally): Promise<'judged' | 'unusable' | 'failed'> {
+  private async askPiece(pass: TriagePass, judge: Judge, piece: Finding[]): Promise<'judged' | 'unusable' | 'failed'> {
+    const { channel, tally } = pass
     if (this.overBudget(tally)) return 'failed'
     let verdicts
     try {
-      verdicts = await askWithRepair(engine, buildTitlesTask(context, piece.map((f) => f.title)), (raw) => readTitleAnswer(raw, piece.length), {})
+      verdicts = await askWithRepair(judge.engine, buildTitlesTask(judge.context, piece.map((f) => f.title)), (raw) => readTitleAnswer(raw, piece.length), {})
     } catch (error) {
       return this.unusableAnswer(channel, error, `${piece.length} title(s)`) ? 'unusable' : 'failed'
     }
@@ -325,7 +229,8 @@ export class TriageFlow {
    *  - a piece that cannot be cut any more (the depth limit, or one title) is kept in `tally.unusable`, to be counted at the end of the pass.
    * Returns false when the pass must end.
    */
-  private async cut(channel: Channel, engine: AiEngine, context: TriageContext, piece: Finding[], depth: number, tally: Tally): Promise<boolean> {
+  private async cut(pass: TriagePass, judge: Judge, piece: Finding[], depth: number): Promise<boolean> {
+    const { channel, tally } = pass
     if (depth >= MAX_SPLIT_DEPTH || piece.length <= 1) {
       tally.unusable.push(...piece)
       return true
@@ -334,7 +239,7 @@ export class TriageFlow {
     const halves = [piece.slice(0, middle), piece.slice(middle)]
     const asked: ('judged' | 'unusable')[] = []
     for (const half of halves) {
-      const result = await this.askPiece(channel, engine, context, half, tally)
+      const result = await this.askPiece(pass, judge, half)
       if (result === 'failed') return false
       asked.push(result)
     }
@@ -344,7 +249,7 @@ export class TriageFlow {
       return false
     }
     for (const [index, half] of halves.entries()) {
-      if (asked[index] === 'unusable' && !(await this.cut(channel, engine, context, half, depth + 1, tally))) return false
+      if (asked[index] === 'unusable' && !(await this.cut(pass, judge, half, depth + 1))) return false
     }
     return true
   }
@@ -356,89 +261,60 @@ export class TriageFlow {
    * them, and labels each. A thread that cannot be fetched does not use up a read: the next post is tried, up to `MAX_READ_TRIES_PER_PASS` tries, so
    * unreadable posts at the head cannot starve an older good one. The failure is charged to the post at the end of the pass, if some thread was read in it.
    */
-  private async readPosts(
-    channel: Channel,
-    account: Account,
-    connector: Connector,
-    ctx: ConnectorContext,
-    engine: AiEngine,
-    context: TriageContext,
-    tally: Tally
-  ): Promise<void> {
+  private async readPosts(pass: TriagePass, judge: Judge): Promise<void> {
+    const { channel, tally } = pass
     const candidates = this.findings.waiting(channel.id, MAX_READ_TRIES_PER_PASS)
     let tried = 0
     for (const finding of candidates) {
-      if (this.core.services.researchEvidence?.guardsThread(channel.id, finding.externalId)) continue
-      if (tally.reads >= MAX_READS_PER_PASS) return
-      if (this.overBudget(tally)) return
+      if (guardedThread(this.core, channel, finding.externalId)) continue
+      if (tally.reads >= MAX_READS_PER_PASS || this.overBudget(tally)) return
       if (tried > 0) await this.core.sleep(TRIAGE_PACING_MS)
       tried++
 
-      let thread: RemoteDiscussion | null
-      try {
-        thread = await connector.fetchThread(ctx, finding.externalId)
-      } catch (error) {
-        if (error instanceof TakeoverError) throw error
-        // This post is tried again at the next pass (behind the others once it is charged); the others go on.
-        this.core.log.warn('triage', `A post could not be read: ${oneLine(errorMessage(error), 200)}`, channel.id)
-        tally.unreadable.push(finding)
-        continue
-      }
-      tally.reads++
-      if (this.core.services.researchEvidence?.guardsThread(channel.id, finding.externalId)) continue
-      if (thread === null) {
-        if (this.findings.settleRead(finding.id, { label: 'skip', relation: POST_GONE, opportunityId: null })) tally.touched.add(finding.id)
-        continue
-      }
-
-      if (this.overBudget(tally)) return
-      let verdict
-      try {
-        const task = buildReadTask(context, { title: thread.title, author: thread.author, body: thread.body, comments: thread.comments })
-        verdict = await askWithRepair(engine, task, readReadAnswer, {})
-      } catch (error) {
-        if (!this.unusableAnswer(channel, error, 'a post')) return
-        tally.unusable.push(finding)
-        continue
-      }
-      tally.answered = true
-      this.settle(channel, account, finding, thread, verdict, tally)
+      const thread = await this.fetchPost(pass, finding)
+      if (thread === 'unreadable') continue
+      if (!(await this.judgePost(pass, judge, finding, thread))) return
     }
   }
 
-  /** Writes the verdict on a read post. A `reply` opens the ordinary opportunity; when it cannot be opened the post is only worth noticing, and says why. */
-  private settle(channel: Channel, account: Account, finding: Finding, thread: RemoteDiscussion, answer: { label: 'reply' | 'notice' | 'skip'; relation: string }, tally: Tally): void {
-    if (this.core.services.researchEvidence?.guardsThread(channel.id, finding.externalId)) return
-    // A post that has aged past the look-back while it waited can no longer become a reply: it is only worth noticing, and says so.
-    const written = Date.parse(thread.postedAt ?? finding.postedAt ?? '')
-    const tooOld = Number.isFinite(written) && written < this.core.clock.now().getTime() - MAX_LOOK_BACK_DAYS * DAY_MS
-    const verdict = answer.label === 'reply' && tooOld ? { label: 'notice' as const, relation: oneLine(`${OLD_POST_PREFIX}${answer.relation}`, 200) } : answer
+  /** The thread of a post, null when the post is gone. One that cannot be fetched is kept in `tally.unreadable`, to be counted at the end of the pass. */
+  private async fetchPost({ channel, connector, ctx, tally }: TriagePass, finding: Finding): Promise<RemoteDiscussion | null | 'unreadable'> {
+    let thread: RemoteDiscussion | null
     try {
-      this.core.db.transaction(() => {
-        if (verdict.label !== 'reply') {
-          if (this.findings.settleRead(finding.id, { label: verdict.label, relation: verdict.relation, opportunityId: null })) {
-            tally.touched.add(finding.id)
-            if (verdict.label === 'notice') tally.noticed++
-          }
-          return
-        }
-        const result = this.ingestor.ingestTriagedPost(channel, account, thread, verdict.relation)
-        if (result.opportunity) {
-          if (!this.findings.settleRead(finding.id, { label: 'reply', relation: verdict.relation, opportunityId: result.opportunity.id })) return
-          tally.touched.add(finding.id)
-          tally.replies++
-          if (result.opened) tally.newOpportunities++
-          return
-        }
-        if (this.findings.settleRead(finding.id, { label: 'notice', relation: blockedRelation(result.blocked ?? 'it could not be queued', verdict.relation), opportunityId: null })) {
-          tally.touched.add(finding.id)
-          tally.noticed++
-        }
-      })()
+      thread = await connector.fetchThread(ctx, finding.externalId)
     } catch (error) {
-      // Nothing of this post was kept (the transaction is rolled back): it is read again at the next pass.
-      this.core.log.error('triage', `The verdict on a post could not be stored: ${oneLine(errorMessage(error), 200)}`, channel.id)
+      if (error instanceof TakeoverError) throw error
+      // This post is tried again at the next pass (behind the others once it is charged); the others go on.
+      this.core.log.warn('triage', `A post could not be read: ${oneLine(errorMessage(error), 200)}`, channel.id)
+      tally.unreadable.push(finding)
+      return 'unreadable'
     }
+    tally.reads++
+    return thread
+  }
+
+  /** Gives a fetched post its label. Returns false when the pass must end: its time is up, or the engine itself failed. */
+  private async judgePost(pass: TriagePass, judge: Judge, finding: Finding, thread: RemoteDiscussion | null): Promise<boolean> {
+    const { channel, tally } = pass
+    if (guardedThread(this.core, channel, finding.externalId)) return true
+    if (thread === null) {
+      if (this.findings.settleRead(finding.id, { label: 'skip', relation: POST_GONE, opportunityId: null })) tally.touched.add(finding.id)
+      return true
+    }
+
+    if (this.overBudget(tally)) return false
+    let verdict
+    try {
+      const task = buildReadTask(judge.context, { title: thread.title, author: thread.author, body: thread.body, comments: thread.comments })
+      verdict = await askWithRepair(judge.engine, task, readReadAnswer, {})
+    } catch (error) {
+      if (!this.unusableAnswer(channel, error, 'a post')) return false
+      tally.unusable.push(finding)
+      return true
+    }
+    tally.answered = true
+    this.verdicts.settle(pass, finding, thread, verdict)
+    return true
   }
 
   // ───────────── outcomes ─────────────
@@ -507,25 +383,5 @@ export class TriageFlow {
     if (tally.answered) return true
     tally.history ??= this.findings.recentJudgment(new Date(this.core.clock.now().getTime() - PROOF_WINDOW_MS).toISOString())
     return tally.history
-  }
-
-  private outcome(channel: Channel, tally: Tally): TriageOutcome {
-    const waiting = this.findings.unlabelled(channel.id)
-    const parts: string[] = []
-    if (tally.touched.size > 0) parts.push(`${tally.touched.size} judged`)
-    if (tally.replies > 0) parts.push(`${tally.replies} ${tally.replies === 1 ? 'reply' : 'replies'}`)
-    if (tally.noticed > 0) parts.push(`${tally.noticed} noticed`)
-    if (waiting > 0) parts.push(`${waiting} waiting${tally.budgetHit ? ' (time budget)' : ''}`)
-    else if (tally.budgetHit) parts.push('time budget')
-    if (tally.cutAt !== null) parts.push(tally.cutAt === '' ? `looked back only partway (the list was cut at ${LIST_MAX} posts)` : `looked back only to ${tally.cutAt}`)
-    if (tally.systemic) parts.push("the AI's answers could not be used; will retry")
-    if (tally.listFailed) parts.push('posts not listed')
-    return {
-      judged: tally.touched.size,
-      replies: tally.replies,
-      noticed: tally.noticed,
-      newOpportunities: tally.newOpportunities,
-      note: parts.length > 0 ? `triage: ${parts.join(', ')}` : ''
-    }
   }
 }

@@ -25,13 +25,19 @@ export const IMAGE_MAX_SIDE = 1568
 export const IMAGE_MAX_BYTES = 4_500_000
 const MAX_LABEL = 160
 
+/** The bytes each kind of picture has at the start of its file: at which place, and which. */
+const SIGNATURES: readonly { mime: string; parts: readonly { at: number; bytes: Buffer }[] }[] = [
+  { mime: 'image/png', parts: [{ at: 0, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) }] },
+  { mime: 'image/jpeg', parts: [{ at: 0, bytes: Buffer.from([0xff, 0xd8, 0xff]) }] },
+  { mime: 'image/gif', parts: [{ at: 0, bytes: Buffer.from('GIF87a', 'latin1') }] },
+  { mime: 'image/gif', parts: [{ at: 0, bytes: Buffer.from('GIF89a', 'latin1') }] },
+  { mime: 'image/webp', parts: [{ at: 0, bytes: Buffer.from('RIFF', 'latin1') }, { at: 8, bytes: Buffer.from('WEBP', 'latin1') }] }
+]
+
 /** The type of a picture by its first bytes; null for anything that is not a PNG, JPEG, GIF or WebP picture. */
 export function imageMime(head: Buffer): string | null {
-  if (head.length >= 8 && head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
-  if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg'
-  if (head.length >= 6 && ['GIF87a', 'GIF89a'].includes(head.subarray(0, 6).toString('latin1'))) return 'image/gif'
-  if (head.length >= 12 && head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
-  return null
+  const kind = SIGNATURES.find(({ parts }) => parts.every(({ at, bytes }) => head.subarray(at, at + bytes.length).equals(bytes)))
+  return kind?.mime ?? null
 }
 
 async function headOf(path: string): Promise<Buffer> {
@@ -50,6 +56,35 @@ const labelOf = (label: unknown, index: number): string => (typeof label === 'st
 
 const refused = (why: string): AiError => new AiError('failed', `The pictures could not be shown to the AI: ${why}`)
 
+/** The real place of the media folder (links followed). */
+async function mediaFolder(root: string): Promise<string> {
+  try {
+    return await realpath(root)
+  } catch {
+    throw refused('the media folder does not exist.')
+  }
+}
+
+/** The real place of the file of a picture (links followed). */
+async function realFile(path: string, label: string): Promise<string> {
+  try {
+    const real = await realpath(path)
+    if (!(await stat(real)).isFile()) throw new Error('not a file')
+    return real
+  } catch {
+    throw refused(`the file of "${label}" cannot be read.`)
+  }
+}
+
+async function checkedImage(image: AiImage, index: number, folder: string): Promise<AiImage> {
+  const label = labelOf(image?.label, index)
+  if (typeof image?.path !== 'string' || image.path === '') throw refused(`"${label}" has no file.`)
+  const real = await realFile(image.path, label)
+  if (!real.startsWith(folder + sep)) throw refused(`"${label}" is not a file of the media folder.`)
+  if (imageMime(await headOf(real)) === null) throw refused(`"${label}" is not a PNG, JPEG, GIF or WebP picture.`)
+  return { path: real, label }
+}
+
 /**
  * The pictures of a task, checked: at most `AI_IMAGES_MAX`, each a picture file whose real place (links followed) is inside `root`. Throws an
  * AiError that says which rule was broken; nothing is shown then.
@@ -58,27 +93,9 @@ export async function checkedImages(images: readonly AiImage[] | undefined, root
   if (images === undefined || images.length === 0) return []
   if (!root) throw refused('this engine was not told where the media folder is.')
   if (images.length > AI_IMAGES_MAX) throw refused(`at most ${AI_IMAGES_MAX} go with one request, and ${images.length} were given.`)
-  let folder: string
-  try {
-    folder = await realpath(root)
-  } catch {
-    throw refused('the media folder does not exist.')
-  }
+  const folder = await mediaFolder(root)
   const checked: AiImage[] = []
-  for (const [index, image] of images.entries()) {
-    const label = labelOf(image?.label, index)
-    if (typeof image?.path !== 'string' || image.path === '') throw refused(`"${label}" has no file.`)
-    let real: string
-    try {
-      real = await realpath(image.path)
-      if (!(await stat(real)).isFile()) throw new Error('not a file')
-    } catch {
-      throw refused(`the file of "${label}" cannot be read.`)
-    }
-    if (!real.startsWith(folder + sep)) throw refused(`"${label}" is not a file of the media folder.`)
-    if (imageMime(await headOf(real)) === null) throw refused(`"${label}" is not a PNG, JPEG, GIF or WebP picture.`)
-    checked.push({ path: real, label })
-  }
+  for (const [index, image] of images.entries()) checked.push(await checkedImage(image, index, folder))
   return checked
 }
 

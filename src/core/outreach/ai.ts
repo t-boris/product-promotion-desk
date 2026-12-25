@@ -21,6 +21,7 @@ export interface FoundCompany {
   company: Omit<Company, 'id' | 'createdAt' | 'group' | 'excludeReason' | 'contacts' | 'contactId' | 'history'>
   contacts: { name: string; role: string; email: string; kind: 'personal' | 'shared'; source: string }[]
 }
+type FoundFinding = Omit<Finding, 'checkedAt' | 'excluded' | 'corrected' | 'by'>
 export interface WrittenLetter { subject: string; body: string; facts: LetterFact[]; reasons: Letter['reasons'] }
 
 export class OutreachAi {
@@ -57,7 +58,7 @@ export class OutreachAi {
   }
 
   /** The evidence one search (or one link of the owner's) gives. A page that could not be read stays in the list and says so. */
-  search(campaign: Campaign, query: Pick<Query, 'direction' | 'question' | 'query' | 'sourceTypes'>, known: string[], signal: AbortSignal, onlyUrl?: string): Promise<Omit<Finding, 'checkedAt' | 'excluded' | 'corrected' | 'by'>[]> {
+  search(campaign: Campaign, query: Pick<Query, 'direction' | 'question' | 'query' | 'sourceTypes'>, known: string[], signal: AbortSignal, onlyUrl?: string): Promise<FoundFinding[]> {
     return this.ask(campaign.productId, signal, ({ ui }) => ({
       label: 'outreach.search', title: 'Looking for evidence about buyers', subject: campaign.id, timeoutMs: 360_000, search: true,
       prompt: [
@@ -75,28 +76,7 @@ export class OutreachAi {
         'Reply with JSON only. An empty list is a valid answer when nothing was found.',
         '{"findings":[{"url":"https://…","title":"…","sourceType":"discussion","authorRole":null,"publishedAt":null,"summary":"…","region":null,"about":null,"task":null,"difficulty":null,"before":null,"consequence":null,"payer":null,"facts":["unknown"],"stance":"unclear","estimate":null,"read":"full"}]}'
       ].join('\n')
-    }), (raw) => {
-      const list = items(raw, 'findings')
-      if (!list) return { ok: false, error: 'Return an object with a findings array.' }
-      return {
-        ok: true, value: list.slice(0, 10).flatMap((f) => {
-          const url = publicAddress(f.url)
-          if (!url || (onlyUrl && canonicalAddress(url) !== canonicalAddress(onlyUrl))) return []
-          const read = pick(f.read, ['full', 'partial', 'unavailable'] as const, 'partial')
-          const summary = text(f.summary, 600)
-          if (!summary && read !== 'unavailable') return []
-          const facts = FACTS.filter((x): x is Fact => Array.isArray(f.facts) && f.facts.includes(x))
-          const e = isRecord(f.estimate) ? f.estimate : null
-          const estimate = e && text(e.value, 80) ? { value: text(e.value, 80), unit: text(e.unit, 160), basis: text(e.basis, 240), sample: text(e.sample, 160), limits: text(e.limits, 300) } : null
-          return [{
-            url, title: text(f.title, 160) || new URL(url).hostname, sourceType: pick(f.sourceType, SOURCE_TYPES, 'other'), authorRole: text(f.authorRole, 80), publishedAt: /^\d{4}(?:-\d\d(?:-\d\d)?)?$/.test(String(f.publishedAt)) ? String(f.publishedAt) : '',
-            summary, region: text(f.region, 80), about: text(f.about, 120), task: text(f.task, 240), difficulty: text(f.difficulty, 240), before: text(f.before, 240), consequence: text(f.consequence, 240), payer: text(f.payer, 160),
-            facts: read === 'unavailable' || facts.length === 0 ? ['unknown'] : facts.length > 1 ? facts.filter((x) => x !== 'unknown') : facts, direction: query.direction,
-            stance: read === 'unavailable' ? 'unclear' : pick(f.stance, ['for', 'against', 'unclear'] as const, 'unclear'), estimate, read
-          }]
-        })
-      }
-    })
+    }), (raw) => readFindings(raw, query.direction, onlyUrl))
   }
 
   options(campaign: Campaign, findings: Kept<'finding'>[], signal: AbortSignal): Promise<Omit<OfferOption, 'chosen' | 'reason'>[]> {
@@ -135,43 +115,7 @@ export class OutreachAi {
         'Reply with JSON only.',
         '{"companies":[{"name":"…","domain":"example.com","segment":"…","signal":"…","signalUrl":"https://…","feature":"…","why":"…","unknown":"…","risk":"…","conditions":null,"sources":["https://…"],"contacts":[{"name":"…","role":"…","email":"…","kind":"personal","source":"https://…"}]}]}'
       ].join('\n')
-    }), (raw) => {
-      const list = items(raw, 'companies')
-      if (!list) return { ok: false, error: 'Return an object with a companies array.' }
-      const seen = new Set(known)
-      return {
-        ok: true, value: list.slice(0, 12).flatMap((c) => {
-          const domain = plainDomain(String(c.domain ?? '')), name = text(c.name, 120), signalUrl = publicAddress(c.signalUrl) ?? ''
-          if (!name || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain) || sharedHost(domain) || seen.has(domain)) return []
-          seen.add(domain)
-          const own = (url: string | null): url is string => { const host = url ? plainDomain(url) : ''; return host === domain || host.endsWith(`.${domain}`) }
-          const contacts = (Array.isArray(c.contacts) ? c.contacts.filter(isRecord) : []).slice(0, 5).flatMap((p) => {
-            const source = publicAddress(p.source), email = String(p.email ?? '').trim().toLowerCase()
-            // Only what stands on the company's own site: a contact from anywhere else is left to the owner.
-            return own(source) && /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email) ? [{ name: text(p.name, 120), role: text(p.role, 120), email, kind: pick(p.kind, ['personal', 'shared'] as const, 'personal'), source }] : []
-          })
-          return [{
-            company: {
-              name, domain, otherDomains: [], segment: text(c.segment, 160), signal: text(c.signal, 400), signalUrl, feature: text(c.feature, 400), why: text(c.why, 400), unknown: text(c.unknown, 300), risk: text(c.risk, 300), conditions: text(c.conditions, 300),
-              sources: [...new Set([signalUrl, ...(Array.isArray(c.sources) ? c.sources : []).map((u) => publicAddress(u) ?? '')].filter(Boolean))].slice(0, 6)
-            }, contacts
-          }]
-        })
-      }
-    })
-  }
-
-  /**
-   * Whether a source the AI named can hold a statement. Its meaning cannot be judged here, but a number or a name that stands nowhere in that
-   * source was made up: such a statement waits for the owner.
-   */
-  private supported(statement: string, source: string, known: Map<string, string>, names: string): boolean {
-    const text = known.get(source)
-    if (text === undefined) return false
-    const numbers = statement.match(/\d[\d.,]*/g)?.map((n) => n.replace(/[.,]+$/, '')) ?? [], has = (all: string, part: string): boolean => new RegExp(`(?<![\\p{L}\\p{N}])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(all)
-    // Names are looked for in everything the writer was given: a page may tell of the company in the words of its card.
-    const named = [...statement.matchAll(/(?<=[\p{L}\p{N},)] )\p{Lu}{4,}[\p{L}\p{N}&]*(?![\p{L}\p{N}])/gu)].map((m) => m[0])
-    return numbers.every((n) => has(text, n)) && named.every((n) => has(names, n))
+    }), (raw) => readCompanies(raw, known))
   }
 
   /** What a writer may know: only what is meant for the reader, never an address, an internal note or a word of the mail. */
@@ -211,15 +155,7 @@ export class OutreachAi {
         product, block, ...(task ? [fence('owner_task', task)] : []), 'Reply with JSON only.',
         '{"subject":"…","body":"…","facts":[{"text":"…","source":"…"}],"reasons":{"useful":"…","now":"…","never":"…","ask":"…"}}'
       ].filter(Boolean).join('\n')
-    } }, (raw) => {
-      if (!isRecord(raw)) return { ok: false, error: 'Return one object.' }
-      const subject = plainText(String(raw.subject ?? ''), 200), body = letterText(raw.body)
-      if (!subject || body.length < 40) return { ok: false, error: 'subject and body must be filled.' }
-      if (holdsCredential(body)) return { ok: false, error: 'The letter must hold no credential.' }
-      const reasons = isRecord(raw.reasons) ? raw.reasons : {}
-      const facts = (Array.isArray(raw.facts) ? raw.facts.filter(isRecord) : []).slice(0, 20).map((f) => ({ text: long(f.text, 600), source: long(f.source, 500) })).filter((f) => f.text).map((f) => ({ ...f, confirmed: this.supported(f.text, f.source, sources, `${names}\n${sources.get('product') ?? ''}`) }))
-      return { ok: true, value: { subject, body, facts, reasons: { useful: text(reasons.useful, 500), now: text(reasons.now, 500), never: text(reasons.never, 500), ask: text(reasons.ask, 300) } } }
-    })
+    } }, (raw) => readLetter(raw, sources, `${names}\n${sources.get('product') ?? ''}`))
   }
 
   /** The same letter in another tone or another wording: what it says, to whom and under which terms stays. */
@@ -256,4 +192,98 @@ export class OutreachAi {
 /** The body as plain text with its paragraphs; markup a model adds is taken out. */
 function letterText(raw: unknown): string {
   return long(raw, 6000).replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$2').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/** What the page tells HAPPENED. "unknown" stands alone: beside a known fact it says nothing. */
+function factsOf(raw: unknown): Fact[] {
+  const facts = FACTS.filter((x): x is Fact => Array.isArray(raw) && raw.includes(x))
+  if (facts.length === 0) return ['unknown']
+  return facts.length > 1 ? facts.filter((x) => x !== 'unknown') : facts
+}
+
+function estimateOf(raw: unknown): Finding['estimate'] {
+  if (!isRecord(raw) || !text(raw.value, 80)) return null
+  return { value: text(raw.value, 80), unit: text(raw.unit, 160), basis: text(raw.basis, 240), sample: text(raw.sample, 160), limits: text(raw.limits, 300) }
+}
+
+/** One page of a search; null when it names no public page, or says nothing of a page it claims to have read. */
+function findingOf(f: Record<string, unknown>, direction: string): FoundFinding | null {
+  const url = publicAddress(f.url)
+  if (!url) return null
+  const read = pick(f.read, ['full', 'partial', 'unavailable'] as const, 'partial')
+  const summary = text(f.summary, 600)
+  if (!summary && read !== 'unavailable') return null
+  return {
+    url, title: text(f.title, 160) || new URL(url).hostname, sourceType: pick(f.sourceType, SOURCE_TYPES, 'other'), authorRole: text(f.authorRole, 80), publishedAt: /^\d{4}(?:-\d\d(?:-\d\d)?)?$/.test(String(f.publishedAt)) ? String(f.publishedAt) : '',
+    summary, region: text(f.region, 80), about: text(f.about, 120), task: text(f.task, 240), difficulty: text(f.difficulty, 240), before: text(f.before, 240), consequence: text(f.consequence, 240), payer: text(f.payer, 160),
+    facts: read === 'unavailable' ? ['unknown'] : factsOf(f.facts), direction,
+    stance: read === 'unavailable' ? 'unclear' : pick(f.stance, ['for', 'against', 'unclear'] as const, 'unclear'), estimate: estimateOf(f.estimate), read
+  }
+}
+
+/** The pages of one search. When the owner gave a link of their own, only that page counts. */
+function readFindings(raw: unknown, direction: string, onlyUrl?: string): Parsed<FoundFinding[]> {
+  const list = items(raw, 'findings')
+  if (!list) return { ok: false, error: 'Return an object with a findings array.' }
+  const found = list.slice(0, 10).map((f) => findingOf(f, direction)).filter((f) => f !== null)
+  return { ok: true, value: onlyUrl ? found.filter((f) => canonicalAddress(f.url) === canonicalAddress(onlyUrl)) : found }
+}
+
+/** The contacts that stand on the company's own site: a contact from anywhere else is left to the owner. */
+function contactsOf(raw: unknown, domain: string): FoundCompany['contacts'] {
+  const own = (url: string | null): url is string => { const host = url ? plainDomain(url) : ''; return host === domain || host.endsWith(`.${domain}`) }
+  return (Array.isArray(raw) ? raw.filter(isRecord) : []).slice(0, 5).flatMap((p) => {
+    const source = publicAddress(p.source), email = String(p.email ?? '').trim().toLowerCase()
+    return own(source) && /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email) ? [{ name: text(p.name, 120), role: text(p.role, 120), email, kind: pick(p.kind, ['personal', 'shared'] as const, 'personal'), source }] : []
+  })
+}
+
+/** One company of the answer; null when it has no name or no site of its own. */
+function companyOf(c: Record<string, unknown>): FoundCompany | null {
+  const domain = plainDomain(String(c.domain ?? '')), name = text(c.name, 120), signalUrl = publicAddress(c.signalUrl) ?? ''
+  if (!name || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain) || sharedHost(domain)) return null
+  return {
+    company: {
+      name, domain, otherDomains: [], segment: text(c.segment, 160), signal: text(c.signal, 400), signalUrl, feature: text(c.feature, 400), why: text(c.why, 400), unknown: text(c.unknown, 300), risk: text(c.risk, 300), conditions: text(c.conditions, 300),
+      sources: [...new Set([signalUrl, ...(Array.isArray(c.sources) ? c.sources : []).map((u) => publicAddress(u) ?? '')].filter(Boolean))].slice(0, 6)
+    }, contacts: contactsOf(c.contacts, domain)
+  }
+}
+
+/** The new companies of the answer: one the campaign knows already, or one named twice, is left out. */
+function readCompanies(raw: unknown, known: string[]): Parsed<FoundCompany[]> {
+  const list = items(raw, 'companies')
+  if (!list) return { ok: false, error: 'Return an object with a companies array.' }
+  const seen = new Set(known)
+  const found: FoundCompany[] = []
+  for (const one of list.slice(0, 12).map(companyOf)) {
+    if (!one || seen.has(one.company.domain)) continue
+    seen.add(one.company.domain)
+    found.push(one)
+  }
+  return { ok: true, value: found }
+}
+
+/**
+ * Whether a source the AI named can hold a statement. Its meaning cannot be judged here, but a number or a name that stands nowhere in that
+ * source was made up: such a statement waits for the owner.
+ */
+function supported(statement: string, source: string, known: Map<string, string>, names: string): boolean {
+  const text = known.get(source)
+  if (text === undefined) return false
+  const numbers = statement.match(/\d[\d.,]*/g)?.map((n) => n.replace(/[.,]+$/, '')) ?? [], has = (all: string, part: string): boolean => new RegExp(`(?<![\\p{L}\\p{N}])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(all)
+  // Names are looked for in everything the writer was given: a page may tell of the company in the words of its card.
+  const named = [...statement.matchAll(/(?<=[\p{L}\p{N},)] )\p{Lu}{4,}[\p{L}\p{N}&]*(?![\p{L}\p{N}])/gu)].map((m) => m[0])
+  return numbers.every((n) => has(text, n)) && named.every((n) => has(names, n))
+}
+
+/** A written letter, each of its statements checked against the source it names. `names`: everything the writer was given. */
+function readLetter(raw: unknown, sources: Map<string, string>, names: string): Parsed<WrittenLetter> {
+  if (!isRecord(raw)) return { ok: false, error: 'Return one object.' }
+  const subject = plainText(String(raw.subject ?? ''), 200), body = letterText(raw.body)
+  if (!subject || body.length < 40) return { ok: false, error: 'subject and body must be filled.' }
+  if (holdsCredential(body)) return { ok: false, error: 'The letter must hold no credential.' }
+  const reasons = isRecord(raw.reasons) ? raw.reasons : {}
+  const facts = (Array.isArray(raw.facts) ? raw.facts.filter(isRecord) : []).slice(0, 20).map((f) => ({ text: long(f.text, 600), source: long(f.source, 500) })).filter((f) => f.text).map((f) => ({ ...f, confirmed: supported(f.text, f.source, sources, names) }))
+  return { ok: true, value: { subject, body, facts, reasons: { useful: text(reasons.useful, 500), now: text(reasons.now, 500), never: text(reasons.never, 500), ask: text(reasons.ask, 300) } } }
 }

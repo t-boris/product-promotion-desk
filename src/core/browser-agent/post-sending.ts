@@ -69,6 +69,11 @@ export function markComposerScript(ref: string): string {
 })()`
 }
 
+/** The words of a short line that says the site is sending, how far it is, or that it is done: a part of the text of the look below, which runs in the page. */
+const SENDING_VOCABULARY = `  const BUSY = /^(?:(?:posting|sharing|uploading|processing|publishing|sending)(?:\\s+(?:your\\s+)?(?:post|reel|video|photos?|media|files?))?\\s*(?:[.…]+|\\d{1,3}\\s?%)?|(?:your\\s+)?(?:post|reel|video)\\s+is\\s+(?:still\\s+)?(?:being\\s+)?(?:posting|processing|processed|uploading|uploaded|publishing|published)[.…]*|публикуется[.…]*|публикация[.…]+|загружается[.…]*|загрузка[.…]*(?:\\s*\\d{1,3}\\s?%)?|обрабатывается[.…]*|отправляется[.…]*)$/i;
+  const PERCENT = /^(?:(?:upload(?:ing|ed)?|post(?:ing|ed)?|process(?:ing|ed)?|shar(?:ing|ed)|publish(?:ing|ed)?|загрузка|загружено)\\s*:?\\s*)?\\d{1,3}\\s?%(?:\\s*(?:uploaded|done|complete|загружено))?$/i;
+  const DONE = /^(?:(?:your\\s+)?(?:post|reel|video|photo|thread|comment|reply)\\s+(?:has\\s+been\\s+|was\\s+|is\\s+)?(?:shared|posted|published|sent|live)[.!]?|posted[.!]?|(?:ваш[аи]?\\s+)?(?:публикация|пост|видео|комментарий|ответ)\\s+(?:опубликован[аоы]?|отправлен[аоы]?)[.!]?|опубликовано[.!]?)$/i;`
+
 /**
  * One look at the page for the signs that the site is still sending, and for the signs that it has finished. Read-only.
  *
@@ -81,9 +86,7 @@ export function sendingProbeScript(needle: string | null): string {
   return `(() => {
   /* ppd-sending */
   const NEEDLE = ${JSON.stringify(needle)};
-  const BUSY = /^(?:(?:posting|sharing|uploading|processing|publishing|sending)(?:\\s+(?:your\\s+)?(?:post|reel|video|photos?|media|files?))?\\s*(?:[.…]+|\\d{1,3}\\s?%)?|(?:your\\s+)?(?:post|reel|video)\\s+is\\s+(?:still\\s+)?(?:being\\s+)?(?:posting|processing|processed|uploading|uploaded|publishing|published)[.…]*|публикуется[.…]*|публикация[.…]+|загружается[.…]*|загрузка[.…]*(?:\\s*\\d{1,3}\\s?%)?|обрабатывается[.…]*|отправляется[.…]*)$/i;
-  const PERCENT = /^(?:(?:upload(?:ing|ed)?|post(?:ing|ed)?|process(?:ing|ed)?|shar(?:ing|ed)|publish(?:ing|ed)?|загрузка|загружено)\\s*:?\\s*)?\\d{1,3}\\s?%(?:\\s*(?:uploaded|done|complete|загружено))?$/i;
-  const DONE = /^(?:(?:your\\s+)?(?:post|reel|video|photo|thread|comment|reply)\\s+(?:has\\s+been\\s+|was\\s+|is\\s+)?(?:shared|posted|published|sent|live)[.!]?|posted[.!]?|(?:ваш[аи]?\\s+)?(?:публикация|пост|видео|комментарий|ответ)\\s+(?:опубликован[аоы]?|отправлен[аоы]?)[.!]?|опубликовано[.!]?)$/i;
+${SENDING_VOCABULARY}
   const inView = (el) => {
     const rects = el.getClientRects();
     if (rects.length === 0) return false;
@@ -180,14 +183,37 @@ export interface SendingWaitDeps {
   waiting: (waitedMs: number) => void
 }
 
+/** How many looks in a row showed nothing that sends, and how many could not read the page. */
+interface LooksInARow {
+  quiet: number
+  unreadable: number
+}
+
+/** A page between two documents answers nothing for a moment: one such look is not the end, and it is not a quiet look either. */
+function countLook(before: LooksInARow, look: SendingLook | null): LooksInARow {
+  if (!look) return { quiet: 0, unreadable: before.unreadable + 1 }
+  return { quiet: look.busy.length === 0 ? before.quiet + 1 : 0, unreadable: 0 }
+}
+
+/** How a look ends the wait; null when the page is looked at again. */
+function endedByLook(look: SendingLook | null, inARow: LooksInARow): SendingWait['state'] | null {
+  if (!look) return inARow.unreadable >= UNREADABLE_LOOKS ? 'unreadable' : null
+  return isDone(look) || inARow.quiet >= 2 ? 'finished' : null
+}
+
+/** How the wait ends when the bound has passed, by its last look. */
+function stateAtBound(look: SendingLook | null): SendingWait['state'] {
+  if (!look) return 'unreadable'
+  return look.busy.length > 0 ? 'still_sending' : 'finished'
+}
+
 /**
  * Looks at the page until the site has finished sending, the bound passes or the owner stops the mission. Nothing here presses, opens or closes
  * anything. The time is counted from the waits between the looks, so a slow look never shortens the bound.
  */
 export async function waitForSending(deps: SendingWaitDeps): Promise<SendingWait> {
   let waited = 0
-  let quiet = 0
-  let unreadable = 0
+  let inARow: LooksInARow = { quiet: 0, unreadable: 0 }
   let signs: string[] = []
   const end = (state: SendingWait['state']): SendingWait => ({ state, waitedMs: waited, boundMs: deps.boundMs, signs })
   for (;;) {
@@ -195,22 +221,14 @@ export async function waitForSending(deps: SendingWaitDeps): Promise<SendingWait
     // A look that fails is a page that cannot be read now: the same as one that answers nothing.
     const look = await deps.look().catch(() => null)
     if (deps.signal.aborted) return end('stopped')
-    if (!look) {
-      // A page between two documents answers nothing for a moment: one such look is not the end, and it is not a quiet look either.
-      unreadable += 1
-      quiet = 0
-      if (unreadable >= UNREADABLE_LOOKS) return end('unreadable')
-    } else {
-      unreadable = 0
-      signs = look.done ? ['done'] : look.busy
-      if (isDone(look)) return end('finished')
-      quiet = look.busy.length === 0 ? quiet + 1 : 0
-      if (quiet >= 2) return end('finished')
-    }
-    if (waited >= deps.boundMs) return end(look && look.busy.length > 0 ? 'still_sending' : look ? 'finished' : 'unreadable')
+    if (look) signs = look.done ? ['done'] : look.busy
+    inARow = countLook(inARow, look)
+    const ended = endedByLook(look, inARow)
+    if (ended) return end(ended)
+    if (waited >= deps.boundMs) return end(stateAtBound(look))
     // The first look that shows nothing is confirmed without telling the owner of a wait: an ordinary post has none.
-    if (quiet === 0) deps.waiting(waited)
-    const pause = quiet > 0 ? SENDING_QUIET_GAP_MS : SENDING_POLL_MS
+    if (inARow.quiet === 0) deps.waiting(waited)
+    const pause = inARow.quiet > 0 ? SENDING_QUIET_GAP_MS : SENDING_POLL_MS
     await deps.sleep(pause)
     waited += pause
   }

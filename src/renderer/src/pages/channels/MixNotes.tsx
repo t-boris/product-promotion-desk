@@ -18,21 +18,7 @@ export function MixNotes({ productId }: { productId: string }) {
 
   return (
     <div className="mix-notes" data-testid="mix-notes">
-      <div className="mix-notes-head">
-        <div className="mix-notes-title">
-          <strong data-testid="mix-notes-title">
-            Notes: what’s new <span className="muted">({notes.data ? unusedLabel(usable.length, setAside.length) : '…'})</span>
-          </strong>
-          <Hint>
-            {NOTES_ABOUT} {NOTES_SHARED}
-          </Hint>
-        </div>
-        {!adding && (
-          <Button onClick={() => setAdding(true)} data-testid="note-add">
-            Add a note
-          </Button>
-        )}
-      </div>
+      <NotesHead count={notes.data ? unusedLabel(usable.length, setAside.length) : '…'} onAdd={adding ? undefined : () => setAdding(true)} />
       {adding && (
         <NoteForm
           productId={productId}
@@ -44,34 +30,67 @@ export function MixNotes({ productId }: { productId: string }) {
       )}
       <ErrorNote error={notes.error ?? removing.error} />
       {notes.loading && !notes.data && <Loading what="Loading notes" />}
-      {notes.data && open.length === 0 && !adding && (
-        <p className="muted small" data-testid="mix-notes-empty">
-          No unused note. Tell what is new and the AI can write an update from it.
-        </p>
+      {notes.data && <UnusedNotes notes={open} adding={adding} removing={removing.busy} onRemove={(id) => void remove(id)} />}
+      {used.length > 0 && <UsedNotes notes={used} />}
+    </div>
+  )
+}
+
+/** What the notes are for and how many wait, with "Add a note" while its form is closed (no `onAdd` while it is open). */
+function NotesHead({ count, onAdd }: { count: string; onAdd?: () => void }) {
+  return (
+    <div className="mix-notes-head">
+      <div className="mix-notes-title">
+        <strong data-testid="mix-notes-title">
+          Notes: what’s new <span className="muted">({count})</span>
+        </strong>
+        <Hint>
+          {NOTES_ABOUT} {NOTES_SHARED}
+        </Hint>
+      </div>
+      {onAdd && (
+        <Button onClick={onAdd} data-testid="note-add">
+          Add a note
+        </Button>
       )}
-      {open.length > 0 && (
-        <ul className="mix-note-list" data-testid="mix-notes-unused">
-          {open.map((note) => (
-            <NoteRow key={note.id} note={note}>
-              <Button variant="quiet" onClick={() => void remove(note.id)} disabled={removing.busy} aria-label={`Remove note: ${note.text.length > 60 ? `${note.text.slice(0, 60)}…` : note.text}`} data-testid={`note-remove-${note.id}`}>
-                Remove
-              </Button>
-            </NoteRow>
-          ))}
-        </ul>
-      )}
-      {used.length > 0 && (
-        <div className="mix-notes-used" data-testid="mix-notes-used">
-          <span className="field-label">Used</span>
-          <ul className="mix-note-list">
-            {used.map((note) => (
-              <NoteRow key={note.id} note={note}>
-                <Badge>Used for a post</Badge>
-              </NoteRow>
-            ))}
-          </ul>
-        </div>
-      )}
+    </div>
+  )
+}
+
+/** The notes that wait for a draft. When there is none, a line says what one is for, unless the owner is writing it now. */
+function UnusedNotes({ notes, adding, removing, onRemove }: { notes: ProductUpdate[]; adding: boolean; removing: boolean; onRemove: (id: string) => void }) {
+  if (notes.length === 0) {
+    if (adding) return null
+    return (
+      <p className="muted small" data-testid="mix-notes-empty">
+        No unused note. Tell what is new and the AI can write an update from it.
+      </p>
+    )
+  }
+  return (
+    <ul className="mix-note-list" data-testid="mix-notes-unused">
+      {notes.map((note) => (
+        <NoteRow key={note.id} note={note}>
+          <Button variant="quiet" onClick={() => onRemove(note.id)} disabled={removing} aria-label={`Remove note: ${note.text.length > 60 ? `${note.text.slice(0, 60)}…` : note.text}`} data-testid={`note-remove-${note.id}`}>
+            Remove
+          </Button>
+        </NoteRow>
+      ))}
+    </ul>
+  )
+}
+
+function UsedNotes({ notes }: { notes: ProductUpdate[] }) {
+  return (
+    <div className="mix-notes-used" data-testid="mix-notes-used">
+      <span className="field-label">Used</span>
+      <ul className="mix-note-list">
+        {notes.map((note) => (
+          <NoteRow key={note.id} note={note}>
+            <Badge>Used for a post</Badge>
+          </NoteRow>
+        ))}
+      </ul>
     </div>
   )
 }

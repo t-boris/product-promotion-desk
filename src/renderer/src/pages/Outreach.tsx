@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import type { CampaignBrief, Cleanup, CriterionEvent, OutreachHome } from '../../../shared/outreach'
+import { useState, type FormEvent } from 'react'
+import { EMPTY_BRIEF, type CampaignBrief, type CampaignRow, type Cleanup, type CriterionEvent, type OutreachHome } from '../../../shared/outreach'
+import type { AnalysisView, StudyDetail } from '../../../shared/research'
 import type { Id, Product } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
 import { usePaging } from '../list-paging'
@@ -35,6 +36,17 @@ export function cleanupLine(cleanup: Cleanup | null): string {
   return 'The cleanup is not finished'
 }
 
+const openNewCampaign = (): void => {
+  window.location.hash = outreachNewHref()
+}
+
+function LinkLettersButton() {
+  const open = (): void => {
+    window.location.hash = outreachNewHref({ linking: true })
+  }
+  return <Button onClick={open} data-testid="outreach-link-first">Link sent letters</Button>
+}
+
 function CampaignList({ productId }: { productId: Id }) {
   const home = useQuery('outreach.home', { productId }, ['outreach'])
   if (home.error) return <ErrorNote error={home.error} />
@@ -46,8 +58,8 @@ function CampaignList({ productId }: { productId: Id }) {
         art="list"
         action={
           <>
-            <Button variant="primary" onClick={() => (window.location.hash = outreachNewHref())} data-testid="outreach-new">Start with a question</Button>
-            <Button onClick={() => (window.location.hash = outreachNewHref({ linking: true }))} data-testid="outreach-link-first">Link sent letters</Button>
+            <Button variant="primary" onClick={openNewCampaign} data-testid="outreach-new">Start with a question</Button>
+            <LinkLettersButton />
             <a className="btn" href="#/research">Take a conclusion from Research</a>
           </>
         }
@@ -59,6 +71,34 @@ function CampaignList({ productId }: { productId: Id }) {
   return <CampaignTable home={home.data} />
 }
 
+function CampaignLine({ campaign: c }: { campaign: CampaignRow }) {
+  return (
+    <tr>
+      <td>
+        <a href={outreachHref(c.id)} translate="no" className="outreach-name">{c.title}</a>
+        <div className="muted small" translate="no">{c.question}</div>
+      </td>
+      <td><Badge tone={c.cleanup && !c.cleanup.finishedAt ? 'warn' : STATE_TONE[c.state]}>{STATE_LABEL[c.state]}</Badge></td>
+      <td className="outreach-number">{c.companies}</td>
+      <td className="outreach-number">{c.replied}</td>
+      <td><NextStep campaign={c} /></td>
+    </tr>
+  )
+}
+
+/** What comes next in a campaign and when; of a finished one, what happens to its data. */
+function NextStep({ campaign: c }: { campaign: CampaignRow }) {
+  if (c.state === 'cleaned') return cleanupLine(c.cleanup)
+  if (c.state === 'closed') return <><span>The data of companies is deleted on</span> <span>{formatTime(c.cleanupAt)}</span></>
+  return (
+    <>
+      <div>{NEXT_LABEL[c.next]}</div>
+      {c.nextCheckAt && <div className="muted small"><span>Next mail check</span> <span>{formatTime(c.nextCheckAt)}</span></div>}
+      {c.windowEndsAt && <div className="muted small"><span>The period ends</span> <span>{formatTime(c.windowEndsAt)}</span></div>}
+    </>
+  )
+}
+
 function CampaignTable({ home }: { home: OutreachHome }) {
   const variant = useMainVariant()
   const paged = usePaging(home.campaigns, '')
@@ -68,32 +108,13 @@ function CampaignTable({ home }: { home: OutreachHome }) {
         title="Campaigns"
         actions={
           <>
-            <Button onClick={() => (window.location.hash = outreachNewHref({ linking: true }))} data-testid="outreach-link-first">Link sent letters</Button>
-            <Button variant={variant} icon="plus" onClick={() => (window.location.hash = outreachNewHref())} data-testid="outreach-new">New campaign</Button>
+            <LinkLettersButton />
+            <Button variant={variant} icon="plus" onClick={openNewCampaign} data-testid="outreach-new">New campaign</Button>
           </>
         }
       >
         <Table label="Campaigns" head={['Campaign and question', 'State', 'Companies', 'Answered', 'Next step']} testId="outreach-list">
-          {paged.visible.map((c) => (
-            <tr key={c.id}>
-              <td>
-                <a href={outreachHref(c.id)} translate="no" className="outreach-name">{c.title}</a>
-                <div className="muted small" translate="no">{c.question}</div>
-              </td>
-              <td><Badge tone={c.cleanup && !c.cleanup.finishedAt ? 'warn' : STATE_TONE[c.state]}>{STATE_LABEL[c.state]}</Badge></td>
-              <td className="outreach-number">{c.companies}</td>
-              <td className="outreach-number">{c.replied}</td>
-              <td>
-                {c.state === 'cleaned' ? cleanupLine(c.cleanup) : c.state === 'closed' ? <><span>The data of companies is deleted on</span> <span>{formatTime(c.cleanupAt)}</span></> : (
-                  <>
-                    <div>{NEXT_LABEL[c.next]}</div>
-                    {c.nextCheckAt && <div className="muted small"><span>Next mail check</span> <span>{formatTime(c.nextCheckAt)}</span></div>}
-                    {c.windowEndsAt && <div className="muted small"><span>The period ends</span> <span>{formatTime(c.windowEndsAt)}</span></div>}
-                  </>
-                )}
-              </td>
-            </tr>
-          ))}
+          {paged.visible.map((c) => <CampaignLine key={c.id} campaign={c} />)}
         </Table>
         <ShowMore hidden={paged.hidden} total={paged.total} onMore={paged.more} testId="outreach-list-more" />
       </Card>
@@ -106,45 +127,90 @@ const DETAILS = [
   ['geography', 'Geography'], ['researchLanguage', 'Language of the study'], ['letterLanguage', 'Language of the letters'], ['companyType', 'Type of company'], ['buyerRole', 'Role of the buyer'], ['trigger', 'Reason to write now']
 ] as const
 
-function NewCampaign({ productId, studyId, linking }: { productId: Id; studyId: Id | null; linking: boolean }) {
-  const study = useQuery('research.get', { productId, studyId: studyId ?? '' }, [], { skip: !studyId })
-  const analysis = useQuery('research.analysis', { productId, studyId: studyId ?? '' }, [], { skip: !studyId })
-  if (studyId && (study.error || analysis.error)) return <ErrorNote error={study.error ?? analysis.error} />
-  if (studyId && (!study.data || !analysis.data)) return <Loading what="Loading study" />
-  const decision = analysis.data?.decisions[0]
-  const from = study.data && { question: study.data.question, decision: decision?.nextTest || decision?.decision || study.data.pendingDecision, geography: study.data.geography, researchLanguage: study.data.language, version: study.data.version }
-  return <NewCampaignForm productId={productId} studyId={studyId} linking={linking} from={from ?? null} />
+/** What a campaign made from a study starts with. */
+type StudyStart = Pick<CampaignBrief, 'question' | 'decision' | 'geography' | 'researchLanguage'>
+
+/** The study's question, and as the decision the next test of its newest conclusion, or the conclusion, or the decision the study was for. */
+function startOf(study: StudyDetail, analysis: AnalysisView | undefined): StudyStart {
+  const latest = analysis?.decisions[0]
+  return { question: study.question, decision: latest?.nextTest || latest?.decision || study.pendingDecision, geography: study.geography, researchLanguage: study.language }
 }
 
-function NewCampaignForm({ productId, studyId, linking, from }: { productId: Id; studyId: Id | null; linking: boolean; from: { question: string; decision: string; geography: string; researchLanguage: string; version: number } | null }) {
-  const [brief, setBrief] = useState<Partial<CampaignBrief>>({ title: '', question: from?.question ?? '', decision: from?.decision ?? '', geography: from?.geography ?? '', researchLanguage: from?.researchLanguage ?? '' })
-  const [event, setEvent] = useState<CriterionEvent | ''>('')
-  const [threshold, setThreshold] = useState('1')
-  const [days, setDays] = useState('14')
-  const [then, setThen] = useState({ success: '', weak: '', insufficient: '' })
+function NewCampaign({ productId, studyId, linking }: { productId: Id; studyId: Id | null; linking: boolean }) {
+  const ref = { productId, studyId: studyId ?? '' }
+  const study = useQuery('research.get', ref, [], { skip: !studyId })
+  const analysis = useQuery('research.analysis', ref, [], { skip: !studyId })
+  if (studyId && (study.error || analysis.error)) return <ErrorNote error={study.error ?? analysis.error} />
+  if (studyId && (!study.data || !analysis.data)) return <Loading what="Loading study" />
+  return <NewCampaignForm productId={productId} studyId={studyId} linking={linking} from={study.data ? startOf(study.data, analysis.data) : null} />
+}
+
+/** What must happen for the campaign to go on, as it is typed: nothing is asked for until the event is chosen. */
+interface Goal {
+  event: CriterionEvent | ''
+  threshold: string
+  days: string
+  success: string
+  weak: string
+  insufficient: string
+}
+const NO_GOAL: Goal = { event: '', threshold: '1', days: '14', success: '', weak: '', insufficient: '' }
+
+const OUTCOMES = [['success', 'What you do on success'], ['weak', 'What you do on a weak result'], ['insufficient', 'What you do with too little data']] as const
+
+function criterionOf({ event, threshold, days, ...then }: Goal) {
+  return event ? { event, threshold: Number(threshold), windowDays: Number(days), ...then } : null
+}
+
+function GoalFields({ goal, onChange }: { goal: Goal; onChange: (next: Goal) => void }) {
+  const set = (key: keyof Goal) => (value: string) => onChange({ ...goal, [key]: value })
+  return (
+    <div className="outreach-fields">
+      <Choice label="What must happen to go on" value={goal.event} onChange={set('event')} options={[['', 'Decide later'], ...entries(EVENT_LABEL)]} />
+      {goal.event && (
+        <>
+          <Text label="In how many companies" type="number" value={goal.threshold} onChange={set('threshold')} />
+          <Text label="In how many days" type="number" value={goal.days} onChange={set('days')} />
+          {OUTCOMES.map(([key, label]) => <Text key={key} label={label} rows={2} value={goal[key]} onChange={set(key)} />)}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** What the campaign cannot be created without, in words; null when nothing is missing. */
+function missingIn(brief: CampaignBrief): string | null {
+  if (!brief.question.trim()) return 'Write the question. Without it the result cannot be judged.'
+  return !brief.title.trim() || !brief.decision.trim() ? 'The campaign needs a name and the decision you want to make.' : null
+}
+
+function NewCampaignForm({ productId, studyId, linking, from }: { productId: Id; studyId: Id | null; linking: boolean; from: StudyStart | null }) {
+  const [brief, setBrief] = useState<Partial<CampaignBrief>>({ title: '', question: '', decision: '', geography: '', researchLanguage: '', ...from })
+  const [goal, setGoal] = useState(NO_GOAL)
   const [save, saving] = useAction(async () => {
-    const view = await call('outreach.create', { productId, input: { ...brief, ...(studyId ? { studyId } : {}), criterion: event ? { event, threshold: Number(threshold), windowDays: Number(days), ...then } : null } })
+    const basis = studyId ? { studyId } : {}
+    const view = await call('outreach.create', { productId, input: { ...brief, ...basis, criterion: criterionOf(goal) } })
     window.location.hash = outreachHref(view.campaign.id, linking ? 'import' : undefined)
   })
   const set = (key: keyof CampaignBrief) => (value: string) => setBrief((now) => ({ ...now, [key]: value }))
-  const missing = !brief.question?.trim() ? 'Write the question. Without it the result cannot be judged.' : !brief.title?.trim() || !brief.decision?.trim() ? 'The campaign needs a name and the decision you want to make.' : null
+  const words: CampaignBrief = { ...EMPTY_BRIEF, ...brief }
+  const missing = missingIn(words)
+  const submit = (event: FormEvent): void => {
+    event.preventDefault()
+    if (!missing && !saving.busy) void save()
+  }
   return (
     <Card title="New campaign" className="outreach-narrow">
-      <form className="outreach-form" onSubmit={(e) => { e.preventDefault(); if (!missing && !saving.busy) void save() }} data-testid="outreach-new-form">
+      <form className="outreach-form" onSubmit={submit} data-testid="outreach-new-form">
         {from && <Note>The question, the assumptions and the conclusion of the study come along. If the study changes later, you are asked which version to keep. People from its discussions never become recipients.</Note>}
-        <Text label="Name" value={brief.title ?? ''} onChange={set('title')} testId="outreach-title" />
-        <Text label="Question" value={brief.question ?? ''} onChange={set('question')} rows={3} hint="What you want to learn about the buyer." testId="outreach-question" />
-        <Text label="Decision you want to make" value={brief.decision ?? ''} onChange={set('decision')} rows={2} testId="outreach-decision" />
+        <Text label="Name" value={words.title} onChange={set('title')} testId="outreach-title" />
+        <Text label="Question" value={words.question} onChange={set('question')} rows={3} hint="What you want to learn about the buyer." testId="outreach-question" />
+        <Text label="Decision you want to make" value={words.decision} onChange={set('decision')} rows={2} testId="outreach-decision" />
         <Disclosure title="Details, can wait">
           <div className="outreach-fields">
-            {DETAILS.map(([key, label]) => <Text key={key} label={label} value={brief[key] ?? ''} onChange={set(key)} />)}
+            {DETAILS.map(([key, label]) => <Text key={key} label={label} value={words[key]} onChange={set(key)} />)}
           </div>
-          <div className="outreach-fields">
-            <Choice label="What must happen to go on" value={event} onChange={setEvent} options={[['', 'Decide later'], ...entries(EVENT_LABEL)]} />
-            {event && <Text label="In how many companies" type="number" value={threshold} onChange={setThreshold} />}
-            {event && <Text label="In how many days" type="number" value={days} onChange={setDays} />}
-            {event && ([['success', 'What you do on success'], ['weak', 'What you do on a weak result'], ['insufficient', 'What you do with too little data']] as const).map(([key, label]) => <Text key={key} label={label} rows={2} value={then[key]} onChange={(value) => setThen({ ...then, [key]: value })} />)}
-          </div>
+          <GoalFields goal={goal} onChange={setGoal} />
         </Disclosure>
         <ErrorNote error={saving.error} />
         <div className="row outreach-form-actions">

@@ -21,14 +21,14 @@ export class Computer {
   desk!: DeskService
   setup!: CloudSetup
   relaunches = 0
+  readonly dir = mkdtempSync(join(tmpdir(), 'ppd-cloud-'))
+  readonly secrets = new MemorySecretStore()
 
   constructor(
     readonly cloud: FakeCloud,
     readonly clock: FakeClock,
     readonly name: string,
-    readonly options: { extra?: Partial<CoreDeps>; desk?: Partial<DeskOptions> } = {},
-    readonly dir: string = mkdtempSync(join(tmpdir(), 'ppd-cloud-')),
-    readonly secrets: MemorySecretStore = new MemorySecretStore()
+    readonly options: { extra?: Partial<CoreDeps>; desk?: Partial<DeskOptions> } = {}
   ) {
     this.boot()
   }

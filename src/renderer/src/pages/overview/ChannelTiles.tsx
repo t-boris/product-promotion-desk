@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { platformLabel } from '../../../../shared/post-format'
 import type { Channel, Id, OverviewChannel } from '../../../../shared/types'
 import { Sparkline } from '../../charts/Sparkline'
@@ -7,7 +8,7 @@ import { Icon } from '../../icons'
 import { Button } from '../../ui'
 import { CHANNEL_STATUS_LABEL, CHANNEL_STATUS_TONE } from '../channels/model'
 import { useWatchingContext } from '../feed/useWatching'
-import { watchingLine } from '../feed/watching-line'
+import { watchingLine, type WatchingLine } from '../feed/watching-line'
 import { shortTime } from '../posts/short-time'
 import type { TileLine } from './overview-data'
 import { hiddenNames } from './overview-tiles'
@@ -22,6 +23,129 @@ export interface TileActions {
   onStar: (channelId: Id, starred: boolean) => void
   onHide: (channelId: Id, hidden: boolean) => void
   busy?: boolean
+}
+
+/** The small line of the channel's main metric with its newest number, or that there is no history of one yet. */
+function TileMetric({ line }: { line: TileLine | null }) {
+  return (
+    <span className="ov-tile-metric">
+      {line ? (
+        <>
+          {line.drawn && <Sparkline values={line.values} label={line.label} />}
+          <span className="ov-tile-latest">
+            {line.latest !== null ? formatNumber(line.latest) : '–'} <span className="muted">{line.label}</span>
+          </span>
+        </>
+      ) : (
+        <span className="muted">No metric history yet</span>
+      )}
+    </span>
+  )
+}
+
+/** The words of a tile: one link to the channel's page. */
+function TileLink({ channel, line, watching, days }: { channel: OverviewChannel; line: TileLine | null; watching: WatchingLine | null; days: number }) {
+  return (
+    <a className="ov-tile" href={channelHref(channel.channelId)} data-testid={`overview-channel-${channel.channelId}`}>
+      <span className="ov-tile-top">
+        <span className="ov-tile-target">{channel.target}</span>
+        <span className="ov-tile-platform">{platformLabel(channel.platform)}</span>
+      </span>
+      <span className="dot-line">
+        <span className={`dot ${CHANNEL_STATUS_TONE[channel.status]}`} aria-hidden="true" />
+        {CHANNEL_STATUS_LABEL[channel.status]}
+      </span>
+      <span className="ov-tile-counts">
+        {channel.waiting} waiting · {channel.sent} sent in {days} days
+      </span>
+      <TileMetric line={line} />
+      <span className="ov-tile-when">{channel.lastSuccessAt ? `Last read ${shortTime(channel.lastSuccessAt)}` : 'Not read yet'}</span>
+      {watching && (
+        <span className="ov-tile-when" data-testid={`overview-watching-${channel.channelId}`} data-watching={watching.watching}>
+          {watching.text}
+        </span>
+      )}
+    </a>
+  )
+}
+
+/** The star and "hide", in the corner of a tile that is shown. */
+function TileTools({ channel, actions }: { channel: OverviewChannel; actions: TileActions }) {
+  return (
+    <span className="ov-tile-tools">
+      <button
+        type="button"
+        className={`icon-btn ov-tile-star${channel.starred ? ' on' : ''}`}
+        aria-label="Favorite"
+        aria-pressed={channel.starred}
+        title={channel.starred ? 'Remove from favorites' : 'Add to favorites: favorites come first'}
+        disabled={actions.busy}
+        onClick={() => actions.onStar(channel.channelId, !channel.starred)}
+        data-testid={`overview-star-${channel.channelId}`}
+      >
+        <Icon name={channel.starred ? 'starFilled' : 'star'} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn ov-tile-hide"
+        aria-label="Hide from the Overview"
+        aria-pressed={false}
+        title={HIDE_TITLE}
+        disabled={actions.busy}
+        onClick={() => actions.onHide(channel.channelId, true)}
+        data-testid={`overview-hide-${channel.channelId}`}
+      >
+        <Icon name="eyeOff" />
+      </button>
+    </span>
+  )
+}
+
+/** Under a hidden channel's dimmed tile: the button that shows it again. */
+function ShowAgain({ channel, actions }: { channel: OverviewChannel; actions: TileActions }) {
+  return (
+    <span className="ov-tile-foot">
+      <Button aria-pressed={true} disabled={actions.busy} onClick={() => actions.onHide(channel.channelId, false)} data-testid={`overview-unhide-${channel.channelId}`}>
+        Show in the Overview
+      </Button>
+    </span>
+  )
+}
+
+function tileClass(channel: OverviewChannel, dimmed: boolean, withTools: boolean): string {
+  return `ov-tile-box${channel.starred ? ' starred' : ''}${dimmed ? ' dimmed' : ''}${withTools ? ' with-tools' : ''}`
+}
+
+/** One channel's tile. `dimmed` is a channel the owner hid: it is drawn paler, with the button that shows it again in place of the tools. */
+function ChannelTile({ channel, line, watching, days, actions, dimmed }: { channel: OverviewChannel; line: TileLine | null; watching: WatchingLine | null; days: number; actions: TileActions | undefined; dimmed: boolean }) {
+  return (
+    <li className={tileClass(channel, dimmed, actions !== undefined && !dimmed)} data-testid={`overview-tile-${channel.channelId}`}>
+      <TileLink channel={channel} line={line} watching={watching} days={days} />
+      {actions && !dimmed && <TileTools channel={channel} actions={actions} />}
+      {actions && dimmed && <ShowAgain channel={channel} actions={actions} />}
+    </li>
+  )
+}
+
+/** The quiet line that names the hidden channels, and their tiles (the children) when it is open. */
+function HiddenChannels({ hidden, open, onOpen, children }: { hidden: readonly OverviewChannel[]; open: boolean; onOpen: ((open: boolean) => void) | undefined; children: ReactNode }) {
+  return (
+    <div className="ov-hidden" data-testid="overview-hidden">
+      <p className="ov-hidden-line">
+        <span className="muted">
+          <span>Hidden:</span> {hidden.length} ({hiddenNames(hidden)})
+        </span>
+        <Button variant="quiet" aria-expanded={open} onClick={() => onOpen?.(!open)} data-testid="overview-hidden-toggle">
+          {open ? 'Hide again' : 'Show'}
+        </Button>
+      </p>
+      {open && (
+        <ul className="ov-tiles" data-testid="overview-hidden-tiles">
+          {children}
+        </ul>
+      )}
+    </div>
+  )
 }
 
 /**
@@ -59,79 +183,9 @@ export function ChannelTiles({
 }) {
   const context = useWatchingContext()
   const tile = (channel: OverviewChannel, dimmed: boolean) => {
-    const line = lines.get(channel.channelId) ?? null
     const detail = details.find((c) => c.id === channel.channelId)
     const watching = detail && context ? watchingLine(detail, context) : null
-    return (
-      <li key={channel.channelId} className={`ov-tile-box${channel.starred ? ' starred' : ''}${dimmed ? ' dimmed' : ''}${actions && !dimmed ? ' with-tools' : ''}`} data-testid={`overview-tile-${channel.channelId}`}>
-        <a className="ov-tile" href={channelHref(channel.channelId)} data-testid={`overview-channel-${channel.channelId}`}>
-          <span className="ov-tile-top">
-            <span className="ov-tile-target">{channel.target}</span>
-            <span className="ov-tile-platform">{platformLabel(channel.platform)}</span>
-          </span>
-          <span className="dot-line">
-            <span className={`dot ${CHANNEL_STATUS_TONE[channel.status]}`} aria-hidden="true" />
-            {CHANNEL_STATUS_LABEL[channel.status]}
-          </span>
-          <span className="ov-tile-counts">
-            {channel.waiting} waiting · {channel.sent} sent in {days} days
-          </span>
-          <span className="ov-tile-metric">
-            {line ? (
-              <>
-                {line.drawn && <Sparkline values={line.values} label={line.label} />}
-                <span className="ov-tile-latest">
-                  {line.latest !== null ? formatNumber(line.latest) : '–'} <span className="muted">{line.label}</span>
-                </span>
-              </>
-            ) : (
-              <span className="muted">No metric history yet</span>
-            )}
-          </span>
-          <span className="ov-tile-when">{channel.lastSuccessAt ? `Last read ${shortTime(channel.lastSuccessAt)}` : 'Not read yet'}</span>
-          {watching && (
-            <span className="ov-tile-when" data-testid={`overview-watching-${channel.channelId}`} data-watching={watching.watching}>
-              {watching.text}
-            </span>
-          )}
-        </a>
-        {actions && !dimmed && (
-          <span className="ov-tile-tools">
-            <button
-              type="button"
-              className={`icon-btn ov-tile-star${channel.starred ? ' on' : ''}`}
-              aria-label="Favorite"
-              aria-pressed={channel.starred}
-              title={channel.starred ? 'Remove from favorites' : 'Add to favorites: favorites come first'}
-              disabled={actions.busy}
-              onClick={() => actions.onStar(channel.channelId, !channel.starred)}
-              data-testid={`overview-star-${channel.channelId}`}
-            >
-              <Icon name={channel.starred ? 'starFilled' : 'star'} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn ov-tile-hide"
-              aria-label="Hide from the Overview"
-              aria-pressed={false}
-              title={HIDE_TITLE}
-              disabled={actions.busy}
-              onClick={() => actions.onHide(channel.channelId, true)}
-              data-testid={`overview-hide-${channel.channelId}`}
-            >
-              <Icon name="eyeOff" />
-            </button>
-          </span>
-        )}
-        {actions && dimmed && (
-          <span className="ov-tile-foot">
-            <Button aria-pressed={true} disabled={actions.busy} onClick={() => actions.onHide(channel.channelId, false)} data-testid={`overview-unhide-${channel.channelId}`}>
-              Show in the Overview
-            </Button>
-          </span>
-        )}
-      </li>
-    )
+    return <ChannelTile key={channel.channelId} channel={channel} line={lines.get(channel.channelId) ?? null} watching={watching} days={days} actions={actions} dimmed={dimmed} />
   }
   return (
     <>
@@ -147,21 +201,9 @@ export function ChannelTiles({
         )
       )}
       {hidden.length > 0 && (
-        <div className="ov-hidden" data-testid="overview-hidden">
-          <p className="ov-hidden-line">
-            <span className="muted">
-              <span>Hidden:</span> {hidden.length} ({hiddenNames(hidden)})
-            </span>
-            <Button variant="quiet" aria-expanded={hiddenOpen} onClick={() => onHiddenOpen?.(!hiddenOpen)} data-testid="overview-hidden-toggle">
-              {hiddenOpen ? 'Hide again' : 'Show'}
-            </Button>
-          </p>
-          {hiddenOpen && (
-            <ul className="ov-tiles" data-testid="overview-hidden-tiles">
-              {hidden.map((channel) => tile(channel, true))}
-            </ul>
-          )}
-        </div>
+        <HiddenChannels hidden={hidden} open={hiddenOpen} onOpen={onHiddenOpen}>
+          {hiddenOpen && hidden.map((channel) => tile(channel, true))}
+        </HiddenChannels>
       )}
     </>
   )

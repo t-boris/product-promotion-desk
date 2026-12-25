@@ -2,7 +2,7 @@
 // like any attachment, and live in the data folder as files that never change. A draft that uses a picture is bound to its bytes by the
 // approval hash, so a picture is only ever added, never edited; removing one is refused while a draft carries it.
 
-import { access, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { ApiError } from '../../shared/api'
 import { FILE_PURPOSES, isAudioMime, isVideoMime, type FilePurpose, type Id, type MediaItem, type MediaOrigin, type MediaShape } from '../../shared/types'
@@ -12,17 +12,15 @@ import { EXTENSION_BY_MIME, ATTACHMENT_MAX_BYTES, mimeOfPath, sniffMime, validat
 import { sha256OfFile } from '../pipeline/util'
 import { audioKind } from './audio'
 import { imageEngine, isShape, mediaPrompt, withMadeImage } from './make'
-import { imageSize } from './image-size'
+import { MediaKeeper, type MediaAbout } from './keeper'
 import { pictureSaverOf } from './save-picture'
-import { createLimiter } from './limiter'
-import { inFolder, openPlainFile } from './plain-file'
 import { MediaStore } from './store'
-import { videoSize } from './video-size'
+import { VIDEO_PIECE, VideoPieces } from './video-pieces'
+
+export { VIDEO_PIECE } from './video-pieces'
 
 const MAX_NAME = 120
 const MAX_DESCRIPTION = 600
-/** A picture of more pixels than this is refused: a small file can unpack into gigabytes of memory when it is shown. */
-const MAX_PIXELS = 80_000_000
 const THUMB_DEFAULT = 240
 const THUMB_MIN = 48
 /** The most pixels (longest side) of a copy for the screen: the viewer that shows a picture large asks for this much. */
@@ -30,11 +28,6 @@ const THUMB_MAX = 2048
 /** Without Electron's image support the whole file is shown when it is this small. */
 const WHOLE_FILE_THUMB_MAX = 1_500_000
 const ORPHAN_DAYS = 30
-/** The most bytes of a video one `media.read` returns: the screen builds the video from pieces of this size. */
-export const VIDEO_PIECE = 4 * 1024 * 1024
-/** How many pieces are read at once, and how many more may wait: a screen reads one piece after another, so more is not a screen playing a video. */
-const READS_AT_ONCE = 4
-const READS_WAITING = 8
 
 const cleanName = (name: string, fallback: string): string => {
   // eslint-disable-next-line no-control-regex
@@ -44,11 +37,31 @@ const cleanName = (name: string, fallback: string): string => {
 
 const cleanDescription = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION) : '')
 
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** The longest side of a copy for the screen, within what one may be. */
+const thumbSide = (asked: unknown): number =>
+  Math.min(THUMB_MAX, Math.max(THUMB_MIN, Math.round(typeof asked === 'number' && Number.isFinite(asked) ? asked : THUMB_DEFAULT)))
+
+/** The refusal of a build that cannot open the file dialog; it names the way to add the file that does work. */
+const noDialog = (only: 'video' | undefined): ApiError =>
+  new ApiError(
+    'no_picker',
+    only === 'video'
+      ? 'This version cannot open a file dialog here. Drop the video from the Finder.'
+      : 'This version cannot open a file dialog here. Paste the picture (Command-V) or drop it on the editor.'
+  )
+
 export class MediaService {
   readonly store: MediaStore
 
+  private readonly keeper: MediaKeeper
+  private readonly pieces: VideoPieces
+
   constructor(private readonly core: Core) {
     this.store = new MediaStore(core.db, core.dataDir, () => core.clock.now().toISOString())
+    this.keeper = new MediaKeeper(core, this.store)
+    this.pieces = new VideoPieces(() => this.store.folder())
   }
 
   async status(args: { checkEngine?: boolean }): Promise<{ canPick: boolean; canReveal: boolean; canMake: boolean | null; makeReason: string | null }> {
@@ -59,7 +72,7 @@ export class MediaService {
       await imageEngine(this.core)
       return { ...base, canMake: true, makeReason: null }
     } catch (error) {
-      return { ...base, canMake: false, makeReason: error instanceof Error ? error.message : String(error) }
+      return { ...base, canMake: false, makeReason: messageOf(error) }
     }
   }
 
@@ -83,24 +96,25 @@ export class MediaService {
     const productId = this.product(args.productId)
     if (args.only !== undefined && args.only !== 'video') throw new ApiError('invalid_input', 'The file dialog lists pictures and videos, or only videos.')
     const tools = this.core.mediaTools
-    if (!tools) throw new ApiError('no_picker', args.only === 'video' ? 'This version cannot open a file dialog here. Drop the video from the Finder.' : 'This version cannot open a file dialog here. Paste the picture (Command-V) or drop it on the editor.')
+    if (!tools) throw noDialog(args.only)
     const chosen = args.only === 'video' ? await tools.choose('video') : await tools.pick()
     const added: MediaItem[] = []
     const refused: string[] = []
     for (const path of chosen) {
-      // The dialog of videos lists only videos, but what it returns is checked here too: a picture is never copied in as "the video".
-      if (args.only === 'video' && !isVideoMime(mimeOfPath(path) ?? '')) {
-        refused.push(`${basename(path)}: only a video (MP4, MOV, M4V or WebM) can be chosen here.`)
-        continue
-      }
       try {
-        added.push(await this.addFile(productId, path, cleanName(path, 'picture'), 'picked', ''))
+        added.push(await this.addPicked(productId, path, args.only))
       } catch (error) {
-        refused.push(error instanceof ApiError ? error.message : `${basename(path)}: ${error instanceof Error ? error.message : String(error)}`)
+        refused.push(error instanceof ApiError ? error.message : `${basename(path)}: ${messageOf(error)}`)
       }
     }
     if (added.length === 0 && refused.length > 0) throw new ApiError('invalid_attachment', refused.join(' '))
     return added
+  }
+
+  /** One file the dialog returned. The dialog of videos lists only videos, but what it returns is checked here too: a picture is never copied in as "the video". */
+  private async addPicked(productId: Id, path: string, only: 'video' | undefined): Promise<MediaItem> {
+    if (only === 'video' && !isVideoMime(mimeOfPath(path) ?? '')) throw new ApiError('invalid_attachment', `${basename(path)}: only a video (MP4, MOV, M4V or WebM) can be chosen here.`)
+    return this.addFile(productId, path, cleanName(path, 'picture'), 'picked', '')
   }
 
   /** A picture from bytes (the clipboard, a drop): the file is written, checked and kept, or refused with nothing left behind. */
@@ -117,7 +131,8 @@ export class MediaService {
     const incoming = join(folder, `incoming-${this.store.newId()}${EXTENSION_BY_MIME[mime]}`)
     await writeFile(incoming, bytes)
     try {
-      return await this.keepFile(productId, incoming, cleanName(args.name, 'pasted picture'), args.origin, cleanDescription(args.description), true)
+      const about = { productId, name: cleanName(args.name, 'pasted picture'), origin: args.origin, description: cleanDescription(args.description) }
+      return await this.keeper.keepPicture(incoming, about, 'move')
     } finally {
       await rm(incoming, { force: true })
     }
@@ -139,109 +154,21 @@ export class MediaService {
   async addFile(productId: Id, path: string, name: string, origin: MediaOrigin, description: string, recordings = false): Promise<MediaItem> {
     const folder = this.store.folder()
     await mkdir(folder, { recursive: true })
+    const about: MediaAbout = { productId, name, origin, description }
     // A recording (an audio file) is kept for its speech and is never a part of a post: it is checked apart from what a post may carry.
     const audio = await audioKind(path)
     if (audio && !recordings) throw new ApiError('invalid_attachment', `"${name}" is a recording. A post carries pictures and videos only; a recording can be material of a session in the Studio.`)
-    if (audio) return this.keepLarge(productId, path, { mime: audio.mime, sha256: await sha256OfFile(path) }, audio.extension, name, origin, description)
+    if (audio) return this.keeper.keepLarge(path, { ...audio, sha256: await sha256OfFile(path) }, about)
     const [checked] = await validateAttachments([{ name, path, mime: '', sha256: '' }])
     // A video is not read into memory, copied twice or measured in pixels: it is hashed in pieces and copied once.
-    if (isVideoMime(checked.mime)) return this.keepLarge(productId, path, checked, EXTENSION_BY_MIME[checked.mime], name, origin, description)
+    if (isVideoMime(checked.mime)) return this.keeper.keepLarge(path, { mime: checked.mime, sha256: checked.sha256, extension: EXTENSION_BY_MIME[checked.mime] }, about)
     const incoming = join(folder, `incoming-${this.store.newId()}${EXTENSION_BY_MIME[checked.mime]}`)
     await copyFile(path, incoming)
     try {
-      return await this.keepFile(productId, incoming, name, origin, description, false)
+      return await this.keeper.keepPicture(incoming, about, 'copy')
     } finally {
       await rm(incoming, { force: true })
     }
-  }
-
-  /**
-   * A video or a recording kept in the library: the file was validated and hashed where it is; it is copied once, and the copy is hashed again, so what is kept is exactly the bytes that
-   * were checked (a file that changes while it is being copied is refused, and nothing of it stays). The same video added again is the one the library has.
-   */
-  private async keepLarge(productId: Id, path: string, checked: { mime: string; sha256: string }, extension: string, name: string, origin: MediaOrigin, description: string): Promise<MediaItem> {
-    const first = this.store.byHash(productId, checked.sha256)
-    if (first) return this.measured(await this.withItsFile(first, path))
-    const id = this.store.newId()
-    const file = `${id}${extension}`
-    const target = join(this.store.folder(), file)
-    try {
-      await copyFile(path, target)
-      if ((await sha256OfFile(target)) !== checked.sha256) throw new ApiError('invalid_attachment', `"${name}" changed while it was being added. Add it again.`)
-      const raced = this.store.byHash(productId, checked.sha256)
-      if (raced) {
-        await rm(target, { force: true })
-        return raced
-      }
-      // Its size as it is shown (a phone video filmed upright is upright) is read from the copy's header; a header that does not say leaves it unknown.
-      const size = isVideoMime(checked.mime) ? await videoSize(target, checked.mime) : null
-      const item = this.store.insert(id, { productId, name, file, mime: checked.mime, sha256: checked.sha256, bytes: (await stat(target)).size, width: size?.width ?? null, height: size?.height ?? null, origin, description })
-      this.core.log.info('pipeline', `A ${isVideoMime(checked.mime) ? 'video' : 'recording'} was added to the library (${origin}): ${name}.`)
-      this.core.events.changed('media')
-      return item
-    } catch (error) {
-      await rm(target, { force: true })
-      throw error
-    }
-  }
-
-  /** Validates the incoming file as it is now and keeps it as a picture of the library (or returns the same picture that is there already). */
-  private async keepFile(productId: Id, incoming: string, name: string, origin: MediaOrigin, description: string, moveIn: boolean): Promise<MediaItem> {
-    const [checked] = await validateAttachments([{ name, path: incoming, mime: '', sha256: '' }])
-    const first = this.store.byHash(productId, checked.sha256)
-    if (first) return this.withItsFile(first, incoming)
-    const id = this.store.newId()
-    const file = `${id}${EXTENSION_BY_MIME[checked.mime]}`
-    const target = join(this.store.folder(), file)
-    if (moveIn) await rename(incoming, target)
-    else await copyFile(incoming, target)
-    try {
-      const bytes = await readFile(target)
-      const size = imageSize(bytes, checked.mime)
-      if (size && size.width * size.height > MAX_PIXELS) {
-        throw new ApiError('invalid_attachment', `The picture is ${size.width} × ${size.height} pixels; the most this application keeps is ${MAX_PIXELS / 1_000_000} million pixels.`)
-      }
-      // The same picture may have been added by another paste while this file was being put in place (the library holds one of each, by
-      // content): the check and the insert follow each other with nothing awaited between them, so the second one finds the first and keeps that.
-      const raced = this.store.byHash(productId, checked.sha256)
-      if (raced) {
-        await rm(target, { force: true })
-        return raced
-      }
-      const item = this.store.insert(id, {
-        productId,
-        name,
-        file,
-        mime: checked.mime,
-        sha256: checked.sha256,
-        bytes: bytes.length,
-        width: size?.width ?? null,
-        height: size?.height ?? null,
-        origin,
-        description
-      })
-      this.core.log.info('pipeline', `A picture was added to the library (${origin}): ${name}.`)
-      this.core.events.changed('media')
-      return item
-    } catch (error) {
-      // Whatever went wrong, no file of this attempt stays in the library folder.
-      await rm(target, { force: true })
-      throw error
-    }
-  }
-
-  /**
-   * A picture the library knows already. If its file went missing (something outside the application removed it), the bytes that came
-   * in now are put back, so pasting the picture again repairs it instead of returning a picture that cannot be shown or sent.
-   */
-  private async withItsFile(item: MediaItem, incoming: string): Promise<MediaItem> {
-    try {
-      await access(item.path)
-    } catch {
-      await copyFile(incoming, item.path)
-      this.core.log.info('pipeline', `The file of a picture of the library was missing and has been put back: ${item.name}.`)
-    }
-    return item
   }
 
   /** An item of the library by its id, or null: a screen asks for an attachment's shape, and one that is gone is not an error there. */
@@ -263,19 +190,21 @@ export class MediaService {
     if (!item) return null
     // A recording has nothing to show.
     if (isAudioMime(item.mime)) return null
-    const side = Math.min(THUMB_MAX, Math.max(THUMB_MIN, Math.round(typeof args.side === 'number' && Number.isFinite(args.side) ? args.side : THUMB_DEFAULT)))
+    const side = thumbSide(args.side)
     try {
-      // A video is shown by a frame of it (the system makes one); where the system cannot, there is none and the screen draws a tile that says "Video".
-      if (isVideoMime(item.mime)) {
-        const poster = this.core.mediaTools?.poster ? await this.core.mediaTools.poster(item.path, item.mime, side) : null
-        return poster ? { dataUrl: poster } : null
-      }
+      if (isVideoMime(item.mime)) return await this.poster(item, side)
       if (this.core.mediaTools) return { dataUrl: await this.core.mediaTools.thumbnail(item.path, side) }
       if (item.bytes > WHOLE_FILE_THUMB_MAX) return null
       return { dataUrl: `data:${item.mime};base64,${(await readFile(item.path)).toString('base64')}` }
     } catch {
       return null
     }
+  }
+
+  /** A video is shown by a frame of it (the system makes one); where the system cannot, there is none and the screen draws a tile that says "Video". */
+  private async poster(item: MediaItem, side: number): Promise<{ dataUrl: string } | null> {
+    const poster = this.core.mediaTools?.poster ? await this.core.mediaTools.poster(item.path, item.mime, side) : null
+    return poster ? { dataUrl: poster } : null
   }
 
   /**
@@ -289,63 +218,12 @@ export class MediaService {
     if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new ApiError('invalid_input', 'Say where in the video to read from.')
     const wanted = args.length === undefined ? VIDEO_PIECE : args.length
     if (typeof wanted !== 'number' || !Number.isSafeInteger(wanted) || wanted < 1) throw new ApiError('invalid_input', 'Say how much of the video to read.')
-    return this.oneOfFewReads(() => this.readPiece(item, offset, wanted))
+    return this.pieces.read(item, offset, wanted)
   }
 
-  /** A flood of reads waits its turn instead of holding many pieces in memory at once, and beyond a few waiting it is refused in words. */
-  private readonly oneOfFewReads = createLimiter(READS_AT_ONCE, READS_WAITING, () => new ApiError('invalid_state', 'Too many pieces of videos are asked for at once. Press play again in a moment.'))
-
-  /** A piece of the video's file: only the plain file the library keeps in its folder (`openPlainFile`). */
-  private async readPiece(item: MediaItem, offset: number, wanted: number): Promise<{ base64: string; total: number }> {
-    const gone = new ApiError('not_found', `The file of "${item.name}" is not in the library folder any more.`)
-    if (!inFolder(this.store.folder(), item.path)) throw gone
-    let file: FileHandle
-    try {
-      file = await openPlainFile(item.path)
-    } catch {
-      throw gone
-    }
-    try {
-      const { size: total } = await file.stat()
-      if (offset > total) throw new ApiError('invalid_input', 'The video ends before that point.')
-      const piece = Buffer.alloc(Math.min(wanted, VIDEO_PIECE, total - offset))
-      const { bytesRead } = await file.read(piece, 0, piece.length, offset)
-      return { base64: piece.subarray(0, bytesRead).toString('base64'), total }
-    } finally {
-      await file.close().catch(() => undefined)
-    }
-  }
-
-  /** The item with its size, read from its header when the library has none yet (a video kept by 0.128.0 and added again). */
-  private async measured(item: MediaItem): Promise<MediaItem> {
-    if (!isVideoMime(item.mime) || (item.width !== null && item.height !== null) || !inFolder(this.store.folder(), item.path)) return item
-    const size = await videoSize(item.path, item.mime)
-    if (!size) return item
-    this.store.setSize(item.id, size.width, size.height)
-    // The screens that show the library learn the size at once (the slot and the preview frame the video by it).
-    this.core.events.changed('media')
-    return this.store.get(item.id) ?? item
-  }
-
-  /**
-   * The videos whose size the library does not know (kept by 0.128.0 and earlier) are measured from their headers at each start; one whose header
-   * does not say stays unknown and is looked at again next time (a header is read in a few small reads, so that costs nothing).
-   */
-  async measureVideos(): Promise<number> {
-    let measured = 0
-    for (const item of this.store.videosWithoutSize()) {
-      // Only a file of the library folder is read, as when a video is played.
-      if (!inFolder(this.store.folder(), item.path)) continue
-      const size = await videoSize(item.path, item.mime)
-      if (!size) continue
-      this.store.setSize(item.id, size.width, size.height)
-      measured += 1
-    }
-    if (measured > 0) {
-      this.core.log.info('pipeline', `The size of ${measured} video${measured === 1 ? '' : 's'} of the library was read.`)
-      this.core.events.changed('media')
-    }
-    return measured
+  /** Measures the videos whose size the library does not know, at each start; gives how many were measured. */
+  measureVideos(): Promise<number> {
+    return this.keeper.measureVideos()
   }
 
   describe(args: { id: Id; description: string }): MediaItem {
@@ -391,7 +269,6 @@ export class MediaService {
     return item
   }
 
-  /** Pictures nobody uses and nobody added lately go; a picture a draft carries never does. */
   /** Files of an add that never finished (a crash between the copy and the end): they are not pictures, and nothing refers to them. */
   private async clearStrayFiles(): Promise<void> {
     const folder = this.store.folder()
@@ -406,11 +283,12 @@ export class MediaService {
       try {
         if ((await stat(join(folder, name))).mtimeMs < hourAgo) await rm(join(folder, name), { force: true })
       } catch (error) {
-        this.core.log.warn('media', `A file of an unfinished add was not removed: ${error instanceof Error ? error.message : String(error)}`)
+        this.core.log.warn('media', `A file of an unfinished add was not removed: ${messageOf(error)}`)
       }
     }
   }
 
+  /** Pictures nobody uses and nobody added lately go; a picture a draft carries never does. */
   async cleanOrphans(days = ORPHAN_DAYS): Promise<number> {
     const before = new Date(this.core.clock.now().getTime() - days * 24 * 60 * 60 * 1000).toISOString()
     let removed = 0

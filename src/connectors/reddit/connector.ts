@@ -26,6 +26,7 @@ import { gateProbeScript, type GateProbe } from '../page-scripts'
 import { ensureRedditOrigin, RedditApi } from './api'
 import { refusalError } from './auth'
 import { assessSubreddit } from './assess'
+import { listNewPosts } from './list-posts'
 import { membershipOf, toDiscussion, REDDIT_ORIGIN, type MappedComments, type RedditPost } from './mapping'
 import { collectMetrics } from './metrics'
 import { DEFAULT_RUNTIME, findOwnPublication, publishToReddit, type RedditRuntime } from './publish'
@@ -36,10 +37,6 @@ export const REDDIT_CONNECTOR_VERSION = '1'
 
 /** Pause between consecutive thread reads, to stay well below Reddit's request limits. */
 const DEFAULT_PACING_MS = 400
-
-/** Posts asked for in one page of `listPosts` (Reddit's own maximum), and the most pages it reads whatever `max` and `since` say: 1000 posts. */
-const LIST_PAGE_SIZE = 100
-const LIST_MAX_PAGES = 10
 
 export interface RedditConnectorOptions extends Partial<RedditRuntime> {
   /** Pause between thread reads while collecting activity, and between the pages of a post list. */
@@ -144,62 +141,13 @@ export class RedditConnector implements Connector {
     })
   }
 
-  /**
-   * DEC-040: the posts of the community written since `since`, newest first, at most `max` (and never more than LIST_MAX_PAGES pages of
-   * LIST_PAGE_SIZE), each WITHOUT its comments. Read-only, through the account's signed-in page; no thread is ever opened.
-   *
-   * Not probed against live Reddit: that `/new.json` pages with `after=<fullname of the last post>` as written here, that the listing is strictly
-   * newest first, and how Reddit rates a month of such reads are all unproven until the owner runs it on a real account.
-   *
-   * It stops at the first of: a post older than `since` (compared by `created_utc`; a post with no time is never older and is kept; the listing is
-   * taken as newest first, so one out-of-order post ends the read there and the posts after it are not read), `max` posts collected, no next page,
-   * the page ceiling. Removed posts are left out, as `fetchActivity` leaves them out.
-   *
-   * Only callers that explicitly handle a partial read (research) can take the posts from the completed pages on failure.
-   * Triage needs the entire window before advancing its cursor, so the default is still all or nothing.
-   */
+  /** DEC-040: the posts of the community written since `since`, newest first, without their comments; how it reads and where it stops: `listNewPosts`. */
   async listPosts(ctx: ConnectorContext, options: PostListOptions): Promise<RemoteDiscussion[]> {
     const sub = this.subreddit(ctx)
     if (!(options.max >= 1)) return []
-    const sinceMs = Date.parse(options.since)
     return ctx.session.withAgentControl(`triage:${ctx.channel.id}`, async (page) => {
       await ensureRedditOrigin(page, ctx.channel.url)
-      const api = new RedditApi(page)
-      const posts: RemoteDiscussion[] = []
-      const seen = new Set<string>()
-      let after: string | null = null
-      for (let number = 1; number <= LIST_MAX_PAGES; number += 1) {
-        if (number > 1 && this.pacingMs > 0) await this.runtime.sleep(this.pacingMs)
-        let read
-        try {
-          read = await api.listingPage(sub, LIST_PAGE_SIZE, after)
-          if (!read.ok) throw await refusalError(page, api, read, `Could not read page ${number} of the posts of r/${sub}: ${read.reason}`)
-        } catch (error) {
-          if (!posts.length || !options.onPartial) throw error
-          options.onPartial(error)
-          return posts
-        }
-        if (read.value.incomplete && options.onPartial) {
-          const error = new Error('The community listing contains unreadable posts.')
-          if (read.value.posts.length === 0 && posts.length === 0) throw error
-          options.onPartial(error)
-        }
-        for (const post of read.value.posts) {
-          if (post.createdAt !== null && Date.parse(post.createdAt) < sinceMs) return posts
-          if (post.removed) {
-            options.onRemoved?.(post.fullname)
-            continue
-          }
-          if (seen.has(post.fullname)) continue
-          seen.add(post.fullname)
-          posts.push(toDiscussion(post, [], false))
-          if (posts.length >= options.max) return posts
-        }
-        // A page with no post cannot lead anywhere: stop, whatever token it carries.
-        if (read.value.after === null || read.value.posts.length === 0 || (read.value.incomplete && options.onPartial)) break
-        after = read.value.after
-      }
-      return posts
+      return listNewPosts(page, sub, options, { pacingMs: this.pacingMs, sleep: (ms) => this.runtime.sleep(ms) })
     })
   }
 

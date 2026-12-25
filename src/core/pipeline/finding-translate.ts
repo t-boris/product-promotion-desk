@@ -75,34 +75,50 @@ export function translatePrompt(input: TranslateInput): AiTask {
   return { label: 'finding.translate', title: 'Translating the post', subject: input.findingId, timeoutMs: TRANSLATE_TIMEOUT_MS, prompt }
 }
 
-/** Reads and checks the answer: texts are plain, unknown comments are dropped, a comment is not translated twice. A problem is handed back for one repair. */
+/** The translated text of the post; empty when the post has no text of its own. */
+function readBody(raw: unknown, input: TranslateInput): Parsed<string> {
+  if (input.body === '') return { ok: true, value: '' }
+  const body = typeof raw === 'string' ? postBodyText(stripBodyMarks(raw)) : ''
+  if (body === '') return { ok: false, error: '"body" must be the translated text of the post (paragraphs separated by a blank line).' }
+  return { ok: true, value: body }
+}
+
+/** The comment an entry of the answer translates, with the translation; null for an unknown comment or an empty text. */
+function readComment(entry: unknown, byKey: ReadonlyMap<string, TranslateComment>): Translated['comments'][number] | null {
+  if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.text !== 'string') return null
+  const source = byKey.get(entry.id.trim().toLowerCase())
+  const text = plainText(entry.text, MAX_COMMENT)
+  return source && text !== '' ? { position: source.position, text } : null
+}
+
+/** The translated comments, by the place each has in the thread: unknown comments are dropped, a comment is not translated twice. */
+function readComments(raw: unknown, input: TranslateInput): Parsed<Translated['comments']> {
+  if (input.comments.length === 0) return { ok: true, value: [] }
+  if (!Array.isArray(raw)) return { ok: false, error: '"comments" must be a list of {"id": "c1", "text": "..."}, one for each comment.' }
+  const byKey = new Map(input.comments.map((c) => [c.key, c]))
+  const done = new Set<number>()
+  const comments: Translated['comments'] = []
+  for (const entry of raw) {
+    const comment = readComment(entry, byKey)
+    if (!comment || done.has(comment.position)) continue
+    done.add(comment.position)
+    comments.push(comment)
+  }
+  // Less than half of them translated is an answer that cut off: ask again rather than keep a translation that leaves most of the thread in the other language.
+  if (comments.length * 2 < input.comments.length) return { ok: false, error: `Only ${comments.length} of ${input.comments.length} comments were translated. Translate every comment, each with its id.` }
+  return { ok: true, value: comments }
+}
+
+/** Reads and checks the answer: texts are plain and every part that was asked for is there. A problem is handed back for one repair. */
 export function readTranslation(raw: unknown, input: TranslateInput): Parsed<Translated> {
   if (!isRecord(raw)) return { ok: false, error: 'The answer must be a JSON object with title, body and comments.' }
   const title = typeof raw.title === 'string' ? plainText(raw.title, MAX_TITLE) : ''
   if (title === '' && input.title.trim() !== '') return { ok: false, error: '"title" must be the translated title, one line.' }
-  let body = ''
-  if (input.body !== '') {
-    body = typeof raw.body === 'string' ? postBodyText(stripBodyMarks(raw.body)) : ''
-    if (body === '') return { ok: false, error: '"body" must be the translated text of the post (paragraphs separated by a blank line).' }
-  }
-  const byKey = new Map(input.comments.map((c) => [c.key, c]))
-  const comments: Translated['comments'] = []
-  if (input.comments.length > 0) {
-    if (!Array.isArray(raw.comments)) return { ok: false, error: '"comments" must be a list of {"id": "c1", "text": "..."}, one for each comment.' }
-    const done = new Set<string>()
-    for (const entry of raw.comments) {
-      if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.text !== 'string') continue
-      const source = byKey.get(entry.id.trim().toLowerCase())
-      if (!source || done.has(source.key)) continue
-      const text = plainText(entry.text, MAX_COMMENT)
-      if (text === '') continue
-      done.add(source.key)
-      comments.push({ position: source.position, text })
-    }
-    // Less than half of them translated is an answer that cut off: ask again rather than keep a translation that leaves most of the thread in the other language.
-    if (comments.length * 2 < input.comments.length) return { ok: false, error: `Only ${comments.length} of ${input.comments.length} comments were translated. Translate every comment, each with its id.` }
-  }
-  return { ok: true, value: { title: title || input.title, body, comments } }
+  const body = readBody(raw.body, input)
+  if (!body.ok) return body
+  const comments = readComments(raw.comments, input)
+  if (!comments.ok) return comments
+  return { ok: true, value: { title: title || input.title, body: body.value, comments: comments.value } }
 }
 
 /** The marks a model adds to a text it was told to give without markup (a heading mark or an emphasis mark at the start of a line); the paragraphs stay. */

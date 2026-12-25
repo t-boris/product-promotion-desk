@@ -29,28 +29,23 @@ export const AUDIO_EXTENSIONS: readonly string[] = ['mp3', 'm4a', 'wav', 'aac', 
 
 const ascii = (head: Buffer, from: number, to: number): string => head.subarray(from, to).toString('latin1')
 
-function looksLikeAudio(mime: string, head: Buffer): boolean {
-  switch (mime) {
-    case 'audio/mpeg':
-      // An ID3 tag, or the first frame's sync bits.
-      return head.length >= 3 && (ascii(head, 0, 3) === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0))
-    case 'audio/mp4':
-      return head.length >= 12 && ascii(head, 4, 8) === 'ftyp'
-    case 'audio/wav':
-      return head.length >= 12 && ascii(head, 0, 4) === 'RIFF' && ascii(head, 8, 12) === 'WAVE'
-    case 'audio/aac':
-      // An ADTS frame: twelve sync bits, then the layer bits, which are zero.
-      return head.length >= 2 && head[0] === 0xff && (head[1] & 0xf6) === 0xf0
-    case 'audio/aiff':
-      return head.length >= 12 && ascii(head, 0, 4) === 'FORM' && ['AIFF', 'AIFC'].includes(ascii(head, 8, 12))
-    case 'audio/ogg':
-      return head.length >= 4 && ascii(head, 0, 4) === 'OggS'
-    case 'audio/webm':
-      return head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3 && webmSoundOnly(head)
-    default:
-      return false
-  }
+/** The four bytes every WebM (Matroska) file begins with. */
+const EBML_MAGIC = 0x1a45dfa3
+
+/** How the first bytes of each type of recording begin. */
+const LOOKS_LIKE: Record<string, (head: Buffer) => boolean> = {
+  // An ID3 tag, or the first frame's sync bits.
+  'audio/mpeg': (head) => head.length >= 3 && (ascii(head, 0, 3) === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0)),
+  'audio/mp4': (head) => head.length >= 12 && ascii(head, 4, 8) === 'ftyp',
+  'audio/wav': (head) => head.length >= 12 && ascii(head, 0, 4) === 'RIFF' && ascii(head, 8, 12) === 'WAVE',
+  // An ADTS frame: twelve sync bits, then the layer bits, which are zero.
+  'audio/aac': (head) => head.length >= 2 && head[0] === 0xff && (head[1] & 0xf6) === 0xf0,
+  'audio/aiff': (head) => head.length >= 12 && ascii(head, 0, 4) === 'FORM' && ['AIFF', 'AIFC'].includes(ascii(head, 8, 12)),
+  'audio/ogg': (head) => head.length >= 4 && ascii(head, 0, 4) === 'OggS',
+  'audio/webm': (head) => head.length >= 4 && head.readUInt32BE(0) === EBML_MAGIC && webmSoundOnly(head)
 }
+
+const looksLikeAudio = (mime: string, head: Buffer): boolean => LOOKS_LIKE[mime]?.(head) ?? false
 
 async function headOf(path: string, bytes: number): Promise<Buffer> {
   const handle = await open(path, 'r')

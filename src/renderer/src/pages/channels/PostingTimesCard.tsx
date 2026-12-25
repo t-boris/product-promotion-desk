@@ -3,7 +3,7 @@ import type { PostingSlot } from '../../../../shared/schedule'
 import type { Channel } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { Button, Card, ErrorNote, Hint, useOpenForm } from '../../ui'
-import { DAY_CHOICES, POSTING_TIMES_HINT, addTimes, removeTime, sameSlots, timesLine, weekRows } from './posting-times'
+import { DAY_CHOICES, POSTING_TIMES_HINT, addTimes, removeTime, sameSlots, timesLine, weekRows, type WeekRow } from './posting-times'
 
 /**
  * The posting times of a channel (DEC-053): days of the week and times of day, in this Mac's time. They only choose a time for "Next free time";
@@ -31,38 +31,9 @@ export function PostingTimesCard({ channel }: { channel: Channel }) {
   return (
     <Card title="Posting times">
       <Hint>{POSTING_TIMES_HINT}</Hint>
-      <div className="posting-times" data-testid="posting-times">
-        {rows.length === 0 ? (
-          <div className="muted" data-testid="posting-times-empty">
-            {timesLine(0)}
-          </div>
-        ) : (
-          rows.map((row) => (
-            <div className="posting-times-row" key={row.weekday}>
-              <span className="posting-times-day">{row.name}</span>
-              <span className="posting-times-list">
-                {row.times.map((t) => (
-                  <span className="posting-time" key={t.minute}>
-                    {t.label}
-                    <button type="button" className="posting-time-remove" aria-label={`Remove ${row.name} ${t.label}`} title={`Remove ${row.name} ${t.label}`} onClick={() => setSlots(removeTime(slots, row.weekday, t.minute))}>
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
+      <PostingWeek rows={rows} onRemove={(weekday, minute) => setSlots(removeTime(slots, weekday, minute))} />
       <div className="posting-times-add">
-        <div className="posting-times-days" role="group" aria-label="Days">
-          {DAY_CHOICES.map((day) => (
-            <label className="check" key={day.weekday} title={day.name}>
-              <input type="checkbox" checked={days.includes(day.weekday)} onChange={() => toggleDay(day.weekday)} data-testid={`posting-day-${day.weekday}`} />
-              {day.short}
-            </label>
-          ))}
-        </div>
+        <DayChoice chosen={days} onToggle={toggleDay} />
         <input className="input posting-times-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time of day" data-testid="posting-time-input" />
         <Button onClick={add} data-testid="posting-time-add">
           Add
@@ -81,5 +52,47 @@ export function PostingTimesCard({ channel }: { channel: Channel }) {
         {rows.length > 0 && <span className="muted small">{timesLine(slots.length)}</span>}
       </div>
     </Card>
+  )
+}
+
+/** The days that have times, each time with its own "remove". */
+function PostingWeek({ rows, onRemove }: { rows: WeekRow[]; onRemove: (weekday: number, minute: number) => void }) {
+  return (
+    <div className="posting-times" data-testid="posting-times">
+      {rows.length === 0 ? (
+        <div className="muted" data-testid="posting-times-empty">
+          {timesLine(0)}
+        </div>
+      ) : (
+        rows.map((row) => (
+          <div className="posting-times-row" key={row.weekday}>
+            <span className="posting-times-day">{row.name}</span>
+            <span className="posting-times-list">
+              {row.times.map((t) => (
+                <span className="posting-time" key={t.minute}>
+                  {t.label}
+                  <button type="button" className="posting-time-remove" aria-label={`Remove ${row.name} ${t.label}`} title={`Remove ${row.name} ${t.label}`} onClick={() => onRemove(row.weekday, t.minute)}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </span>
+          </div>
+        ))
+      )}
+    </div>
+  )
+}
+
+function DayChoice({ chosen, onToggle }: { chosen: number[]; onToggle: (weekday: number) => void }) {
+  return (
+    <div className="posting-times-days" role="group" aria-label="Days">
+      {DAY_CHOICES.map((day) => (
+        <label className="check" key={day.weekday} title={day.name}>
+          <input type="checkbox" checked={chosen.includes(day.weekday)} onChange={() => onToggle(day.weekday)} data-testid={`posting-day-${day.weekday}`} />
+          {day.short}
+        </label>
+      ))}
+    </div>
   )
 }

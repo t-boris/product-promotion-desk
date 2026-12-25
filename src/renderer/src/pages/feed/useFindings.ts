@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import type { ChangeScope } from '../../../../shared/api'
 import type { FindingCard, FindingCounts, FindingLabel, Id } from '../../../../shared/types'
-import { call, useQuery } from '../../hooks'
+import { call, useQuery, type Query } from '../../hooks'
 import { FEED_LIMIT } from './feed-filter'
 import { buildFindingRows, type FindingRow } from './finding-rows'
 
@@ -34,22 +34,14 @@ export interface Findings {
 
 const NO_CARDS: FindingCard[] = []
 
-/**
- * What the AI judged of the product's posts (DEC-040): the notices (the Noted list), the counts (the badge of the tab, the quiet "judged not
- * relevant" line) and, only once the owner asks to look at them, the posts judged not relevant. Read-only except what the owner marks: read, unread, starred.
- */
-export function useFindings(productId: Id, options: { skipped: boolean; channelId: Id | null }): Findings {
-  const notices = useQuery('findings.list', { productId, labels: NOTICE, limit: FEED_LIMIT }, SCOPES)
-  // The counts follow the channel the Feed is on, so "judged not relevant" and "waiting" say the same thing as the list beside them.
-  const counts = useQuery('findings.counts', { productId, ...(options.channelId ? { channelId: options.channelId } : {}) }, SCOPES)
-  const skipped = useQuery('findings.list', { productId, labels: SKIP, limit: FEED_LIMIT }, SCOPES, { skip: !options.skipped })
+/** Asked for and not answered yet: a reload keeps the old answer on screen and is not one. */
+const firstLoad = (query: Query<unknown>): boolean => query.loading && query.data === undefined
+
+const isCapped = (cards: FindingCard[] | undefined): boolean => (cards?.length ?? 0) >= FEED_LIMIT
+
+/** What the owner marks on a finding. Each mark reloads what it changes and keeps its failure in `markError`. */
+function useFindingMarks(reloadNotices: () => void, reloadCounts: () => void): Pick<Findings, 'markSeen' | 'markUnseen' | 'setStarred'> & { markError: string | null } {
   const [markError, setMarkError] = useState<string | null>(null)
-
-  const noticeRows = useMemo(() => buildFindingRows(notices.data ?? NO_CARDS, 'notice'), [notices.data])
-  const skippedRows = useMemo(() => buildFindingRows(skipped.data ?? NO_CARDS, 'skip'), [skipped.data])
-
-  const reloadNotices = notices.reload
-  const reloadCounts = counts.reload
   const mark = useCallback(
     (api: 'findings.markSeen' | 'findings.markUnseen') =>
       async (ids: Id[]): Promise<void> => {
@@ -80,14 +72,31 @@ export function useFindings(productId: Id, options: { skipped: boolean; channelI
     [reloadNotices]
   )
 
+  return { markError, markSeen, markUnseen, setStarred }
+}
+
+/**
+ * What the AI judged of the product's posts (DEC-040): the notices (the Noted list), the counts (the badge of the tab, the quiet "judged not
+ * relevant" line) and, only once the owner asks to look at them, the posts judged not relevant. Read-only except what the owner marks: read, unread, starred.
+ */
+export function useFindings(productId: Id, options: { skipped: boolean; channelId: Id | null }): Findings {
+  const notices = useQuery('findings.list', { productId, labels: NOTICE, limit: FEED_LIMIT }, SCOPES)
+  // The counts follow the channel the Feed is on, so "judged not relevant" and "waiting" say the same thing as the list beside them.
+  const counts = useQuery('findings.counts', { productId, ...(options.channelId ? { channelId: options.channelId } : {}) }, SCOPES)
+  const skipped = useQuery('findings.list', { productId, labels: SKIP, limit: FEED_LIMIT }, SCOPES, { skip: !options.skipped })
+  const { markError, markSeen, markUnseen, setStarred } = useFindingMarks(notices.reload, counts.reload)
+
+  const noticeRows = useMemo(() => buildFindingRows(notices.data ?? NO_CARDS, 'notice'), [notices.data])
+  const skippedRows = useMemo(() => buildFindingRows(skipped.data ?? NO_CARDS, 'skip'), [skipped.data])
+
   return {
     notices: noticeRows,
     skipped: skippedRows,
     counts: counts.data,
-    loading: (notices.loading && notices.data === undefined) || (counts.loading && counts.data === undefined),
-    loadingSkipped: options.skipped && skipped.loading && skipped.data === undefined,
+    loading: firstLoad(notices) || firstLoad(counts),
+    loadingSkipped: options.skipped && firstLoad(skipped),
     error: notices.error ?? counts.error ?? skipped.error ?? markError,
-    capped: (notices.data?.length ?? 0) >= FEED_LIMIT || (skipped.data?.length ?? 0) >= FEED_LIMIT,
+    capped: isCapped(notices.data) || isCapped(skipped.data),
     markSeen,
     markUnseen,
     setStarred

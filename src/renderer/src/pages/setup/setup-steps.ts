@@ -12,11 +12,20 @@ import { summarize, type PassportSummary } from '../products/model'
 export const SETUP_STEP_LABEL: Record<SetupTab, string> = { sources: 'Sources', passport: 'Passport', analysis: 'Analysis', positioning: 'Positioning', strategy: 'Strategy', goal: 'Goal', words: 'Audience’s words' }
 
 /**
- * The launch-path stage a step takes its state from. Analysis has none: it is the AI's way to the passport, and the passport step
- * already holds the path's stage; a second "Next" on the stepper would send the owner two ways. Positioning, strategy and the audience's words
- * (DEC-059, DEC-101) are not stages of the path either: nothing waits for them, so they are never "Next".
+ * Where a step takes its state from: a stage of the launch path, or a rule of its own that says when it is done. Analysis has no stage: it is
+ * the AI's way to the passport, and the passport step already holds the path's stage; a second "Next" on the stepper would send the owner two
+ * ways. Positioning, strategy and the audience's words (DEC-059, DEC-101) are not stages of the path either: nothing waits for them, so they
+ * are never "Next".
  */
-const STEP_STAGE: Record<SetupTab, LaunchStageId | null> = { sources: 'product', passport: 'passport', analysis: null, positioning: null, strategy: null, goal: 'goal', words: null }
+const STEP_STATE: Record<SetupTab, { stage: LaunchStageId } | { done: (facts: SetupFacts) => boolean }> = {
+  sources: { stage: 'product' },
+  passport: { stage: 'passport' },
+  analysis: { done: (facts) => facts.analysis === 'complete' },
+  positioning: { done: (facts) => facts.positioning === 'approved' },
+  strategy: { done: (facts) => Boolean(facts.strategy?.activeName) },
+  goal: { stage: 'goal' },
+  words: { done: (facts) => (facts.words ?? 0) > 0 }
+}
 
 /** Where the positioning stands: nothing written, a proposal of the AI waiting, or approved. */
 export type PositioningState = 'none' | 'proposed' | 'approved'
@@ -108,33 +117,37 @@ export function goalsSummary(goals: number): string {
   return goals === 0 ? 'No goal yet' : count(goals, 'goal')
 }
 
-/** The steps in the order of the stepper. A step whose stage is missing from `stages` is not reached yet. */
+/** The state of a step. A step whose stage is missing from `stages` is not reached yet. */
+function stepState(id: SetupTab, stages: readonly LaunchStage[], facts: SetupFacts): LaunchStageState {
+  const from = STEP_STATE[id]
+  if ('done' in from) return from.done(facts) ? 'done' : 'todo'
+  return stages.find((stage) => stage.id === from.stage)?.state ?? 'todo'
+}
+
+/** The one line of what is in a step. */
+function stepLine(id: SetupTab, facts: SetupFacts): { text: string; tone: StepTone } {
+  switch (id) {
+    case 'sources':
+      return { text: sourcesSummary(facts.sources), tone: 'neutral' }
+    case 'passport':
+      return passportSummaryLine(facts.passportApproved, facts.passport)
+    case 'analysis':
+      return analysisSummaryLine(facts.analysis)
+    case 'positioning':
+      return positioningSummaryLine(facts.positioning ?? 'none')
+    case 'strategy':
+      return strategySummaryLine(facts.strategy)
+    case 'goal':
+      return { text: goalsSummary(facts.goals), tone: 'neutral' }
+    case 'words':
+      return { text: wordsSummary(facts.words ?? 0), tone: 'neutral' }
+  }
+}
+
+/** The steps in the order of the stepper. */
 export function setupSteps(stages: readonly LaunchStage[], facts: SetupFacts): SetupStep[] {
-  const stateOf = (id: SetupTab): LaunchStageState => {
-    const stage = STEP_STAGE[id]
-    if (id === 'positioning') return facts.positioning === 'approved' ? 'done' : 'todo'
-    if (id === 'strategy') return facts.strategy?.activeName ? 'done' : 'todo'
-    if (id === 'words') return (facts.words ?? 0) > 0 ? 'done' : 'todo'
-    if (stage === null) return facts.analysis === 'complete' ? 'done' : 'todo'
-    return stages.find((s) => s.id === stage)?.state ?? 'todo'
-  }
-  const line = (id: SetupTab): { text: string; tone: StepTone } => {
-    switch (id) {
-      case 'sources':
-        return { text: sourcesSummary(facts.sources), tone: 'neutral' }
-      case 'passport':
-        return passportSummaryLine(facts.passportApproved, facts.passport)
-      case 'analysis':
-        return analysisSummaryLine(facts.analysis)
-      case 'positioning':
-        return positioningSummaryLine(facts.positioning ?? 'none')
-      case 'strategy':
-        return strategySummaryLine(facts.strategy)
-      case 'goal':
-        return { text: goalsSummary(facts.goals), tone: 'neutral' }
-      case 'words':
-        return { text: wordsSummary(facts.words ?? 0), tone: 'neutral' }
-    }
-  }
-  return SETUP_TABS.map((id) => ({ id, label: SETUP_STEP_LABEL[id], state: stateOf(id), summary: line(id).text, tone: line(id).tone }))
+  return SETUP_TABS.map((id) => {
+    const line = stepLine(id, facts)
+    return { id, label: SETUP_STEP_LABEL[id], state: stepState(id, stages, facts), summary: line.text, tone: line.tone }
+  })
 }

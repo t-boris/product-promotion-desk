@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs'
-import type { Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
+import type { Attachment, Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
 import { isVideoMime } from '../../shared/types'
 import { HttpNoAnswerError } from '../../core/net/http'
 import type { ActivityBatch, ApiAccess, ChannelGuide, Connector, ConnectorContext, LoginState, NormalizedTarget, PublishedRef, PublishOutcome, PublishRequest, RemoteDiscussion, SendTicket } from '../../core/ports'
@@ -67,6 +67,74 @@ function refusal(answer: Refusal): string {
 }
 
 const failed = (error: string): PublishOutcome => ({ status: 'failed', error })
+
+/** Why LinkedIn's API would not take these words with these files, in words; null when it would. */
+function postProblem(words: string, files: Attachment[]): string | null {
+  const videos = files.filter((file) => isVideoMime(file.mime))
+  if (!words && files.length === 0) return 'The post is empty. Nothing was sent.'
+  if ([...words].length > MOST_CHARACTERS) return `LinkedIn takes at most ${MOST_CHARACTERS} characters in a post; this one has ${[...words].length}. Nothing was sent.`
+  const unfit = files.find((file) => !PICTURES.has(file.mime) && !VIDEOS.has(file.mime))
+  if (unfit) return `LinkedIn takes a JPEG, PNG or GIF picture and an MP4 video through its API; “${unfit.name}” is neither. Nothing was sent.`
+  if (videos.length > 0 && files.length > 1) return 'LinkedIn takes one video, or pictures, in a post: not both and not two videos. Nothing was sent.'
+  if (files.length > MOST_PICTURES) return `LinkedIn takes at most ${MOST_PICTURES} pictures in one post; this one has ${files.length}. Nothing was sent.`
+  return videos[0] ? videoProblem(videos[0]) : null
+}
+
+function videoProblem(video: Attachment): string | null {
+  let bytes: number
+  try {
+    bytes = statSync(video.path).size
+  } catch {
+    return `The video “${video.name}” could not be read from this Mac. Nothing was sent.`
+  }
+  if (bytes > MOST_VIDEO_BYTES) return `LinkedIn takes a video over 200 MB only in parts, which this application does not send; “${video.name}” is ${Math.round(bytes / (1024 * 1024))} MB. Publish it on LinkedIn yourself. Nothing was sent.`
+  return null
+}
+
+/** What a post is made of, by LinkedIn's names: uploaded files by their kind; words that end with an address as an article share, so LinkedIn shows the page's card as its own composer does. */
+function shareMedia(words: string, files: Attachment[], assets: string[]): { category: string; media: Record<string, string>[] } {
+  if (files.length > 0) return { category: files.some((file) => isVideoMime(file.mime)) ? 'VIDEO' : 'IMAGE', media: assets.map((urn) => ({ status: 'READY', media: urn })) }
+  const address = /(?:^|\s)(https?:\/\/\S+)$/.exec(words)?.[1]
+  return address ? { category: 'ARTICLE', media: [{ status: 'READY', originalUrl: address }] } : { category: 'NONE', media: [] }
+}
+
+/** The body of the request that makes the post, for everybody to see. */
+function postBody(author: string, words: string, files: Attachment[], assets: string[]): Record<string, unknown> {
+  const { category, media } = shareMedia(words, files, assets)
+  const share = { shareCommentary: { text: words }, shareMediaCategory: category, ...(media.length > 0 ? { media } : {}) }
+  return {
+    author,
+    lifecycleState: 'PUBLISHED',
+    specificContent: { 'com.linkedin.ugc.ShareContent': share },
+    visibility: { 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' }
+  }
+}
+
+/** A registered file: the asset it will be, and where and with which headers its upload goes. */
+interface UploadPlace {
+  urn: string
+  uploadUrl: string
+  headers: Record<string, string>
+}
+
+/** The place LinkedIn named for a registered file; null when it did not name all of it. */
+function uploadPlace({ value }: LinkedInUpload): UploadPlace | null {
+  const urn = value?.asset
+  const how = value?.uploadMechanism?.['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest']
+  return urn && how?.uploadUrl ? { urn, uploadUrl: how.uploadUrl, headers: how.headers ?? {} } : null
+}
+
+/** What LinkedIn's answer to the request that makes the post says of it: published, not published, or not known. */
+function outcomeOf(answer: LinkedInAnswer<{ id?: string }>): PublishOutcome {
+  if (!answer.ok) {
+    if (answer.status >= 500) return { status: 'unknown', error: `LinkedIn answered with an error of its own (${answer.message}), so it is not known whether it was published. Look at the profile on LinkedIn and say here whether the post is there.` }
+    return failed(`${refusal(answer)} Nothing was sent.`)
+  }
+  // The id of the new post comes in a header; the body repeats it.
+  const urn = answer.header('x-restli-id') ?? answer.result.id ?? null
+  if (!urn || !parseExternalId(postIdOf(urn))) return { status: 'unknown', error: 'LinkedIn accepted the post and returned no id for it. Look at the profile on LinkedIn and say here whether the post is there.' }
+  return { status: 'confirmed', url: addressOf(urn), externalId: postIdOf(urn) }
+}
 
 const NOT_READ = 'LinkedIn gives an app of this kind no reading of a profile\'s posts, comments or numbers.'
 
@@ -218,47 +286,11 @@ export class LinkedInApiConnector implements Connector {
     if (!api) return failed('No LinkedIn access token is saved for this account. Nothing was sent.')
     const words = request.text.trim()
     const files = request.attachments
-    const videos = files.filter((file) => isVideoMime(file.mime))
-    if (!words && files.length === 0) return failed('The post is empty. Nothing was sent.')
-    if ([...words].length > MOST_CHARACTERS) return failed(`LinkedIn takes at most ${MOST_CHARACTERS} characters in a post; this one has ${[...words].length}. Nothing was sent.`)
-    const unfit = files.find((file) => !PICTURES.has(file.mime) && !VIDEOS.has(file.mime))
-    if (unfit) return failed(`LinkedIn takes a JPEG, PNG or GIF picture and an MP4 video through its API; “${unfit.name}” is neither. Nothing was sent.`)
-    if (videos.length > 0 && files.length > 1) return failed('LinkedIn takes one video, or pictures, in a post: not both and not two videos. Nothing was sent.')
-    if (files.length > MOST_PICTURES) return failed(`LinkedIn takes at most ${MOST_PICTURES} pictures in one post; this one has ${files.length}. Nothing was sent.`)
-    const video = videos[0]
-    if (video) {
-      let bytes: number
-      try {
-        bytes = statSync(video.path).size
-      } catch {
-        return failed(`The video “${video.name}” could not be read from this Mac. Nothing was sent.`)
-      }
-      if (bytes > MOST_VIDEO_BYTES) return failed(`LinkedIn takes a video over 200 MB only in parts, which this application does not send; “${video.name}” is ${Math.round(bytes / (1024 * 1024))} MB. Publish it on LinkedIn yourself. Nothing was sent.`)
-    }
-    let author: string
-    const assets: string[] = []
-    try {
-      author = `urn:li:person:${(await this.member(ctx, api)).sub}`
-      for (const file of files) {
-        const asset = await this.put(ctx, api, author, file)
-        if ('error' in asset) return failed(`${asset.error} Nothing was published.`)
-        assets.push(asset.urn)
-      }
-    } catch (error) {
-      // Only the request that makes the post can leave a doubt: anything that fails here failed before it.
-      if (error instanceof HttpNoAnswerError) return failed(`No answer came (${error.message}) before anything was published. Nothing was sent.`)
-      return failed(`${error instanceof Error ? error.message : String(error)} Nothing was sent.`)
-    }
-    // Words that end with an address go as an article share, so LinkedIn shows the page's card as its own composer does.
-    const address = files.length === 0 ? (/(?:^|\s)(https?:\/\/\S+)$/.exec(words)?.[1] ?? null) : null
-    const category = video ? 'VIDEO' : files.length > 0 ? 'IMAGE' : address ? 'ARTICLE' : 'NONE'
-    const media = address ? [{ status: 'READY', originalUrl: address }] : assets.map((urn) => ({ status: 'READY', media: urn }))
-    const body = {
-      author,
-      lifecycleState: 'PUBLISHED',
-      specificContent: { 'com.linkedin.ugc.ShareContent': { shareCommentary: { text: words }, shareMediaCategory: category, ...(media.length > 0 ? { media } : {}) } },
-      visibility: { 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' }
-    }
+    const problem = postProblem(words, files)
+    if (problem) return failed(problem)
+    const uploaded = await this.uploadAll(ctx, api, files)
+    if ('error' in uploaded) return failed(uploaded.error)
+    const body = postBody(uploaded.author, words, files, uploaded.assets)
     let answer: LinkedInAnswer<{ id?: string }>
     try {
       answer = await api.post<{ id?: string }>('v2/ugcPosts', body)
@@ -266,18 +298,40 @@ export class LinkedInApiConnector implements Connector {
       if (error instanceof HttpNoAnswerError) return { status: 'unknown', error: `LinkedIn did not answer (${error.message}), so it is not known whether it was published. Look at the profile on LinkedIn and say here whether the post is there.` }
       return failed(`${error instanceof Error ? error.message : String(error)} Nothing was sent.`)
     }
-    if (!answer.ok) {
-      if (answer.status >= 500) return { status: 'unknown', error: `LinkedIn answered with an error of its own (${answer.message}), so it is not known whether it was published. Look at the profile on LinkedIn and say here whether the post is there.` }
-      return failed(`${refusal(answer)} Nothing was sent.`)
+    return outcomeOf(answer)
+  }
+
+  /** Whose post it is and its files as LinkedIn's assets, in their order; why not, in words, when one of them did not get there. */
+  private async uploadAll(ctx: ConnectorContext, api: LinkedInApi, files: Attachment[]): Promise<{ author: string; assets: string[] } | { error: string }> {
+    const assets: string[] = []
+    try {
+      const author = `urn:li:person:${(await this.member(ctx, api)).sub}`
+      for (const file of files) {
+        const asset = await this.put(ctx, api, author, file)
+        if ('error' in asset) return { error: `${asset.error} Nothing was published.` }
+        assets.push(asset.urn)
+      }
+      return { author, assets }
+    } catch (error) {
+      // Only the request that makes the post can leave a doubt: anything that fails here failed before it.
+      if (error instanceof HttpNoAnswerError) return { error: `No answer came (${error.message}) before anything was published. Nothing was sent.` }
+      return { error: `${error instanceof Error ? error.message : String(error)} Nothing was sent.` }
     }
-    // The id of the new post comes in a header; the body repeats it.
-    const urn = answer.header('x-restli-id') ?? answer.result.id ?? null
-    if (!urn || !parseExternalId(postIdOf(urn))) return { status: 'unknown', error: 'LinkedIn accepted the post and returned no id for it. Look at the profile on LinkedIn and say here whether the post is there.' }
-    return { status: 'confirmed', url: addressOf(urn), externalId: postIdOf(urn) }
   }
 
   /** Registers one file with LinkedIn, uploads it from this Mac, and for a video waits until LinkedIn has worked on it. Nothing is published by it. */
-  private async put(ctx: ConnectorContext, api: LinkedInApi, owner: string, file: { path: string; name: string; mime: string }): Promise<{ urn: string } | { error: string }> {
+  private async put(ctx: ConnectorContext, api: LinkedInApi, owner: string, file: Attachment): Promise<{ urn: string } | { error: string }> {
+    const video = isVideoMime(file.mime)
+    const place = await this.register(api, owner, file)
+    if ('error' in place) return place
+    // A picture's upload carries the token; a video's must not, and carries the headers LinkedIn named for it.
+    const sent = await api.upload(place.uploadUrl, { path: file.path, name: file.name, mime: file.mime }, video ? { withToken: false, headers: place.headers } : { withToken: true })
+    if (!sent.ok) return { error: `LinkedIn did not take “${file.name}”: ${sent.message}.` }
+    return video ? this.waitForVideo(ctx, api, place.urn, file.name) : { urn: place.urn }
+  }
+
+  /** Tells LinkedIn that a file is coming: the asset it will be, and where and with which headers to upload it. */
+  private async register(api: LinkedInApi, owner: string, file: Attachment): Promise<UploadPlace | { error: string }> {
     const video = isVideoMime(file.mime)
     const registered = await api.post<LinkedInUpload>('v2/assets?action=registerUpload', {
       registerUploadRequest: {
@@ -289,23 +343,21 @@ export class LinkedInApiConnector implements Connector {
       }
     })
     if (!registered.ok) return { error: refusal(registered) }
-    const urn = registered.result.value?.asset
-    const how = registered.result.value?.uploadMechanism?.['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest']
-    if (!urn || !how?.uploadUrl) return { error: `LinkedIn gave no address to upload “${file.name}” to.` }
-    // A picture's upload carries the token; a video's must not, and carries the headers LinkedIn named for it.
-    const sent = await api.upload(how.uploadUrl, { path: file.path, name: file.name, mime: file.mime }, video ? { withToken: false, headers: how.headers ?? {} } : { withToken: true })
-    if (!sent.ok) return { error: `LinkedIn did not take “${file.name}”: ${sent.message}.` }
-    if (!video) return { urn }
+    return uploadPlace(registered.result) ?? { error: `LinkedIn gave no address to upload “${file.name}” to.` }
+  }
+
+  /** Asks about an uploaded video until LinkedIn has worked on it. */
+  private async waitForVideo(ctx: ConnectorContext, api: LinkedInApi, urn: string, name: string): Promise<{ urn: string } | { error: string }> {
     const id = urn.split(':').pop() as string
     for (let look = 0; look < VIDEO_LOOKS; look += 1) {
       const state = await api.get<LinkedInAsset>(`v2/assets/${encodeURIComponent(id)}`)
       if (!state.ok) return { error: `${refusal(state)} The video was uploaded, and LinkedIn would not say whether it is ready.` }
       const status = state.result.recipes?.[0]?.status
       if (status === 'AVAILABLE') return { urn }
-      if (status !== 'PROCESSING' && status !== 'NEW' && status !== 'WAITING_UPLOAD') return { error: `LinkedIn could not prepare the video “${file.name}” (${String(status)}).` }
+      if (status !== 'PROCESSING' && status !== 'NEW' && status !== 'WAITING_UPLOAD') return { error: `LinkedIn could not prepare the video “${name}” (${String(status)}).` }
       await ctx.pause(VIDEO_WAIT_MS)
     }
-    return { error: `LinkedIn was still preparing the video “${file.name}” after five minutes. Send the post again.` }
+    return { error: `LinkedIn was still preparing the video “${name}” after five minutes. Send the post again.` }
   }
 
   /** LinkedIn lets such an app read no post, so a post whose answer was lost cannot be looked for: the owner looks and says. */

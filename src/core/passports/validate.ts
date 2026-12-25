@@ -40,6 +40,23 @@ function stringList(value: unknown, path: string): { ok: true; value: string[] }
   return { ok: true, value: (value as string[]).map((v) => v.trim()).filter(Boolean) }
 }
 
+/** One claim of the answer; null when its text is empty, which is skipped rather than refused. */
+function parseClaim(item: unknown, path: string): Validation<RawClaim | null> {
+  if (!isRecord(item)) return fail(`${path} must be an object`)
+  const section = typeof item.section === 'string' ? item.section.trim().toLowerCase() : ''
+  if (!(PASSPORT_SECTIONS as string[]).includes(section)) {
+    return fail(`${path}.section must be one of ${PASSPORT_SECTIONS.join(', ')} (got ${JSON.stringify(item.section)})`)
+  }
+  const kind = typeof item.kind === 'string' ? item.kind.trim().toLowerCase() : ''
+  if (!(KINDS as string[]).includes(kind)) return fail(`${path}.kind must be one of ${KINDS.join(', ')} (got ${JSON.stringify(item.kind)})`)
+  if (typeof item.text !== 'string') return fail(`${path}.text must be a string`)
+  const text = item.text.replace(/\s+/g, ' ').trim()
+  if (!text) return { ok: true, value: null }
+  const evidence = stringList(item.evidence, `${path}.evidence`)
+  if (!evidence.ok) return evidence
+  return { ok: true, value: { section: section as PassportSection, kind: kind as RawKind, text: text.slice(0, MAX_TEXT), evidence: evidence.value } }
+}
+
 /** `{ "<key>": [ { section, kind, text, evidence[] } ] }`: used for document/code findings and for the synthesis. */
 export function claimListValidator(key: string): Validator<RawClaim[]> {
   return (raw): Validation<RawClaim[]> => {
@@ -47,20 +64,9 @@ export function claimListValidator(key: string): Validator<RawClaim[]> {
     if (!list.ok) return list
     const claims: RawClaim[] = []
     for (const [index, item] of list.value.entries()) {
-      const path = `${key}[${index}]`
-      if (!isRecord(item)) return fail(`${path} must be an object`)
-      const section = typeof item.section === 'string' ? item.section.trim().toLowerCase() : ''
-      if (!(PASSPORT_SECTIONS as string[]).includes(section)) {
-        return fail(`${path}.section must be one of ${PASSPORT_SECTIONS.join(', ')} (got ${JSON.stringify(item.section)})`)
-      }
-      const kind = typeof item.kind === 'string' ? item.kind.trim().toLowerCase() : ''
-      if (!(KINDS as string[]).includes(kind)) return fail(`${path}.kind must be one of ${KINDS.join(', ')} (got ${JSON.stringify(item.kind)})`)
-      if (typeof item.text !== 'string') return fail(`${path}.text must be a string`)
-      const text = item.text.replace(/\s+/g, ' ').trim()
-      if (!text) continue
-      const evidence = stringList(item.evidence, `${path}.evidence`)
-      if (!evidence.ok) return evidence
-      claims.push({ section: section as PassportSection, kind: kind as RawKind, text: text.slice(0, MAX_TEXT), evidence: evidence.value })
+      const claim = parseClaim(item, `${key}[${index}]`)
+      if (!claim.ok) return claim
+      if (claim.value) claims.push(claim.value)
     }
     return { ok: true, value: claims }
   }

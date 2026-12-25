@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { LogLevel } from '../../../../shared/types'
+import type { LogEvent, LogLevel } from '../../../../shared/types'
 import { useQuery } from '../../hooks'
 import { Badge, Card, EmptyState, ErrorNote, Loading, formatTime } from '../../ui'
 import { LEVEL_TONE } from './labels'
@@ -27,32 +27,36 @@ export function EventsTab() {
       {events.data && (
         <Card className="log-card">
           {events.data.length === 0 && <EmptyState art="list" title="No events">{level ? 'No events at this level.' : 'Nothing has been logged yet.'}</EmptyState>}
-          {events.data.length > 0 && (
-            <table className="table log-table" data-testid="events-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Level</th>
-                  <th>Source</th>
-                  <th>Message</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.data.map((event) => (
-                  <tr key={event.id} data-testid={`event-${event.id}`}>
-                    <td className="log-fit">{formatTime(event.ts)}</td>
-                    <td>
-                      <Badge tone={LEVEL_TONE[event.level]}>{event.level}</Badge>
-                    </td>
-                    <td className="log-fit">{event.source}</td>
-                    <td className="log-text">{event.message}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          {events.data.length > 0 && <EventsTable events={events.data} />}
         </Card>
       )}
     </div>
+  )
+}
+
+function EventsTable({ events }: { events: LogEvent[] }) {
+  return (
+    <table className="table log-table" data-testid="events-table">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Level</th>
+          <th>Source</th>
+          <th>Message</th>
+        </tr>
+      </thead>
+      <tbody>
+        {events.map((event) => (
+          <tr key={event.id} data-testid={`event-${event.id}`}>
+            <td className="log-fit">{formatTime(event.ts)}</td>
+            <td>
+              <Badge tone={LEVEL_TONE[event.level]}>{event.level}</Badge>
+            </td>
+            <td className="log-fit">{event.source}</td>
+            <td className="log-text">{event.message}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }

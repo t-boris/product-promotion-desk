@@ -48,41 +48,45 @@ function answered(value: unknown): value is FrameAnswer {
   return typeof value === 'object' && value !== null && typeof (value as FrameAnswer).password === 'boolean'
 }
 
+/** One frame's answer; null when it did not give one in time. */
+async function askFrame(frame: WatchedFrame, script: string, answerMs: number): Promise<FrameAnswer | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), answerMs)
+  })
+  // A frame that went away throws at once instead of rejecting.
+  const asked = Promise.resolve()
+    .then(() => frame.executeJavaScript(script))
+    .catch(() => null)
+  const value = await Promise.race([asked, late])
+  clearTimeout(timer)
+  return answered(value) ? value : null
+}
+
+/** Whether every frame that did not answer is one its page says runs no scripts and is not in view. */
+function silenceExplained(frames: readonly WatchedFrame[], answers: ReadonlyMap<WatchedFrame, FrameAnswer | null>): boolean {
+  const silent = frames.filter((frame) => answers.get(frame) === null)
+  return silent.every(({ parent }) => {
+    // A frame inside a silent one is as much out of view as the one it is in.
+    if (parent && silent.includes(parent)) return true
+    const above = parent ? answers.get(parent) : null
+    return above ? silent.filter((other) => other.parent === parent).length <= above.muteHidden : false
+  })
+}
+
 /** Asks every frame of the page. One that does not answer makes the whole answer `unknown`, unless its page says that it runs no scripts and is not in view. */
 export async function checkFrames(frames: readonly WatchedFrame[], now: () => number = Date.now, answerMs = FRAME_ANSWER_MS): Promise<SecretCheck> {
   const startedAt = now()
   const script = passwordScript()
   const answers = new Map<WatchedFrame, FrameAnswer | null>()
-  await Promise.all(
-    frames.map(async (frame) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const late = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), answerMs)
-      })
-      // A frame that went away throws at once instead of rejecting.
-      const asked = Promise.resolve()
-        .then(() => frame.executeJavaScript(script))
-        .catch(() => null)
-      const value = await Promise.race([asked, late])
-      clearTimeout(timer)
-      answers.set(frame, answered(value) ? value : null)
-    })
-  )
+  await Promise.all(frames.map(async (frame) => void answers.set(frame, await askFrame(frame, script, answerMs))))
   const main = frames.find((frame) => frame.parent === null)
   const mainAnswer = main ? answers.get(main) : null
   const said = (state: SecretState): SecretCheck => ({ state, painted: mainAnswer?.painted === true, startedAt, endedAt: now() })
   const given = [...answers.values()].filter((answer): answer is FrameAnswer => answer !== null)
   if (given.some((answer) => answer.password)) return said('password')
   if (!mainAnswer || given.some((answer) => answer.muteShown > 0)) return said('unknown')
-  const silent = frames.filter((frame) => answers.get(frame) === null)
-  for (const frame of silent) {
-    const parent = frame.parent
-    // A frame inside a silent one is as much out of view as the one it is in.
-    if (parent && silent.includes(parent)) continue
-    const above = parent ? answers.get(parent) : null
-    if (!above || silent.filter((other) => other.parent === parent).length > above.muteHidden) return said('unknown')
-  }
-  return said('clear')
+  return said(silenceExplained(frames, answers) ? 'clear' : 'unknown')
 }
 
 /** After a password field was on the page, the window may show it a moment longer than the document has it. */

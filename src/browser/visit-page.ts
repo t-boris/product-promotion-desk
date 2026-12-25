@@ -33,6 +33,19 @@ export function pngSize(png: Buffer): { width: number; height: number } {
   return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }
 }
 
+/** Looks until the page has been without a password field for a moment; false when a field is there, or the page does not say in time. */
+async function staysClear(look: () => Promise<SecretCheck>): Promise<boolean> {
+  const gate = new SecretGate()
+  const until = Date.now() + PICTURE_WAIT_MS
+  for (;;) {
+    const check = await look()
+    if (check.state === 'password') return false
+    if (gate.note(check).opened) return true
+    if (Date.now() > until) return false
+    await pause(CHECK_EVERY_MS)
+  }
+}
+
 export class ElectronVisitPage implements VisitPage {
   private readonly raw: ElectronRawPage
   private readonly task: AgentTask
@@ -267,34 +280,39 @@ export class ElectronVisitPage implements VisitPage {
     return this.recorder?.frames() ?? []
   }
 
+  /** Takes the pointer the owner sees off the page, or puts it back, and waits until the page is drawn so. */
+  private hidePointer(hidden: boolean): Promise<unknown> {
+    return this.contents
+      .executeJavaScript(`(() => { const c = document.getElementById('__ppd-cursor'); if (c) c.style.visibility = ${hidden ? "'hidden'" : "''"}; return new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); setTimeout(() => done(true), 500); }); })()`)
+      .catch(() => undefined)
+  }
+
+  /** The recording takes pictures again after a screenshot, once none can show the page as it was for it. */
+  private recordAgain(): void {
+    const stale = this.seen ? STALE_MS : 0
+    this.takenFrom = Date.now() + stale
+    const recording = (): boolean => this.casting && !this.closed
+    if (!recording()) return
+    setTimeout(() => {
+      if (recording()) void this.cast().catch(() => undefined)
+    }, stale)
+  }
+
   /** A PNG of what the window shows, without the pointer; null when a password field was there before or after it, or the page did not say. */
   private async shot(): Promise<Buffer | null> {
-    const gate = new SecretGate()
-    const until = Date.now() + PICTURE_WAIT_MS
     // Clear for a moment first: right after a page with a password field the window may still show it.
-    for (;;) {
-      const check = await this.check()
-      if (check.state === 'password') return null
-      if (gate.note(check).opened) break
-      if (Date.now() > until) return null
-      await pause(CHECK_EVERY_MS)
-    }
-    const pointer = (hidden: boolean): Promise<unknown> =>
-      this.contents
-        .executeJavaScript(`(() => { const c = document.getElementById('__ppd-cursor'); if (c) c.style.visibility = ${hidden ? "'hidden'" : "''"}; return new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); setTimeout(() => done(true), 500); }); })()`)
-        .catch(() => undefined)
+    if (!(await staysClear(() => this.check()))) return null
     await this.shaping
     // The pointer is taken off the page and, in a window that is seen, the page is drawn at another size for a moment: neither is for the recording.
     this.takenFrom = Infinity
-    await pointer(true)
+    await this.hidePointer(true)
     try {
       const { data } = await this.cdp('Page.captureScreenshot', { format: 'png' })
       const after = await this.check()
       return after.state === 'clear' ? Buffer.from(String(data), 'base64') : null
     } finally {
-      await pointer(false)
-      this.takenFrom = Date.now() + (this.seen ? STALE_MS : 0)
-      if (this.casting && !this.closed) setTimeout(() => void (this.casting && !this.closed ? this.cast().catch(() => undefined) : undefined), this.seen ? STALE_MS : 0)
+      await this.hidePointer(false)
+      this.recordAgain()
     }
   }
 

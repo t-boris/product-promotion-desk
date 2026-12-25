@@ -163,40 +163,48 @@ export class ElectronRawPage extends ScriptedPage {
 
   /** Dispatches real trusted CDP keyDown/keyUp events per character so Lexical/Draft.js editors update React state even when unfocused. */
   private async typeWithDebugger(contents: WebContents, text: string): Promise<void> {
-    const debuggerApi = contents.debugger
-    const attachedHere = !debuggerApi.isAttached()
-    if (attachedHere) debuggerApi.attach('1.3')
-    try {
+    await withDebugger(contents, async (debuggerApi) => {
       for (const ch of text) {
-        if (ch === '\r') continue
-        if (ch === '\n') {
-          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
-          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
-        } else {
-          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch })
-          await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: ch })
-        }
+        if (ch !== '\r') await pressCharacter(debuggerApi, ch)
       }
-    } finally {
-      if (attachedHere && debuggerApi.isAttached()) debuggerApi.detach()
-    }
+    })
   }
 
   private async attach(contents: WebContents, expression: string, paths: string[], what: string): Promise<void> {
-    const debuggerApi = contents.debugger
-    const attachedHere = !debuggerApi.isAttached()
-    if (attachedHere) debuggerApi.attach('1.3')
-    try {
+    await withDebugger(contents, async (debuggerApi) => {
       const evaluated = (await debuggerApi.sendCommand('Runtime.evaluate', { expression, returnByValue: false })) as {
         result?: { objectId?: string }
       }
       const objectId = evaluated.result?.objectId
       if (!objectId) throw new Error(`Could not upload: no file input matches "${what}".`)
       await debuggerApi.sendCommand('DOM.setFileInputFiles', { files: paths, objectId })
-    } finally {
-      if (attachedHere && debuggerApi.isAttached()) debuggerApi.detach()
-    }
+    })
   }
+}
+
+type DebuggerApi = WebContents['debugger']
+
+/** Runs `work` with the DevTools protocol attached to the page, and lets go of it after only when it was attached for this. */
+async function withDebugger(contents: WebContents, work: (debuggerApi: DebuggerApi) => Promise<void>): Promise<void> {
+  const debuggerApi = contents.debugger
+  const attachedHere = !debuggerApi.isAttached()
+  if (attachedHere) debuggerApi.attach('1.3')
+  try {
+    await work(debuggerApi)
+  } finally {
+    if (attachedHere && debuggerApi.isAttached()) debuggerApi.detach()
+  }
+}
+
+/** Presses and lets go of the key of one character; a line break is the Enter key. */
+async function pressCharacter(debuggerApi: DebuggerApi, ch: string): Promise<void> {
+  if (ch === '\n') {
+    await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+    await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+    return
+  }
+  await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch })
+  await debuggerApi.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: ch })
 }
 
 const KEYS: Record<'Enter' | 'Tab' | 'Escape', { keyCode: string; char?: string }> = {

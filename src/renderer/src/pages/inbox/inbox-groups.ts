@@ -138,17 +138,32 @@ export interface RowSummary {
   tone: 'good' | 'warn' | 'bad' | ''
 }
 
+/** A post of the owner's is named by its type: an article by its title, a quick post (it has none) by the first words of its caption. */
+function ownPostName(draft: OpportunityCard['draft']): string {
+  if (draft?.postType === 'quick') return nameOf(draft) || wordlessName(draft.attachments)
+  return draft?.title || 'New post'
+}
+
+/** What the owner answers: the comment, or the title of the discussion when there is none. */
+const answeredText = (card: OpportunityCard): string => card.comment?.body ?? card.discussion?.title ?? ''
+
+/** What the item is about: the comment answered, the post written, or what the AI asks. */
+function rowText(card: OpportunityCard): string {
+  const { state, kind, reason } = card.opportunity
+  if (state === 'needs_user') return reason || (card.comment?.body ?? '')
+  return kind === 'standalone' ? (card.draft?.text ?? '') : answeredText(card)
+}
+
+function dotTone(state: OpportunityState): RowSummary['tone'] {
+  const tone = STATE_TONE[state]
+  return tone === 'good' || tone === 'warn' || tone === 'bad' ? tone : ''
+}
+
 /** What a row of the list says about an item. */
 export function rowSummary(card: OpportunityCard): RowSummary {
   const opp = card.opportunity
-  const standalone = opp.kind === 'standalone'
-  // A post of the owner's is named by its type: an article by its title, a quick post (it has none) by the first words of its caption.
-  const own = card.draft?.postType === 'quick' ? nameOf(card.draft) || wordlessName(card.draft.attachments) : card.draft?.title || 'New post'
-  const who = standalone ? own : (card.comment?.author ?? card.discussion?.author ?? 'Comment')
-  // What the item is about: the comment answered, the post written, or what the AI asks.
-  const text = opp.state === 'needs_user' ? opp.reason || (card.comment?.body ?? '') : standalone ? (card.draft?.text ?? '') : (card.comment?.body ?? card.discussion?.title ?? '')
-  const tone = STATE_TONE[opp.state]
-  return { channel: card.channelTarget, who, excerpt: rowExcerpt(text), at: opp.updatedAt, tone: tone === 'good' || tone === 'warn' || tone === 'bad' ? tone : '' }
+  const who = opp.kind === 'standalone' ? ownPostName(card.draft) : (card.comment?.author ?? card.discussion?.author ?? 'Comment')
+  return { channel: card.channelTarget, who, excerpt: rowExcerpt(rowText(card)), at: opp.updatedAt, tone: dotTone(opp.state) }
 }
 
 // ───────────── The product's share ─────────────

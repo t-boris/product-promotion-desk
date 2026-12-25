@@ -43,32 +43,45 @@ export function AccountMore({ account }: { account: Account }) {
           </Button>
         </div>
       </AccountBlock>
-      <AccountBlock title="Browser session" summary="Clears cookies and storage in this account’s browser only (useful if the wrong platform account is signed in). Keeps the account, API keys, and saved password.">
-        <div className="row">
-          <ConfirmAction
-            label="Reset browser session"
-            question="Clears cookies and storage in this account’s browser only. The account, API token, and saved password stay."
-            confirmLabel="Reset session"
-            cancelLabel="Keep"
-            onConfirm={() => resetSession()}
-            testId={`account-reset-session-${account.id}`}
-            confirmTestId={`account-reset-session-confirm-${account.id}`}
-          />
-        </div>
-      </AccountBlock>
-      <AccountBlock title="Remove" summary="Removes the account and erases its saved sign-in from this Mac.">
-        <div className="row">
-          <ConfirmAction
-            label="Remove account"
-            question="Removes the account and erases its saved sign-in from this Mac."
-            confirmLabel="Remove"
-            onConfirm={() => remove()}
-            testId={`account-remove-${account.id}`}
-            confirmTestId={`account-remove-confirm-${account.id}`}
-          />
-        </div>
-      </AccountBlock>
+      <SessionBlock accountId={account.id} onReset={resetSession} />
+      <RemoveBlock accountId={account.id} onRemove={remove} />
       <ErrorNote error={error} />
     </div>
+  )
+}
+
+/** Clearing the account's own browser, for a window that holds the wrong sign-in. */
+function SessionBlock({ accountId, onReset }: { accountId: string; onReset: () => Promise<unknown> }) {
+  return (
+    <AccountBlock title="Browser session" summary="Clears cookies and storage in this account’s browser only (useful if the wrong platform account is signed in). Keeps the account, API keys, and saved password.">
+      <div className="row">
+        <ConfirmAction
+          label="Reset browser session"
+          question="Clears cookies and storage in this account’s browser only. The account, API token, and saved password stay."
+          confirmLabel="Reset session"
+          cancelLabel="Keep"
+          onConfirm={() => onReset()}
+          testId={`account-reset-session-${accountId}`}
+          confirmTestId={`account-reset-session-confirm-${accountId}`}
+        />
+      </div>
+    </AccountBlock>
+  )
+}
+
+function RemoveBlock({ accountId, onRemove }: { accountId: string; onRemove: () => Promise<unknown> }) {
+  return (
+    <AccountBlock title="Remove" summary="Removes the account and erases its saved sign-in from this Mac.">
+      <div className="row">
+        <ConfirmAction
+          label="Remove account"
+          question="Removes the account and erases its saved sign-in from this Mac."
+          confirmLabel="Remove"
+          onConfirm={() => onRemove()}
+          testId={`account-remove-${accountId}`}
+          confirmTestId={`account-remove-confirm-${accountId}`}
+        />
+      </div>
+    </AccountBlock>
   )
 }

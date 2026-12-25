@@ -1,7 +1,7 @@
 // What the parts of the work with companies share: the campaign checked against its product, one piece of work at a time per campaign, and the
 // words of a refusal.
 import { ApiError } from '../../shared/api'
-import type { CampaignRef, Company, Earlier, Job } from '../../shared/outreach'
+import type { CampaignRef, Company, Earlier, Job, MailEvent } from '../../shared/outreach'
 import type { Id } from '../../shared/types'
 import { found, requireText } from '../channels/errors'
 import type { Core } from '../core'
@@ -13,6 +13,11 @@ import { domainOf, sharedHost } from './reading'
 import { OutreachStore } from './store'
 
 interface Running { job: Job; abort: AbortController; done: Promise<void> }
+type Work = (job: { signal: AbortSignal; step: (done: number, now: string) => void }) => Promise<void>
+
+/** Whether a message of the mail is a refusal, or a wish to hear no more, from one of these companies. */
+const refusedBy = (event: MailEvent, companies: Set<Id>): boolean =>
+  event.source === 'mail' && event.link === 'linked' && event.companyId !== null && companies.has(event.companyId) && event.labels.some((l) => l === 'refusal' || l === 'stop')
 
 export class OutreachBase {
   readonly store: OutreachStore
@@ -40,10 +45,11 @@ export class OutreachBase {
   earlier(ref: CampaignRef, company: Company): Earlier[] {
     const domains = [company.domain, ...company.otherDomains].filter((d) => d && !sharedHost(d)), emails = company.contacts.map((c) => c.email)
     const same = (address: string): boolean => emails.includes(address) || domains.includes(domainOf(address))
+    const sameCompany = (x: Company): boolean => [x.domain, ...x.otherDomains].some((d) => domains.includes(d)) || x.contacts.some((p) => same(p.email))
     return this.store.campaigns(ref.productId).filter((c) => c.id !== ref.campaignId && c.state !== 'cleaned').flatMap((c): Earlier[] => {
-      const cards = new Set(this.store.companies(c.id).filter((x) => [x.domain, ...x.otherDomains].some((d) => domains.includes(d)) || x.contacts.some((p) => same(p.email))).map((x) => x.id))
+      const cards = new Set(this.store.companies(c.id).filter(sameCompany).map((x) => x.id))
       const sends = this.store.sends(c.id).filter((s) => cards.has(s.companyId) || same(s.to))
-      const no = this.store.events(c.id).filter((e) => e.source === 'mail' && e.link === 'linked' && e.companyId !== null && cards.has(e.companyId) && e.labels.some((l) => l === 'refusal' || l === 'stop'))
+      const no = this.store.events(c.id).filter((e) => refusedBy(e, cards))
       const at = [...sends.map((s) => s.sentAt), ...no.map((e) => e.receivedAt)].sort().at(-1)
       return at === undefined ? [] : [{ companyId: company.id, campaign: c.title, sentAt: at, refused: no.length > 0 }]
     })
@@ -66,27 +72,29 @@ export class OutreachBase {
   }
 
   /** Runs one piece of work of a campaign in the background; a second one waits for the first to end. */
-  start(ref: CampaignRef, kind: Job['kind'], total: number, work: (job: { signal: AbortSignal; step: (done: number, now: string) => void }) => Promise<void>): void {
+  start(ref: CampaignRef, kind: Job['kind'], total: number, work: Work): void {
     if (this.jobs.has(ref.campaignId)) throw new ApiError('busy', 'Something is still running in this campaign. Wait or press Stop.')
     const abort = new AbortController()
     const job: Job = { kind, done: 0, total, now: '' }
     this.errors.delete(ref.campaignId)
     const running: Running = { job, abort, done: Promise.resolve() }
     this.jobs.set(ref.campaignId, running)
-    running.done = (async () => {
-      try {
-        await work({ signal: abort.signal, step: (done, now) => { job.done = done; job.now = now; this.changed() } })
-      } catch (error) {
-        const stopped = abort.signal.aborted
-        const reason = stopped ? 'You stopped it. What was done stays.' : reasonOf(error)
-        this.errors.set(ref.campaignId, reason)
-        if (!stopped) this.core.log.warn('outreach', `Work with companies: ${kind} did not finish: ${reason}`)
-      } finally {
-        this.jobs.delete(ref.campaignId)
-        if (!this.closing) this.changed()
-      }
-    })()
+    running.done = this.carryOut(ref.campaignId, running, work)
     this.changed()
+  }
+  /** One piece of work to its end, whatever the end: the campaign is free again, and a failure is kept in words. */
+  private async carryOut(campaignId: Id, { job, abort }: Running, work: Work): Promise<void> {
+    try {
+      await work({ signal: abort.signal, step: (done, now) => { job.done = done; job.now = now; this.changed() } })
+    } catch (error) {
+      const stopped = abort.signal.aborted
+      const reason = stopped ? 'You stopped it. What was done stays.' : reasonOf(error)
+      this.errors.set(campaignId, reason)
+      if (!stopped) this.core.log.warn('outreach', `Work with companies: ${job.kind} did not finish: ${reason}`)
+    } finally {
+      this.jobs.delete(campaignId)
+      if (!this.closing) this.changed()
+    }
   }
   stop(campaignId: Id): void {
     this.jobs.get(campaignId)?.abort.abort()

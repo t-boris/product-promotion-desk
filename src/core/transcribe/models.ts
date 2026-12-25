@@ -163,32 +163,42 @@ export class ModelFetcher {
       await rm(part, { force: true })
       have = 0
     }
-    if (have < file.bytes) {
-      let response = await this.request(file.url, { headers: have > 0 ? { Range: `bytes=${have}-` } : {}, signal, redirect: 'follow' })
-      // The server has nothing from that byte on (the file there is another one): the piece on the disk is of no use.
-      if (have > 0 && response.status === 416) {
-        await rm(part, { force: true })
-        have = 0
-        response = await this.request(file.url, { signal, redirect: 'follow' })
-      }
-      // A server that ignores the range sends the whole file again: it is written from the start.
-      if (have > 0 && response.status === 200) have = 0
-      else if (response.status !== 200 && response.status !== 206) throw new Error(`The server answered ${response.status} for the speech model. Try again later.`)
-      if (!response.body) throw new Error('The server sent nothing for the speech model. Try again later.')
-      const out = await open(part, have > 0 ? 'a' : 'w')
-      try {
-        for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-          await out.write(chunk)
-          this.tick()
-        }
-      } finally {
-        await out.close()
-      }
-    }
+    if (have < file.bytes) await this.fetchRest(file, have, signal)
     if (sizeOf(part) !== file.bytes || (await sha256Of(part)) !== file.sha256) {
       await rm(part, { force: true })
       throw new Error(WRONG_FILE)
     }
     await rename(part, this.pathOf(file))
+  }
+
+  /** Brings what is missing of the file after its first `have` bytes, and writes it behind them. */
+  private async fetchRest(file: ModelFile, have: number, signal: AbortSignal): Promise<void> {
+    const { body, from } = await this.requestFrom(file, have, signal)
+    const out = await open(this.partOf(file), from > 0 ? 'a' : 'w')
+    try {
+      for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+        await out.write(chunk)
+        this.tick()
+      }
+    } finally {
+      await out.close()
+    }
+  }
+
+  /** Asks the server for the file from byte `have` on; `from` is the byte its answer really begins at (0: the whole file comes again). */
+  private async requestFrom(file: ModelFile, have: number, signal: AbortSignal): Promise<{ body: ReadableStream<Uint8Array>; from: number }> {
+    let from = have
+    let response = await this.request(file.url, { headers: from > 0 ? { Range: `bytes=${from}-` } : {}, signal, redirect: 'follow' })
+    // The server has nothing from that byte on (the file there is another one): the piece on the disk is of no use.
+    if (from > 0 && response.status === 416) {
+      await rm(this.partOf(file), { force: true })
+      from = 0
+      response = await this.request(file.url, { signal, redirect: 'follow' })
+    }
+    // A server that ignores the range sends the whole file again: it is written from the start.
+    if (from > 0 && response.status === 200) from = 0
+    else if (response.status !== 200 && response.status !== 206) throw new Error(`The server answered ${response.status} for the speech model. Try again later.`)
+    if (!response.body) throw new Error('The server sent nothing for the speech model. Try again later.')
+    return { body: response.body, from }
   }
 }

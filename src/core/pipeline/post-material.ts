@@ -75,84 +75,105 @@ const SKIPPED_FOLDERS = new Set(['node_modules', '.git', '.svn', '.hg', '__MACOS
 /** Natural order, as a person sorts file names: "photo 2" before "photo 10". */
 const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
 
+interface FolderEntry {
+  name: string
+  full: string
+  stat: Stats
+}
+
+/** What a folder holds that may be listed; null when the folder itself cannot be read. */
+function entriesOf(folder: string): FolderEntry[] | null {
+  let names: string[]
+  try {
+    names = readdirSync(folder)
+  } catch {
+    return null
+  }
+  const entries: FolderEntry[] = []
+  for (const name of names) {
+    if (name.startsWith('.') || SKIPPED_FOLDERS.has(name)) continue
+    const full = join(folder, name)
+    try {
+      // A link inside a folder is not followed: it may point anywhere on the computer.
+      const stat: Stats = lstatSync(full)
+      if (!stat.isSymbolicLink()) entries.push({ name, full, stat })
+    } catch (error) {
+      // A file that vanished or cannot be read is simply not listed.
+      noteProblem('material', 'A file of the folder could not be read and is not listed', error)
+    }
+  }
+  return entries
+}
+
+/** The list being made of what the owner chose: each file once, up to the limits, with what was left out and why. */
+class MaterialListing {
+  readonly files: MaterialFile[] = []
+  readonly skipped: MaterialRead['skipped'] = []
+  /** There was more than was listed. */
+  cut = false
+  private readonly seen = new Set<string>()
+
+  constructor(
+    private readonly limits: MaterialLimits,
+    private readonly exclude: ReadonlySet<string>
+  ) {}
+
+  /** One path the owner chose: a file or a folder. */
+  addChosen(path: string): void {
+    if (typeof path !== 'string' || !isAbsolute(path)) return this.skip(String(path), 'it is not a full path')
+    let stat: Stats
+    try {
+      // The owner chose this path on purpose, so a link is followed here.
+      stat = statSync(path)
+    } catch {
+      return this.skip(basename(path), 'it does not exist or cannot be read')
+    }
+    if (stat.isDirectory()) this.addFolder(path, path, 0)
+    else if (stat.isFile()) this.addFile(path, basename(path), stat.size)
+    else this.skip(basename(path), 'it is neither a file nor a folder')
+  }
+
+  private addFolder(folder: string, root: string, depth: number): void {
+    const entries = entriesOf(folder)
+    if (entries === null) return this.skip(relative(root, folder) || basename(folder), 'the folder cannot be read')
+    const files = entries.filter((e) => e.stat.isFile()).sort((a, b) => byName(a.name, b.name))
+    const folders = entries.filter((e) => e.stat.isDirectory()).sort((a, b) => byName(a.name, b.name))
+    for (const file of files) this.addFile(file.full, relative(root, file.full), file.stat.size)
+    if (depth >= this.limits.maxDepth) {
+      if (folders.length > 0) this.cut = true
+      return
+    }
+    for (const inner of folders) this.addFolder(inner.full, root, depth + 1)
+  }
+
+  private addFile(path: string, shown: string, size: number): void {
+    if (this.exclude.has(path)) return
+    const real = safeReal(path)
+    if (real === null) return this.skip(shown, 'it cannot be read')
+    if (this.seen.has(real)) return
+    const secret = secretFileReason(path) ?? secretFileReason(real)
+    if (secret) return this.skip(shown, `it looks like a secret (${secret})`)
+    if (this.files.length >= this.limits.maxFiles) {
+      this.cut = true
+      return
+    }
+    this.seen.add(real)
+    this.files.push({ path, name: basename(path), relative: shown, kind: materialKind(path), size })
+  }
+
+  private skip(shown: string, reason: string): void {
+    this.skipped.push({ relative: shown, reason })
+  }
+}
+
 /**
  * Reads what the owner chose: each path is a file or a folder. A path that is not absolute, does not exist or is a secret-looking file is left out with its reason.
  * Order is the order the owner gave, and inside a folder files come before sub-folders, each by name. Files the owner took out of the list (`exclude`, by path) are not read.
  */
 export function readMaterial(paths: readonly string[], limits: MaterialLimits = MATERIAL_LIMITS, exclude: ReadonlySet<string> = new Set()): MaterialRead {
-  const files: MaterialFile[] = []
-  const skipped: MaterialRead['skipped'] = []
-  let cut = false
-  const seen = new Set<string>()
-
-  const add = (path: string, shown: string, size: number): void => {
-    if (exclude.has(path)) return
-    const real = safeReal(path)
-    if (real === null) {
-      skipped.push({ relative: shown, reason: 'it cannot be read' })
-      return
-    }
-    if (seen.has(real)) return
-    const secret = secretFileReason(path) ?? secretFileReason(real)
-    if (secret) {
-      skipped.push({ relative: shown, reason: `it looks like a secret (${secret})` })
-      return
-    }
-    if (files.length >= limits.maxFiles) {
-      cut = true
-      return
-    }
-    seen.add(real)
-    files.push({ path, name: basename(path), relative: shown, kind: materialKind(path), size })
-  }
-
-  const walk = (folder: string, root: string, depth: number): void => {
-    let names: string[]
-    try {
-      names = readdirSync(folder)
-    } catch {
-      skipped.push({ relative: relative(root, folder) || basename(folder), reason: 'the folder cannot be read' })
-      return
-    }
-    const entries: { name: string; full: string; stat: Stats }[] = []
-    for (const name of names) {
-      if (name.startsWith('.') || SKIPPED_FOLDERS.has(name)) continue
-      const full = join(folder, name)
-      try {
-        // A link inside a folder is not followed: it may point anywhere on the computer.
-        const stat: Stats = lstatSync(full)
-        if (!stat.isSymbolicLink()) entries.push({ name, full, stat })
-      } catch (error) {
-        // A file that vanished or cannot be read is simply not listed.
-        noteProblem('material', 'A file of the folder could not be read and is not listed', error)
-      }
-    }
-    for (const entry of entries.filter((e) => e.stat.isFile()).sort((a, b) => byName(a.name, b.name))) add(entry.full, relative(root, entry.full), entry.stat.size)
-    if (depth >= limits.maxDepth) {
-      if (entries.some((e) => e.stat.isDirectory())) cut = true
-      return
-    }
-    for (const entry of entries.filter((e) => e.stat.isDirectory()).sort((a, b) => byName(a.name, b.name))) walk(entry.full, root, depth + 1)
-  }
-
-  for (const path of paths) {
-    if (typeof path !== 'string' || !isAbsolute(path)) {
-      skipped.push({ relative: String(path), reason: 'it is not a full path' })
-      continue
-    }
-    let stat
-    try {
-      // The owner chose this path on purpose, so a link is followed here.
-      stat = statSync(path)
-    } catch {
-      skipped.push({ relative: basename(path), reason: 'it does not exist or cannot be read' })
-      continue
-    }
-    if (stat.isDirectory()) walk(path, path, 0)
-    else if (stat.isFile()) add(path, basename(path), stat.size)
-    else skipped.push({ relative: basename(path), reason: 'it is neither a file nor a folder' })
-  }
-
+  const listing = new MaterialListing(limits, exclude)
+  for (const path of paths) listing.addChosen(path)
+  const { files, skipped, cut } = listing
   return { files, texts: readTexts(files, limits, skipped), skipped, cut }
 }
 

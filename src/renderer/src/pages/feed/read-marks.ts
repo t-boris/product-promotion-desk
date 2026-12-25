@@ -52,16 +52,16 @@ export function createReadClock(onRead: () => void, delay: number = READ_AFTER_M
     if (handle !== null) clearTimeout(handle)
     handle = null
   }
+  const finish = (): void => {
+    handle = null
+    done = true
+    onRead()
+  }
   return {
     update(onShow) {
       if (done) return
-      if (onShow && handle === null) {
-        handle = setTimeout(() => {
-          handle = null
-          done = true
-          onRead()
-        }, delay)
-      } else if (!onShow) clear()
+      if (!onShow) clear()
+      else if (handle === null) handle = setTimeout(finish, delay)
     },
     stop: clear
   }

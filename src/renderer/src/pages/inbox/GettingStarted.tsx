@@ -1,8 +1,8 @@
 import type { Product } from '../../../../shared/types'
 import { Icon } from '../../icons'
 import { Button } from '../../ui'
-import { startHeadline, startSteps } from '../attention-start'
-import { launchStages, nextStage, type LaunchCounts } from '../products/launch-path'
+import { startHeadline, startSteps, type StartStep } from '../attention-start'
+import { launchStages, nextStage, type LaunchCounts, type LaunchFacts } from '../products/launch-path'
 import { LaunchPath } from '../products/LaunchPath'
 import { productLabels } from '../products/product-labels'
 
@@ -30,12 +30,7 @@ export function GettingStarted({
   counts: LaunchCounts
   onResume: () => void
 }) {
-  const stages = launchStages(product?.id ?? '', {
-    hasSources: product !== null,
-    passportApproved: product?.activePassportVersionId != null,
-    goals: product?.goals.length ?? 0,
-    ...counts
-  })
+  const stages = launchStages(product?.id ?? '', { ...productFacts(product), ...counts })
   // The path's next stage leads the checklist, so the path, the filled button and the checklist name one step (BUG-058).
   const steps = startSteps({ products: products.length, accounts, paused, stage: product ? nextStage(stages) : null })
   const next = steps.find((step) => !step.done)
@@ -48,33 +43,11 @@ export function GettingStarted({
         <h2 className="gs-headline">{startHeadline(label)}</h2>
         <LaunchPath stages={stages} testId="attention-launch-path" />
         <div className="row">
-          {next.id === 'resume' ? (
-            <Button variant="primary" onClick={onResume} data-testid="attention-resume">
-              Resume automation
-            </Button>
-          ) : (
-            <a className="btn btn-primary" href={next.href} data-testid={`attention-next-${next.id}`}>
-              {next.action}
-            </a>
-          )}
+          <NextStepButton step={next} onResume={onResume} />
         </div>
         <ol className="gs-steps">
           {steps.map((step) => (
-            <li key={step.id} className={`${step.done ? 'done' : ''}${step === next ? ' next' : ''}`}>
-              <span className="gs-mark" aria-hidden="true">
-                {step.done && <Icon name="check" small />}
-              </span>
-              <span className="gs-text">
-                <strong>{step.title}</strong>
-                <span className="hint">{step.hint}</span>
-              </span>
-              {/* The next step's button is the filled one above; a later step keeps a plain one. */}
-              {!step.done && step !== next && step.id !== 'resume' && (
-                <a className="btn" href={step.href}>
-                  {step.action}
-                </a>
-              )}
-            </li>
+            <StepLine key={step.id} step={step} isNext={step === next} />
           ))}
         </ol>
       </section>
@@ -82,5 +55,50 @@ export function GettingStarted({
         <strong>Nothing needs you right now</strong> · New comments, drafts to approve and connection problems appear here.
       </p>
     </div>
+  )
+}
+
+/** What the product itself says about its launch: nothing is done yet when there is none. */
+function productFacts(product: Product | null): Omit<LaunchFacts, keyof LaunchCounts> {
+  return {
+    hasSources: product !== null,
+    passportApproved: product?.activePassportVersionId != null,
+    goals: product?.goals.length ?? 0
+  }
+}
+
+/** The one filled button of the page. */
+function NextStepButton({ step, onResume }: { step: StartStep; onResume: () => void }) {
+  if (step.id === 'resume') {
+    return (
+      <Button variant="primary" onClick={onResume} data-testid="attention-resume">
+        Resume automation
+      </Button>
+    )
+  }
+  return (
+    <a className="btn btn-primary" href={step.href} data-testid={`attention-next-${step.id}`}>
+      {step.action}
+    </a>
+  )
+}
+
+function StepLine({ step, isNext }: { step: StartStep; isNext: boolean }) {
+  return (
+    <li className={`${step.done ? 'done' : ''}${isNext ? ' next' : ''}`}>
+      <span className="gs-mark" aria-hidden="true">
+        {step.done && <Icon name="check" small />}
+      </span>
+      <span className="gs-text">
+        <strong>{step.title}</strong>
+        <span className="hint">{step.hint}</span>
+      </span>
+      {/* The next step's button is the filled one above; a later step keeps a plain one. */}
+      {!step.done && !isNext && step.id !== 'resume' && (
+        <a className="btn" href={step.href}>
+          {step.action}
+        </a>
+      )}
+    </li>
   )
 }

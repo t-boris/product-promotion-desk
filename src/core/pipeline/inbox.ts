@@ -32,6 +32,17 @@ export interface InboxOutcome {
 
 const NOTHING: InboxOutcome = { newOpportunities: 0, note: '' }
 
+/** What one read of the inbox works with: the channel, the account it is read as, and the way to the platform. */
+interface InboxRead {
+  core: Core
+  store: FlowStore
+  ingestor: Ingestor
+  channel: Channel
+  account: Account
+  connector: Connector
+  ctx: ConnectorContext
+}
+
 export async function collectInbox(
   core: Core,
   store: FlowStore,
@@ -42,7 +53,7 @@ export async function collectInbox(
   ctx: ConnectorContext
 ): Promise<InboxOutcome> {
   try {
-    return await read(core, store, ingestor, channel, account, connector, ctx)
+    return await read({ core, store, ingestor, channel, account, connector, ctx })
   } catch (error) {
     // The owner took the browser: the inbox is read on the next cycle, nothing is wrong.
     if (error instanceof TakeoverError) return NOTHING
@@ -58,7 +69,8 @@ export async function collectInbox(
   }
 }
 
-async function read(core: Core, store: FlowStore, ingestor: Ingestor, channel: Channel, account: Account, connector: Connector, ctx: ConnectorContext): Promise<InboxOutcome> {
+async function read(inbox: InboxRead): Promise<InboxOutcome> {
+  const { store, ingestor, channel, account, connector, ctx } = inbox
   // A platform with no inbox the app can read stays empty, and says why where the owner looks for it.
   if (typeof connector.readInbox !== 'function') {
     // The reason the connector gave at the assessment stays; a channel that has none yet gets the general one.
@@ -75,7 +87,7 @@ async function read(core: Core, store: FlowStore, ingestor: Ingestor, channel: C
 
   const items: RemoteInboxItem[] = (await connector.readInbox(ctx, { limit: INBOX_ITEM_LIMIT })).slice(0, INBOX_ITEM_LIMIT)
   const baseline = !store.inboxBaselineDone(channel.id)
-  const threads = baseline ? new Map<string, RemoteDiscussion>() : await readThreads(core, store, channel, connector, ctx, items)
+  const threads = baseline ? new Map<string, RemoteDiscussion>() : await readThreads(inbox, items)
 
   const result = ingestor.ingestInbox(channel, account, items, { baseline, threads })
   store.noteCapability(channel.id, 'read_inbox', 'verified', INBOX_READABLE_DETAIL)
@@ -89,21 +101,12 @@ async function read(core: Core, store: FlowStore, ingestor: Ingestor, channel: C
  * and the comments around it in front of it. Best effort: an item without its thread is stored with what the inbox says, and is still answered.
  * Spaced, and at most a few per cycle.
  */
-async function readThreads(
-  core: Core,
-  store: FlowStore,
-  channel: Channel,
-  connector: Connector,
-  ctx: ConnectorContext,
-  items: RemoteInboxItem[]
-): Promise<Map<string, RemoteDiscussion>> {
+async function readThreads(inbox: InboxRead, items: RemoteInboxItem[]): Promise<Map<string, RemoteDiscussion>> {
+  const { core, channel, connector, ctx } = inbox
   const threads = new Map<string, RemoteDiscussion>()
   let asked = 0
   for (const item of items) {
-    if (threads.has(item.discussionExternalId)) continue
-    if (core.services.researchEvidence?.isLinkedThread(channel.id, item.discussionExternalId)) continue
-    if (store.commentByExternalId(channel.id, item.comment.externalId)) continue // read before: nothing to store
-    if (store.discussionByExternalId(channel.id, item.discussionExternalId)) continue // its post is stored already
+    if (threads.has(item.discussionExternalId) || !needsThread(inbox, item)) continue
     if (asked >= INBOX_THREAD_LIMIT) break
     if (asked > 0) await core.sleep(INBOX_PACING_MS)
     asked++
@@ -116,4 +119,11 @@ async function readThreads(
     }
   }
   return threads
+}
+
+/** Whether the discussion of an item is still to be read: not one a research study follows, and neither the item nor its post is stored yet. */
+function needsThread({ core, store, channel }: InboxRead, item: RemoteInboxItem): boolean {
+  if (core.services.researchEvidence?.isLinkedThread(channel.id, item.discussionExternalId)) return false
+  if (store.commentByExternalId(channel.id, item.comment.externalId)) return false // read before: nothing to store
+  return !store.discussionByExternalId(channel.id, item.discussionExternalId) // its post may be stored already
 }

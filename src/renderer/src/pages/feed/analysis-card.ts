@@ -14,6 +14,14 @@ export const periodWords = (days: FeedPeriod): string => (days === 1 ? 'the last
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 
+/** How the posts of a theme compare with the period before, in brackets after their number. */
+function changeWords({ posts, before }: Pick<FeedTheme, 'posts' | 'before'>): string {
+  if (before === 0 && posts > 0) return ' (new)'
+  const delta = posts - before
+  if (delta === 0) return ' (as before)'
+  return ` (${delta > 0 ? '+' : '−'}${Math.abs(delta)} against before)`
+}
+
 /**
  * The numbers of a theme as a line: its posts (and how that compares with the period before), the comments under them and their score. A number no site
  * showed is not written as zero: it is left out, and a line says for how many of the posts the sites gave one.
@@ -21,10 +29,7 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocal
 export function themeNumbers(theme: Pick<FeedTheme, 'posts' | 'before' | 'replies' | 'score' | 'known'>, compared = true): string {
   const parts = [count(theme.posts, 'post')]
   // With no posts of the period before to compare with, nothing is "new" and nothing is "as before": the posts are only counted.
-  if (compared && (theme.before > 0 || theme.posts > 0)) {
-    const delta = theme.posts - theme.before
-    parts[0] += theme.before === 0 && theme.posts > 0 ? ' (new)' : delta === 0 ? ' (as before)' : ` (${delta > 0 ? '+' : '−'}${Math.abs(delta)} against before)`
-  }
+  if (compared && (theme.before > 0 || theme.posts > 0)) parts[0] += changeWords(theme)
   if (theme.replies !== null) parts.push(count(theme.replies, 'comment'))
   if (theme.score !== null) parts.push(`score ${theme.score.toLocaleString('en-US')}`)
   // Numbers that cover only some of the posts are said to: the sum is of those posts alone.

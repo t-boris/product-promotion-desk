@@ -1,4 +1,4 @@
-import type { FeedPeriod, Id, TagStat } from '../../../../shared/types'
+import type { FeedPeriod, Id, TagStat, TagsView } from '../../../../shared/types'
 import { Sparkline } from '../../charts/Sparkline'
 import { AiProgressPanel } from '../../AiProgress'
 import { call, useAction, useQuery } from '../../hooks'
@@ -39,6 +39,45 @@ export function TagRow({ tag, rank, widest, compared, picked, onTag }: { tag: Ta
   )
 }
 
+/** The period, how much of the list is shown, and the tags the stream is narrowed to with what pressing one does. */
+interface TagListChoices {
+  days: FeedPeriod
+  all: boolean
+  setAll: (all: boolean) => void
+  picked: readonly string[]
+  onTag: (name: string) => void
+}
+
+/** What was counted, then the tags with their numbers, or what tagging would give while no post has a tag. */
+function TagList({ data, days, all, setAll, picked, onTag }: TagListChoices & { data: TagsView }) {
+  const shown = all ? data.tags : data.tags.slice(0, TAGS_SHOWN)
+  const widest = Math.max(0, ...data.tags.map((t) => t.posts))
+  return (
+    <>
+      <p className="muted small" data-testid="feed-tags-basis">
+        {tagsBasis(data)}
+      </p>
+      {data.tags.length === 0 && (
+        <p className="muted small" data-testid="feed-tags-empty">
+          {tagsIntro(days)}
+        </p>
+      )}
+      {data.tags.length > 0 && (
+        <ol className="feed-themes" data-testid="feed-tag-list">
+          {shown.map((t, index) => (
+            <TagRow key={t.id} tag={t} rank={index + 1} widest={widest} compared={data.compared} picked={picked.includes(t.name)} onTag={onTag} />
+          ))}
+        </ol>
+      )}
+      {data.tags.length > TAGS_SHOWN && (
+        <Button variant="secondary" onClick={() => setAll(!all)} data-testid="feed-tags-more">
+          {all ? 'Show fewer tags' : `Show all ${data.tags.length} tags`}
+        </Button>
+      )}
+    </>
+  )
+}
+
 /**
  * The tags of the posts the Feed holds, for a period: the AI names them (a few short names for each post, reusing the names already in use), and the application
  * counts everything else: how many posts carry each tag and how that compares with the period before, the comments and the score the sites showed for those posts,
@@ -53,15 +92,7 @@ export function TagsPanel({
   setAll,
   picked,
   onTag
-}: {
-  productId: Id
-  channelId: Id | null
-  days: FeedPeriod
-  all: boolean
-  setAll: (all: boolean) => void
-  picked: readonly string[]
-  onTag: (name: string) => void
-}) {
+}: TagListChoices & { productId: Id; channelId: Id | null }) {
   const view = useQuery('tags.view', { productId, channelId, days, offsetMinutes: localOffsetMinutes() }, ['opportunities'])
   const [tag, tagging] = useAction(async () => {
     const made = await call('findings.tag', { productId })
@@ -69,33 +100,10 @@ export function TagsPanel({
     return made
   })
   const data = view.data ?? null
-  const shown = data === null ? [] : all ? data.tags : data.tags.slice(0, TAGS_SHOWN)
-  const widest = Math.max(0, ...(data?.tags ?? []).map((t) => t.posts))
   const untagged = data === null ? null : untaggedLine(data)
   return (
     <div className="feed-tags" data-testid="feed-tags">
-      {data !== null && (
-        <p className="muted small" data-testid="feed-tags-basis">
-          {tagsBasis(data)}
-        </p>
-      )}
-      {data !== null && data.tags.length === 0 && (
-        <p className="muted small" data-testid="feed-tags-empty">
-          {tagsIntro(days)}
-        </p>
-      )}
-      {data !== null && data.tags.length > 0 && (
-        <ol className="feed-themes" data-testid="feed-tag-list">
-          {shown.map((t, index) => (
-            <TagRow key={t.id} tag={t} rank={index + 1} widest={widest} compared={data.compared} picked={picked.includes(t.name)} onTag={onTag} />
-          ))}
-        </ol>
-      )}
-      {data !== null && data.tags.length > TAGS_SHOWN && (
-        <Button variant="secondary" onClick={() => setAll(!all)} data-testid="feed-tags-more">
-          {all ? 'Show fewer tags' : `Show all ${data.tags.length} tags`}
-        </Button>
-      )}
+      {data !== null && <TagList data={data} days={days} all={all} setAll={setAll} picked={picked} onTag={onTag} />}
       <div className="feed-tags-foot">
         {untagged !== null && (
           <span className="muted small" data-testid="feed-tags-untagged">

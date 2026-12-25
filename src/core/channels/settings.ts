@@ -3,7 +3,7 @@
 
 import { ApiError } from '../../shared/api'
 import { MAX_LOCATION_LENGTH, cleanLocation } from '../../shared/post-location'
-import { MAX_POSTING_SLOTS, isPostingSlot, normalizeSlots } from '../../shared/schedule'
+import { MAX_POSTING_SLOTS, isPostingSlot, normalizeSlots, type PostingSlot } from '../../shared/schedule'
 import type { AutoCategory, ChannelLimits, ChannelSettings, MixKind, MixSetting } from '../../shared/types'
 
 export const MIN_CHECK_INTERVAL_MIN = 5
@@ -19,9 +19,16 @@ export const MIX_KINDS: readonly MixKind[] = ['product_post', 'own_update', 'sho
 export const MIN_MIX_DAYS = 1
 export const MAX_MIX_DAYS = 90
 
-const KNOWN = ['languages', 'style', 'topics', 'queries', 'checkIntervalMin', 'lookBackDays', 'limits', 'autoCategories', 'digestTime', 'notifications', 'mix', 'postingSlots', 'location']
-
 const invalid = (message: string): ApiError => new ApiError('invalid_input', message)
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Unknown fields are refused, not ignored; `what` opens the message, as in "Unknown limit". */
+function refuseUnknownFields(given: Record<string, unknown>, known: readonly string[], what: string): void {
+  for (const key of Object.keys(given)) if (!known.includes(key)) throw invalid(`${what}: ${key}.`)
+}
 
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value)
@@ -42,13 +49,12 @@ function textList(value: unknown, field: string, normalize: (s: string) => strin
 }
 
 function parseLimits(value: unknown, current: ChannelLimits): ChannelLimits {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalid('limits must be an object with perHour and perDay.')
-  const given = value as Record<string, unknown>
-  for (const key of Object.keys(given)) if (key !== 'perHour' && key !== 'perDay') throw invalid(`Unknown limit: ${key}.`)
+  if (!isObject(value)) throw invalid('limits must be an object with perHour and perDay.')
+  refuseUnknownFields(value, ['perHour', 'perDay'], 'Unknown limit')
   const next = { ...current }
   for (const key of ['perHour', 'perDay'] as const) {
-    if (given[key] === undefined) continue
-    const n = given[key]
+    const n = value[key]
+    if (n === undefined) continue
     if (!isCount(n) || n < 0) throw invalid('Limits must be whole numbers, zero or more.')
     if (n > MAX_LIMIT) throw invalid(`A limit cannot exceed ${MAX_LIMIT}.`)
     next[key] = n
@@ -56,21 +62,23 @@ function parseLimits(value: unknown, current: ChannelLimits): ChannelLimits {
   return next
 }
 
+/** One kind of the content mix; `before` holds the entries already read, so that a kind is listed once. */
+function parseMixEntry(item: unknown, before: MixSetting[]): MixSetting {
+  if (!isObject(item)) throw invalid('Each entry of the content mix must be an object.')
+  refuseUnknownFields(item, ['kind', 'enabled', 'everyDays'], 'Unknown field in the content mix')
+  const { kind, enabled, everyDays } = item
+  if (!MIX_KINDS.includes(kind as MixKind)) throw invalid(`"${String(kind)}" is not a kind of post the mix can prepare. Allowed: ${MIX_KINDS.join(', ')}.`)
+  if (before.some((entry) => entry.kind === kind)) throw invalid(`The kind ${String(kind)} is listed twice.`)
+  if (typeof enabled !== 'boolean') throw invalid('Each kind of the content mix must be on or off.')
+  if (!isCount(everyDays) || everyDays < MIN_MIX_DAYS || everyDays > MAX_MIX_DAYS) throw invalid(`How often must be a whole number of days from ${MIN_MIX_DAYS} to ${MAX_MIX_DAYS}.`)
+  return { kind: kind as MixKind, enabled, everyDays }
+}
+
 /** The content mix (DEC-033): each kind at most once, a whole number of days between 1 and 90; what is not listed is off. */
 export function parseMix(value: unknown): MixSetting[] {
   if (!Array.isArray(value)) throw invalid('The content mix must be a list.')
   const out: MixSetting[] = []
-  for (const item of value) {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) throw invalid('Each entry of the content mix must be an object.')
-    const given = item as Record<string, unknown>
-    for (const key of Object.keys(given)) if (key !== 'kind' && key !== 'enabled' && key !== 'everyDays') throw invalid(`Unknown field in the content mix: ${key}.`)
-    if (!MIX_KINDS.includes(given.kind as MixKind)) throw invalid(`"${String(given.kind)}" is not a kind of post the mix can prepare. Allowed: ${MIX_KINDS.join(', ')}.`)
-    if (out.some((entry) => entry.kind === given.kind)) throw invalid(`The kind ${String(given.kind)} is listed twice.`)
-    if (typeof given.enabled !== 'boolean') throw invalid('Each kind of the content mix must be on or off.')
-    const days = given.everyDays
-    if (!isCount(days) || days < MIN_MIX_DAYS || days > MAX_MIX_DAYS) throw invalid(`How often must be a whole number of days from ${MIN_MIX_DAYS} to ${MAX_MIX_DAYS}.`)
-    out.push({ kind: given.kind as MixKind, enabled: given.enabled, everyDays: days })
-  }
+  for (const item of value) out.push(parseMixEntry(item, out))
   return out
 }
 
@@ -83,66 +91,93 @@ export function parseDigestTime(value: unknown): string | null {
   return `${match[1]}:${match[2]}`
 }
 
+function parseLanguages(value: unknown): string[] {
+  const languages = textList(value, 'languages', (s) => s.toLowerCase())
+  if (languages.length === 0) throw invalid('Choose at least one language.')
+  if (languages.some((l) => !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/.test(l))) throw invalid('Languages must be language codes such as en or pt-br.')
+  return languages
+}
+
+function parseStyle(value: unknown): string {
+  if (typeof value !== 'string') throw invalid('The style must be text.')
+  if (value.length > MAX_STYLE) throw invalid(`The style is too long (limit ${MAX_STYLE} characters).`)
+  return value.trim()
+}
+
+/** The channel's own place of posts (DEC-002): a few words, or nothing (null), which means the product's, else the application's. */
+function parseLocation(value: unknown): string | null {
+  if (value !== null && typeof value !== 'string') throw invalid('The place of posts must be text.')
+  const place = cleanLocation(value)
+  if (place && place.length > MAX_LOCATION_LENGTH) throw invalid(`A place is at most ${MAX_LOCATION_LENGTH} characters.`)
+  return place
+}
+
+function parseCheckInterval(value: unknown): number {
+  if (!isCount(value) || value < MIN_CHECK_INTERVAL_MIN) throw invalid(`Check no more often than every ${MIN_CHECK_INTERVAL_MIN} minutes.`)
+  if (value > MAX_CHECK_INTERVAL_MIN) throw invalid('Check at least once a week.')
+  return value
+}
+
+function parseLookBack(value: unknown): number {
+  if (!isCount(value) || value < 0 || value > MAX_LOOK_BACK_DAYS) throw invalid(`The first look goes back a whole number of days, 0 to ${MAX_LOOK_BACK_DAYS}.`)
+  return value
+}
+
+function parseAutoCategories(value: unknown): AutoCategory[] {
+  if (!Array.isArray(value)) throw invalid('Automatic categories must be a list.')
+  const categories: AutoCategory[] = []
+  for (const item of value) {
+    if (!AUTO_CATEGORIES.includes(item as AutoCategory)) throw invalid(`"${String(item)}" cannot be answered automatically. Allowed: ${AUTO_CATEGORIES.join(', ')}.`)
+    if (!categories.includes(item as AutoCategory)) categories.push(item as AutoCategory)
+  }
+  return categories
+}
+
+function parsePostingSlots(value: unknown): PostingSlot[] {
+  if (!Array.isArray(value) || !value.every(isPostingSlot)) throw invalid('A posting time is a day of the week and a time of day.')
+  const slots = normalizeSlots(value)
+  if (slots.length > MAX_POSTING_SLOTS) throw invalid(`A channel has at most ${MAX_POSTING_SLOTS} posting times.`)
+  return slots
+}
+
+function parseNotifications(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw invalid('Notifications must be on or off.')
+  return value
+}
+
+type SettingParsers = { [K in keyof Required<ChannelSettings>]: (value: unknown, current: ChannelSettings) => ChannelSettings[K] }
+
+/** Every setting and how a new value of it is checked. The order is the order of checking: the first wrong value is the one the person is told about. */
+const PARSERS: SettingParsers = {
+  languages: parseLanguages,
+  style: parseStyle,
+  location: parseLocation,
+  topics: (value) => textList(value, 'topics'),
+  queries: (value) => textList(value, 'queries'),
+  checkIntervalMin: parseCheckInterval,
+  lookBackDays: parseLookBack,
+  limits: (value, current) => parseLimits(value, current.limits),
+  autoCategories: parseAutoCategories,
+  digestTime: parseDigestTime,
+  postingSlots: parsePostingSlots,
+  notifications: parseNotifications,
+  mix: parseMix
+}
+
+const SETTING_NAMES = Object.keys(PARSERS) as (keyof ChannelSettings)[]
+
+function applySetting<K extends keyof ChannelSettings>(next: ChannelSettings, name: K, value: unknown): void {
+  next[name] = PARSERS[name](value, next)
+}
+
 /** Applies `patch` to `current` and returns the full, valid settings. Unknown fields are refused, not ignored. */
 export function applySettingsPatch(current: ChannelSettings, patch: unknown): ChannelSettings {
-  if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw invalid('Settings must be an object.')
-  const given = patch as Record<string, unknown>
-  for (const key of Object.keys(given)) if (!KNOWN.includes(key)) throw invalid(`Unknown setting: ${key}.`)
+  if (!isObject(patch)) throw invalid('Settings must be an object.')
+  refuseUnknownFields(patch, SETTING_NAMES, 'Unknown setting')
 
   const next: ChannelSettings = { ...current, limits: { ...current.limits } }
-
-  if (given.languages !== undefined) {
-    const languages = textList(given.languages, 'languages', (s) => s.toLowerCase())
-    if (languages.length === 0) throw invalid('Choose at least one language.')
-    if (languages.some((l) => !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/.test(l))) throw invalid('Languages must be language codes such as en or pt-br.')
-    next.languages = languages
+  for (const name of SETTING_NAMES) {
+    if (patch[name] !== undefined) applySetting(next, name, patch[name])
   }
-  if (given.style !== undefined) {
-    if (typeof given.style !== 'string') throw invalid('The style must be text.')
-    if (given.style.length > MAX_STYLE) throw invalid(`The style is too long (limit ${MAX_STYLE} characters).`)
-    next.style = given.style.trim()
-  }
-  // The channel's own place of posts (DEC-002): a few words, or nothing (null), which means the product's, else the application's.
-  if (given.location !== undefined) {
-    if (given.location !== null && typeof given.location !== 'string') throw invalid('The place of posts must be text.')
-    const place = cleanLocation(given.location)
-    if (place && place.length > MAX_LOCATION_LENGTH) throw invalid(`A place is at most ${MAX_LOCATION_LENGTH} characters.`)
-    next.location = place
-  }
-  if (given.topics !== undefined) next.topics = textList(given.topics, 'topics')
-  if (given.queries !== undefined) next.queries = textList(given.queries, 'queries')
-  if (given.checkIntervalMin !== undefined) {
-    const n = given.checkIntervalMin
-    if (!isCount(n) || n < MIN_CHECK_INTERVAL_MIN) throw invalid(`Check no more often than every ${MIN_CHECK_INTERVAL_MIN} minutes.`)
-    if (n > MAX_CHECK_INTERVAL_MIN) throw invalid('Check at least once a week.')
-    next.checkIntervalMin = n
-  }
-  if (given.lookBackDays !== undefined) {
-    const n = given.lookBackDays
-    if (!isCount(n) || n < 0 || n > MAX_LOOK_BACK_DAYS) throw invalid(`The first look goes back a whole number of days, 0 to ${MAX_LOOK_BACK_DAYS}.`)
-    next.lookBackDays = n
-  }
-  if (given.limits !== undefined) next.limits = parseLimits(given.limits, current.limits)
-  if (given.autoCategories !== undefined) {
-    if (!Array.isArray(given.autoCategories)) throw invalid('Automatic categories must be a list.')
-    const categories: AutoCategory[] = []
-    for (const item of given.autoCategories) {
-      if (!AUTO_CATEGORIES.includes(item as AutoCategory)) throw invalid(`"${String(item)}" cannot be answered automatically. Allowed: ${AUTO_CATEGORIES.join(', ')}.`)
-      if (!categories.includes(item as AutoCategory)) categories.push(item as AutoCategory)
-    }
-    next.autoCategories = categories
-  }
-  if (given.digestTime !== undefined) next.digestTime = parseDigestTime(given.digestTime)
-  if (given.postingSlots !== undefined) {
-    if (!Array.isArray(given.postingSlots) || !given.postingSlots.every(isPostingSlot)) throw invalid('A posting time is a day of the week and a time of day.')
-    const slots = normalizeSlots(given.postingSlots)
-    if (slots.length > MAX_POSTING_SLOTS) throw invalid(`A channel has at most ${MAX_POSTING_SLOTS} posting times.`)
-    next.postingSlots = slots
-  }
-  if (given.notifications !== undefined) {
-    if (typeof given.notifications !== 'boolean') throw invalid('Notifications must be on or off.')
-    next.notifications = given.notifications
-  }
-  if (given.mix !== undefined) next.mix = parseMix(given.mix)
   return next
 }

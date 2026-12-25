@@ -92,21 +92,25 @@ export function hasInstagramMediaOptions(options: Pick<InstagramMediaOptions, 'p
   return options.postForm === 'story' || normalizeAltText(options.altText) !== null || (options.userTags?.length ?? 0) > 0
 }
 
+/** What a Story cannot carry: more or less than one attachment, alt text, people tags. */
+function storyFitProblems(options: InstagramMediaOptions): string[] {
+  const problems: string[] = []
+  const story = storyProblem(options.attachments)
+  if (story) problems.push(`${story} Leave one attachment on the post, or choose “Feed post”.`)
+  if (normalizeAltText(options.altText)) problems.push('An Instagram Story cannot carry alt text: clear the alt text or choose “Feed post”.')
+  if ((options.userTags ?? []).length > 0) problems.push('An Instagram Story cannot carry people tags through the API: remove the tags or choose “Feed post”.')
+  return problems
+}
+
 /**
  * Why the Instagram publishing options on this draft cannot go out as they stand. Empty when everything fits.
  * Checked when saving a draft, before approving, and before uploading in the Instagram API connector.
  */
 export function instagramMediaFitProblems(options: InstagramMediaOptions): string[] {
+  if (options.postForm === 'story') return storyFitProblems(options)
   const problems: string[] = []
   const alt = normalizeAltText(options.altText)
   const tags = options.userTags ?? []
-  if (options.postForm === 'story') {
-    const story = storyProblem(options.attachments)
-    if (story) problems.push(`${story} Leave one attachment on the post, or choose “Feed post”.`)
-    if (alt) problems.push('An Instagram Story cannot carry alt text: clear the alt text or choose “Feed post”.')
-    if (tags.length > 0) problems.push('An Instagram Story cannot carry people tags through the API: remove the tags or choose “Feed post”.')
-    return problems
-  }
   const pictures = countPictures(options.attachments)
   const altErr = altTextProblem(alt)
   if (altErr) problems.push(altErr)

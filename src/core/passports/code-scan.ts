@@ -7,11 +7,12 @@
 //  - every file is opened with O_NOFOLLOW and re-checked to still live inside the folder;
 //  - secret-looking strings inside included files are masked before the text goes anywhere.
 
-import { closeSync, constants, fstatSync, openSync, readSync, readdirSync, realpathSync, statSync, type Dirent } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, readSync, readdirSync, realpathSync, statSync, type Dirent, type Stats } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
 import { ApiError } from '../../shared/api'
 import type { SourceScope } from '../../shared/types'
+import { readUtf8 } from './file-text'
 import { redactSecrets, secretFileReason } from './redact'
 
 export interface ScanLimits {
@@ -204,96 +205,121 @@ function looksBinary(fd: number, size: number): boolean {
 
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
 
-export function scanCodeFolder(folder: string, scope?: SourceScope | null, limits: ScanLimits = DEFAULT_SCAN_LIMITS): ScanResult {
-  const root = resolveCodeFolder(folder)
-  const { include, exclude } = normalizeScope(scope)
-  const excluded: { path: string; reason: string }[] = []
-  let excludedCount = 0
-  let truncated = false
-  const note = (path: string, reason: string): void => {
-    excludedCount++
-    if (excluded.length < limits.maxExcludedListed) excluded.push({ path, reason })
+function folderReason(name: string, rel: string, { include, exclude }: SourceScope): string | null {
+  const technical = EXCLUDED_DIRS[name.toLowerCase()]
+  if (technical) return technical
+  if (exclude.some((p) => under(rel, p))) return 'excluded by your scope'
+  // A folder above a selected one is looked through to reach it.
+  if (include.length > 0 && !include.some((p) => under(rel, p) || p.startsWith(`${rel}/`))) return 'outside the selected scope'
+  return null
+}
+
+function fileScopeReason(rel: string, { include, exclude }: SourceScope): string | null {
+  if (exclude.some((p) => under(rel, p))) return 'excluded by your scope'
+  if (include.length > 0 && !include.some((p) => under(rel, p))) return 'outside the selected scope'
+  return null
+}
+
+function linkReason(root: string, rel: string): string {
+  let leaves: boolean
+  try {
+    const target = realpathSync(join(root, rel))
+    leaves = !(target === root || target.startsWith(root + sep))
+  } catch {
+    leaves = true
+  }
+  return leaves ? 'symbolic link leading outside the folder (never followed)' : 'symbolic link (never followed)'
+}
+
+function contentReason(fd: number, st: Stats, maxFileBytes: number): string | null {
+  if (!st.isFile()) return 'not a regular file'
+  if (st.size > maxFileBytes) return `too large (${Math.round(st.size / 1024)} KB)`
+  if (looksBinary(fd, st.size)) return 'binary file'
+  return null
+}
+
+/** One walk through a project folder: the files the AI may read, and what was left out with the reason. */
+class FolderWalk {
+  readonly candidates: ScannedFile[] = []
+  readonly excluded: ScanResult['excluded'] = []
+  excludedCount = 0
+  truncated = false
+  private visited = 0
+  private readonly pending: string[] = ['']
+
+  constructor(
+    private readonly root: string,
+    private readonly scope: SourceScope,
+    private readonly limits: ScanLimits
+  ) {}
+
+  note(path: string, reason: string): void {
+    this.excludedCount++
+    if (this.excluded.length < this.limits.maxExcludedListed) this.excluded.push({ path, reason })
   }
 
-  const candidates: ScannedFile[] = []
-  const stack: string[] = ['']
-  let visited = 0
+  run(): void {
+    while (this.pending.length > 0 && !this.truncated) this.lookThrough(this.pending.pop() as string)
+  }
 
-  while (stack.length > 0 && !truncated) {
-    const relDir = stack.pop() as string
+  private lookThrough(relDir: string): void {
     let entries: Dirent[]
     try {
-      entries = readdirSync(join(root, relDir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
+      entries = readdirSync(join(this.root, relDir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
     } catch {
-      note(`${relDir || '.'}/`, 'folder could not be read')
-      continue
+      this.note(`${relDir || '.'}/`, 'folder could not be read')
+      return
     }
     for (const entry of entries) {
-      if (++visited > limits.maxEntriesVisited) {
-        truncated = true
-        note('(rest of the folder)', 'folder is too large to scan completely')
-        break
+      if (++this.visited > this.limits.maxEntriesVisited) {
+        this.truncated = true
+        this.note('(rest of the folder)', 'folder is too large to scan completely')
+        return
       }
-      const rel = relDir ? `${relDir}/${entry.name}` : entry.name
-
-      if (entry.isSymbolicLink()) {
-        let leaves: boolean
-        try {
-          const target = realpathSync(join(root, rel))
-          leaves = !(target === root || target.startsWith(root + sep))
-        } catch {
-          leaves = true
-        }
-        note(rel, leaves ? 'symbolic link leading outside the folder (never followed)' : 'symbolic link (never followed)')
-        continue
-      }
-      if (entry.isDirectory()) {
-        const technical = EXCLUDED_DIRS[entry.name.toLowerCase()]
-        if (technical) note(`${rel}/`, technical)
-        else if (exclude.some((p) => under(rel, p))) note(`${rel}/`, 'excluded by your scope')
-        else if (include.length > 0 && !include.some((p) => under(rel, p) || p.startsWith(`${rel}/`))) note(`${rel}/`, 'outside the selected scope')
-        else stack.push(rel)
-        continue
-      }
-      if (!entry.isFile()) {
-        note(rel, 'not a regular file')
-        continue
-      }
-      const nameReason = fileNameReason(entry.name, rel)
-      if (nameReason) {
-        note(rel, nameReason)
-        continue
-      }
-      if (exclude.some((p) => under(rel, p))) {
-        note(rel, 'excluded by your scope')
-        continue
-      }
-      if (include.length > 0 && !include.some((p) => under(rel, p))) {
-        note(rel, 'outside the selected scope')
-        continue
-      }
-      try {
-        const fd = openSync(join(root, rel), OPEN_FLAGS)
-        try {
-          const st = fstatSync(fd)
-          if (!st.isFile()) note(rel, 'not a regular file')
-          else if (st.size > limits.maxFileBytes) note(rel, `too large (${Math.round(st.size / 1024)} KB)`)
-          else if (looksBinary(fd, st.size)) note(rel, 'binary file')
-          else candidates.push({ path: rel, size: st.size })
-        } finally {
-          closeSync(fd)
-        }
-      } catch {
-        note(rel, 'file could not be read')
-      }
+      this.sortOut(entry, relDir ? `${relDir}/${entry.name}` : entry.name)
     }
   }
 
-  candidates.sort((a, b) => priority(a.path) - priority(b.path) || (a.path < b.path ? -1 : 1))
+  /** Decides about one entry: a folder to look through later, a file the AI may read, or something left out. */
+  private sortOut(entry: Dirent, rel: string): void {
+    if (entry.isSymbolicLink()) {
+      this.note(rel, linkReason(this.root, rel))
+      return
+    }
+    if (entry.isDirectory()) {
+      const reason = folderReason(entry.name, rel, this.scope)
+      if (reason) this.note(`${rel}/`, reason)
+      else this.pending.push(rel)
+      return
+    }
+    const reason = entry.isFile() ? (fileNameReason(entry.name, rel) ?? fileScopeReason(rel, this.scope)) : 'not a regular file'
+    if (reason) this.note(rel, reason)
+    else this.checkContent(rel)
+  }
+
+  private checkContent(rel: string): void {
+    try {
+      const fd = openSync(join(this.root, rel), OPEN_FLAGS)
+      try {
+        const st = fstatSync(fd)
+        const reason = contentReason(fd, st, this.limits.maxFileBytes)
+        if (reason) this.note(rel, reason)
+        else this.candidates.push({ path: rel, size: st.size })
+      } finally {
+        closeSync(fd)
+      }
+    } catch {
+      this.note(rel, 'file could not be read')
+    }
+  }
+}
+
+/** The most relevant files that fit into the limits, and the number of those that did not. */
+function keepMostRelevant(candidates: ScannedFile[], limits: ScanLimits): { included: ScannedFile[]; dropped: number } {
   const included: ScannedFile[] = []
   let total = 0
   let dropped = 0
-  for (const file of candidates) {
+  for (const file of [...candidates].sort((a, b) => priority(a.path) - priority(b.path) || (a.path < b.path ? -1 : 1))) {
     if (included.length >= limits.maxFiles || total + file.size > limits.maxTotalBytes) {
       dropped++
       continue
@@ -301,9 +327,17 @@ export function scanCodeFolder(folder: string, scope?: SourceScope | null, limit
     included.push(file)
     total += file.size
   }
-  if (dropped > 0) note(`(${dropped} more files)`, 'over the size budget: the most relevant files were kept first')
+  return { included, dropped }
+}
+
+export function scanCodeFolder(folder: string, scope?: SourceScope | null, limits: ScanLimits = DEFAULT_SCAN_LIMITS): ScanResult {
+  const root = resolveCodeFolder(folder)
+  const walk = new FolderWalk(root, normalizeScope(scope), limits)
+  walk.run()
+  const { included, dropped } = keepMostRelevant(walk.candidates, limits)
+  if (dropped > 0) walk.note(`(${dropped} more files)`, 'over the size budget: the most relevant files were kept first')
   included.sort((a, b) => (a.path < b.path ? -1 : 1))
-  return { root, included, excluded, excludedCount, truncated }
+  return { root, included, excluded: walk.excluded, excludedCount: walk.excludedCount, truncated: walk.truncated }
 }
 
 // ───────────────────────────── reading ─────────────────────────────
@@ -329,14 +363,7 @@ export function readScannedFile(root: string, file: ScannedFile, maxBytes: numbe
     // The file must still live inside the folder (a parent directory could have been swapped for a link).
     const real = realpathSync(abs)
     if (!real.startsWith(root + sep)) return null
-    const buffer = Buffer.alloc(st.size)
-    let offset = 0
-    while (offset < st.size) {
-      const read = readSync(fd, buffer, offset, st.size - offset, offset)
-      if (read === 0) break
-      offset += read
-    }
-    const text = buffer.subarray(0, offset).toString('utf8')
+    const text = readUtf8(fd, st.size)
     if (text.includes('\u0000')) return null
     const redacted = redactSecrets(text)
     return { text: redacted.text, redactions: redacted.count }

@@ -15,6 +15,8 @@ const OPENER = /(?<![\p{L}\p{N}])(?:flairs?|tags?|labels?|фл[еэ]й?р\p{L}*|
 const OPENER_ROLE = /^(?:button|combobox|select|listbox)$/
 /** Roles of a choice in a picker; a button is one only when nothing better has the name (the chosen flair is a button too once it is set). */
 const CHOICE_ROLE = /^(?:radio|option|menuitem|menuitemradio|checkbox|listitem)$/
+/** Roles of a choice that says itself whether it is made. */
+const MADE_CHOICE_ROLE = /^(?:radio|checkbox|option)$/
 const EXPANDER = /^\s*(?:view|show|see|load)\s+(?:all|more)\b/i
 const CONFIRM = /^\s*(?:add|apply|done|save|select|choose|ok|confirm)\s*$/i
 
@@ -34,14 +36,18 @@ export const choosesFromList = (control: Control): boolean => control.role === '
  * choice that is made when no control is left to confirm it (a radio in an open picker is not applied until its "Add" is pressed).
  */
 export function flairShown(elements: readonly Control[], flair: string): boolean {
-  const pending = elements.some((e) => e.role === 'button' && CONFIRM.test(e.name) && e.disabled !== true)
-  return elements.some((e) => {
-    if (e.role === 'button') return sameFlair(e.name, flair)
-    if (choosesFromList(e)) return typeof e.value === 'string' && sameFlair(e.value, flair)
-    if (e.role === 'radio' || e.role === 'checkbox' || e.role === 'option') return e.checked === true && sameFlair(e.name, flair) && !pending
-    return false
-  })
+  const pending = findConfirm(elements) !== null
+  return elements.some((e) => carriesFlair(e, flair) || (!pending && isChosenFlair(e, flair)))
 }
+
+/** A button named like the flair, or a list that holds it: it is on the form already. */
+function carriesFlair(control: Control, flair: string): boolean {
+  if (control.role === 'button') return sameFlair(control.name, flair)
+  return choosesFromList(control) && typeof control.value === 'string' && sameFlair(control.value, flair)
+}
+
+/** The choice of the flair in a picker, made. */
+const isChosenFlair = (control: Control, flair: string): boolean => MADE_CHOICE_ROLE.test(control.role) && control.checked === true && sameFlair(control.name, flair)
 
 /** The choice of the approved name in an open picker, or null. A list item is preferred to a button of the same name. */
 export function findFlairOption(elements: readonly Control[], flair: string, openerRef: string): Control | null {

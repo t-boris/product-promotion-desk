@@ -81,19 +81,24 @@ export class ReelServices {
     const key = typeof args.key === 'string' ? args.key.trim() : ''
     if (!/^[\w.-]{20,200}$/.test(key)) throw new ApiError('invalid_input', 'This does not look like a Google key. Copy it whole from Google AI Studio.')
     if (!(await this.core.secrets.available())) throw new ApiError('no_vault', 'The protected storage of this Mac cannot be used now, so the key was not kept.')
-    try {
-      await this.google.check(key, role)
-    } catch (error) {
-      if (error instanceof ServiceError && error.kind === 'key') throw new ApiError('key_refused', `${error.message} The key was not kept.`)
-      if (error instanceof ServiceError && error.kind !== 'limit' && error.kind !== 'money') throw new ApiError('key_unchecked', `The key could not be checked and was not kept. ${error.message}`)
-      if (!(error instanceof ServiceError)) throw error
-    }
+    await this.checkNew(role, key)
     await this.core.secrets.set(reelServiceKey(role, GOOGLE), key)
     this.keep((kept) => {
       kept.chosen[role] = GOOGLE
       kept.checked[role] = { state: 'works', problem: null }
     })
     return this.view()
+  }
+
+  /** Asks Google about a key before it is kept. A key that only ran out of its limit or its money is a good key. */
+  private async checkNew(role: ReelServiceRole, key: string): Promise<void> {
+    try {
+      await this.google.check(key, role)
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error
+      if (error.kind === 'key') throw new ApiError('key_refused', `${error.message} The key was not kept.`)
+      if (error.kind !== 'limit' && error.kind !== 'money') throw new ApiError('key_unchecked', `The key could not be checked and was not kept. ${error.message}`)
+    }
   }
 
   removeKey(args: { role: ReelServiceRole; serviceId: string }): ReelServicesView {

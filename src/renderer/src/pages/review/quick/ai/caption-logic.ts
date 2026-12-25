@@ -39,11 +39,32 @@ export function ideaArg(idea: string | undefined): string | undefined {
   return text !== '' && text.length <= QUICK_IDEA_MAX ? text : undefined
 }
 
+/** The post as the caption's help is asked about it. */
+interface CaptionPost {
+  productId: Id
+  channelId: Id | null
+  platform: string
+  caption: string
+  angle: string
+  idea?: string
+  sessionId?: Id | null
+  headline: string
+  video: boolean
+  /** The form came from the Studio: a caption written from nothing comes with the card's headline and the suggestion of a picture or a video. */
+  propose?: boolean
+}
+
+/**
+ * What is asked besides the caption for a post written whole. The form shows a carousel of cards, so the AI may suggest one; a video the owner chose
+ * is the whole post, and no cards go with it.
+ */
+const wholePost = (video: boolean): Pick<QuickCaptionArgs, 'propose' | 'carousel'> => (video ? { propose: true } : { propose: true, carousel: true })
+
 /**
  * The question to the core. The idea the form was opened for is sent with every question. The wish steers an improvement only (a caption written from nothing has nothing to change); the angle and the card's
  * headline are sent only when there are some, so the AI is never told about an empty one; a video is said only for a post that shows one.
  */
-export function captionArgs(post: { productId: Id; channelId: Id | null; platform: string; caption: string; angle: string; idea?: string; sessionId?: Id | null; headline: string; video: boolean; /** The form came from the Studio: a caption written from nothing comes with the card's headline and the suggestion of a picture or a video. */ propose?: boolean }, wish: string): QuickCaptionArgs {
+export function captionArgs(post: CaptionPost, wish: string): QuickCaptionArgs {
   const improving = captionAction(post.caption).kind === 'improve'
   const args: QuickCaptionArgs = { productId: post.productId, channelId: post.channelId, platform: post.platform, caption: post.caption }
   if (improving && clean(wish)) args.wish = clean(wish).slice(0, QUICK_WISH_MAX)
@@ -53,12 +74,7 @@ export function captionArgs(post: { productId: Id; channelId: Id | null; platfor
   if (post.sessionId) args.sessionId = post.sessionId
   if (clean(post.headline)) args.headline = clean(post.headline)
   if (post.video) args.video = true
-  if (post.propose && !improving) {
-    args.propose = true
-    // The form shows a carousel of cards, so the AI may suggest one; a video the owner chose is the whole post, and no cards go with it.
-    if (!post.video) args.carousel = true
-  }
-  return args
+  return post.propose && !improving ? { ...args, ...wholePost(post.video) } : args
 }
 
 /** The line that says which angle steers the help, so the owner sees what the AI was told; null when there is none. */

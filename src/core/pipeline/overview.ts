@@ -75,8 +75,15 @@ function funnelOf(core: Core, productId: Id, from: string, to: string): Overview
   }
 }
 
+interface ConfirmedSend {
+  at: string
+  channelId: Id
+  /** An own post, not a reply. */
+  post: boolean
+}
+
 /** Every confirmed send of the product inside the period: when it happened, on which channel, and whether it was an own post. */
-function confirmedSends(core: Core, productId: Id, from: string, to: string): { at: string; channelId: Id; post: boolean }[] {
+function confirmedSends(core: Core, productId: Id, from: string, to: string): ConfirmedSend[] {
   const rows = core.db
     .prepare(
       `SELECT COALESCE(s.completed_at, s.attempted_at) AS at, o.channel_id AS channel_id, o.kind AS kind
@@ -127,40 +134,33 @@ export function attentionOf(core: Core, productId: Id): AttentionItem[] {
   return getAutomation(core).attention.list().filter(belongs)
 }
 
-export function buildOverview(core: Core, args: { productId: Id; days: number; utcOffsetMinutes?: number }): OverviewView {
-  const days = checkedDays(args.days)
-  const offset = checkedOffset(args.utcOffsetMinutes)
-  productOf(core, args.productId)
-  const now = core.clock.now()
-  const from = periodStart(now, days, offset).toISOString()
-  const to = now.toISOString()
-
-  const sends = confirmedSends(core, args.productId, from, to)
+/** The product's channels at a glance, with what waits for the owner on each and what went out in the period. */
+function channelsOf(core: Core, productId: Id, sends: readonly ConfirmedSend[]): OverviewChannel[] {
   const sentByChannel = new Map<Id, number>()
   for (const send of sends) sentByChannel.set(send.channelId, (sentByChannel.get(send.channelId) ?? 0) + 1)
+  const marks = WAITING_STATES.map(() => '?').join(', ')
 
-  const channels = core.repos
+  return core.repos
     .listChannels()
-    .filter((channel) => channel.productId === args.productId)
-    .map((channel): OverviewChannel => {
-      const marks = WAITING_STATES.map(() => '?').join(', ')
-      return {
-        channelId: channel.id,
-        platform: channel.platform,
-        target: channelDisplayName(channel),
-        status: channel.status,
-        waiting: count(core, `SELECT COUNT(*) AS n FROM opportunities WHERE channel_id = ? AND finding_id IS NULL AND state IN (${marks})`, channel.id, ...WAITING_STATES),
-        sent: sentByChannel.get(channel.id) ?? 0,
-        lastSuccessAt: channel.lastSuccessAt,
-        nextCheckAt: channel.nextCheckAt,
-        lastSentAt: lastSentAt(core, channel.id),
-        starred: channel.starred === true,
-        overviewHidden: channel.overviewHidden === true,
-        own: ownPlace(core, channel)
-      }
-    })
+    .filter((channel) => channel.productId === productId)
+    .map((channel) => ({
+      channelId: channel.id,
+      platform: channel.platform,
+      target: channelDisplayName(channel),
+      status: channel.status,
+      waiting: count(core, `SELECT COUNT(*) AS n FROM opportunities WHERE channel_id = ? AND finding_id IS NULL AND state IN (${marks})`, channel.id, ...WAITING_STATES),
+      sent: sentByChannel.get(channel.id) ?? 0,
+      lastSuccessAt: channel.lastSuccessAt,
+      nextCheckAt: channel.nextCheckAt,
+      lastSentAt: lastSentAt(core, channel.id),
+      starred: channel.starred === true,
+      overviewHidden: channel.overviewHidden === true,
+      own: ownPlace(core, channel)
+    }))
+}
 
-  // One entry per local day of the period, so a quiet day is a zero on the chart and not a gap.
+/** The sends per day: one entry per local day of the period, so a quiet day is a zero on the chart and not a gap. */
+function activityOf(sends: readonly ConfirmedSend[], from: string, days: number, offset: number): OverviewDay[] {
   const perDay = new Map<string, OverviewDay>()
   for (let i = 0; i < days; i += 1) {
     const day = localDay(new Date(Date.parse(from) + i * DAY_MS), offset)
@@ -172,15 +172,26 @@ export function buildOverview(core: Core, args: { productId: Id; days: number; u
     if (send.post) entry.posts += 1
     else entry.replies += 1
   }
+  return [...perDay.values()]
+}
 
+export function buildOverview(core: Core, args: { productId: Id; days: number; utcOffsetMinutes?: number }): OverviewView {
+  const days = checkedDays(args.days)
+  const offset = checkedOffset(args.utcOffsetMinutes)
+  productOf(core, args.productId)
+  const now = core.clock.now()
+  const from = periodStart(now, days, offset).toISOString()
+  const to = now.toISOString()
+
+  const sends = confirmedSends(core, args.productId, from, to)
   return {
     productId: args.productId,
     days,
     from,
     to,
     funnel: funnelOf(core, args.productId, from, to),
-    channels,
+    channels: channelsOf(core, args.productId, sends),
     attention: attentionOf(core, args.productId),
-    activity: [...perDay.values()]
+    activity: activityOf(sends, from, days, offset)
   }
 }

@@ -3,6 +3,31 @@ import type { PeopleCounts, PeopleSort } from '../../../../shared/people'
 import type { Channel } from '../../../../shared/types'
 import { PERIODS, SORTS, chipModel, platformText, toggleChip, type PeopleFilters } from './people-view'
 
+interface FilterOption {
+  value: string
+  label: string
+}
+
+/** A period as the value of its option: the whole time has no number of days and is the empty one. */
+const periodValue = (days: number | null): string => (days === null ? '' : String(days))
+
+const PERIOD_OPTIONS: readonly FilterOption[] = PERIODS.map((period) => ({ value: periodValue(period.days), label: period.label }))
+const SORT_OPTIONS: readonly FilterOption[] = SORTS.map((sort) => ({ value: sort.id, label: sort.label }))
+
+/** One choice of the row of filters. `all` is the option that narrows nothing, where the choice is not one of the options already. */
+function FilterSelect({ label, value, all, options, onChoose, testId }: { label: string; value: string; all?: string; options: readonly FilterOption[]; onChoose: (value: string) => void; testId: string }) {
+  return (
+    <select className="input people-select" aria-label={label} value={value} onChange={(e) => onChoose(e.target.value)} data-testid={testId}>
+      {all !== undefined && <option value="">{all}</option>}
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 /**
  * What narrows the list: the search box, the platform, the channel, the period and the order in one row, and under it the chips (what the people did,
  * and the owner's own marks) with how many people each would show. Every control only changes the filters; the core answers.
@@ -28,51 +53,16 @@ export function PeopleControls({
   onSearch: (text: string) => void
   onChange: (next: PeopleFilters) => void
 }) {
+  const platformOptions = platforms.map((platform) => ({ value: platform, label: platformText(platform, knownPlatforms) }))
+  const channelOptions = channels.map((channel) => ({ value: channel.id, label: channelDisplayName(channel) }))
   return (
     <>
       <div className="people-bar" data-testid="people-bar">
         <input className="input people-search" type="search" value={search} onChange={(e) => onSearch(e.target.value)} placeholder="Search people" aria-label="Search people" data-testid="people-search" />
-        <select className="input people-select" aria-label="Platform" value={filters.platform} onChange={(e) => onChange({ ...filters, platform: e.target.value })} data-testid="people-platform">
-          <option value="">All platforms</option>
-          {platforms.map((platform) => (
-            <option key={platform} value={platform}>
-              {platformText(platform, knownPlatforms)}
-            </option>
-          ))}
-        </select>
-        <select className="input people-select" aria-label="Channel" value={filters.channelId} onChange={(e) => onChange({ ...filters, channelId: e.target.value })} data-testid="people-channel">
-          <option value="">All channels</option>
-          {channels.map((channel) => (
-            <option key={channel.id} value={channel.id}>
-              {channelDisplayName(channel)}
-            </option>
-          ))}
-        </select>
-        <select
-          className="input people-select"
-          aria-label="Period"
-          value={filters.sinceDays ?? ''}
-          onChange={(e) =>
-            onChange({
-              ...filters,
-              sinceDays: e.target.value === '' ? null : Number(e.target.value)
-            })
-          }
-          data-testid="people-period"
-        >
-          {PERIODS.map((period) => (
-            <option key={period.days ?? 'all'} value={period.days ?? ''}>
-              {period.label}
-            </option>
-          ))}
-        </select>
-        <select className="input people-select" aria-label="Sort" value={filters.sort} onChange={(e) => onChange({ ...filters, sort: e.target.value as PeopleSort })} data-testid="people-sort">
-          {SORTS.map((sort) => (
-            <option key={sort.id} value={sort.id}>
-              {sort.label}
-            </option>
-          ))}
-        </select>
+        <FilterSelect label="Platform" value={filters.platform} all="All platforms" options={platformOptions} onChoose={(platform) => onChange({ ...filters, platform })} testId="people-platform" />
+        <FilterSelect label="Channel" value={filters.channelId} all="All channels" options={channelOptions} onChoose={(channelId) => onChange({ ...filters, channelId })} testId="people-channel" />
+        <FilterSelect label="Period" value={periodValue(filters.sinceDays)} options={PERIOD_OPTIONS} onChoose={(days) => onChange({ ...filters, sinceDays: days === '' ? null : Number(days) })} testId="people-period" />
+        <FilterSelect label="Sort" value={filters.sort} options={SORT_OPTIONS} onChoose={(sort) => onChange({ ...filters, sort: sort as PeopleSort })} testId="people-sort" />
       </div>
       <div className="segmented people-chips" role="group" aria-label="Show" data-testid="people-chips">
         {chipModel(counts, filters).map((chip) => (

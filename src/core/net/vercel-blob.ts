@@ -32,28 +32,35 @@ export function vercelBlobTokenProblem(raw: string): string | null {
   return null
 }
 
-function vercelRefusalOf(status: number, text: string): string {
-  // The answer may also be plain text or empty.
+/** Refusals whose code alone says what is wrong. */
+const REFUSALS_BY_CODE = new Map([
+  ['store_suspended', 'This Vercel Blob store is suspended (likely due to Hobby monthly quota). Check Vercel Storage → Usage.'],
+  ['store_not_found', 'This Vercel Blob store was not found. Check that the store still exists in Vercel Storage.']
+])
+
+/** The code and the message of a refusal, each empty when Vercel gave none: the answer may also be plain text or empty. */
+function vercelErrorOf(text: string): { code: string; message: string } {
   const said = (jsonOrUndefined(text) as { error?: { code?: unknown; message?: unknown } } | null | undefined)?.error
-  const code = typeof said?.code === 'string' ? said.code : ''
-  const message = typeof said?.message === 'string' ? said.message : ''
+  return { code: typeof said?.code === 'string' ? said.code : '', message: typeof said?.message === 'string' ? said.message : '' }
+}
+
+/** A refusal no advice is known for, in Vercel's own words. */
+function plainRefusal(status: number, code: string, message: string): string {
+  if (!code && !message) return `HTTP ${status}`
+  return `${code || 'error'}${message ? `: ${message}` : ''} (HTTP ${status})`
+}
+
+function vercelRefusalOf(status: number, text: string): string {
+  const { code, message } = vercelErrorOf(text)
+  const said = message || code
   const combined = `${code} ${message}`
   if (/private/i.test(combined) && /public/i.test(combined)) {
-    return `This Vercel Blob store is private (${message || code}). Create a Public Blob store in Vercel Storage so Instagram and Threads can fetch temporary post media.`
+    return `This Vercel Blob store is private (${said}). Create a Public Blob store in Vercel Storage so Instagram and Threads can fetch temporary post media.`
   }
   if (code === 'forbidden' || status === 401 || status === 403) {
-    return `Vercel rejected the token (${message || code || `HTTP ${status}`}). Check that BLOB_READ_WRITE_TOKEN is active and copied completely.`
+    return `Vercel rejected the token (${said || `HTTP ${status}`}). Check that BLOB_READ_WRITE_TOKEN is active and copied completely.`
   }
-  if (code === 'store_suspended') {
-    return 'This Vercel Blob store is suspended (likely due to Hobby monthly quota). Check Vercel Storage → Usage.'
-  }
-  if (code === 'store_not_found') {
-    return 'This Vercel Blob store was not found. Check that the store still exists in Vercel Storage.'
-  }
-  if (code || message) {
-    return `${code || 'error'}${message ? `: ${message}` : ''} (HTTP ${status})`
-  }
-  return `HTTP ${status}`
+  return REFUSALS_BY_CODE.get(code) ?? plainRefusal(status, code, message)
 }
 
 export interface VercelBlobPutOptions {

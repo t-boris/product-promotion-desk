@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { DraftInput } from '../../../../shared/api'
 import type { OpportunityCard } from '../../../../shared/types'
-import { call, useAction } from '../../hooks'
 import { Button, ConfirmAction, useMainVariant } from '../../ui'
 import { ApproveCheck } from './ApproveCheck'
-import { fingerprint, hasContent, heldFor, needsCheck, type Approving, type Held } from './approve-check'
+import { hasContent, type Approving } from './approve-check'
 import { approveLabels } from './approve-labels'
-import { PREPARABLE_STATES, isHttpUrl } from './labels'
+import { PREPARABLE_STATES } from './labels'
 import { mainActionOf } from './main-action'
 import { removalWords } from './removal-words'
-import { ResolveUnknown } from './ResolveUnknown'
+import { useApproving } from './use-approving'
 import type { ReviewActions } from './useReviewActions'
+import { NotFoundEarlier, UnknownResult, useSentPage, wasNotFound } from './UnknownResult'
 
 interface Props {
   card: OpportunityCard
@@ -30,109 +30,20 @@ interface Props {
   primaryTestId?: string
 }
 
-/**
- * The buttons of a review card, chosen by the state of the item so the owner only sees what makes sense. The main action is
- * the rightmost; the rare ones (defer, reject) are quiet and sit at the left, away from the approving buttons. In the markup the
- * main actions come first and the rare ones last, so Tab reaches Reject after everything else and never first (BUG-039); the
- * stylesheet puts them at the left. Reject cannot be undone, so it asks first, in its own place.
- */
-export function ReviewButtons({ card, actions, dirty, input, blocked = null, approveBlocked = null, primaryAction = false, extra, primaryTestId }: Props) {
-  const { opportunity: opp } = card
-  const id = opp.id
-  const hasText = hasContent(input, blocked)
-  const main = mainActionOf(opp.state, dirty)
-  const removal = removalWords(opp.kind)
-  // While a form opened on demand is open on the same screen, it owns the filled button (see `OpenFormsScope`).
-  const resting = useMainVariant()
-  const mainVariant = primaryAction && resting === 'primary' ? 'primary' : 'secondary'
-  const { busy } = actions
-  // The main button's identity: its usual test id, or the one the screen gave it (then the usual one stays readable as `data-action`).
-  const mainIds = (action: string): { 'data-testid': string; 'data-action'?: string } => (primaryTestId ? { 'data-testid': primaryTestId, 'data-action': action } : { 'data-testid': action })
-  // A text the owner wrote is read against the rules of an AI draft before it is approved; with findings the panel stands in for the buttons.
-  const [held, setHeld] = useState<Held | null>(null)
-  const panel = heldFor(held, input)
-  const here = useRef<HTMLDivElement>(null)
-  const now = fingerprint(input)
-  // The text on the screen as of the latest render: a check that comes back after the card changed under it is about another text.
-  const latest = useRef(now)
-  useEffect(() => {
-    latest.current = now
-    setHeld((current) => (current !== null && current.fingerprint !== now ? null : current))
-  }, [now])
+/** How the screen's main button looks, and its identity: its usual test id, or the one the screen gave it (then the usual one stays readable as `data-action`). */
+interface MainButton {
+  variant: 'primary' | 'secondary'
+  ids: (action: string) => { 'data-testid': string; 'data-action'?: string }
+}
 
-  const destination = card.lastAction?.destination ?? card.approval?.destination ?? card.discussion?.url ?? null
-  const canOpenPage = isHttpUrl(destination)
-  const [openPage, openingPage] = useAction(async () => {
-    if (destination) await call('accounts.openAddress', { url: destination, channelId: opp.channelId })
-  })
-
-  const itemWord = opp.kind === 'standalone' ? 'post' : 'reply'
-  const recoverableNotFound =
-    main !== 'reconcile' &&
-    opp.state !== 'confirmed' &&
-    card.lastAction?.state === 'failed' &&
-    Boolean(card.lastAction.error?.startsWith('not found on the platform after 10 minutes'))
-
-  if (main === 'reconcile') {
-    return (
-      <div className="review-unknown">
-        <div className="review-actions">
-          <span className="muted small review-actions-note">
-            Looks for the {itemWord} on the platform. It is never sent a second time before the result is known.
-            {openingPage.error ? ` ${openingPage.error}` : ''}
-          </span>
-          <div className="review-actions-main">
-            {canOpenPage && (
-              <Button variant="secondary" onClick={() => void openPage()} disabled={busy || openingPage.busy} data-testid="reconcile-open-page">
-                Open page
-              </Button>
-            )}
-            <Button variant={mainVariant} onClick={() => void actions.reconcile(id)} disabled={busy} {...mainIds('reconcile')}>
-              Check the platform
-            </Button>
-          </div>
-        </div>
-        <ResolveUnknown id={id} actions={actions} />
-      </div>
-    )
-  }
-  if (main === null) {
-    // An item that is out has no decision left; what can still be done with it ("Also post to…") stays.
-    return extra ? (
-      <div className="review-actions" data-testid="review-buttons">
-        <div className="review-actions-main">{extra}</div>
-      </div>
-    ) : null
-  }
-
-  const label = approveLabels(dirty)
-  const goOn = (which: Approving): void => {
-    // What the panel said was about this press; it must not come back if the item returns to review with the same text.
-    setHeld(null)
-    const draft = dirty ? input : undefined
-    void (which === 'approve' ? actions.approve(id, draft) : actions.approveAndSend(id, draft))
-  }
-  const approveWith = async (which: Approving): Promise<void> => {
-    if (!needsCheck(card.draft, dirty)) return goOn(which)
-    const asked = now
-    const outcome = await actions.check(id, dirty ? input : undefined)
-    // The card changed while the text was read (a new draft arrived): neither approve the old text nor show findings about it. The owner presses again.
-    if (latest.current !== asked) return
-    if (outcome.error === null && outcome.findings.length === 0) {
-      setHeld(null)
-      return goOn(which)
-    }
-    setHeld({ which, findings: outcome.findings, error: outcome.error, fingerprint: fingerprint(input) })
-  }
-  const editText = (): void => {
-    const container = here.current?.closest('[data-review-item]')
-    setHeld(null)
-    container?.querySelector<HTMLElement>('textarea.draft-text')?.focus()
-  }
-  const side = (
+/** The rare actions, quiet and apart from the approving ones: put the item off, or reject it. */
+function RareActions({ card, actions }: { card: OpportunityCard; actions: ReviewActions }) {
+  const { id, state, kind } = card.opportunity
+  const removal = removalWords(kind)
+  return (
     <>
-      {opp.state !== 'deferred' && (
-        <Button variant="quiet" onClick={() => void actions.defer(id)} disabled={busy} data-testid="defer">
+      {state !== 'deferred' && (
+        <Button variant="quiet" onClick={() => void actions.defer(id)} disabled={actions.busy} data-testid="defer">
           Defer
         </Button>
       )}
@@ -144,89 +55,146 @@ export function ReviewButtons({ card, actions, dirty, input, blocked = null, app
         question={removal.question}
         confirmLabel={removal.label}
         onConfirm={() => actions.reject(id)}
-        disabled={busy}
+        disabled={actions.busy}
         testId="reject"
         confirmTestId="reject-confirm"
       />
     </>
   )
-  if (panel !== null && main === 'approve') {
+}
+
+/** A draft of a reply by the AI, new or again. */
+function PrepareAction({ card, actions, dirty }: { card: OpportunityCard; actions: ReviewActions; dirty: boolean }) {
+  const id = card.opportunity.id
+  const label = card.draft ? 'Redo with AI' : 'Draft with AI'
+  if (!dirty) {
+    return (
+      <Button variant="secondary" icon="sparkles" onClick={() => void actions.prepare(id)} disabled={actions.busy} data-testid="prepare">
+        {label}
+      </Button>
+    )
+  }
+  // A new draft replaces the form: what the owner typed and has not saved is never dropped without asking (lesson 84).
+  return (
+    <ConfirmAction
+      label={label}
+      icon="sparkles"
+      variant="secondary"
+      question="The new draft replaces what you changed and did not save."
+      confirmLabel="Replace my changes"
+      onConfirm={() => actions.prepare(id)}
+      disabled={actions.busy}
+      testId="prepare"
+      confirmTestId="prepare-confirm"
+    />
+  )
+}
+
+/** The two approving buttons: approve and send at once, or approve only (the main one). */
+function ApproveActions({ dirty, disabled, main, onApprove }: { dirty: boolean; disabled: boolean; main: MainButton; onApprove: (which: Approving) => void }) {
+  const label = approveLabels(dirty)
+  return (
+    <>
+      <Button onClick={() => onApprove('approve_send')} disabled={disabled} data-testid="approve-send">
+        {label.approveAndSend}
+      </Button>
+      <Button variant={main.variant} onClick={() => onApprove('approve')} disabled={disabled} {...main.ids('approve')}>
+        {label.approve}
+      </Button>
+    </>
+  )
+}
+
+/** Whether there is something to save (`hasText`), and why the item cannot be approved as it stands (`stopped`), null when it can. */
+function whyNotApproved({ input, blocked = null, approveBlocked = null }: Props): { hasText: boolean; stopped: string | null } {
+  if (!hasContent(input, blocked)) return { hasText: false, stopped: blocked ?? 'Write the text first.' }
+  return { hasText: true, stopped: approveBlocked }
+}
+
+/** The row of main actions of an item that can still be worked on: save, the AI's draft, and sending or approving, with the reason when approving is off. */
+function DecisionActions({ review, sends, main, onApprove }: { review: Props; /** The item is approved and unchanged: the main action sends it. */ sends: boolean; main: MainButton; onApprove: (which: Approving) => void }) {
+  const { card, actions, dirty, input, extra } = review
+  const { id, state, kind } = card.opportunity
+  const { busy } = actions
+  const { hasText, stopped } = whyNotApproved(review)
+  return (
+    <div className="review-actions-main">
+      {extra}
+      {!sends && stopped !== null && (
+        <span className="muted small" data-testid="approve-reason">
+          {stopped}
+        </span>
+      )}
+      {dirty && (
+        <Button onClick={() => void actions.save(id, input)} disabled={busy || !hasText} data-testid="save-draft">
+          Save draft
+        </Button>
+      )}
+      {PREPARABLE_STATES.includes(state) && kind === 'reply' && <PrepareAction card={card} actions={actions} dirty={dirty} />}
+      {sends ? (
+        <Button variant={main.variant} onClick={() => void actions.send(id)} disabled={busy} {...main.ids('send')}>
+          Send now
+        </Button>
+      ) : (
+        <ApproveActions dirty={dirty} disabled={busy || stopped !== null} main={main} onApprove={onApprove} />
+      )}
+    </div>
+  )
+}
+
+/** An item that is out has no decision left; what can still be done with it ("Also post to…") stays. */
+function NoDecision({ extra }: { extra: ReactNode }) {
+  if (!extra) return null
+  return (
+    <div className="review-actions" data-testid="review-buttons">
+      <div className="review-actions-main">{extra}</div>
+    </div>
+  )
+}
+
+/**
+ * The buttons of a review card, chosen by the state of the item so the owner only sees what makes sense. The main action is
+ * the rightmost; the rare ones (defer, reject) are quiet and sit at the left, away from the approving buttons. In the markup the
+ * main actions come first and the rare ones last, so Tab reaches Reject after everything else and never first (BUG-039); the
+ * stylesheet puts them at the left. Reject cannot be undone, so it asks first, in its own place.
+ */
+export function ReviewButtons(props: Props) {
+  const { card, actions, dirty, input, primaryAction = false, primaryTestId } = props
+  const { id, state } = card.opportunity
+  const { busy } = actions
+  const action = mainActionOf(state, dirty)
+  // While a form opened on demand is open on the same screen, it owns the filled button (see `OpenFormsScope`).
+  const resting = useMainVariant()
+  const main: MainButton = {
+    variant: primaryAction && resting === 'primary' ? 'primary' : 'secondary',
+    ids: (name) => (primaryTestId ? { 'data-testid': primaryTestId, 'data-action': name } : { 'data-testid': name })
+  }
+  const { panel, here, goOn, approveWith, editText } = useApproving({ card, actions, dirty, input })
+  const page = useSentPage(card)
+
+  if (action === 'reconcile') {
+    const check = (
+      <Button variant={main.variant} onClick={() => void actions.reconcile(id)} disabled={busy} {...main.ids('reconcile')}>
+        Check the platform
+      </Button>
+    )
+    return <UnknownResult card={card} actions={actions} page={page} check={check} />
+  }
+  if (action === null) return <NoDecision extra={props.extra} />
+
+  const side = <RareActions card={card} actions={actions} />
+  if (panel !== null && action === 'approve') {
     return (
       <div ref={here}>
-        <ApproveCheck held={panel} onEdit={editText} onApprove={() => goOn(panel.which)} busy={busy} editVariant={mainVariant} side={side} />
+        <ApproveCheck held={panel} onEdit={editText} onApprove={() => goOn(panel.which)} busy={busy} editVariant={main.variant} side={side} />
       </div>
     )
   }
   return (
     <>
-      {recoverableNotFound && (
-        <div className="review-unknown" data-testid="recover-not-found">
-          <div className="review-actions">
-            <span className="muted small review-actions-note">
-              An earlier check did not spot this {itemWord} and returned it to draft. If it is already live on the platform, check it again or mark it published instead of sending a duplicate.
-              {openingPage.error ? ` ${openingPage.error}` : ''}
-            </span>
-            <div className="review-actions-main">
-              {canOpenPage && (
-                <Button variant="secondary" onClick={() => void openPage()} disabled={busy || openingPage.busy} data-testid="reconcile-open-page">
-                  Open page
-                </Button>
-              )}
-              <Button variant="secondary" onClick={() => void actions.reconcile(id)} disabled={busy} data-testid="reconcile">
-                Check the platform
-              </Button>
-            </div>
-          </div>
-          <ResolveUnknown id={id} actions={actions} onlyPublished />
-        </div>
-      )}
+      {wasNotFound(card) && <NotFoundEarlier card={card} actions={actions} page={page} />}
       <div className="review-actions" data-testid="review-buttons" ref={here}>
-        <div className="review-actions-main">
-          {extra}
-          {main === 'approve' && (!hasText || approveBlocked !== null) && (
-            <span className="muted small" data-testid="approve-reason">
-              {!hasText ? (blocked ?? 'Write the text first.') : approveBlocked}
-            </span>
-          )}
-          {dirty && (
-            <Button onClick={() => void actions.save(id, input)} disabled={busy || !hasText} data-testid="save-draft">
-              Save draft
-            </Button>
-          )}
-          {PREPARABLE_STATES.includes(opp.state) && opp.kind === 'reply' &&
-            (dirty ? (
-              // A new draft replaces the form: what the owner typed and has not saved is never dropped without asking (lesson 84).
-              <ConfirmAction
-                label={card.draft ? 'Redo with AI' : 'Draft with AI'}
-                icon="sparkles"
-                variant="secondary"
-                question="The new draft replaces what you changed and did not save."
-                confirmLabel="Replace my changes"
-                onConfirm={() => actions.prepare(id)}
-                disabled={busy}
-                testId="prepare"
-                confirmTestId="prepare-confirm"
-              />
-            ) : (
-              <Button variant="secondary" icon="sparkles" onClick={() => void actions.prepare(id)} disabled={busy} data-testid="prepare">
-                {card.draft ? 'Redo with AI' : 'Draft with AI'}
-              </Button>
-            ))}
-          {main === 'send' ? (
-            <Button variant={mainVariant} onClick={() => void actions.send(id)} disabled={busy} {...mainIds('send')}>
-              Send now
-            </Button>
-          ) : (
-            <>
-              <Button onClick={() => void approveWith('approve_send')} disabled={busy || !hasText || approveBlocked !== null} data-testid="approve-send">
-                {label.approveAndSend}
-              </Button>
-              <Button variant={mainVariant} onClick={() => void approveWith('approve')} disabled={busy || !hasText || approveBlocked !== null} {...mainIds('approve')}>
-                {label.approve}
-              </Button>
-            </>
-          )}
-        </div>
+        <DecisionActions review={props} sends={action === 'send'} main={main} onApprove={(which) => void approveWith(which)} />
         <div className="review-actions-side">{side}</div>
       </div>
     </>

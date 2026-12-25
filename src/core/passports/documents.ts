@@ -1,9 +1,10 @@
 // Documents and images attached to a product. Text-like documents (text, markdown, html, json) are read for the
 // analysis; every other file type, and all images, are attached as materials without being analyzed.
 
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import { ApiError } from '../../shared/api'
+import { readUtf8 } from './file-text'
 import { redactSecrets, secretFileReason } from './redact'
 import { htmlToPageText, truncate } from './text'
 
@@ -71,15 +72,7 @@ export function readDocumentText(path: string): DocumentText | null {
     fd = openSync(real, constants.O_RDONLY)
     const st = fstatSync(fd)
     if (!st.isFile()) return null
-    const length = Math.min(st.size, MAX_DOCUMENT_BYTES)
-    const buffer = Buffer.alloc(length)
-    let offset = 0
-    while (offset < length) {
-      const read = readSync(fd, buffer, offset, length - offset, offset)
-      if (read === 0) break
-      offset += read
-    }
-    let text = buffer.subarray(0, offset).toString('utf8')
+    let text = readUtf8(fd, Math.min(st.size, MAX_DOCUMENT_BYTES))
     if (text.includes('\u0000')) return null
     const ext = extensionOf(path)
     if (ext === 'html' || ext === 'htm') {

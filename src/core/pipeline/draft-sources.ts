@@ -35,6 +35,17 @@ export function sourceHost(address: string): string {
   }
 }
 
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+/** One listed page, or null when it is not a real page with a fact. */
+function readSource(entry: unknown): DraftSource | null {
+  if (!isRecord(entry)) return null
+  const url = sourceAddress(entry.url)
+  const fact = plainText(textOf(entry.fact), MAX_FACT)
+  if (!url || fact === '' || holdsCredential(fact)) return null
+  return { title: plainText(textOf(entry.title), MAX_TITLE) || sourceHost(url), url, fact }
+}
+
 /** What an engine listed as its sources, read strictly: the entries that are real pages with a fact, once each, at most eight. Nothing else survives. */
 export function readSources(raw: unknown): DraftSource[] {
   if (!Array.isArray(raw)) return []
@@ -42,12 +53,10 @@ export function readSources(raw: unknown): DraftSource[] {
   const seen = new Set<string>()
   for (const entry of raw) {
     if (sources.length >= MAX_SOURCES) break
-    if (!isRecord(entry)) continue
-    const url = sourceAddress(entry.url)
-    const fact = plainText(typeof entry.fact === 'string' ? entry.fact : '', MAX_FACT)
-    if (!url || fact === '' || holdsCredential(fact) || seen.has(url)) continue
-    seen.add(url)
-    sources.push({ title: plainText(typeof entry.title === 'string' ? entry.title : '', MAX_TITLE) || sourceHost(url), url, fact })
+    const source = readSource(entry)
+    if (!source || seen.has(source.url)) continue
+    seen.add(source.url)
+    sources.push(source)
   }
   return sources
 }

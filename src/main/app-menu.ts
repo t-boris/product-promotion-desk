@@ -22,123 +22,84 @@ export function leaveComputerLabel(language: UiLanguage = 'en'): string {
   return language === 'ru' ? 'Уйти с этого компьютера…' : 'Leave this computer…'
 }
 
-/**
- * The application menu written for this app (BUG-048), instead of Electron's default one. Pure and free of Electron's runtime so it is
- * tested without it; src/main/index.ts builds and installs it. There is no File menu (Close is under Window, Command+W, because closing the
- * last window keeps the app running) and no Help menu (there is nothing to link to).
- */
-export function appMenuTemplate({ appName, isPackaged, openSettings, language = 'en', leaveComputer }: AppMenuOptions): MenuItemConstructorOptions[] {
-  const leaveItems: MenuItemConstructorOptions[] = leaveComputer ? [{ label: leaveComputerLabel(language), click: () => leaveComputer() }] : []
-  if (language === 'ru') {
-    const developerItems: MenuItemConstructorOptions[] = isPackaged
-      ? []
-      : [
-          { type: 'separator' },
-          { role: 'reload', label: 'Перезагрузить' },
-          { role: 'forceReload', label: 'Принудительно перезагрузить' },
-          { role: 'toggleDevTools', label: 'Инструменты разработчика' }
-        ]
-    return [
-      {
-        label: appName,
-        submenu: [
-          { role: 'about', label: `О ${appName}` },
-          { type: 'separator' },
-          { label: 'Настройки…', accelerator: 'Command+,', click: openSettings },
-          ...leaveItems,
-          { type: 'separator' },
-          { role: 'services', label: 'Службы' },
-          { type: 'separator' },
-          { role: 'hide', label: `Скрыть ${appName}` },
-          { role: 'hideOthers', label: 'Скрыть остальные' },
-          { role: 'unhide', label: 'Показать все' },
-          { type: 'separator' },
-          { role: 'quit', label: `Завершить ${appName}` }
-        ]
-      },
-      {
-        label: 'Правка',
-        submenu: [
-          { role: 'undo', label: 'Отменить' },
-          { role: 'redo', label: 'Повторить' },
-          { type: 'separator' },
-          { role: 'cut', label: 'Вырезать' },
-          { role: 'copy', label: 'Копировать' },
-          { role: 'paste', label: 'Вставить' },
-          { role: 'pasteAndMatchStyle', label: 'Вставить и согласовать стиль' },
-          { role: 'delete', label: 'Удалить' },
-          { role: 'selectAll', label: 'Выбрать всё' }
-        ]
-      },
-      {
-        label: 'Вид',
-        submenu: [
-          { role: 'togglefullscreen', label: 'Полноэкранный режим' },
-          { type: 'separator' },
-          { role: 'resetZoom', label: 'Фактический размер' },
-          { role: 'zoomIn', label: 'Увеличить' },
-          { role: 'zoomOut', label: 'Уменьшить' },
-          ...developerItems
-        ]
-      },
-      {
-        label: 'Окно',
-        role: 'window',
-        submenu: [
-          { role: 'minimize', label: 'Свернуть' },
-          { role: 'zoom', label: 'Изменить размер' },
-          { type: 'separator' },
-          { role: 'close', label: 'Закрыть окно', accelerator: 'Command+W' },
-          { type: 'separator' },
-          { role: 'front', label: 'Все окна на передний план' }
-        ]
-      }
+type Role = MenuItemConstructorOptions['role']
+/** An item of the system: Electron names it in English by itself, in Russian it is given its words. */
+type SystemItem = (role: Role, russian: string, more?: MenuItemConstructorOptions) => MenuItemConstructorOptions
+
+/** A new object every time: Electron keeps the items it is given. */
+const separator = (): MenuItemConstructorOptions => ({ type: 'separator' })
+
+function applicationSubmenu({ appName, openSettings, language, leaveComputer }: AppMenuOptions, item: SystemItem): MenuItemConstructorOptions[] {
+  return [
+    item('about', `О ${appName}`),
+    separator(),
+    { label: language === 'ru' ? 'Настройки…' : 'Settings…', accelerator: 'Command+,', click: openSettings },
+    ...(leaveComputer ? [{ label: leaveComputerLabel(language), click: () => leaveComputer() }] : []),
+    separator(),
+    item('services', 'Службы'),
+    separator(),
+    item('hide', `Скрыть ${appName}`),
+    item('hideOthers', 'Скрыть остальные'),
+    item('unhide', 'Показать все'),
+    separator(),
+    item('quit', `Завершить ${appName}`)
+  ]
+}
+
+function editMenu(language: UiLanguage | undefined, item: SystemItem): MenuItemConstructorOptions {
+  // Electron's own Edit menu: without its roles Command+C and Command+V stop working in the fields.
+  if (language !== 'ru') return { role: 'editMenu' }
+  return {
+    label: 'Правка',
+    submenu: [
+      item('undo', 'Отменить'),
+      item('redo', 'Повторить'),
+      separator(),
+      item('cut', 'Вырезать'),
+      item('copy', 'Копировать'),
+      item('paste', 'Вставить'),
+      item('pasteAndMatchStyle', 'Вставить и согласовать стиль'),
+      item('delete', 'Удалить'),
+      item('selectAll', 'Выбрать всё')
     ]
   }
+}
 
-  const developerItems: MenuItemConstructorOptions[] = isPackaged ? [] : [{ type: 'separator' }, { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }]
+function viewSubmenu(isPackaged: boolean, item: SystemItem): MenuItemConstructorOptions[] {
+  const developerItems = [separator(), item('reload', 'Перезагрузить'), item('forceReload', 'Принудительно перезагрузить'), item('toggleDevTools', 'Инструменты разработчика')]
   return [
-    {
-      label: appName,
-      submenu: [
-        { role: 'about' },
-        { type: 'separator' },
-        { label: 'Settings…', accelerator: 'Command+,', click: openSettings },
-        ...leaveItems,
-        { type: 'separator' },
-        { role: 'services' },
-        { type: 'separator' },
-        { role: 'hide' },
-        { role: 'hideOthers' },
-        { role: 'unhide' },
-        { type: 'separator' },
-        { role: 'quit' }
-      ]
-    },
-    // Electron's own Edit menu: without its roles Command+C and Command+V stop working in the fields.
-    { role: 'editMenu' },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'togglefullscreen' },
-        { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        ...developerItems
-      ]
-    },
-    {
-      label: 'Window',
-      role: 'window',
-      submenu: [
-        { role: 'minimize' },
-        { role: 'zoom' },
-        { type: 'separator' },
-        { role: 'close', accelerator: 'Command+W' },
-        { type: 'separator' },
-        { role: 'front' }
-      ]
-    }
+    item('togglefullscreen', 'Полноэкранный режим'),
+    separator(),
+    item('resetZoom', 'Фактический размер'),
+    item('zoomIn', 'Увеличить'),
+    item('zoomOut', 'Уменьшить'),
+    ...(isPackaged ? [] : developerItems)
+  ]
+}
+
+function windowSubmenu(item: SystemItem): MenuItemConstructorOptions[] {
+  return [
+    item('minimize', 'Свернуть'),
+    item('zoom', 'Изменить размер'),
+    separator(),
+    item('close', 'Закрыть окно', { accelerator: 'Command+W' }),
+    separator(),
+    item('front', 'Все окна на передний план')
+  ]
+}
+
+/**
+ * The application menu written for this app (BUG-048), instead of Electron's default one. Pure and free of Electron's runtime so it is
+ * tested without it; installed-menu.ts builds and installs it. There is no File menu (Close is under Window, Command+W, because closing the
+ * last window keeps the app running) and no Help menu (there is nothing to link to).
+ */
+export function appMenuTemplate(options: AppMenuOptions): MenuItemConstructorOptions[] {
+  const russian = options.language === 'ru'
+  const item: SystemItem = (role, label, more) => ({ role, ...(russian ? { label } : {}), ...more })
+  return [
+    { label: options.appName, submenu: applicationSubmenu(options, item) },
+    editMenu(options.language, item),
+    { label: russian ? 'Вид' : 'View', submenu: viewSubmenu(options.isPackaged, item) },
+    { label: russian ? 'Окно' : 'Window', role: 'window', submenu: windowSubmenu(item) }
   ]
 }

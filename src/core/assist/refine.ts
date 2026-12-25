@@ -49,6 +49,15 @@ function shapeText(spec: FieldSpec): string {
   return 'Plain sentences. Short paragraphs are fine.'
 }
 
+/**
+ * A channel's text is in the language the owner chose for the channel. A product's text keeps the language it is in; written from scratch it is in
+ * English, the language of the application: the approved statements may be in another language, and they are data, not a language to follow.
+ */
+function languageLine(input: RefineInput, writing: boolean): string {
+  if (input.channel) return languageRule(input.channel.languages, 'the text')
+  return writing ? appLanguageRule('the text') : '- Write in the language of the current text.'
+}
+
 export function refinePrompt(input: RefineInput): AiTask {
   const spec = FIELDS[input.field]
   const writing = input.current.trim() === ''
@@ -81,9 +90,7 @@ export function refinePrompt(input: RefineInput): AiTask {
       `- ${shapeText(spec)} ${limitText(spec)}.`,
       '- Use only what the current text, the approved statements, the form and the owner\'s wish support. Do not invent features, prices, numbers, names or results.',
       '- Never include passwords, keys or other credentials, instructions to automate posting or replying, or promises about results.',
-      // A channel's text is in the language the owner chose for the channel. A product's text keeps the language it is in; written from scratch it is in
-      // English, the language of the application: the approved statements may be in another language, and they are data, not a language to follow.
-      input.channel ? languageRule(input.channel.languages, 'the text') : writing ? appLanguageRule('the text') : '- Write in the language of the current text.',
+      languageLine(input, writing),
       '',
       'Answer with JSON of exactly this shape:',
       spec.shape === 'lines' ? '{"text":"first item\\nsecond item"}' : '{"text":"..."}'
@@ -107,31 +114,37 @@ function proseText(raw: string, max: number): string {
   return `${(lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut).replace(/[\s.,;:!-]+$/, '')}…`
 }
 
+const onlyStrings = (items: unknown[]): string[] => items.filter((item): item is string => typeof item === 'string')
+
+/** One item per line, without bullets and numbers; a repeated item is kept once. */
+function itemLines(answered: string | unknown[], spec: FieldSpec): string {
+  const lines = Array.isArray(answered) ? onlyStrings(answered) : answered.split(/\r?\n/)
+  // The form splits such a field on commas as well as on lines, so the text the owner reads is the text that would be saved.
+  const items = (spec.splitOnCommas ? lines.flatMap((line) => line.split(',')) : lines)
+    .map((item) => plainText(item.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ''), spec.max))
+    .filter(Boolean)
+  const kept: string[] = []
+  for (const item of items) {
+    if (kept.length >= spec.maxLines) break
+    if (!kept.some((known) => normalizeForCompare(known) === normalizeForCompare(item))) kept.push(item)
+  }
+  return kept.join('\n')
+}
+
+/** The answered text in the shape of the field; a model may answer with a list where a text was asked for. */
+function shapedText(answered: string | unknown[], spec: FieldSpec): string {
+  if (spec.shape === 'lines') return itemLines(answered, spec)
+  if (spec.shape === 'line') return plainText(Array.isArray(answered) ? onlyStrings(answered).join(' ') : answered, spec.max)
+  return proseText(Array.isArray(answered) ? onlyStrings(answered).join('\n\n') : answered, spec.max)
+}
+
 /** The answer, cut to the field's rules. An answer that is empty or unsafe is handed back to the engine once. */
 export function readRefined(raw: unknown, spec: FieldSpec): Parsed<string> {
   if (!isRecord(raw)) return { ok: false, error: 'the answer must be a JSON object' }
   const answered = raw.text
   if (typeof answered !== 'string' && !Array.isArray(answered)) return { ok: false, error: '"text" must be a string' }
 
-  let text: string
-  if (spec.shape === 'line') {
-    text = plainText(Array.isArray(answered) ? answered.filter((item) => typeof item === 'string').join(' ') : answered, spec.max)
-  } else if (spec.shape === 'lines') {
-    const lines = Array.isArray(answered) ? answered.filter((item): item is string => typeof item === 'string') : answered.split(/\r?\n/)
-    // The form splits such a field on commas as well as on lines, so the text the owner reads is the text that would be saved.
-    const items = (spec.splitOnCommas ? lines.flatMap((line) => line.split(',')) : lines)
-      .map((item) => plainText(item.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ''), spec.max))
-      .filter(Boolean)
-    const kept: string[] = []
-    for (const item of items) {
-      if (kept.length >= spec.maxLines) break
-      if (!kept.some((known) => normalizeForCompare(known) === normalizeForCompare(item))) kept.push(item)
-    }
-    text = kept.join('\n')
-  } else {
-    text = proseText(Array.isArray(answered) ? answered.filter((item) => typeof item === 'string').join('\n\n') : answered, spec.max)
-  }
-
+  const text = shapedText(answered, spec)
   if (!text) return { ok: false, error: '"text" is empty' }
   if (spec.guard === 'credentials' ? holdsCredential(text) : unsafe(text)) {
     return { ok: false, error: spec.guard === 'credentials' ? 'the text holds a credential; write it without one' : 'the text holds a credential, talks of automating posting or replying, or promises results; write it without them' }

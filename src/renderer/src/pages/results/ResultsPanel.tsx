@@ -7,6 +7,18 @@ import { GoalsCard } from './GoalsCard'
 import { MetricsCard } from './MetricsCard'
 import './results.css'
 
+/** "Refresh all" and what it does; there is nothing to press while the product has no channels. */
+function RefreshBar({ busy, empty, onRefresh }: { busy: boolean; empty: boolean; onRefresh: () => void }) {
+  return (
+    <div className="results-bar">
+      <Button onClick={onRefresh} disabled={busy || empty} data-testid="refresh-all">
+        {busy ? 'Refreshing…' : 'Refresh all'}
+      </Button>
+      <Hint>{empty ? 'No channels to refresh yet.' : 'Reads the latest metrics from each channel’s platform.'}</Hint>
+    </div>
+  )
+}
+
 /**
  * Results of one product (DEC-009): its promotion goal and the metrics each of its channels' platforms provide.
  * Nothing about other products is requested or shown. Version 1 does not measure business conversions, and a
@@ -25,12 +37,7 @@ export function ResultsPanel({ productId }: { productId: string }) {
 
   return (
     <div className="results" data-testid="results-panel">
-      <div className="results-bar">
-        <Button onClick={() => void refreshAll()} disabled={all.busy || channels.length === 0} data-testid="refresh-all">
-          {all.busy ? 'Refreshing…' : 'Refresh all'}
-        </Button>
-        <Hint>{channels.length === 0 ? 'No channels to refresh yet.' : 'Reads the latest metrics from each channel’s platform.'}</Hint>
-      </div>
+      <RefreshBar busy={all.busy} empty={channels.length === 0} onRefresh={() => void refreshAll()} />
       <ErrorNote error={results.error ?? all.error} />
       {results.loading && !results.data && <Loading what="Loading results" />}
       {results.data && <GoalsCard goals={results.data.goals} />}

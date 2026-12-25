@@ -38,20 +38,15 @@ export const DEFAULT_PERIODIC: PeriodicOptions = {
   errorLogEveryMs: 10 * MINUTE_MS
 }
 
+type Scan = 'metrics' | 'standing' | 'numbers' | 'audience' | 'digest' | 'mix' | 'weekly' | 'keys' | 'outreach'
+
 export class PeriodicTasks {
   /** Open once uncertain sends were reconciled after launch: until then no scheduled work may start (DEC-003). */
   private reconciled = false
   private reconcileDueMs = 0
   private gateRetryAtMs = 0
-  private metricsScanAtMs = 0
-  private standingScanAtMs = 0
-  private numbersScanAtMs = 0
-  private audienceScanAtMs = 0
-  private digestScanAtMs = 0
-  private mixScanAtMs = 0
-  private weeklyScanAtMs = 0
-  private keysScanAtMs = 0
-  private outreachScanAtMs = 0
+  /** When each kind of due work is looked for again; one never looked for is due at once. */
+  private readonly nextScanMs = new Map<Scan, number>()
   private halted = false
   /** Whether automation was paused at the last tick. */
   private pausedAtTick = false
@@ -59,6 +54,8 @@ export class PeriodicTasks {
   private readonly pending = new Set<Promise<unknown>>()
   private readonly metricsAttemptMs = new Map<string, number>()
   private readonly lastLoggedMs = new Map<string, number>()
+  /** Asked by a long task between its items: pausing automation, or closing the app, ends it before the next one. */
+  private readonly mustStop = (): boolean => this.halted || this.pausedAtTick
 
   constructor(
     private readonly core: Core,
@@ -135,92 +132,96 @@ export class PeriodicTasks {
       if (nowMs >= this.gateRetryAtMs) this.launch('reconcile-startup', () => this.attemptStartupReconcile())
       return
     }
-    // What a platform holds to publish at its time is looked at whether automation runs or not: the pause takes those posts back (DEC-077).
-    const keeper = this.core.services.sending
-    if (keeper) {
-      this.launch('own-schedule', async () => {
-        const handed = await keeper.keepOwnSchedules()
-        if (handed > 0) this.core.log.info('scheduler', `${handed} scheduled post(s) handed to their platform's own schedule`)
-      })
-    }
-    // A key that ends is renewed whether automation runs or not: a pause of weeks must not leave an account without one.
-    const { keys } = this.core.services
-    if (keys && (nowMs >= this.keysScanAtMs || this.keysScanAtMs - nowMs > this.options.keysEveryMs)) {
-      this.keysScanAtMs = nowMs + this.options.keysEveryMs
-      this.launch('api-keys', async () => void (await keys.renewDue()))
-    }
-    // What a closed campaign has to delete is deleted whether automation runs or not, and goes on until every copy was reached (REQ-030).
-    const { outreach } = this.core.services
-    if (outreach && (nowMs >= this.outreachScanAtMs || this.outreachScanAtMs - nowMs > this.options.scanEveryMs)) {
-      this.outreachScanAtMs = nowMs + this.options.scanEveryMs
-      this.launch('outreach-cleanup', () => outreach.cleanUp())
-      if (!paused) this.launch('outreach-mail', async () => void (await outreach.checkDue(() => this.halted || this.pausedAtTick)))
-    }
-    if (!paused) {
-      const { sending, metrics } = this.core.services
-      if (sending) {
-        this.launch('send-due', async () => {
-          const attempted = await sending.sendDuePublications()
-          if (attempted > 0) this.core.log.info('scheduler', `${attempted} scheduled publication(s) attempted`)
-        })
-        if (nowMs >= this.reconcileDueMs) {
-          this.reconcileDueMs = nowMs + this.options.reconcileEveryMs
-          this.launch('reconcile', () => this.reconcilePeriodic(sending))
-        }
-        // A confirmed post is looked at again for a few days: a site may remove it after it was published. Which post is due is decided by its age.
-        if (nowMs >= this.standingScanAtMs) {
-          this.standingScanAtMs = nowMs + this.options.scanEveryMs
-          this.launch('standing', () => this.checkStandings(sending))
-        }
-        // What the site shows under each sent post is read again as the post ages (likes, comments, views).
-        if (nowMs >= this.numbersScanAtMs) {
-          this.numbersScanAtMs = nowMs + this.options.scanEveryMs
-          this.launch('post-numbers', async () => void (await sending.readPostNumbers(() => this.halted || this.pausedAtTick)))
-        }
-      }
-      // Who follows each channel's account and who liked its posts is read once a day per channel, beside the numbers; the readings wait for one another.
-      const { audience } = this.core.services
-      if (audience && nowMs >= this.audienceScanAtMs) {
-        this.audienceScanAtMs = nowMs + this.options.scanEveryMs
-        this.launch('audience', async () => void (await audience.readDue(() => this.halted || this.pausedAtTick)))
-      }
-      // The content mix prepares drafts that are due. Drafts only: it never approves and never sends (DEC-033).
-      const { mix } = this.core.services
-      // A clock set back leaves the next scan far away: a scan due more than one interval ahead is due now.
-      if (mix && (nowMs >= this.mixScanAtMs || this.mixScanAtMs - nowMs > this.options.mixEveryMs)) {
-        this.mixScanAtMs = nowMs + this.options.mixEveryMs
-        this.launch('mix', async () => {
-          // A scan takes as long as the AI takes: pausing automation, or closing the app, ends it before the next channel.
-          const prepared = await mix.runDue(() => this.halted || this.pausedAtTick)
-
-          if (prepared > 0) this.core.log.info('scheduler', `${prepared} draft(s) prepared by the content mix`)
-        })
-      }
-      // The review of the week that ended is prepared once it is due (Monday morning): words and one proposed change, nothing else.
-      const { weekly } = this.core.services
-      if (weekly && (nowMs >= this.weeklyScanAtMs || this.weeklyScanAtMs - nowMs > this.options.scanEveryMs)) {
-        this.weeklyScanAtMs = nowMs + this.options.scanEveryMs
-        this.launch('weekly-review', async () => void (await weekly.prepareDue(() => this.halted || this.pausedAtTick)))
-        const { answers } = this.core.services
-        const { listening } = this.core.services
-        const { visits } = this.core.services
-        if (visits) this.launch('site-visits', async () => void (await visits.readDue(() => this.halted || this.pausedAtTick)))
-        if (listening) this.launch('listening', async () => void (await listening.lookDue(() => this.halted || this.pausedAtTick)))
-        if (answers) this.launch('answer-check', async () => void (await answers.askDue(() => this.halted || this.pausedAtTick)))
-      }
-      if (metrics && nowMs >= this.metricsScanAtMs) {
-        this.metricsScanAtMs = nowMs + this.options.scanEveryMs
-        this.launch('metrics', () => this.refreshDueMetrics(nowMs))
-      }
-    }
+    this.startUnpausable(nowMs, paused)
+    if (!paused) this.startAutomation(nowMs)
     // A digest is a local summary, not work on a platform, so it also arrives while automation is paused.
-    if (nowMs >= this.digestScanAtMs) {
-      this.digestScanAtMs = nowMs + this.options.scanEveryMs
-      try {
-        sendDueDigests(this.core, this.sink)
-      } catch (error) {
-        this.fail('digest', error)
-      }
+    if (this.takeTurn('digest', nowMs, this.options.scanEveryMs)) this.sendDigests()
+  }
+
+  /** Whether it is time to look for this kind of work; when it is, the next look is set one interval ahead. */
+  private takeTurn(scan: Scan, nowMs: number, everyMs: number): boolean {
+    if (nowMs < (this.nextScanMs.get(scan) ?? 0)) return false
+    this.nextScanMs.set(scan, nowMs + everyMs)
+    return true
+  }
+
+  /** The same, for work that must not wait out a clock set back, which leaves the next look far away: one due more than one interval ahead is due now. */
+  private takeTurnOnAnyClock(scan: Scan, nowMs: number, everyMs: number): boolean {
+    if ((this.nextScanMs.get(scan) ?? 0) - nowMs > everyMs) this.nextScanMs.delete(scan)
+    return this.takeTurn(scan, nowMs, everyMs)
+  }
+
+  /** What is looked after whether automation runs or not. */
+  private startUnpausable(nowMs: number, paused: boolean): void {
+    const { sending, keys, outreach } = this.core.services
+    // What a platform holds to publish at its time is looked at whether automation runs or not: the pause takes those posts back (DEC-077).
+    if (sending) this.launch('own-schedule', () => this.keepOwnSchedules(sending))
+    // A key that ends is renewed whether automation runs or not: a pause of weeks must not leave an account without one.
+    if (keys && this.takeTurnOnAnyClock('keys', nowMs, this.options.keysEveryMs)) this.launch('api-keys', () => keys.renewDue())
+    // What a closed campaign has to delete is deleted whether automation runs or not, and goes on until every copy was reached (REQ-030).
+    if (outreach && this.takeTurnOnAnyClock('outreach', nowMs, this.options.scanEveryMs)) {
+      this.launch('outreach-cleanup', () => outreach.cleanUp())
+      if (!paused) this.launch('outreach-mail', () => outreach.checkDue(this.mustStop))
+    }
+  }
+
+  /** What runs only while automation is not paused. */
+  private startAutomation(nowMs: number): void {
+    const { sending, audience, mix, metrics } = this.core.services
+    const { scanEveryMs, mixEveryMs } = this.options
+    if (sending) this.startSending(sending, nowMs)
+    // Who follows each channel's account and who liked its posts is read once a day per channel, beside the numbers; the readings wait for one another.
+    if (audience && this.takeTurn('audience', nowMs, scanEveryMs)) this.launch('audience', () => audience.readDue(this.mustStop))
+    // The content mix prepares drafts that are due. Drafts only: it never approves and never sends (DEC-033).
+    if (mix && this.takeTurnOnAnyClock('mix', nowMs, mixEveryMs)) this.launch('mix', () => this.prepareMix(mix))
+    this.startWeekly(nowMs)
+    if (metrics && this.takeTurn('metrics', nowMs, scanEveryMs)) this.launch('metrics', () => this.refreshDueMetrics(nowMs))
+  }
+
+  /** Sends that are due, and what is asked again about the ones that were made. */
+  private startSending(sending: SendingService, nowMs: number): void {
+    this.launch('send-due', () => this.sendDue(sending))
+    if (nowMs >= this.reconcileDueMs) {
+      this.reconcileDueMs = nowMs + this.options.reconcileEveryMs
+      this.launch('reconcile', () => this.reconcilePeriodic(sending))
+    }
+    // A confirmed post is looked at again for a few days: a site may remove it after it was published. Which post is due is decided by its age.
+    if (this.takeTurn('standing', nowMs, this.options.scanEveryMs)) this.launch('standing', () => this.checkStandings(sending))
+    // What the site shows under each sent post is read again as the post ages (likes, comments, views).
+    if (this.takeTurn('numbers', nowMs, this.options.scanEveryMs)) this.launch('post-numbers', () => sending.readPostNumbers(this.mustStop))
+  }
+
+  /** The weekly review, and the readings that are looked for at the same turn. */
+  private startWeekly(nowMs: number): void {
+    const { weekly, visits, listening, answers } = this.core.services
+    // The review of the week that ended is prepared once it is due (Monday morning): words and one proposed change, nothing else.
+    if (!weekly || !this.takeTurnOnAnyClock('weekly', nowMs, this.options.scanEveryMs)) return
+    this.launch('weekly-review', () => weekly.prepareDue(this.mustStop))
+    if (visits) this.launch('site-visits', () => visits.readDue(this.mustStop))
+    if (listening) this.launch('listening', () => listening.lookDue(this.mustStop))
+    if (answers) this.launch('answer-check', () => answers.askDue(this.mustStop))
+  }
+
+  private async keepOwnSchedules(sending: SendingService): Promise<void> {
+    const handed = await sending.keepOwnSchedules()
+    if (handed > 0) this.core.log.info('scheduler', `${handed} scheduled post(s) handed to their platform's own schedule`)
+  }
+
+  private async sendDue(sending: SendingService): Promise<void> {
+    const attempted = await sending.sendDuePublications()
+    if (attempted > 0) this.core.log.info('scheduler', `${attempted} scheduled publication(s) attempted`)
+  }
+
+  private async prepareMix(mix: NonNullable<Core['services']['mix']>): Promise<void> {
+    const prepared = await mix.runDue(this.mustStop)
+    if (prepared > 0) this.core.log.info('scheduler', `${prepared} draft(s) prepared by the content mix`)
+  }
+
+  private sendDigests(): void {
+    try {
+      sendDueDigests(this.core, this.sink)
+    } catch (error) {
+      this.fail('digest', error)
     }
   }
 
@@ -247,7 +248,7 @@ export class PeriodicTasks {
   }
 
   private async checkStandings(sending: SendingService): Promise<void> {
-    const changes = await sending.checkStandings(() => this.halted || this.pausedAtTick)
+    const changes = await sending.checkStandings(this.mustStop)
     for (const change of changes) {
       const removed = change.to === 'removed'
       this.sink.notify({

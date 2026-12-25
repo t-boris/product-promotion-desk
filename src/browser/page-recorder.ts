@@ -44,6 +44,12 @@ export function sameSite(a: string, b: string): boolean {
   return a !== '' && b !== '' && key(a) === key(b)
 }
 
+type SeenRequest = Omit<PageRequestNote, 'count'>
+
+function isSame(a: SeenRequest, b: SeenRequest): boolean {
+  return a.method === b.method && a.kind === b.kind && a.target === b.target && a.status === b.status && a.error === b.error
+}
+
 export class PageRecorder {
   private readonly requests: PageRequestNote[] = []
   private readonly console: string[] = []
@@ -95,18 +101,23 @@ export class PageRecorder {
     const interesting = FETCH_KINDS.has(kind) && (method !== 'GET' || refused)
     if (!interesting) return
 
-    const target = targetOf(details.url)
-    const last = this.requests[this.requests.length - 1]
-    if (last && last.method === method && last.kind === kind && last.target === target && last.status === status && last.error === error) {
-      last.count += 1
-    } else {
-      this.requests.push({ method, kind, target, status, error, count: 1 })
-      if (this.requests.length > MAX_REQUESTS) this.requests.shift()
-    }
-    if (refused && sameSite(hostOf(details.url), this.pageHost())) this.note(method, kind, target, status, error)
+    const request: SeenRequest = { method, kind, target: targetOf(details.url), status, error }
+    this.remember(request)
+    if (refused && sameSite(hostOf(details.url), this.pageHost())) this.note(request)
   }
 
-  private note(method: string, kind: string, target: string, status: number | null, error: string | null): void {
+  /** The same request over and over is one line with a count. */
+  private remember(request: SeenRequest): void {
+    const last = this.requests[this.requests.length - 1]
+    if (last && isSame(last, request)) {
+      last.count += 1
+      return
+    }
+    this.requests.push({ ...request, count: 1 })
+    if (this.requests.length > MAX_REQUESTS) this.requests.shift()
+  }
+
+  private note({ method, kind, target, status, error }: SeenRequest): void {
     if (this.now() - this.lastNoteAt < this.noteEveryMs) {
       this.suppressed += 1
       return

@@ -44,43 +44,56 @@ export function CapabilityCard({ channel, filled, platform }: { channel: Channel
         Assessing only looks: it reads the channel through this account's own browser and never posts a test message. {unassessed ? 'This channel has not been assessed yet.' : ''}
       </p>
       <ErrorNote error={state.error} />
-      <table className="table cap-table" data-testid="capabilities">
-        <thead>
-          <tr>
-            <th>Ability</th>
-            <th>Status</th>
-            <th>Details</th>
-            <th>Checked</th>
-          </tr>
-        </thead>
-        <tbody>
-          {capabilityRows(platform).map((key) => {
-            const capability = capabilityOf(channel, key)
-            const status = capability?.status ?? 'needs_check'
-            return (
-              <tr key={key} data-testid={`capability-${key}`}>
-                <td>{CAPABILITY_LABEL[key]}</td>
-                <td>
-                  <AbilityStatus status={status} rowKey={key} checkedAt={capability?.checkedAt ?? null} />
-                </td>
-                <td className="cap-detail">{capability?.detail || '—'}</td>
-                <td className="cap-checked">{formatTime(capability?.checkedAt)}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+      <CapabilityTable channel={channel} platform={platform} />
       <div className="note" data-testid="sending-note">
         <strong>Sending is confirmed by real use.</strong> {SENDING_CAPABILITIES.map((k) => CAPABILITY_LABEL[k].toLowerCase()).join(', ')} cannot be tested without publishing something, and this application never publishes test messages to a real community. They show “Needs verification” until the first message you authorize is sent and confirmed on the platform.
       </div>
-      <div className="legend">
-        {LEGEND_ORDER.map((status) => (
-          <div key={status} className="legend-item">
-            <AbilityStatus status={status} />
-            <span className="muted">{CAPABILITY_STATUS_HELP[status]}</span>
-          </div>
-        ))}
-      </div>
+      <StatusLegend />
     </Card>
+  )
+}
+
+/** One row per ability: its state, what was found out, and when. */
+function CapabilityTable({ channel, platform }: { channel: Channel; platform?: PlatformInfo }) {
+  return (
+    <table className="table cap-table" data-testid="capabilities">
+      <thead>
+        <tr>
+          <th>Ability</th>
+          <th>Status</th>
+          <th>Details</th>
+          <th>Checked</th>
+        </tr>
+      </thead>
+      <tbody>
+        {capabilityRows(platform).map((key) => {
+          const capability = capabilityOf(channel, key)
+          const status = capability?.status ?? 'needs_check'
+          return (
+            <tr key={key} data-testid={`capability-${key}`}>
+              <td>{CAPABILITY_LABEL[key]}</td>
+              <td>
+                <AbilityStatus status={status} rowKey={key} checkedAt={capability?.checkedAt ?? null} />
+              </td>
+              <td className="cap-detail">{capability?.detail || '—'}</td>
+              <td className="cap-checked">{formatTime(capability?.checkedAt)}</td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
+function StatusLegend() {
+  return (
+    <div className="legend">
+      {LEGEND_ORDER.map((status) => (
+        <div key={status} className="legend-item">
+          <AbilityStatus status={status} />
+          <span className="muted">{CAPABILITY_STATUS_HELP[status]}</span>
+        </div>
+      ))}
+    </div>
   )
 }

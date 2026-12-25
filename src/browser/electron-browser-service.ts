@@ -1,10 +1,10 @@
-import { jsonOrUndefined, noteProblem } from '../shared/problems'
 import { session as electronSession, type Session, type WebContents } from 'electron'
 import type { Account, PageReport, UiLanguage } from '../shared/types'
 import { ControlledSession } from '../core/browser-session'
 import type { BrowserService, BrowserSession, OwnerPage, PageObserver, TicketVerifier, VisitPage, VisitWindow } from '../core/ports'
 import { ElectronRawPage, type AgentSurface } from './agent-page'
 import { openAgentWindow } from './agent-window'
+import { watchInstagramPublishes } from './instagram-publish-note'
 import { pageReadingScript, type PageReading } from './page-scripts'
 import { PageRecorder } from './page-recorder'
 import { addressOf, forgetReports, saveReport } from './page-report'
@@ -12,6 +12,8 @@ import { isSessionAddress } from '../core/session-address'
 import { cleanUserAgent, normalizeBrowserUrl, persistentPartition, siteOrigins, visitPartition } from './targets'
 import { UserBrowserWindow } from './user-window'
 import { ElectronVisitPage } from './visit-page'
+
+export { describeInstagramPublishRequest } from './instagram-publish-note'
 
 /** Size of the hidden agent window: sites lay out and test visibility against a real viewport, not 0 x 0. */
 const AGENT_VIEWPORT = { width: 1280, height: 900 }
@@ -34,75 +36,16 @@ interface RequestDetails {
   method: string
   resourceType?: string
   webContentsId?: number
-  uploadData?: { bytes?: Buffer }[]
-}
-
-/**
- * Extracts purely structural Instagram publish metadata (path, optional GraphQL friendly name, and numeric caption
- * character length — NEVER the caption text or any token/cookie) from a POST body so we can distinguish client-side
- * empty captions from server-side caption stripping.
- */
-export function describeInstagramPublishRequest(url: string, method: string, uploadData?: { bytes?: Buffer }[]): string | null {
-  if (method.toUpperCase() !== 'POST') return null
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return null
-  }
-  const host = parsed.hostname.toLowerCase()
-  if (host !== 'instagram.com' && !host.endsWith('.instagram.com')) return null
-  const path = parsed.pathname
-  const isConfigure = /\/api\/v1\/(?:media\/configure|web\/create)\b/i.test(path)
-  const isGraphql = /^\/(?:api\/)?graphql\b/i.test(path)
-  if (!isConfigure && !isGraphql) return null
-
-  const raw = (uploadData ?? [])
-    .map((part) => (part.bytes ? part.bytes.toString('utf8') : ''))
-    .join('')
-    .slice(0, 65_536)
-
-  const findCaptionLen = (obj: unknown, depth = 0): number | null => {
-    if (depth > 8 || obj === null || typeof obj !== 'object') return null
-    if (Array.isArray(obj)) {
-      for (const item of obj) {
-        const hit = findCaptionLen(item, depth + 1)
-        if (hit !== null) return hit
-      }
-      return null
-    }
-    const rec = obj as Record<string, unknown>
-    for (const key of ['caption', 'caption_text']) {
-      if (typeof rec[key] === 'string') return rec[key].length
-    }
-    for (const val of Object.values(rec)) {
-      const hit = findCaptionLen(val, depth + 1)
-      if (hit !== null) return hit
-    }
-    return null
-  }
-
-  let friendly: string | null = null
-  let captionLen: number | null = null
-  const trimmed = raw.trim()
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    captionLen = findCaptionLen(jsonOrUndefined(trimmed))
-  }
-  if (captionLen === null && trimmed.length > 0) {
-    const params = new URLSearchParams(trimmed)
-    friendly = params.get('fb_api_req_friendly_name')
-    const direct = params.get('caption') ?? params.get('caption_text')
-    captionLen = direct !== null ? direct.length : findCaptionLen(jsonOrUndefined(params.get('variables') ?? ''))
-  }
-  if (isGraphql && captionLen === null && (!friendly || !/(?:create|publish|configure|share|upload|media)/i.test(friendly))) {
-    return null
-  }
-  const safeFriendly = friendly ? ` friendly=${friendly.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)}` : ''
-  return `POST ${host}${path}${safeFriendly} captionLen=${captionLen === null ? 'missing' : captionLen}`
 }
 
 /** The kinds of request an owner's window makes in the background that can sign an account out or in (a fetch, a form post, a beacon). */
 const BACKGROUND_KINDS = new Set(['xhr', 'ping', 'other', 'subFrame'])
+
+/** What can be read on the page; empty where the page did not answer. */
+async function readPage(contents: WebContents): Promise<PageReading> {
+  const reading = (await contents.executeJavaScript(pageReadingScript()).catch(() => null)) as PageReading | null
+  return { title: reading?.title ?? '', alerts: reading?.alerts ?? [], text: reading?.text ?? '' }
+}
 
 /**
  * Electron implementation of the browser service (REQ-002, REQ-004, DEC-038).
@@ -280,19 +223,20 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     const page = entry ? this.livePage(entry) : null
     if (!entry || !page) return null
     const { contents, where } = page
-    const reading = (await contents.executeJavaScript(pageReadingScript()).catch(() => null)) as PageReading | null
+    const reading = await readPage(contents)
     const image = await contents.capturePage().catch(() => null)
-    const png = image && !image.isEmpty() ? image.toPNG() : null
+    const drawn = image && !image.isEmpty() ? image : null
+    const png = drawn ? drawn.toPNG() : null
     const report: PageReport = {
       takenAt: new Date().toISOString(),
       where,
       address: addressOf(contents.getURL()),
-      title: reading?.title ?? '',
-      alerts: reading?.alerts ?? [],
-      text: reading?.text ?? '',
+      title: reading.title,
+      alerts: reading.alerts,
+      text: reading.text,
       requests: entry.recorder.recentRequests(),
       consoleErrors: entry.recorder.consoleErrors(),
-      screenshot: png && image ? image.resize({ width: Math.min(image.getSize().width, 1000) }).toDataURL() : null,
+      screenshot: drawn ? drawn.resize({ width: Math.min(drawn.getSize().width, 1000) }).toDataURL() : null,
       savedAs: null
     }
     if (this.options.diagnosticsDir) report.savedAs = await saveReport(this.options.diagnosticsDir, account.id, report, png)
@@ -417,23 +361,10 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
     // Also a notification (it cannot change a request): what the owner's windows ask the site for in the background, so a sign-out or an
     // account switch that is a request and not a page is seen as well (DEC-038). The AI's own page is not listened to.
     ses.webRequest.onSendHeaders((details: RequestDetails) => this.ownerRequest(partition, details))
-    // Read-only structural diagnostics for Instagram publish POSTs (only numeric captionLen, never user text).
-    if (typeof ses.webRequest.onBeforeRequest === 'function') {
-      ses.webRequest.onBeforeRequest(
-        { urls: ['https://*.instagram.com/api/v1/media/configure/*', 'https://*.instagram.com/api/v1/web/create/*', 'https://*.instagram.com/api/graphql*', 'https://*.instagram.com/graphql*'] },
-        (details: RequestDetails, callback: (resp: Record<string, unknown>) => void) => {
-          try {
-            const note = describeInstagramPublishRequest(details.url, details.method, details.uploadData)
-            const accountId = note ? this.accountIdForPartition(partition) : null
-            if (note && accountId) this.onPageNote?.(accountId, note)
-          } catch (error) {
-            // Never block or interfere with network requests.
-            noteProblem('browser', 'A publish request of Instagram could not be described', error)
-          }
-          callback({})
-        }
-      )
-    }
+    watchInstagramPublishes(ses, (note) => {
+      const accountId = this.accountIdForPartition(partition)
+      if (accountId) this.onPageNote?.(accountId, note)
+    })
   }
 
   private accountIdForPartition(partition: string): string | null {

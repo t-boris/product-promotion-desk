@@ -11,6 +11,9 @@ import { SiteVisits } from './site-visits'
 type Row = Record<string, unknown>
 const mapTarget = (r: Row): GoalTarget => ({ goalId: r.goal_id as string, measure: r.measure as GoalMeasure, number: r.number as number, by: r.by_day as string, since: r.since_at as string })
 
+/** What the owner wants to reach: what is counted, how many and by which day. */
+type WantedTarget = Pick<GoalTarget, 'measure' | 'number' | 'by'>
+
 export class GoalTargets {
   constructor(private readonly core: Core) {}
 
@@ -80,30 +83,39 @@ export class GoalTargets {
   }
 
   /** Sets, changes or (with `target: null`) removes a goal's number and date. A changed measure starts the count over; a changed number or day does not. */
-  async set(args: { productId: Id; goalId: Id; target: { measure: GoalMeasure; number: number; by: string } | null }): Promise<GoalProgress[]> {
+  async set(args: { productId: Id; goalId: Id; target: WantedTarget | null }): Promise<GoalProgress[]> {
     const product = found(() => this.core.repos.product(requireText(args.productId, 'The product')), 'The product')
     const goalId = requireText(args.goalId, 'The goal')
     if (!product.goals.some((g) => g.id === goalId)) throw new ApiError('not_found', 'That goal is not kept any more.')
     if (args.target === null) {
       this.core.db.prepare('DELETE FROM goal_targets WHERE goal_id = ?').run(goalId)
     } else {
-      const { measure, number, by } = args.target
-      if (!GOAL_MEASURES.includes(measure)) throw new ApiError('invalid_input', 'Choose what to count.')
-      if (measure === 'visits' && !new SiteVisits(this.core).view({ productId: product.id }).canRead) throw new ApiError('invalid_state', 'Visitors of the site can be a goal only when the product has analytics the application reads. Connect it first.')
-      if (!Number.isInteger(number) || number < 1 || number > MAX_GOAL_NUMBER) throw new ApiError('invalid_input', 'The number must be a whole number, 1 or more.')
-      if (typeof by !== 'string' || !isDay(by)) throw new ApiError('invalid_input', 'Choose the day it is due by.')
-      const now = this.core.clock.now()
-      if (endOfDay(by) <= now.getTime()) throw new ApiError('invalid_input', 'The day must be today or later.')
-      const kept = this.core.db.prepare('SELECT measure, since_at FROM goal_targets WHERE goal_id = ?').get(goalId) as { measure: string; since_at: string } | undefined
-      const since = kept && kept.measure === measure ? kept.since_at : now.toISOString()
-      this.core.db
-        .prepare(
-          `INSERT INTO goal_targets (goal_id, product_id, measure, number, by_day, since_at) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(goal_id) DO UPDATE SET measure = excluded.measure, number = excluded.number, by_day = excluded.by_day, since_at = excluded.since_at`
-        )
-        .run(goalId, product.id, measure, number, by, since)
+      this.keep(product.id, goalId, args.target)
     }
     this.core.events.changed('products')
     return this.progress({ productId: product.id })
+  }
+
+  private keep(productId: Id, goalId: Id, target: WantedTarget): void {
+    this.requireCountable(productId, target)
+    const { measure, number, by } = target
+    const now = this.core.clock.now()
+    if (endOfDay(by) <= now.getTime()) throw new ApiError('invalid_input', 'The day must be today or later.')
+    const kept = this.core.db.prepare('SELECT measure, since_at FROM goal_targets WHERE goal_id = ?').get(goalId) as { measure: string; since_at: string } | undefined
+    const since = kept && kept.measure === measure ? kept.since_at : now.toISOString()
+    this.core.db
+      .prepare(
+        `INSERT INTO goal_targets (goal_id, product_id, measure, number, by_day, since_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(goal_id) DO UPDATE SET measure = excluded.measure, number = excluded.number, by_day = excluded.by_day, since_at = excluded.since_at`
+      )
+      .run(goalId, productId, measure, number, by, since)
+  }
+
+  /** Refuses a target the application cannot count: an unknown measure, visitors it has no way to read, a number or a day that is none. */
+  private requireCountable(productId: Id, { measure, number, by }: WantedTarget): void {
+    if (!GOAL_MEASURES.includes(measure)) throw new ApiError('invalid_input', 'Choose what to count.')
+    if (measure === 'visits' && !new SiteVisits(this.core).view({ productId }).canRead) throw new ApiError('invalid_state', 'Visitors of the site can be a goal only when the product has analytics the application reads. Connect it first.')
+    if (!Number.isInteger(number) || number < 1 || number > MAX_GOAL_NUMBER) throw new ApiError('invalid_input', 'The number must be a whole number, 1 or more.')
+    if (typeof by !== 'string' || !isDay(by)) throw new ApiError('invalid_input', 'Choose the day it is due by.')
   }
 }

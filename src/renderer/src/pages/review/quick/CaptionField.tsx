@@ -1,6 +1,22 @@
 import { useId, type ReactNode } from 'react'
 import { captionCounter } from './limits'
 
+/** The count under the caption, and whose limit it is counted against. */
+function CaptionCount({ id, counter }: { id: string; counter: ReturnType<typeof captionCounter> }) {
+  return (
+    <div className="quick-caption-foot">
+      <span id={id} className={`quick-counter${counter.over ? ' over' : ''}`} data-testid="quick-counter" data-over={counter.over}>
+        {counter.label}
+      </span>
+      {counter.whose && (
+        <span className="muted small" data-testid="quick-counter-whose">
+          {counter.whose}
+        </span>
+      )}
+    </div>
+  )
+}
+
 /**
  * The caption of a quick post: one text field, and under it the count against the tightest limit of the channels chosen, shown while typing and
  * said in words once it is passed. `extras` is the place beside the label for the AI's help with the caption (REQ-004): the composer gives it the
@@ -46,16 +62,7 @@ export function CaptionField({
         onChange={(e) => onChange(e.target.value)}
         data-testid="quick-caption"
       />
-      <div className="quick-caption-foot">
-        <span id={counterId} className={`quick-counter${counter.over ? ' over' : ''}`} data-testid="quick-counter" data-over={counter.over}>
-          {counter.label}
-        </span>
-        {counter.whose && (
-          <span className="muted small" data-testid="quick-counter-whose">
-            {counter.whose}
-          </span>
-        )}
-      </div>
+      <CaptionCount id={counterId} counter={counter} />
     </div>
   )
 }

@@ -22,6 +22,43 @@ const MAX_API_KEY = 4096
 /** How long a sign-in waits for the owner in the platform's window. */
 const SIGN_IN_WAIT_MS = 10 * 60_000
 const CLIPBOARD_CLEAR_MS = 30_000
+const MAX_KEY_ID = 128
+const DAY_MS = 24 * 3_600_000
+
+/** A connector whose platform is connected by a sign-in in its own window. */
+type SignInConnector = Connector & Required<Pick<Connector, 'api' | 'signInUrl' | 'keyFromSignIn'>>
+
+const connectsBySignIn = (connector: Connector | undefined): connector is SignInConnector => Boolean(connector?.api?.signIn && connector.signInUrl && connector.keyFromSignIn)
+
+const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+
+/** The id of the owner's application at the platform is one word. */
+const looksLikeKeyId = (keyId: string): boolean => keyId !== '' && keyId.length <= MAX_KEY_ID && !/\s/.test(keyId)
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+function requireKey(api: ApiAccess, pasted: unknown): string {
+  const key = trimmed(pasted)
+  if (key === '') throw new ApiError('invalid_input', `The ${keyNameOf(api)} is required.`)
+  if (key.length > MAX_API_KEY || !api.keyLooksValid(key)) throw new ApiError('invalid_input', `This does not look like ${aKeyNameOf(api)}. Copy it whole from where the platform shows it.`)
+  return key
+}
+
+/** The id that goes with the key, or null for a platform that has none. */
+function requireKeyId(api: ApiAccess, pasted: unknown): string | null {
+  if (!api.keyId) return null
+  const keyId = trimmed(pasted)
+  if (!looksLikeKeyId(keyId)) throw new ApiError('invalid_input', `The ${api.keyId.label.toLowerCase()} is required: it is one word, shown beside the ${keyNameOf(api)}.`)
+  return keyId
+}
+
+/** The code the platform sent back with the browser; without one it did not allow the application, and says why. */
+function codeOf(answer: URLSearchParams): string {
+  const code = answer.get('code')
+  if (code) return code
+  const said = answer.get('error_description') ?? answer.get('error') ?? 'it sent no code back'
+  throw new Error(`The platform did not allow it (${said.slice(0, 200)}). Nothing was saved.`)
+}
 
 export class VaultService {
   constructor(
@@ -99,29 +136,36 @@ export class VaultService {
    */
   async saveApiKey(args: { accountId: string; key: string; secret?: string; keyId?: string }): Promise<Account> {
     const account = this.accounts.account(args.accountId)
-    const connector = account.access === 'api' ? this.core.connectors.list().find((c) => c.api !== undefined && c.platform === account.platform) : undefined
+    const connector = this.apiConnector(account)
     const api = connector?.api
     if (!connector || !api) throw new ApiError('invalid_input', `${account.label} works in its browser: it has no API key to save.`)
     if (api.signIn) throw new ApiError('invalid_input', `${account.label} is connected by a sign-in, not by a pasted key: press “${api.signIn.label}” on its page.`)
-    const key = typeof args.key === 'string' ? args.key.trim() : ''
-    if (key === '') throw new ApiError('invalid_input', `The ${keyNameOf(api)} is required.`)
-    if (key.length > MAX_API_KEY || !api.keyLooksValid(key)) throw new ApiError('invalid_input', `This does not look like ${aKeyNameOf(api)}. Copy it whole from where the platform shows it.`)
-    const keyId = api.keyId && typeof args.keyId === 'string' ? args.keyId.trim() : ''
-    if (api.keyId && (keyId === '' || keyId.length > 128 || /\s/.test(keyId))) throw new ApiError('invalid_input', `The ${api.keyId.label.toLowerCase()} is required: it is one word, shown beside the ${keyNameOf(api)}.`)
+    const key = requireKey(api, args.key)
+    const keyId = requireKeyId(api, args.keyId)
     await this.requireAvailable()
-    // A platform whose keys end is asked how long this one lasts, and for a longer one when the owner gave the secret that makes it. The secret is used here and kept nowhere.
-    const secret = api.onceSecret && typeof args.secret === 'string' && args.secret.trim() !== '' ? args.secret.trim() : null
-    let kept: KeptKey = { key, expiresAt: null }
+    // The secret is used here and kept nowhere.
+    const secret = api.onceSecret ? trimmed(args.secret) || null : null
+    return this.keep(account, connector, api, await this.keyWithItsEnd(connector, api, { key, secret, keyId }))
+  }
+
+  /** The connector that works with the account through its platform's API; undefined for an account that works in its browser. */
+  private apiConnector(account: Account): Connector | undefined {
+    return account.access === 'api' ? this.core.connectors.list().find((c) => c.api !== undefined && c.platform === account.platform) : undefined
+  }
+
+  /** The key to keep and when it ends. A platform whose keys end is asked how long this one lasts, and for a longer one when the owner gave the secret that makes it. */
+  private async keyWithItsEnd(connector: Connector, api: ApiAccess, pasted: { key: string; secret: string | null; keyId: string | null }): Promise<KeptKey> {
+    let kept: KeptKey = { key: pasted.key, expiresAt: null }
     if (connector.keyToKeep) {
       try {
-        kept = await connector.keyToKeep(this.core.http, { key, secret, keyId: api.keyId ? keyId : null }, this.core.clock.now())
+        kept = await connector.keyToKeep(this.core.http, pasted, this.core.clock.now())
       } catch (error) {
-        throw new ApiError('invalid_input', error instanceof Error ? error.message : String(error))
+        throw new ApiError('invalid_input', reasonOf(error))
       }
     }
+    if (kept.expiresAt !== null || !api.keyDays) return kept
     // A key the platform never renews and whose end it does not tell: counted from now, the day it was saved (it is made minutes before).
-    if (kept.expiresAt === null && api.keyDays) kept = { key: kept.key, expiresAt: new Date(this.core.clock.now().getTime() + api.keyDays * 24 * 3_600_000).toISOString() }
-    return this.keep(account, connector, api, kept)
+    return { key: kept.key, expiresAt: new Date(this.core.clock.now().getTime() + api.keyDays * DAY_MS).toISOString() }
   }
 
   /** Puts the key of an API account into the vault, remembers its times, and checks it with the platform at once. */
@@ -147,12 +191,11 @@ export class VaultService {
    */
   async signIn(args: { accountId: string; keyId: string }): Promise<Account> {
     const account = this.accounts.account(args.accountId)
-    const connector = account.access === 'api' ? this.core.connectors.list().find((c) => c.api !== undefined && c.platform === account.platform) : undefined
-    const api = connector?.api
-    if (!connector || !api?.signIn || !connector.signInUrl || !connector.keyFromSignIn) throw new ApiError('invalid_input', `${account.label} is not connected by a sign-in.`)
-    const keyId = typeof args.keyId === 'string' ? args.keyId.trim() : ''
-    const idName = api.keyId?.label ?? 'id of the app'
-    if (keyId === '' || keyId.length > 128 || /\s/.test(keyId)) throw new ApiError('invalid_input', `The ${idName} is required: it is one word, copied from the platform.`)
+    const connector = this.apiConnector(account)
+    if (!connectsBySignIn(connector)) throw new ApiError('invalid_input', `${account.label} is not connected by a sign-in.`)
+    const { api } = connector
+    const keyId = trimmed(args.keyId)
+    if (!looksLikeKeyId(keyId)) throw new ApiError('invalid_input', `The ${api.keyId?.label ?? 'id of the app'} is required: it is one word, copied from the platform.`)
     await this.requireAvailable()
     if (this.signIns.has(account.id)) throw new ApiError('invalid_state', `A sign-in of ${account.label} is going on already: allow the application in the browser window, or stop waiting first.`)
     const state = randomBytes(24).toString('base64url')
@@ -162,23 +205,19 @@ export class VaultService {
     try {
       wait = await this.core.signInListener.listen(state, SIGN_IN_WAIT_MS)
     } catch (error) {
-      throw new ApiError('sign_in_failed', error instanceof Error ? error.message : String(error))
+      throw new ApiError('sign_in_failed', reasonOf(error))
     }
     this.signIns.set(account.id, wait)
     try {
       await this.accounts.openBrowser({ accountId: account.id, url: connector.signInUrl({ keyId, redirectUri: wait.redirectUri, state, challenge }) })
       this.core.log.info('accounts', `The sign-in of ${account.label} was started: the platform's page is open in the account's browser, and the application waits for you to allow it there.`)
       const answer = await wait.answer
-      const code = answer.get('code')
-      if (!code) {
-        const said = answer.get('error_description') ?? answer.get('error') ?? 'it sent no code back'
-        throw new Error(`The platform did not allow it (${said.slice(0, 200)}). Nothing was saved.`)
-      }
+      const code = codeOf(answer)
       const kept = await connector.keyFromSignIn(this.core.http, { keyId, redirectUri: wait.redirectUri, code, verifier }, this.core.clock.now())
       return await this.keep(account, connector, api, kept)
     } catch (error) {
       if (error instanceof ApiError) throw error
-      throw new ApiError('sign_in_failed', error instanceof Error ? error.message : String(error))
+      throw new ApiError('sign_in_failed', reasonOf(error))
     } finally {
       wait.stop()
       this.signIns.delete(account.id)

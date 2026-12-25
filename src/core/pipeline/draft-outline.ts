@@ -8,7 +8,8 @@ import { readyEngine } from '../assist/gate'
 import { askWithRepair, fence, holdsCredential, isRecord, type Parsed } from '../assist/kit'
 import type { Core } from '../core'
 import { AiError, type AiTask } from '../ports'
-import { addressesIn } from './draft-translate'
+import { assertReadWhole, draftFormOf, MAX_FORM_TEXT } from './draft-form'
+import { addressesOnlyIn } from './draft-translate'
 
 export const OUTLINE_KINDS = ['carousel', 'video'] as const
 export type OutlineKind = (typeof OUTLINE_KINDS)[number]
@@ -20,8 +21,6 @@ export interface OutlinePart {
   say: string
 }
 
-const MAX_TEXT = 20_000
-const MAX_TITLE = 300
 const MIN_PARTS = 3
 const MAX_PARTS = 10
 const MAX_SHOW = 200
@@ -55,31 +54,37 @@ export function outlinePrompt(form: { title: string; text: string }, kind: Outli
   return { label: 'draft.outline', title: kind === 'carousel' ? 'Cutting the post into slides' : 'Cutting the post into shots', prompt, timeoutMs: TIMEOUT_MS }
 }
 
+/** A text of an answer on one line, without spaces around it. */
+const onOneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
 export function readOutline(raw: unknown, form: { title: string; text: string }): Parsed<OutlinePart[]> {
   if (!isRecord(raw) || !Array.isArray(raw.parts)) return { ok: false, error: 'The answer must be a JSON object with "parts".' }
   const parts: OutlinePart[] = []
   for (const item of raw.parts) {
-    if (!isRecord(item) || typeof item.show !== 'string' || typeof item.say !== 'string') return { ok: false, error: 'Each part needs "show" and "say" as text.' }
-    const show = item.show.replace(/\s+/g, ' ').trim()
-    const say = item.say.replace(/\s+/g, ' ').trim()
-    if (show === '') return { ok: false, error: '"show" must not be empty.' }
-    if (show.length > MAX_SHOW || say.length > MAX_SAY) return { ok: false, error: `Keep "show" within ${MAX_SHOW} characters and "say" within ${MAX_SAY}.` }
-    parts.push({ show, say })
+    const part = readPart(item)
+    if (!part.ok) return part
+    parts.push(part.value)
   }
   if (parts.length < MIN_PARTS || parts.length > MAX_PARTS) return { ok: false, error: `Give ${MIN_PARTS} to ${MAX_PARTS} parts.` }
-  const known = addressesIn(`${form.title}\n${form.text}`)
-  const added = addressesIn(parts.map((p) => `${p.show}\n${p.say}`).join('\n')).filter((url) => !known.includes(url))
+  const added = addressesOnlyIn(parts.map((p) => `${p.show}\n${p.say}`).join('\n'), `${form.title}\n${form.text}`)
   if (added.length > 0) return { ok: false, error: `Add no web address. Not in the post: ${added.slice(0, 3).join(', ')}` }
   return { ok: true, value: parts }
 }
 
+function readPart(item: unknown): Parsed<OutlinePart> {
+  if (!isRecord(item) || typeof item.show !== 'string' || typeof item.say !== 'string') return { ok: false, error: 'Each part needs "show" and "say" as text.' }
+  const show = onOneLine(item.show)
+  const say = onOneLine(item.say)
+  if (show === '') return { ok: false, error: '"show" must not be empty.' }
+  if (show.length > MAX_SHOW || say.length > MAX_SAY) return { ok: false, error: `Keep "show" within ${MAX_SHOW} characters and "say" within ${MAX_SAY}.` }
+  return { ok: true, value: { show, say } }
+}
+
 export async function outlineDraft(core: Core, args: { form: { title: string; text: string }; kind: OutlineKind }): Promise<{ kind: OutlineKind; parts: OutlinePart[] }> {
-  const form = args.form as unknown
-  if (!isRecord(form) || typeof form.title !== 'string' || typeof form.text !== 'string') throw new ApiError('invalid_input', 'The draft is missing its title and text.')
+  const input = draftFormOf(args.form)
   if (!OUTLINE_KINDS.includes(args.kind)) throw new ApiError('invalid_input', 'Choose a carousel or a video.')
-  const input = { title: form.title, text: form.text }
   if (input.text.trim() === '') throw new ApiError('invalid_input', 'Write the post first: the plan is cut from its text.')
-  if (input.text.length > MAX_TEXT || input.title.length > MAX_TITLE) throw new ApiError('invalid_input', `The draft is too long for the AI to read whole (the text up to ${MAX_TEXT} characters, the title up to ${MAX_TITLE}).`)
+  assertReadWhole(input)
   const engine = await readyEngine(core)
   try {
     return { kind: args.kind, parts: await askWithRepair(engine, outlinePrompt(input, args.kind), (raw) => readOutline(raw, input), {}) }
@@ -120,20 +125,30 @@ export function readSlides(raw: unknown, caption: string): Parsed<CardSlide[]> {
   if (raw.slides.length < CAROUSEL_MIN_SLIDES || raw.slides.length > CAROUSEL_MAX_SLIDES) return { ok: false, error: `Give ${CAROUSEL_MIN_SLIDES} to ${CAROUSEL_MAX_SLIDES} slides.` }
   const slides: CardSlide[] = []
   for (const item of raw.slides) {
-    if (!isRecord(item) || typeof item.headline !== 'string' || (item.text !== undefined && typeof item.text !== 'string')) return { ok: false, error: 'Each slide needs "headline" and "text" as text.' }
-    const headline = item.headline.replace(/\s+/g, ' ').trim()
-    const text = (item.text ?? '').replace(/\s+/g, ' ').trim()
-    if (headline === '') return { ok: false, error: '"headline" must not be empty.' }
-    if (characterCount(headline) > SLIDE_HEADLINE_MAX || characterCount(text) > SLIDE_TEXT_MAX) return { ok: false, error: `Keep "headline" within ${SLIDE_HEADLINE_MAX} characters and "text" within ${SLIDE_TEXT_MAX}.` }
-    if (SLIDE_MARKS.test(headline) || SLIDE_MARKS.test(text)) return { ok: false, error: 'A slide is plain words: no Markdown or HTML marks.' }
-    slides.push({ headline, text })
+    const slide = readSlide(item)
+    if (!slide.ok) return slide
+    slides.push(slide.value)
   }
   const words = slides.map((slide) => `${slide.headline}\n${slide.text}`).join('\n')
   if (holdsCredential(words)) return { ok: false, error: 'A slide holds a credential; write it without one.' }
-  const known = addressesIn(caption)
-  const added = addressesIn(words).filter((url) => !known.includes(url))
+  const added = addressesOnlyIn(words, caption)
   if (added.length > 0) return { ok: false, error: `Add no web address. Not in the caption: ${added.slice(0, 3).join(', ')}` }
   return { ok: true, value: slides }
+}
+
+function readSlide(item: unknown): Parsed<CardSlide> {
+  if (!isRecord(item) || typeof item.headline !== 'string' || (item.text !== undefined && typeof item.text !== 'string')) return { ok: false, error: 'Each slide needs "headline" and "text" as text.' }
+  const slide: CardSlide = { headline: onOneLine(item.headline), text: onOneLine(item.text ?? '') }
+  const problem = slideProblem(slide)
+  return problem === null ? { ok: true, value: slide } : { ok: false, error: problem }
+}
+
+/** Why the application cannot draw this slide, or null when it can. */
+function slideProblem({ headline, text }: CardSlide): string | null {
+  if (headline === '') return '"headline" must not be empty.'
+  if (characterCount(headline) > SLIDE_HEADLINE_MAX || characterCount(text) > SLIDE_TEXT_MAX) return `Keep "headline" within ${SLIDE_HEADLINE_MAX} characters and "text" within ${SLIDE_TEXT_MAX}.`
+  if (SLIDE_MARKS.test(headline) || SLIDE_MARKS.test(text)) return 'A slide is plain words: no Markdown or HTML marks.'
+  return null
 }
 
 /** The marks a Markdown renderer would act on: on a picture they would be drawn as they are. */
@@ -144,7 +159,7 @@ export async function slidesOfCaption(core: Core, args: { caption: string }): Pr
   const caption = (args as { caption?: unknown } | null)?.caption
   if (typeof caption !== 'string') throw new ApiError('invalid_input', 'The caption is missing.')
   if (caption.trim() === '') throw new ApiError('invalid_input', 'Write the caption first: the slides are cut from it.')
-  if (caption.length > MAX_TEXT) throw new ApiError('invalid_input', `The caption is too long for the AI to read whole (up to ${MAX_TEXT} characters).`)
+  if (caption.length > MAX_FORM_TEXT) throw new ApiError('invalid_input', `The caption is too long for the AI to read whole (up to ${MAX_FORM_TEXT} characters).`)
   const engine = await readyEngine(core)
   try {
     return { slides: await askWithRepair(engine, slidesPrompt(caption), (raw) => readSlides(raw, caption), {}) }
@@ -184,31 +199,44 @@ export function wordsPrompt(form: { title: string; text: string }): AiTask {
   return { label: 'draft.words', title: 'Naming the topic and the keywords of the post', prompt, timeoutMs: TIMEOUT_MS }
 }
 
+/** A topic or a keyword as the owner would type it: one line, without the "#". */
+const plainPhrase = (value: string): string => onOneLine(value.replace(/#/g, ''))
+
 export function readWords(raw: unknown): Parsed<DraftWords> {
   if (!isRecord(raw) || typeof raw.topic !== 'string' || !Array.isArray(raw.keywords)) return { ok: false, error: 'The answer must be a JSON object with "topic" and "keywords".' }
-  const clean = (value: string): string => value.replace(/#/g, '').replace(/\s+/g, ' ').trim()
-  const topic = clean(raw.topic)
+  const topic = plainPhrase(raw.topic)
   if (topic === '' || topic.length > MAX_TOPIC) return { ok: false, error: `"topic" must be one to three words, at most ${MAX_TOPIC} characters.` }
   // The topic is what the owner may set as the topic of a Threads post: it has to be one the field takes.
   if (topicTagProblem(topic) !== null) return { ok: false, error: '"topic" must not hold a period or an ampersand (&).' }
+  const keywords = readKeywords(raw.keywords)
+  return keywords.ok ? { ok: true, value: { topic, keywords: keywords.value } } : keywords
+}
+
+/** The keywords, each once whatever its capitals. */
+function readKeywords(items: unknown[]): Parsed<string[]> {
   const keywords: string[] = []
-  for (const item of raw.keywords) {
-    if (typeof item !== 'string') return { ok: false, error: 'Each keyword must be text.' }
-    const word = clean(item)
-    if (word === '' || word.length > MAX_KEYWORD) return { ok: false, error: `Each keyword must be a short phrase, at most ${MAX_KEYWORD} characters.` }
-    if (/https?:\/\//i.test(word)) return { ok: false, error: 'A keyword must not be a web address.' }
+  for (const item of items) {
+    const keyword = readKeyword(item)
+    if (!keyword.ok) return keyword
+    const word = keyword.value
     if (!keywords.some((k) => k.toLowerCase() === word.toLowerCase())) keywords.push(word)
   }
   if (keywords.length < MIN_KEYWORDS || keywords.length > MAX_KEYWORDS) return { ok: false, error: `Give ${MIN_KEYWORDS} to ${MAX_KEYWORDS} different keywords.` }
-  return { ok: true, value: { topic, keywords } }
+  return { ok: true, value: keywords }
+}
+
+function readKeyword(item: unknown): Parsed<string> {
+  if (typeof item !== 'string') return { ok: false, error: 'Each keyword must be text.' }
+  const word = plainPhrase(item)
+  if (word === '' || word.length > MAX_KEYWORD) return { ok: false, error: `Each keyword must be a short phrase, at most ${MAX_KEYWORD} characters.` }
+  if (/https?:\/\//i.test(word)) return { ok: false, error: 'A keyword must not be a web address.' }
+  return { ok: true, value: word }
 }
 
 export async function wordsOfDraft(core: Core, args: { form: { title: string; text: string } }): Promise<DraftWords> {
-  const form = args.form as unknown
-  if (!isRecord(form) || typeof form.title !== 'string' || typeof form.text !== 'string') throw new ApiError('invalid_input', 'The draft is missing its title and text.')
-  const input = { title: form.title, text: form.text }
+  const input = draftFormOf(args.form)
   if (input.text.trim() === '') throw new ApiError('invalid_input', 'Write the post first: the words are taken from its text.')
-  if (input.text.length > MAX_TEXT || input.title.length > MAX_TITLE) throw new ApiError('invalid_input', `The draft is too long for the AI to read whole (the text up to ${MAX_TEXT} characters, the title up to ${MAX_TITLE}).`)
+  assertReadWhole(input)
   const engine = await readyEngine(core)
   try {
     return await askWithRepair(engine, wordsPrompt(input), readWords, {})

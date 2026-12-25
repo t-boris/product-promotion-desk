@@ -4,6 +4,22 @@ import type { Blocked } from '../../assist/block'
 import { call } from '../../hooks'
 import { Badge, Hint } from '../../ui'
 
+function IdeaText({ idea }: { idea: GoalIdea }) {
+  return (
+    <>
+      <strong data-testid="goal-idea-target">{idea.targetAction}</strong>
+      {idea.successMetrics.length > 0 && (
+        <div className="row" aria-label="Suggested success metrics">
+          {idea.successMetrics.map((metric) => (
+            <Badge key={metric}>{metric}</Badge>
+          ))}
+        </div>
+      )}
+      {idea.reason && <Hint>{idea.reason}</Hint>}
+    </>
+  )
+}
+
 /** One promotion goal idea at a time, from the approved passport. Nothing is saved: "Use this" fills the goal form and the owner adds the goal. */
 export function GoalIdeas({ productId, blocked, engineLabel, onUse }: { productId: string; blocked: Blocked | null; engineLabel: string | undefined; onUse: (idea: GoalIdea) => void }) {
   return (
@@ -22,19 +38,7 @@ export function GoalIdeas({ productId, blocked, engineLabel, onUse }: { productI
       keyOf={(idea) => idea.targetAction}
       onUse={onUse}
     >
-      {(idea) => (
-        <>
-          <strong data-testid="goal-idea-target">{idea.targetAction}</strong>
-          {idea.successMetrics.length > 0 && (
-            <div className="row" aria-label="Suggested success metrics">
-              {idea.successMetrics.map((metric) => (
-                <Badge key={metric}>{metric}</Badge>
-              ))}
-            </div>
-          )}
-          {idea.reason && <Hint>{idea.reason}</Hint>}
-        </>
-      )}
+      {(idea) => <IdeaText idea={idea} />}
     </AiProposal>
   )
 }

@@ -11,7 +11,7 @@
 
 import { ApiError } from '../../shared/api'
 import { readingLanguage, type ReadingLanguage } from '../../shared/reading-language'
-import type { AssistAngle, AssistFollowUp, AssistJudgement, DraftSource, Finding, FindingAssist, FindingComment, Id } from '../../shared/types'
+import type { AssistAngle, AssistFollowUp, AssistJudgement, Channel, DraftSource, Finding, FindingAssist, FindingComment, Id, Product } from '../../shared/types'
 import { readyEngine } from '../assist/gate'
 import { askWithRepair, fence, holdsCredential, isRecord, oneLine, plainText, unsafe, type Parsed } from '../assist/kit'
 import { postBodyText, WATCH_BODY_MAX } from '../browser-agent/watch'
@@ -169,28 +169,61 @@ export function assistPrompt(input: AssistInput): AiTask {
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? plainText(value, max) : '')
 
+/** The same, for a text that is left out when it holds a credential. */
+function safeText(value: unknown, max: number): string {
+  const said = text(value, max)
+  return holdsCredential(said) ? '' : said
+}
+
 function judgements(value: unknown): AssistJudgement[] {
   if (!Array.isArray(value)) return []
   const list: AssistJudgement[] = []
   for (const entry of value) {
     if (list.length >= MAX_JUDGEMENTS) break
     if (!isRecord(entry)) continue
-    const point = text(entry.point, MAX_ITEM)
+    const point = safeText(entry.point, MAX_ITEM)
     const basis = typeof entry.basis === 'string' ? entry.basis.trim().toLowerCase() : ''
-    if (point === '' || holdsCredential(point) || (basis !== 'practice' && basis !== 'facts')) continue
+    if (point === '' || (basis !== 'practice' && basis !== 'facts')) continue
     list.push({ point, basis })
   }
   return list
 }
 
+function interestingOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => safeText(item, MAX_ITEM)).filter((item) => item !== '').slice(0, MAX_INTERESTING)
+}
+
+/** One angle, aimed at the post (no place) or at the comment it names; one that names an unknown comment is aimed at the post. Null when it is empty or unsafe. */
+function angleOf(entry: unknown, byKey: ReadonlyMap<string, AssistComment>): AssistAngle | null {
+  if (!isRecord(entry)) return null
+  const angle = text(entry.angle, MAX_ITEM)
+  const why = text(entry.why, MAX_ITEM)
+  if (angle === '' || unsafe(angle) || unsafe(why)) return null
+  const place = typeof entry.place === 'string' ? entry.place.trim().toLowerCase() : 'post'
+  return { angle, why, place: place === 'post' ? null : (byKey.get(place)?.position ?? null) }
+}
+
+/** The angles to answer from that can be used, at most `MAX_ANGLES`. */
+function anglesOf(value: unknown, comments: readonly AssistComment[]): AssistAngle[] {
+  if (!Array.isArray(value)) return []
+  const byKey = new Map(comments.map((c) => [c.key, c]))
+  const answers: AssistAngle[] = []
+  for (const entry of value) {
+    if (answers.length >= MAX_ANGLES) break
+    const angle = angleOf(entry, byKey)
+    if (angle) answers.push(angle)
+  }
+  return answers
+}
+
 /** Reads and checks the explanation: texts are plain and short, a judgement needs its basis, an angle that is unsafe is left out. A problem is handed back for one repair. */
 export function readExplanation(raw: unknown, input: AssistInput): Parsed<Explained> {
   if (!isRecord(raw)) return { ok: false, error: 'The answer must be a JSON object with about, wants, interesting, right, wrong, no_judgement, answers and sources.' }
-  const about = text(raw.about, MAX_ABOUT)
-  if (about === '' || holdsCredential(about)) return { ok: false, error: '"about" must say in a few plain sentences what the post is about.' }
-  const wants = text(raw.wants, MAX_WANTS)
-  if (wants === '' || holdsCredential(wants)) return { ok: false, error: '"wants" must say in a sentence or two what the person wants.' }
-  const interesting = (Array.isArray(raw.interesting) ? raw.interesting : []).map((item) => text(item, MAX_ITEM)).filter((item) => item !== '' && !holdsCredential(item)).slice(0, MAX_INTERESTING)
+  const about = safeText(raw.about, MAX_ABOUT)
+  if (about === '') return { ok: false, error: '"about" must say in a few plain sentences what the post is about.' }
+  const wants = safeText(raw.wants, MAX_WANTS)
+  if (wants === '') return { ok: false, error: '"wants" must say in a sentence or two what the person wants.' }
   const right = judgements(raw.right)
   const wrong = judgements(raw.wrong)
   const noJudgement = text(raw.no_judgement ?? raw.noJudgement, MAX_ITEM)
@@ -198,21 +231,9 @@ export function readExplanation(raw: unknown, input: AssistInput): Parsed<Explai
   if (right.length === 0 && wrong.length === 0 && noJudgement === '') {
     return { ok: false, error: 'Say where the person is right and where wrong, each point with its "basis" ("facts" or "practice"). When nothing in the post can be judged, say so in "no_judgement" instead.' }
   }
-  const byKey = new Map(input.comments.map((c) => [c.key, c]))
-  const answers: AssistAngle[] = []
-  if (Array.isArray(raw.answers)) {
-    for (const entry of raw.answers) {
-      if (answers.length >= MAX_ANGLES) break
-      if (!isRecord(entry)) continue
-      const angle = text(entry.angle, MAX_ITEM)
-      const why = text(entry.why, MAX_ITEM)
-      if (angle === '' || unsafe(angle) || unsafe(why)) continue
-      const place = typeof entry.place === 'string' ? entry.place.trim().toLowerCase() : 'post'
-      answers.push({ angle, why, place: place === 'post' ? null : (byKey.get(place)?.position ?? null) })
-    }
-  }
+  const answers = anglesOf(raw.answers, input.comments)
   if (answers.length === 0) return { ok: false, error: '"answers" must hold two or three angles the owner could answer from, each with "angle", "why" and "place".' }
-  return { ok: true, value: { about, wants, interesting, right, wrong, noJudgement, answers, sources: readSources(raw.sources) } }
+  return { ok: true, value: { about, wants, interesting: interestingOf(raw.interesting), right, wrong, noJudgement, answers, sources: readSources(raw.sources) } }
 }
 
 /** Reads and checks the answer to a question: plain paragraphs, no credential, the pages it used. */
@@ -245,6 +266,32 @@ export interface AssistArgs {
   refresh?: boolean
 }
 
+/** What the owner asked for, checked: the explanation (no question), or the answer to a question about it. */
+interface Asked {
+  id: Id
+  language: ReadingLanguage
+  question: string
+  refresh: boolean
+}
+
+/** The post with its thread, its place and the product, as the AI is shown them. */
+function shownPost(finding: Finding, thread: readonly FindingComment[], channel: Channel, product: Product): Pick<AssistInput, 'product' | 'channel' | 'post' | 'comments'> {
+  return {
+    product: { name: product.name, description: product.description ?? '' },
+    channel: { target: channel.target, platform: channel.platform },
+    post: {
+      title: finding.title.trim(),
+      author: finding.author,
+      body: finding.body.slice(0, WATCH_BODY_MAX),
+      bodyKnown: finding.bodyAt !== null,
+      about: finding.about,
+      thread: finding.thread,
+      analysis: finding.analysis
+    },
+    comments: thread.slice(0, MAX_COMMENTS_SHOWN).map((c, i) => ({ key: `c${i + 1}`, position: c.position, depth: c.depth, author: c.author, text: c.text }))
+  }
+}
+
 export class FindingAssistant {
   private readonly locks = new KeyedMutex()
 
@@ -265,73 +312,74 @@ export class FindingAssistant {
     const language = this.language(args.language)
     const id = requireText(args.id, 'The post')
     const question = ownerLine(args.question, MAX_QUESTION, 'The question')
-    return this.locks.run(`${id}|${language}`, async () => {
-      let finding = this.findings.get(id)
-      const kept = this.kept(finding, language)
-      if (question === '') {
-        if (kept && !kept.stale && args.refresh !== true) return kept
-      } else if (!kept) {
-        throw new ApiError('invalid_input', 'Explain the post first, then ask about it.')
-      }
-      // A post the AI has not read is read first, in the account's browser and reading only; what it read (and the post's own text) is what it then explains.
-      if (finding.readAt === null) {
-        const result = await this.read(finding)
-        if (result.state !== 'read') throw new ApiError('not_read', result.message)
-        finding = this.findings.get(id)
-      }
-      const thread = this.findings.thread(finding.id)
-      const channel = found(() => this.core.repos.channel(finding.channelId), 'The channel')
-      const product = this.core.repos.product(channel.productId)
-      const engine = await readyEngine(this.core)
-      const input: AssistInput = {
-        findingId: finding.id,
-        language,
-        product: { name: product.name, description: product.description ?? '' },
-        channel: { target: channel.target, platform: channel.platform },
-        post: {
-          title: finding.title.trim(),
-          author: finding.author,
-          body: finding.body.slice(0, WATCH_BODY_MAX),
-          bodyKnown: finding.bodyAt !== null,
-          about: finding.about,
-          thread: finding.thread,
-          analysis: finding.analysis
-        },
-        comments: thread.slice(0, MAX_COMMENTS_SHOWN).map((c, i) => ({ key: `c${i + 1}`, position: c.position, depth: c.depth, author: c.author, text: c.text })),
-        question,
-        previous: question !== '' && kept ? { about: kept.about, wants: kept.wants } : null
-      }
-      const at = this.core.clock.now().toISOString()
-      const signature = assistSignature(finding, thread)
-      let stored: StoredAssist
-      try {
-        if (question === '') {
-          stored = { ...(await this.ai.explain(engine, input)), followUps: [] }
-        } else {
-          const answered = await this.ai.answer(engine, input)
-          const earlier = this.storedOf(finding.id, language)
-          if (!earlier) throw new ApiError('invalid_input', 'Explain the post first, then ask about it.')
-          stored = { ...earlier, followUps: [...earlier.followUps, { question, reply: answered.reply, sources: answered.sources, at }].slice(-MAX_FOLLOW_UPS) }
-        }
-      } catch (error) {
-        if (error instanceof AiError) throw new ApiError('assist_failed', error.message)
-        throw error
-      }
-      // An explanation made again starts without the earlier questions (they were about the old one); a question goes on the explanation it was asked about.
-      if (question === '') {
-        this.core.db
-          .prepare(
-            `INSERT INTO finding_assists (finding_id, language, signature, result_json, created_at) VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT (finding_id, language) DO UPDATE SET signature = excluded.signature, result_json = excluded.result_json, created_at = excluded.created_at`
-          )
-          .run(finding.id, language, signature, JSON.stringify(stored), at)
-      } else {
-        this.core.db.prepare('UPDATE finding_assists SET result_json = ? WHERE finding_id = ? AND language = ?').run(JSON.stringify(stored), finding.id, language)
-      }
-      // The log says that a post was explained, never what it says.
-      this.core.log.info('pipeline', `The AI ${question === '' ? 'explained' : 'answered a question about'} a post of ${channel.target}. Nothing is posted or sent.`, channel.id)
-      return this.kept(finding, language) ?? this.view(language, stored, at, false)
-    })
+    return this.locks.run(`${id}|${language}`, () => this.assistLocked({ id, language, question, refresh: args.refresh === true }))
+  }
+
+  private async assistLocked(asked: Asked): Promise<FindingAssist> {
+    const { id, language, question, refresh } = asked
+    const known = this.findings.get(id)
+    const kept = this.kept(known, language)
+    if (question === '' && kept && !kept.stale && !refresh) return kept
+    if (question !== '' && !kept) throw new ApiError('invalid_input', 'Explain the post first, then ask about it.')
+    const finding = known.readAt === null ? await this.readFirst(known) : known
+    return this.askAndKeep(asked, finding, question !== '' && kept ? { about: kept.about, wants: kept.wants } : null)
+  }
+
+  /** Shows the AI the post as it is kept now and keeps what it says; `previous` is the explanation a question is about. */
+  private async askAndKeep({ language, question }: Asked, finding: Finding, previous: AssistInput['previous']): Promise<FindingAssist> {
+    const thread = this.findings.thread(finding.id)
+    const channel = found(() => this.core.repos.channel(finding.channelId), 'The channel')
+    const input: AssistInput = {
+      findingId: finding.id,
+      language,
+      ...shownPost(finding, thread, channel, this.core.repos.product(channel.productId)),
+      question,
+      previous
+    }
+    const engine = await readyEngine(this.core)
+    const at = this.core.clock.now().toISOString()
+    const signature = assistSignature(finding, thread)
+    const stored = await this.ask(engine, input, at)
+    this.keep(input, stored, signature, at)
+    // The log says that a post was explained, never what it says.
+    this.core.log.info('pipeline', `The AI ${question === '' ? 'explained' : 'answered a question about'} a post of ${channel.target}. Nothing is posted or sent.`, channel.id)
+    return this.kept(finding, language) ?? this.view(language, stored, at, false)
+  }
+
+  /** A post the AI has not read is read first, in the account's browser and reading only; what it read (and the post's own text) is what it then explains. */
+  private async readFirst(finding: Finding): Promise<Finding> {
+    const result = await this.read(finding)
+    if (result.state !== 'read') throw new ApiError('not_read', result.message)
+    return this.findings.get(finding.id)
+  }
+
+  /** Asks the AI for the explanation, or for the answer to the question, which goes on the explanation as it is kept by then. */
+  private async ask(engine: AiEngine, input: AssistInput, at: string): Promise<StoredAssist> {
+    try {
+      if (input.question === '') return { ...(await this.ai.explain(engine, input)), followUps: [] }
+      const answered = await this.ai.answer(engine, input)
+      const earlier = this.storedOf(input.findingId, input.language)
+      if (!earlier) throw new ApiError('invalid_input', 'Explain the post first, then ask about it.')
+      const followUp: AssistFollowUp = { question: input.question, reply: answered.reply, sources: answered.sources, at }
+      return { ...earlier, followUps: [...earlier.followUps, followUp].slice(-MAX_FOLLOW_UPS) }
+    } catch (error) {
+      if (error instanceof AiError) throw new ApiError('assist_failed', error.message)
+      throw error
+    }
+  }
+
+  /** An explanation made again starts without the earlier questions (they were about the old one); a question goes on the explanation it was asked about. */
+  private keep({ findingId, language, question }: AssistInput, stored: StoredAssist, signature: string, at: string): void {
+    if (question !== '') {
+      this.core.db.prepare('UPDATE finding_assists SET result_json = ? WHERE finding_id = ? AND language = ?').run(JSON.stringify(stored), findingId, language)
+      return
+    }
+    this.core.db
+      .prepare(
+        `INSERT INTO finding_assists (finding_id, language, signature, result_json, created_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (finding_id, language) DO UPDATE SET signature = excluded.signature, result_json = excluded.result_json, created_at = excluded.created_at`
+      )
+      .run(findingId, language, signature, JSON.stringify(stored), at)
   }
 
   private kept(finding: Finding, language: ReadingLanguage): FindingAssist | null {

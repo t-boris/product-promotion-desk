@@ -124,8 +124,45 @@ interface State {
   failures: number
 }
 
+/** What a channel and its product have at the moment its mix is shown. */
+interface MixStanding {
+  now: number
+  /** Posts of the channel that wait for the owner. */
+  waiting: number
+  /** Notes a post can still be written from, and notes set aside after too many failed tries. */
+  unused: number
+  setAside: number
+  /** Approved facts about the product. */
+  facts: number
+  /** The accepted change of the weekly review, while it is in force. */
+  change: ReturnType<typeof changeInForce>
+}
+
+/** Why a kind that is switched on gives no draft now, in words for the owner, or null. */
+function kindProblem(kind: MixKind, { waiting, unused, setAside, facts }: MixStanding, lastError: string | null): string | null {
+  if (kind === 'own_update' && unused === 0) return setAside > 0 ? setAsideWords(setAside) : 'Waiting for a note: tell what is new.'
+  if (NEEDS_FACTS.includes(kind) && facts === 0) return 'There are no approved facts about the product yet.'
+  if (waiting >= MIX_WAITING_CAP) return `${waiting} posts of this channel are waiting for you.`
+  return lastError ? `The last try failed: ${lastError}` : null
+}
+
+function setAsideWords(count: number): string {
+  const them = count === 1 ? 'it' : 'them'
+  return `The AI could not make a post from ${count === 1 ? 'a note' : `${count} notes`}. Rewrite ${them}, or remove ${them}, and tell what is new.`
+}
+
+/** One pass of the job over the channels. */
+interface Scan {
+  prepared: number
+  /** Whether a kind that is due has no note to be written from. */
+  asked: boolean
+  /** A note is tried once per scan, whoever it is tried for: several channels of one product must not use up its three tries together. */
+  tried: Set<Id>
+}
+
 /** Why a try failed: only a post the checks refused is the note's fault; an engine that is down, or slow, or stopped is not. */
 const NOTE_FAULT = ['blocked', 'ai_invalid']
+const engineFailed = (error: unknown): boolean => error instanceof ApiError && error.code === 'ai_unavailable'
 
 export class MixFlow implements MixService {
   /** One scan at a time: a scan takes as long as the AI takes. */
@@ -146,27 +183,24 @@ export class MixFlow implements MixService {
     const unused = usableNotes(this.core, channel.productId).length
     const setAside = (this.core.db.prepare('SELECT COUNT(*) AS n FROM product_updates WHERE product_id = ? AND used_in_opportunity_id IS NULL AND failed_tries >= ?').get(channel.productId, MAX_NOTE_TRIES) as { n: number }).n
     const facts = loadKnowledge(this.core, channel.productId).approved.length
-    const change = changeInForce(this.core, channel.productId)
-    const kinds = MIX_KINDS.map((kind): MixKindCard => {
-      // `enabled` and `everyDays` are the owner's own: the form shows and saves them. What the accepted change of the weekly review makes of
-      // the kind for now is beside them, and it is what the next draft is counted from.
-      const { enabled, everyDays } = ownRhythm(channel, kind)
-      const step = change?.plan.find((s) => s.channelId === channelId && s.kind === kind)
-      const review = change && step && stepApplies({ enabled, everyDays }, step) ? { ...step.to, until: change.until } : null
-      const inForce = review ?? { enabled, everyDays }
-      const state = this.state(channelId, kind)
-      let nextAt: IsoTime | null = null
-      let problem: string | null = null
-      if (inForce.enabled) {
-        nextAt = new Date(Math.max(now, dueAtMs(channelId, kind, inForce.everyDays, state.lastDraftAt, now), retryAtMs(state.lastAttemptAt, state.failures, now))).toISOString()
-        if (kind === 'own_update' && unused === 0) problem = setAside > 0 ? `The AI could not make a post from ${setAside === 1 ? 'a note' : `${setAside} notes`}. Rewrite ${setAside === 1 ? 'it' : 'them'}, or remove ${setAside === 1 ? 'it' : 'them'}, and tell what is new.` : 'Waiting for a note: tell what is new.'
-        else if (NEEDS_FACTS.includes(kind) && facts === 0) problem = 'There are no approved facts about the product yet.'
-        else if (waiting >= MIX_WAITING_CAP) problem = `${waiting} posts of this channel are waiting for you.`
-        else if (state.lastError) problem = `The last try failed: ${state.lastError}`
-      }
-      return { kind, enabled, everyDays, review, lastDraftAt: state.lastDraftAt, nextAt, problem }
-    })
+    const standing: MixStanding = { now, waiting, unused, setAside, facts, change: changeInForce(this.core, channel.productId) }
+    const kinds = MIX_KINDS.map((kind) => this.kindCard(channel, kind, standing))
     return { channelId, kinds, waiting, cap: MIX_WAITING_CAP, unusedUpdates: unused, blocked: mixBlocker(channel) }
+  }
+
+  private kindCard(channel: Channel, kind: MixKind, standing: MixStanding): MixKindCard {
+    const { now, change } = standing
+    // `enabled` and `everyDays` are the owner's own: the form shows and saves them. What the accepted change of the weekly review makes of
+    // the kind for now is beside them, and it is what the next draft is counted from.
+    const { enabled, everyDays } = ownRhythm(channel, kind)
+    const step = change?.plan.find((s) => s.channelId === channel.id && s.kind === kind)
+    const review = change && step && stepApplies({ enabled, everyDays }, step) ? { ...step.to, until: change.until } : null
+    const inForce = review ?? { enabled, everyDays }
+    const state = this.state(channel.id, kind)
+    const card = { kind, enabled, everyDays, review, lastDraftAt: state.lastDraftAt }
+    if (!inForce.enabled) return { ...card, nextAt: null, problem: null }
+    const nextAt = new Date(Math.max(now, dueAtMs(channel.id, kind, inForce.everyDays, state.lastDraftAt, now), retryAtMs(state.lastAttemptAt, state.failures, now))).toISOString()
+    return { ...card, nextAt, problem: kindProblem(kind, standing, state.lastError) }
   }
 
   /** The AI's proposal for the mix, from the steps of the plan of the channel; a plan without a rhythm is made again first. Nothing is saved or switched on. */
@@ -224,75 +258,93 @@ export class MixFlow implements MixService {
   async runDue(stop: () => boolean = () => false): Promise<number> {
     if (this.running || !this.core.engines.selected()) return 0
     this.running = true
-    let prepared = 0
-    let asked = false
-    // A note is tried once per scan, whoever it is tried for: several channels of one product must not use up its three tries together.
-    const tried = new Set<Id>()
+    const scan: Scan = { prepared: 0, asked: false, tried: new Set() }
     try {
       for (const channel of schedulableChannels(this.core)) {
         if (stop()) break
-        if (mixBlocker(channel) !== null || waitingCount(this.core, channel.id) >= MIX_WAITING_CAP) continue
-        // The kind that has waited longest goes first, so a kind with a short rhythm does not starve the others when only one slot is free.
-        const now0 = this.core.clock.now().getTime()
-        const wanted = this.inForce(channel)
-          .filter((entry) => entry.enabled)
-          .map((entry) => ({ entry, due: dueAtMs(channel.id, entry.kind, entry.everyDays, this.state(channel.id, entry.kind).lastDraftAt, now0) }))
-          .sort((a, b) => a.due - b.due)
-        let engineDown = false
-        // A week with no time (DEC-071): the usual mix rests for the product; a channel that has sent a post gets one re-cut of an earlier post a week.
-        if (lowTimeOn(this.core, channel.productId)) {
-          const state = this.state(channel.id, 'recut')
-          const due = dueAtMs(channel.id, 'recut', RECUT_EVERY_DAYS, state.lastDraftAt, now0)
-          const sent = (this.core.db.prepare("SELECT COUNT(*) AS n FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id WHERE o.channel_id = ? AND o.kind = 'standalone' AND a.state = 'confirmed'").get(channel.id) as { n: number }).n
-          if (sent === 0 || now0 < due || now0 < retryAtMs(state.lastAttemptAt, state.failures, now0)) continue
-          try {
-            await this.publications.suggest(channel.id, { origin: `${ORIGIN} (a week with no time)`, focus: RECUT_FOCUS })
-            this.record(channel.id, 'recut', { drafted: true })
-            this.core.log.info('pipeline', `A week with no time: a re-cut of an earlier post is prepared for ${channel.target}. It waits for you.`, channel.id)
-            prepared += 1
-          } catch (error) {
-            this.record(channel.id, 'recut', { drafted: false, error: errorMessage(error) })
-            this.core.log.warn('pipeline', `A week with no time: the re-cut for ${channel.target} could not be prepared: ${errorMessage(error)}`, channel.id)
-            if (error instanceof ApiError && error.code === 'ai_unavailable') break
-          }
-          continue
-        }
-        for (const { entry, due } of wanted) {
-          const now = this.core.clock.now().getTime()
-          const state = this.state(channel.id, entry.kind)
-          if (now < due) continue
-          if (now < retryAtMs(state.lastAttemptAt, state.failures, now)) continue
-          // Waiting for a note, or for approved facts, is not a failure: nothing is tried and nothing is recorded.
-          const notes = entry.kind === 'own_update' ? usableNotes(this.core, channel.productId).filter((n) => !tried.has(n.id)) : []
-          if (entry.kind === 'own_update' && notes.length === 0) {
-            if (usableNotes(this.core, channel.productId).length === 0) asked = true // the attention list asks the owner for a note (mix-attention.ts)
-            continue
-          }
-          if (NEEDS_FACTS.includes(entry.kind) && loadKnowledge(this.core, channel.productId).approved.length === 0) continue
-          const note = notes[0]
-          if (note) tried.add(note.id)
-          try {
-            await this.prepare(channel, entry.kind, note)
-            this.record(channel.id, entry.kind, { drafted: true })
-            this.core.log.info('pipeline', `The content mix prepared a draft (${entry.kind.replace('_', ' ')}) for ${channel.target}. It waits for you.`, channel.id)
-            prepared += 1
-          } catch (error) {
-            const code = error instanceof ApiError ? error.code : ''
-            if (note && NOTE_FAULT.includes(code)) this.core.db.prepare('UPDATE product_updates SET failed_tries = failed_tries + 1 WHERE id = ? AND used_in_opportunity_id IS NULL').run(note.id)
-            this.record(channel.id, entry.kind, { drafted: false, error: errorMessage(error) })
-            this.core.log.warn('pipeline', `The content mix could not prepare a draft (${entry.kind.replace('_', ' ')}) for ${channel.target}: ${errorMessage(error)}`, channel.id)
-            // The AI itself failed (it is down, slow or stopped): the other channels would meet the same, so the scan ends here.
-            engineDown = code === 'ai_unavailable'
-          }
-          break
-        }
-        if (engineDown) break
+        // The AI itself failed (it is down, slow or stopped): the other channels would meet the same, so the scan ends here.
+        if (await this.workOn(channel, scan)) break
       }
     } finally {
       this.running = false
     }
-    if (prepared > 0 || asked) this.core.events.changed('channels')
-    return prepared
+    if (scan.prepared > 0 || scan.asked) this.core.events.changed('channels')
+    return scan.prepared
+  }
+
+  /** Prepares what this channel may have now, if anything. Returns true when the AI itself failed. */
+  private async workOn(channel: Channel, scan: Scan): Promise<boolean> {
+    if (mixBlocker(channel) !== null || waitingCount(this.core, channel.id) >= MIX_WAITING_CAP) return false
+    // A week with no time (DEC-071): the usual mix rests for the product; a channel that has sent a post gets one re-cut of an earlier post a week.
+    return lowTimeOn(this.core, channel.productId) ? this.recutWhenDue(channel, scan) : this.firstDueKind(channel, scan)
+  }
+
+  /** The re-cut of a week with no time, when it is due. Returns true when the AI itself failed. */
+  private async recutWhenDue(channel: Channel, scan: Scan): Promise<boolean> {
+    const now = this.core.clock.now().getTime()
+    const state = this.state(channel.id, 'recut')
+    const due = dueAtMs(channel.id, 'recut', RECUT_EVERY_DAYS, state.lastDraftAt, now)
+    const sent = (this.core.db.prepare("SELECT COUNT(*) AS n FROM send_actions a JOIN opportunities o ON o.id = a.opportunity_id WHERE o.channel_id = ? AND o.kind = 'standalone' AND a.state = 'confirmed'").get(channel.id) as { n: number }).n
+    if (sent === 0 || now < due || now < retryAtMs(state.lastAttemptAt, state.failures, now)) return false
+    try {
+      await this.publications.suggest(channel.id, { origin: `${ORIGIN} (a week with no time)`, focus: RECUT_FOCUS })
+      this.record(channel.id, 'recut', { drafted: true })
+      this.core.log.info('pipeline', `A week with no time: a re-cut of an earlier post is prepared for ${channel.target}. It waits for you.`, channel.id)
+      scan.prepared += 1
+      return false
+    } catch (error) {
+      this.record(channel.id, 'recut', { drafted: false, error: errorMessage(error) })
+      this.core.log.warn('pipeline', `A week with no time: the re-cut for ${channel.target} could not be prepared: ${errorMessage(error)}`, channel.id)
+      return engineFailed(error)
+    }
+  }
+
+  /** Tries the first kind of the channel that is due and has something to be written from. Returns true when the AI itself failed. */
+  private async firstDueKind(channel: Channel, scan: Scan): Promise<boolean> {
+    // The kind that has waited longest goes first, so a kind with a short rhythm does not starve the others when only one slot is free.
+    const scannedAt = this.core.clock.now().getTime()
+    const wanted = this.inForce(channel)
+      .filter((entry) => entry.enabled)
+      .map(({ kind, everyDays }) => ({ kind, due: dueAtMs(channel.id, kind, everyDays, this.state(channel.id, kind).lastDraftAt, scannedAt) }))
+      .sort((a, b) => a.due - b.due)
+    for (const { kind, due } of wanted) {
+      const now = this.core.clock.now().getTime()
+      const state = this.state(channel.id, kind)
+      if (now < due || now < retryAtMs(state.lastAttemptAt, state.failures, now)) continue
+      const material = this.materialFor(channel, kind, scan)
+      if (material) return this.tryKind(channel, kind, material.note, scan)
+    }
+    return false
+  }
+
+  /** What a post of this kind is written from; null when it has to wait for a note or for approved facts. Waiting is not a failure: nothing is tried or recorded. */
+  private materialFor(channel: Channel, kind: MixKind, scan: Scan): { note?: ProductUpdate } | null {
+    if (NEEDS_FACTS.includes(kind)) return loadKnowledge(this.core, channel.productId).approved.length === 0 ? null : {}
+    if (kind !== 'own_update') return {}
+    const notes = usableNotes(this.core, channel.productId)
+    const note = notes.find((n) => !scan.tried.has(n.id))
+    if (!note) {
+      if (notes.length === 0) scan.asked = true // the attention list asks the owner for a note (mix-attention.ts)
+      return null
+    }
+    scan.tried.add(note.id)
+    return { note }
+  }
+
+  /** One try at a draft, recorded either way. Returns true when the AI itself failed. */
+  private async tryKind(channel: Channel, kind: MixKind, note: ProductUpdate | undefined, scan: Scan): Promise<boolean> {
+    try {
+      await this.prepare(channel, kind, note)
+      this.record(channel.id, kind, { drafted: true })
+      this.core.log.info('pipeline', `The content mix prepared a draft (${kind.replace('_', ' ')}) for ${channel.target}. It waits for you.`, channel.id)
+      scan.prepared += 1
+      return false
+    } catch (error) {
+      if (note && error instanceof ApiError && NOTE_FAULT.includes(error.code)) this.core.db.prepare('UPDATE product_updates SET failed_tries = failed_tries + 1 WHERE id = ? AND used_in_opportunity_id IS NULL').run(note.id)
+      this.record(channel.id, kind, { drafted: false, error: errorMessage(error) })
+      this.core.log.warn('pipeline', `The content mix could not prepare a draft (${kind.replace('_', ' ')}) for ${channel.target}: ${errorMessage(error)}`, channel.id)
+      return engineFailed(error)
+    }
   }
 
   // ───────────── parts ─────────────

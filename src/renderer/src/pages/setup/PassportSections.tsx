@@ -5,7 +5,54 @@ import { ClaimForm } from '../products/ClaimForm'
 import { ClaimRow } from '../products/ClaimRow'
 import { SECTION_HINTS, SECTION_LABELS } from '../products/labels'
 import { groupBySection } from '../products/model'
-import { sectionLine, startsWithForm, summarizeSection } from './passport-summary'
+import { sectionLine, startsWithForm, summarizeSection, type SectionSummary } from './passport-summary'
+
+/** The editor of a section: its statements with every control they have, and the new-statement form while one is being added. */
+function SectionEditor({ section, view, claims, adding, onAdded }: { section: PassportSection; view: PassportView; claims: Claim[]; adding: boolean; onAdded: () => void }) {
+  return (
+    <div className="passport-editor">
+      <Hint>{SECTION_HINTS[section]}</Hint>
+      <div className="rows claim-list">
+        {claims.map((claim) => (
+          <ClaimRow key={claim.id} claim={claim} all={view.claims} productId={view.product.id} />
+        ))}
+      </div>
+      {adding && <ClaimForm productId={view.product.id} section={section} onDone={onAdded} />}
+    </div>
+  )
+}
+
+/** The first statements of a closed section, and how many more it holds. */
+function StatementPreview({ section, summary }: { section: PassportSection; summary: SectionSummary }) {
+  return (
+    <ul className="passport-preview" data-testid={`section-preview-${section}`}>
+      {summary.preview.map((item) => (
+        <li key={item.id}>
+          {item.mark && <span className="passport-mark">{item.mark}</span>}
+          {item.text}
+        </li>
+      ))}
+      {summary.more > 0 && <li className="passport-more">+ {summary.more} more</li>}
+    </ul>
+  )
+}
+
+/** What a closed section says: its counts, and its first statements (or what the section is for, while it has none). */
+function SectionStanding({ section, summary }: { section: PassportSection; summary: SectionSummary }) {
+  return (
+    <>
+      <p className="passport-tile-line">
+        <span className={`dot ${summary.tone}`} aria-hidden="true" />
+        <span data-testid={`section-line-${section}`}>{sectionLine(summary)}</span>
+      </p>
+      {summary.preview.length === 0 ? (
+        <Hint>{SECTION_HINTS[section]}</Hint>
+      ) : (
+        <StatementPreview section={section} summary={summary} />
+      )}
+    </>
+  )
+}
 
 /** One section of the passport: a closed summary tile, or, after "Edit", the section's editor in its place. */
 function SectionTile({ section, view, claims, editing, onEdit, onDone }: { section: PassportSection; view: PassportView; claims: Claim[]; editing: boolean; onEdit: () => void; onDone: () => void }) {
@@ -38,35 +85,9 @@ function SectionTile({ section, view, claims, editing, onEdit, onDone }: { secti
         </div>
       </header>
       {editing ? (
-        <div className="passport-editor">
-          <Hint>{SECTION_HINTS[section]}</Hint>
-          <div className="rows claim-list">
-            {claims.map((claim) => (
-              <ClaimRow key={claim.id} claim={claim} all={view.claims} productId={view.product.id} />
-            ))}
-          </div>
-          {adding && <ClaimForm productId={view.product.id} section={section} onDone={() => setAdding(false)} />}
-        </div>
+        <SectionEditor section={section} view={view} claims={claims} adding={adding} onAdded={() => setAdding(false)} />
       ) : (
-        <>
-          <p className="passport-tile-line">
-            <span className={`dot ${summary.tone}`} aria-hidden="true" />
-            <span data-testid={`section-line-${section}`}>{sectionLine(summary)}</span>
-          </p>
-          {summary.preview.length === 0 ? (
-            <Hint>{SECTION_HINTS[section]}</Hint>
-          ) : (
-            <ul className="passport-preview" data-testid={`section-preview-${section}`}>
-              {summary.preview.map((item) => (
-                <li key={item.id}>
-                  {item.mark && <span className="passport-mark">{item.mark}</span>}
-                  {item.text}
-                </li>
-              ))}
-              {summary.more > 0 && <li className="passport-more">+ {summary.more} more</li>}
-            </ul>
-          )}
-        </>
+        <SectionStanding section={section} summary={summary} />
       )}
     </section>
   )

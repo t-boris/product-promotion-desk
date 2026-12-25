@@ -61,24 +61,32 @@ export interface ReadFind {
   said: string
 }
 
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
+
 export function readFinds(raw: unknown, input: Pick<LookInput, 'name' | 'phrases' | 'competitors'>): Parsed<ReadFind[]> {
   if (!isRecord(raw) || !Array.isArray(raw.finds)) return { ok: false, error: 'The answer must be a JSON object with "finds": a list (it may be empty).' }
   const watched = [input.name, ...input.phrases, ...input.competitors]
   const finds: ReadFind[] = []
   for (const entry of raw.finds) {
-    if (!isRecord(entry) || typeof entry.url !== 'string') continue
-    const kind = FIND_KINDS.find((k) => k === entry.kind)
-    const url = findAddress(entry.url)
-    const term = watchedTerm(typeof entry.term === 'string' ? entry.term : '', watched)
-    const said = plainText(typeof entry.said === 'string' ? entry.said : '', MAX_SAID)
-    if (!kind || !url || !term || said === '' || unsafe(said)) continue
-    // A competitor find must be about a competitor, a mention about the product or a phrase.
-    if ((kind === 'competitor') !== input.competitors.includes(term)) continue
-    if (finds.some((f) => f.url === url)) continue
-    finds.push({ kind, url, title: oneLine(typeof entry.title === 'string' ? entry.title : '', MAX_TITLE) || new URL(url).hostname, term, said })
+    const find = readFind(entry, watched, input.competitors)
+    if (!find || finds.some((f) => f.url === find.url)) continue
+    finds.push(find)
     if (finds.length >= MAX_FINDS_PER_LOOK) break
   }
   return { ok: true, value: finds }
+}
+
+/** One entry of the answer, or null when it is not a find to keep: no known kind, no usable address, no watched term, or nothing safe said. */
+function readFind(entry: unknown, watched: string[], competitors: string[]): ReadFind | null {
+  if (!isRecord(entry) || typeof entry.url !== 'string') return null
+  const kind = FIND_KINDS.find((k) => k === entry.kind)
+  const url = findAddress(entry.url)
+  const term = watchedTerm(textOf(entry.term), watched)
+  const said = plainText(textOf(entry.said), MAX_SAID)
+  if (!kind || !url || !term || said === '' || unsafe(said)) return null
+  // A competitor find must be about a competitor, a mention about the product or a phrase.
+  if ((kind === 'competitor') !== competitors.includes(term)) return null
+  return { kind, url, title: oneLine(textOf(entry.title), MAX_TITLE) || new URL(url).hostname, term, said }
 }
 
 export class Listening {

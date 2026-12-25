@@ -20,49 +20,72 @@ export interface TrayModel {
   quitLabel: string
 }
 
-export function describeTray(state: AutomationState, attentionCount: number, hasIcon = true, language: UiLanguage = 'en'): TrayModel {
-  if (language === 'ru') {
-    let statusLine: string
-    if (state.paused) statusLine = 'Автоматизация на паузе'
-    else if (!state.running) statusLine = 'Запуск автоматизации'
-    else if (state.activeRuns > 0) statusLine = `Автоматизация работает (${state.activeRuns} активн.)`
-    else statusLine = 'Автоматизация работает'
+/** The sentences of the menu-bar item in one language. */
+interface TrayWords {
+  paused: string
+  starting: string
+  running: string
+  runningWith(activeRuns: number): string
+  attention(count: number): string
+  /** The pause as it stands in the title, next to the icon. */
+  pauseMark: string
+  resume: string
+  pause: string
+  open: string
+  quit: string
+}
 
-    const attentionLine =
-      attentionCount > 0 ? `${attentionCount} ${pluralRu(attentionCount, 'элемент требует', 'элемента требуют', 'элементов требуют')} внимания` : null
-    const title = hasIcon
-      ? [state.paused ? 'пауза' : '', attentionCount > 0 ? String(attentionCount) : ''].filter(Boolean).join(' ')
-      : [APP_NAME, state.paused ? '(пауза)' : '', attentionCount > 0 ? `· ${attentionCount}` : ''].filter(Boolean).join(' ')
-
-    return {
-      title,
-      tooltip: [APP_NAME, statusLine, attentionLine].filter(Boolean).join(' - '),
-      statusLine,
-      attentionLine,
-      pauseLabel: state.paused ? 'Возобновить автоматизацию' : 'Пауза автоматизации',
-      openLabel: `Открыть ${APP_NAME}`,
-      quitLabel: `Завершить ${APP_NAME}`
-    }
+const WORDS: Record<UiLanguage, TrayWords> = {
+  en: {
+    paused: 'Automation paused',
+    starting: 'Automation starting',
+    running: 'Automation running',
+    runningWith: (activeRuns) => `Automation running (${activeRuns} active)`,
+    attention: (count) => `${count} ${count === 1 ? 'item needs' : 'items need'} attention`,
+    pauseMark: 'paused',
+    resume: 'Resume automation',
+    pause: 'Pause automation',
+    open: `Open ${APP_NAME}`,
+    quit: `Quit ${APP_NAME}`
+  },
+  ru: {
+    paused: 'Автоматизация на паузе',
+    starting: 'Запуск автоматизации',
+    running: 'Автоматизация работает',
+    runningWith: (activeRuns) => `Автоматизация работает (${activeRuns} активн.)`,
+    attention: (count) => `${count} ${pluralRu(count, 'элемент требует', 'элемента требуют', 'элементов требуют')} внимания`,
+    pauseMark: 'пауза',
+    resume: 'Возобновить автоматизацию',
+    pause: 'Пауза автоматизации',
+    open: `Открыть ${APP_NAME}`,
+    quit: `Завершить ${APP_NAME}`
   }
+}
 
-  let statusLine: string
-  if (state.paused) statusLine = 'Automation paused'
-  else if (!state.running) statusLine = 'Automation starting'
-  else if (state.activeRuns > 0) statusLine = `Automation running (${state.activeRuns} active)`
-  else statusLine = 'Automation running'
+function statusLineOf(state: AutomationState, words: TrayWords): string {
+  if (state.paused) return words.paused
+  if (!state.running) return words.starting
+  return state.activeRuns > 0 ? words.runningWith(state.activeRuns) : words.running
+}
 
-  const attentionLine = attentionCount > 0 ? `${attentionCount} ${attentionCount === 1 ? 'item needs' : 'items need'} attention` : null
-  const title = hasIcon
-    ? [state.paused ? 'paused' : '', attentionCount > 0 ? String(attentionCount) : ''].filter(Boolean).join(' ')
-    : [APP_NAME, state.paused ? '(paused)' : '', attentionCount > 0 ? `· ${attentionCount}` : ''].filter(Boolean).join(' ')
+function titleOf(paused: boolean, attentionCount: number, hasIcon: boolean, words: TrayWords): string {
+  const parts = hasIcon
+    ? [paused ? words.pauseMark : '', attentionCount > 0 ? String(attentionCount) : '']
+    : [APP_NAME, paused ? `(${words.pauseMark})` : '', attentionCount > 0 ? `· ${attentionCount}` : '']
+  return parts.filter(Boolean).join(' ')
+}
 
+export function describeTray(state: AutomationState, attentionCount: number, hasIcon = true, language: UiLanguage = 'en'): TrayModel {
+  const words = language === 'ru' ? WORDS.ru : WORDS.en
+  const statusLine = statusLineOf(state, words)
+  const attentionLine = attentionCount > 0 ? words.attention(attentionCount) : null
   return {
-    title,
+    title: titleOf(state.paused, attentionCount, hasIcon, words),
     tooltip: [APP_NAME, statusLine, attentionLine].filter(Boolean).join(' - '),
     statusLine,
     attentionLine,
-    pauseLabel: state.paused ? 'Resume automation' : 'Pause automation',
-    openLabel: `Open ${APP_NAME}`,
-    quitLabel: `Quit ${APP_NAME}`
+    pauseLabel: state.paused ? words.resume : words.pause,
+    openLabel: words.open,
+    quitLabel: words.quit
   }
 }

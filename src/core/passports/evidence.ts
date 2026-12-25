@@ -65,6 +65,15 @@ export interface FinalizeResult {
   notes: string[]
 }
 
+function changeNotes(demoted: number, droppedPricing: number): string[] {
+  const notes: string[] = []
+  if (demoted > 0) notes.push(`${demoted} statement${demoted === 1 ? '' : 's'} without a verifiable source ${demoted === 1 ? 'was' : 'were'} marked as assumptions`)
+  if (droppedPricing > 0) {
+    notes.push(`${droppedPricing} price or free-of-charge statement${droppedPricing === 1 ? '' : 's'} not supported by the sources ${droppedPricing === 1 ? 'was' : 'were'} left out`)
+  }
+  return notes
+}
+
 /**
  * Turns raw AI claims into trustworthy findings:
  *  - evidence keys are resolved to real sources; unknown keys are ignored;
@@ -74,7 +83,6 @@ export interface FinalizeResult {
  */
 export function finalizeClaims(raw: RawClaim[], table: EvidenceTable): FinalizeResult {
   const findings: Finding[] = []
-  const notes: string[] = []
   const seen = new Set<string>()
   let demoted = 0
   let droppedPricing = 0
@@ -100,11 +108,7 @@ export function finalizeClaims(raw: RawClaim[], table: EvidenceTable): FinalizeR
       unconfirmedAvailability: refs.length > 0 && refs.every((r) => r.sourceKind === 'code_folder') && AVAILABILITY_SECTIONS.includes(item.section)
     })
   }
-  if (demoted > 0) notes.push(`${demoted} statement${demoted === 1 ? '' : 's'} without a verifiable source ${demoted === 1 ? 'was' : 'were'} marked as assumptions`)
-  if (droppedPricing > 0) {
-    notes.push(`${droppedPricing} price or free-of-charge statement${droppedPricing === 1 ? '' : 's'} not supported by the sources ${droppedPricing === 1 ? 'was' : 'were'} left out`)
-  }
-  return { findings, notes }
+  return { findings, notes: changeNotes(demoted, droppedPricing) }
 }
 
 /**

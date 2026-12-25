@@ -1,42 +1,16 @@
-import { useEffect, useId, useRef, useState, type ClipboardEvent } from 'react'
+import { useId, useState, type ClipboardEvent } from 'react'
 import { MAX_NOTE_TEXT, type MaterialRefusal, type StudioMaterial } from '../../../../shared/studio'
 import type { SpeechLanguage, TranscriptionState } from '../../../../shared/transcripts'
 import { FileLoader } from '../../FileLoader'
 import { call, useAction, useQuery } from '../../hooks'
 import { Button, ErrorNote } from '../../ui'
-import { fileToBase64 } from '../review/useMedia'
 import { MaterialItem, type MaterialItemActions } from './MaterialItem'
 import { SpeechModelBlock } from './SpeechModelBlock'
 import { EMPTY_MATERIAL, panelTitle, waitsForModel } from './material-view'
-import { takeFrames } from './take-frames'
+import { useMaterialChanges } from './useMaterialChanges'
+import { useVideoFrames } from './useVideoFrames'
 
-/**
- * The Material of a session as it is drawn: a column beside the workbench in a wide window, a section that opens above it in a narrow one (the
- * stylesheet decides which; `open` matters only when narrow). It holds nothing: the container below asks the core.
- */
-export function MaterialPanelView({
-  items,
-  speech,
-  languages,
-  open,
-  note,
-  busy = false,
-  error = null,
-  refused = [],
-  frameProblems = {},
-  shownTranscript = null,
-  editingTranscript = null,
-  modelBusy = false,
-  modelError = null,
-  onToggle,
-  onNote,
-  onAddNote,
-  onChoose,
-  onPaste,
-  onDownloadModel,
-  onCancelModel,
-  actions
-}: {
+interface MaterialPanelViewProps {
   items: readonly StudioMaterial[]
   speech: TranscriptionState | null
   languages: readonly SpeechLanguage[]
@@ -61,7 +35,100 @@ export function MaterialPanelView({
   onDownloadModel: () => void
   onCancelModel: () => void
   actions: MaterialItemActions
-}) {
+}
+
+function MaterialList({
+  items,
+  speech,
+  languages,
+  busy,
+  frameProblems,
+  shownTranscript,
+  editingTranscript,
+  actions
+}: Pick<MaterialPanelViewProps, 'items' | 'speech' | 'languages' | 'busy' | 'frameProblems' | 'shownTranscript' | 'editingTranscript' | 'actions'>) {
+  if (items.length === 0) {
+    return (
+      <p className="muted" data-testid="studio-material-empty">
+        {EMPTY_MATERIAL}
+      </p>
+    )
+  }
+  return (
+    <ul className="studio-material-list">
+      {items.map((item) => (
+        <MaterialItem
+          key={item.id}
+          item={item}
+          speech={speech}
+          languages={languages}
+          busy={busy}
+          frameProblem={frameProblems?.[item.id] ?? null}
+          transcriptOpen={shownTranscript === item.id}
+          transcriptEditing={editingTranscript === item.id}
+          actions={actions}
+        />
+      ))}
+    </ul>
+  )
+}
+
+function RefusedFiles({ refused }: { refused: readonly MaterialRefusal[] }) {
+  if (refused.length === 0) return null
+  return (
+    <ul className="studio-material-refused hint" role="status" data-testid="studio-material-refused">
+      {refused.map((file) => (
+        <li key={file.name}>
+          <strong data-no-i18n>{file.name}</strong> <span>{file.why}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function NoteField({ id, note, busy, onNote, onAddNote }: { id: string } & Pick<MaterialPanelViewProps, 'note' | 'busy' | 'onNote' | 'onAddNote'>) {
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        Add a note
+      </label>
+      <textarea id={id} className="input" value={note} rows={3} maxLength={MAX_NOTE_TEXT} onChange={(e) => onNote(e.target.value)} disabled={busy} placeholder="What happened, what matters, what you want said" data-testid="studio-material-note" />
+      <div className="studio-material-actions">
+        <Button variant="secondary" onClick={onAddNote} disabled={busy || note.trim() === ''} data-testid="studio-material-note-add">
+          Add the note
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The Material of a session as it is drawn: a column beside the workbench in a wide window, a section that opens above it in a narrow one (the
+ * stylesheet decides which; `open` matters only when narrow). It holds nothing: the container below asks the core.
+ */
+export function MaterialPanelView({
+  items,
+  speech,
+  languages,
+  open,
+  note,
+  busy = false,
+  error = null,
+  refused = [],
+  frameProblems,
+  shownTranscript,
+  editingTranscript,
+  modelBusy,
+  modelError,
+  onToggle,
+  onNote,
+  onAddNote,
+  onChoose,
+  onPaste,
+  onDownloadModel,
+  onCancelModel,
+  actions
+}: MaterialPanelViewProps) {
   const id = useId()
   const title = panelTitle(items.length)
   return (
@@ -75,48 +142,10 @@ export function MaterialPanelView({
       </button>
       <div id={`${id}-body`} className="studio-material-body">
         {speech && waitsForModel(items, speech) && <SpeechModelBlock speech={speech} waiting busy={modelBusy} error={modelError} onDownload={onDownloadModel} onCancel={onCancelModel} />}
-        {items.length === 0 ? (
-          <p className="muted" data-testid="studio-material-empty">
-            {EMPTY_MATERIAL}
-          </p>
-        ) : (
-          <ul className="studio-material-list">
-            {items.map((item) => (
-              <MaterialItem
-                key={item.id}
-                item={item}
-                speech={speech}
-                languages={languages}
-                busy={busy}
-                frameProblem={frameProblems[item.id] ?? null}
-                transcriptOpen={shownTranscript === item.id}
-                transcriptEditing={editingTranscript === item.id}
-                actions={actions}
-              />
-            ))}
-          </ul>
-        )}
+        <MaterialList items={items} speech={speech} languages={languages} busy={busy} frameProblems={frameProblems} shownTranscript={shownTranscript} editingTranscript={editingTranscript} actions={actions} />
         <FileLoader purpose="session_material" label="Add files" hint="Pictures, videos, recordings and text files. A picture can also be pasted here. Files are copied into the library; yours are not touched." onChoose={onChoose} disabled={busy} testId="studio-material-files" />
-        {refused.length > 0 && (
-          <ul className="studio-material-refused hint" role="status" data-testid="studio-material-refused">
-            {refused.map((file) => (
-              <li key={file.name}>
-                <strong data-no-i18n>{file.name}</strong> <span>{file.why}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="field">
-          <label className="field-label" htmlFor={`${id}-note`}>
-            Add a note
-          </label>
-          <textarea id={`${id}-note`} className="input" value={note} rows={3} maxLength={MAX_NOTE_TEXT} onChange={(e) => onNote(e.target.value)} disabled={busy} placeholder="What happened, what matters, what you want said" data-testid="studio-material-note" />
-          <div className="studio-material-actions">
-            <Button variant="secondary" onClick={onAddNote} disabled={busy || note.trim() === ''} data-testid="studio-material-note-add">
-              Add the note
-            </Button>
-          </div>
-        </div>
+        <RefusedFiles refused={refused} />
+        <NoteField id={`${id}-note`} note={note} busy={busy} onNote={onNote} onAddNote={onAddNote} />
         <ErrorNote error={error} />
       </div>
     </aside>
@@ -129,87 +158,35 @@ export function MaterialPanelView({
  */
 export function MaterialPanel({ sessionId, items, reload }: { sessionId: string; items: readonly StudioMaterial[]; reload: () => void }) {
   const [open, setOpen] = useState(false)
-  const [note, setNote] = useState('')
-  const [refused, setRefused] = useState<MaterialRefusal[]>([])
-  const [frameProblems, setFrameProblems] = useState<Record<string, string>>({})
   const speech = useQuery('transcripts.state', undefined, ['transcripts'])
   const languages = useQuery('transcripts.languages', undefined, [])
-
-  const [run, running] = useAction(async (work: () => Promise<unknown>) => {
-    await work()
-    reload()
-  })
+  const changes = useMaterialChanges(sessionId, reload)
   const [model, modelState] = useAction(async (work: () => Promise<unknown>) => {
     await work()
     speech.reload()
   })
-  const addFiles = (paths: string[]): void =>
-    void run(async () => {
-      setRefused([])
-      setRefused((await call('studio.materials.addFiles', { sessionId, paths })).refused)
-    })
-  const paste = (event: ClipboardEvent<HTMLElement>): void => {
-    const pictures = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
-    if (pictures.length === 0) return
-    event.preventDefault()
-    void run(async () => {
-      for (const file of pictures) await call('studio.materials.addPicture', { sessionId, name: file.name || 'pasted picture.png', base64: await fileToBase64(file), origin: 'pasted' })
-    })
-  }
-
-  // Each video is looked at once: its frames are taken in the window and kept by the core. One video at a time; a video the window cannot
-  // play is said so on its item and not tried again while the panel is open.
-  const taking = useRef(false)
-  const tried = useRef(new Set<string>())
-  useEffect(() => {
-    if (taking.current) return
-    const next = items.find((item) => item.kind === 'video' && item.media && item.frames.length === 0 && !tried.current.has(item.id))
-    if (!next?.media) return
-    taking.current = true
-    tried.current.add(next.id)
-    void takeFrames(next.media)
-      .then((frames) => call('studio.materials.setFrames', { id: next.id, frames }))
-      .catch((error: unknown) => setFrameProblems((known) => ({ ...known, [next.id]: error instanceof Error ? error.message : String(error) })))
-      .finally(() => {
-        taking.current = false
-        reload()
-      })
-  }, [items])
-
-  const actions: MaterialItemActions = {
-    onRemove: (id) => void run(() => call('studio.materials.remove', { id })),
-    onEditNote: (id, text) => void run(() => call('studio.materials.editNote', { id, text })),
-    onTranscribe: (mediaId, language) => void run(() => call('transcripts.start', { mediaId, again: true, ...(language ? { language } : {}) })),
-    onCancelTranscript: (mediaId) => void run(() => call('transcripts.cancel', { mediaId })),
-    onEditTranscript: (mediaId, text) => void run(() => call('transcripts.edit', { mediaId, text })),
-    onCopy: (text) => void navigator.clipboard.writeText(text).catch(() => undefined)
-  }
+  const frameProblems = useVideoFrames(items, reload)
   return (
     <MaterialPanelView
       items={items}
       speech={speech.data ?? null}
       languages={languages.data ?? []}
       open={open}
-      note={note}
-      busy={running.busy}
-      error={running.error}
-      refused={refused}
+      note={changes.note}
+      busy={changes.busy}
+      error={changes.error}
+      refused={changes.refused}
       frameProblems={frameProblems}
       modelBusy={modelState.busy}
       modelError={modelState.error}
       onToggle={() => setOpen((now) => !now)}
-      onNote={setNote}
-      onAddNote={() =>
-        void run(async () => {
-          await call('studio.materials.addNote', { sessionId, text: note })
-          setNote('')
-        })
-      }
-      onChoose={addFiles}
-      onPaste={paste}
+      onNote={changes.setNote}
+      onAddNote={changes.addNote}
+      onChoose={changes.addFiles}
+      onPaste={changes.paste}
       onDownloadModel={() => void model(() => call('transcripts.fetchModel', undefined))}
       onCancelModel={() => void model(() => call('transcripts.cancelFetch', undefined))}
-      actions={actions}
+      actions={changes.actions}
     />
   )
 }

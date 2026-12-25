@@ -13,6 +13,7 @@ import { CloudError, type CloudClient } from './client'
 import { eachLimited, hashFile, inventory, type WorkFile } from './files'
 import type { CloudFolder, ComputerIdentity } from './local'
 import { readTravelling, sealSecrets, secretsKey, travellingFingerprint } from './secrets-copy'
+import { TransferProgress } from './transfer-progress'
 import { CLOUD_WORDS } from './words'
 
 export const MANIFEST_FORMAT = 1
@@ -95,69 +96,62 @@ async function uploadFiles(deps: SaveDeps, files: WorkFile[], onFile: (file: Wor
   }
 }
 
-/** Uploads everything of one save under the names of `generation` (the one it becomes when the desk records it). */
-export async function uploadSnapshot(deps: SaveDeps, generation: number): Promise<Uploaded> {
-  const work = deps.folder.work()
-  rmSync(work, { recursive: true, force: true })
-  mkdirSync(work, { recursive: true })
-  const keys = snapshotKeys(generation, deps.identity.id)
-  const progress: CloudProgress = { kind: 'save', step: 'database', doneBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0 }
-  const tell = (): void => deps.progress?.({ ...progress })
-  tell()
-
-  // The database: a consistent copy while the application goes on, then gzipped.
+/** The database: a consistent copy while the application goes on, then gzipped into `gz`. */
+async function packDatabase(db: Db, work: string, gz: string): Promise<Omit<Manifest['snapshot'], 'key'>> {
   const raw = join(work, 'ppd.sqlite')
-  const gz = join(work, 'ppd.sqlite.gz')
-  await deps.db.backup(raw)
+  await db.backup(raw)
   const databaseBytes = statSync(raw).size
   await pipeline(createReadStream(raw), createGzip({ level: 6 }), createWriteStream(gz))
-  const snapshot = { key: keys.database, sha256: await hashFile(gz), size: statSync(gz).size, databaseBytes }
-  stopIfAsked(deps.signal)
+  return { sha256: await hashFile(gz), size: statSync(gz).size, databaseBytes }
+}
 
-  // The files: only those the cloud does not have (one listing per run of the application, then remembered).
-  const files = await inventory(deps.folder)
-  let known = deps.knownFiles
-  if (!known) known = new Set((await deps.client.list('files/')).map((item) => item.key.slice('files/'.length)))
+/** The files the cloud does not have yet, each content once. */
+function missingFrom(known: Set<string>, files: WorkFile[]): WorkFile[] {
   const missing = new Map<string, WorkFile>()
   for (const file of files) if (!known.has(file.sha256) && !missing.has(file.sha256)) missing.set(file.sha256, file)
-  const toUpload = [...missing.values()]
-  progress.step = 'files'
-  progress.totalFiles = toUpload.length
-  progress.totalBytes = toUpload.reduce((sum, file) => sum + file.size, 0) + snapshot.size
-  tell()
-  const knownNow = known
+  return [...missing.values()]
+}
+
+const bytesOf = (files: WorkFile[]): number => files.reduce((sum, file) => sum + file.size, 0)
+
+interface FilesInCloud {
+  /** Every file of the work that is in the cloud now. */
+  stored: WorkFile[]
+  /** Those of them this save put there. */
+  added: WorkFile[]
+  known: Set<string>
+}
+
+/** The files: only those the cloud does not have (one listing per run of the application, then remembered). */
+async function saveFiles(deps: SaveDeps, databaseSize: number, progress: TransferProgress): Promise<FilesInCloud> {
+  const files = await inventory(deps.folder)
+  const known = deps.knownFiles ?? new Set((await deps.client.list('files/')).map((item) => item.key.slice('files/'.length)))
+  const toUpload = missingFrom(known, files)
+  progress.step('files', { totalFiles: toUpload.length, totalBytes: bytesOf(toUpload) + databaseSize })
   await uploadFiles(deps, toUpload, (file) => {
-    knownNow.add(file.sha256)
-    progress.doneFiles += 1
-    progress.doneBytes += file.size
-    tell()
+    known.add(file.sha256)
+    progress.add({ files: 1, bytes: file.size })
   })
-  const newBytes = toUpload.filter((file) => knownNow.has(file.sha256)).reduce((sum, file) => sum + file.size, 0)
-  const newFiles = toUpload.filter((file) => knownNow.has(file.sha256)).length
+  const inCloud = (file: WorkFile): boolean => known.has(file.sha256)
+  return { stored: files.filter(inCloud), added: toUpload.filter(inCloud), known }
+}
 
-  // The secrets: a new copy only when they changed since the last one.
-  progress.step = 'secrets'
-  tell()
-  let vaultCopy = deps.vaultCopy
-  let secretsSkipped = false
+/** The secrets: a new copy only when they changed since the last one. */
+async function saveSecrets(deps: SaveDeps, vaultKey: string): Promise<Pick<Uploaded, 'vaultCopy' | 'secretsSkipped'>> {
+  const { vaultCopy } = deps
   const fingerprint = travellingFingerprint(deps.secrets)
-  if (!vaultCopy || vaultCopy.fingerprint !== fingerprint) {
-    const key = await secretsKey(deps.secrets)
-    if (key) {
-      const { entries } = await readTravelling(deps.secrets)
-      const [url] = await deps.client.sign('PUT', [keys.vault])
-      await deps.client.put(url as string, sealSecrets(key, entries), deps.signal)
-      vaultCopy = { key: keys.vault, fingerprint }
-    } else {
-      secretsSkipped = true
-    }
-  }
-  stopIfAsked(deps.signal)
+  if (vaultCopy && vaultCopy.fingerprint === fingerprint) return { vaultCopy, secretsSkipped: false }
+  const key = await secretsKey(deps.secrets)
+  if (!key) return { vaultCopy, secretsSkipped: true }
+  const { entries } = await readTravelling(deps.secrets)
+  const [url] = await deps.client.sign('PUT', [vaultKey])
+  await deps.client.put(url as string, sealSecrets(key, entries), deps.signal)
+  return { vaultCopy: { key: vaultKey, fingerprint }, secretsSkipped: false }
+}
 
-  // The database, then the manifest that names everything.
-  progress.step = 'finishing'
-  tell()
-  const manifest: Manifest = {
+/** The manifest that names everything of one save. */
+function manifestOf(deps: SaveDeps, parts: { snapshot: Manifest['snapshot']; vaultCopy: Uploaded['vaultCopy']; files: WorkFile[] }): Manifest {
+  return {
     format: MANIFEST_FORMAT,
     appVersion: deps.appVersion,
     schemaVersion: schemaVersionOf(deps.db),
@@ -165,17 +159,40 @@ export async function uploadSnapshot(deps: SaveDeps, generation: number): Promis
     computerId: deps.identity.id,
     computerName: deps.identity.name,
     dataDir: deps.folder.dataDir,
-    snapshot,
-    vault: vaultCopy ? { key: vaultCopy.key } : null,
-    files: Object.fromEntries(files.filter((file) => knownNow.has(file.sha256)).map((file) => [file.rel, { sha256: file.sha256, size: file.size }]))
+    snapshot: parts.snapshot,
+    vault: parts.vaultCopy ? { key: parts.vaultCopy.key } : null,
+    files: Object.fromEntries(parts.files.map((file) => [file.rel, { sha256: file.sha256, size: file.size }]))
   }
+}
+
+/** Uploads everything of one save under the names of `generation` (the one it becomes when the desk records it). */
+export async function uploadSnapshot(deps: SaveDeps, generation: number): Promise<Uploaded> {
+  const work = deps.folder.work()
+  rmSync(work, { recursive: true, force: true })
+  mkdirSync(work, { recursive: true })
+  const keys = snapshotKeys(generation, deps.identity.id)
+  const progress = new TransferProgress({ kind: 'save', step: 'database', doneBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0 }, deps.progress)
+  progress.tell()
+
+  const gz = join(work, 'ppd.sqlite.gz')
+  const snapshot = { key: keys.database, ...(await packDatabase(deps.db, work, gz)) }
+  stopIfAsked(deps.signal)
+
+  const { stored, added, known } = await saveFiles(deps, snapshot.size, progress)
+
+  progress.step('secrets')
+  const { vaultCopy, secretsSkipped } = await saveSecrets(deps, keys.vault)
+  stopIfAsked(deps.signal)
+
+  // The database, then the manifest that names everything.
+  progress.step('finishing')
+  const manifest = manifestOf(deps, { snapshot, vaultCopy, files: stored })
   const [databaseUrl, manifestUrl] = await deps.client.sign('PUT', [keys.database, keys.manifest])
   await deps.client.put(databaseUrl as string, { path: gz }, deps.signal)
-  progress.doneBytes += snapshot.size
-  tell()
+  progress.add({ bytes: snapshot.size })
   await deps.client.put(manifestUrl as string, Buffer.from(JSON.stringify(manifest)), deps.signal)
   rmSync(work, { recursive: true, force: true })
-  return { manifestKey: keys.manifest, manifest, newFiles, newBytes, vaultCopy, secretsSkipped, knownFiles: knownNow }
+  return { manifestKey: keys.manifest, manifest, newFiles: added.length, newBytes: bytesOf(added), vaultCopy, secretsSkipped, knownFiles: known }
 }
 
 const SNAPSHOT_NAME = /^snapshots\/(\d+)-[A-Za-z0-9-]+\.(?:sqlite\.gz|json)$/

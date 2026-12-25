@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { SavedSiteProfile, SiteProfileDraft } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { Badge, Button, ErrorNote, useOpenForm } from '../../ui'
@@ -26,7 +26,7 @@ export function PrepareSiteProfile({ productId, accountId, url }: { productId: s
     if (result) setSaved(result)
   }
 
-  const reviewable = draft !== null && draft.valid && draft.instructions.length === 0
+  const reviewable = canBeSaved(draft)
   // A draft waiting to be saved owns the filled button while it is the form opened last; the channel's own next step steps back until it is saved or discarded.
   const saveVariant = useOpenForm(reviewable && saved === null)
 
@@ -43,56 +43,72 @@ export function PrepareSiteProfile({ productId, accountId, url }: { productId: s
       <ErrorNote error={preparing.error} />
 
       {draft && reviewable && (
-        <div className="stack well" data-testid="profile-draft">
-          <div>
-            <strong>Profile for {draft.host}</strong>{' '}
-            {saved ? <Badge tone="good">Saved, version {saved.version}</Badge> : <Badge tone="info">Draft, not saved</Badge>}
+        <DraftToSave draft={draft} saved={saved} error={saving.error}>
+          <div className="row">
+            <Button variant={saveVariant} onClick={() => void keep(draft)} disabled={saving.busy} data-testid="profile-save">
+              {saving.busy ? 'Saving…' : 'Save this profile'}
+            </Button>
+            <Button onClick={() => setDraft(null)} disabled={saving.busy} data-testid="profile-discard">
+              Discard
+            </Button>
           </div>
-          <div className="muted small">What this profile says. Check that it matches the site:</div>
-          <ul className="plain-lines" data-testid="profile-summary">
-            {draft.summary.map((line, index) => (
-              <li key={index}>{line}</li>
-            ))}
-          </ul>
-          <div className="muted small">Saving does not prove that anything works. Abilities stay “Needs verification” until the app checks them in the channel.</div>
-          {saved ? (
-            <div className="note" data-testid="profile-saved">
-              Saved as version {saved.version} for {saved.host}. Connect the channel now; the app then checks what works.
-            </div>
-          ) : (
-            <div className="row">
-              <Button variant={saveVariant} onClick={() => void keep(draft)} disabled={saving.busy} data-testid="profile-save">
-                {saving.busy ? 'Saving…' : 'Save this profile'}
-              </Button>
-              <Button onClick={() => setDraft(null)} disabled={saving.busy} data-testid="profile-discard">
-                Discard
-              </Button>
-            </div>
-          )}
-          <ErrorNote error={saving.error} />
-        </div>
+        </DraftToSave>
       )}
+      {draft && !reviewable && <NoProfile draft={draft} onClose={() => setDraft(null)} />}
+    </div>
+  )
+}
 
-      {draft && !reviewable && (
-        <div className="note warn" data-testid="profile-instructions">
-          <strong>The app could not prepare a profile for {draft.host}.</strong>
-          {draft.problems.length > 0 && (
-            <ul className="plain-lines" data-testid="profile-problems">
-              {draft.problems.map((problem, index) => (
-                <li key={index}>{problem}</li>
-              ))}
-            </ul>
-          )}
-          {draft.instructions.map((line, index) => (
-            <p key={index} className={index === 0 ? '' : 'small'}>
-              {line}
-            </p>
-          ))}
-          <Button onClick={() => setDraft(null)} data-testid="profile-discard">
-            Close
-          </Button>
+/** A draft with instructions for the owner is not a profile yet: they are shown instead of it. */
+const canBeSaved = (draft: SiteProfileDraft | null): boolean => draft !== null && draft.valid && draft.instructions.length === 0
+
+/** What the drafted profile says, in plain lines, to be checked against the site. The children are its buttons; they give way to the saved note. */
+function DraftToSave({ draft, saved, error, children }: { draft: SiteProfileDraft; saved: SavedSiteProfile | null; error: string | null; children: ReactNode }) {
+  return (
+    <div className="stack well" data-testid="profile-draft">
+      <div>
+        <strong>Profile for {draft.host}</strong>{' '}
+        {saved ? <Badge tone="good">Saved, version {saved.version}</Badge> : <Badge tone="info">Draft, not saved</Badge>}
+      </div>
+      <div className="muted small">What this profile says. Check that it matches the site:</div>
+      <ul className="plain-lines" data-testid="profile-summary">
+        {draft.summary.map((line, index) => (
+          <li key={index}>{line}</li>
+        ))}
+      </ul>
+      <div className="muted small">Saving does not prove that anything works. Abilities stay “Needs verification” until the app checks them in the channel.</div>
+      {saved ? (
+        <div className="note" data-testid="profile-saved">
+          Saved as version {saved.version} for {saved.host}. Connect the channel now; the app then checks what works.
         </div>
+      ) : (
+        children
       )}
+      <ErrorNote error={error} />
+    </div>
+  )
+}
+
+/** The AI could not draft a profile that can be saved: what is wrong with it and what the owner can do. */
+function NoProfile({ draft, onClose }: { draft: SiteProfileDraft; onClose: () => void }) {
+  return (
+    <div className="note warn" data-testid="profile-instructions">
+      <strong>The app could not prepare a profile for {draft.host}.</strong>
+      {draft.problems.length > 0 && (
+        <ul className="plain-lines" data-testid="profile-problems">
+          {draft.problems.map((problem, index) => (
+            <li key={index}>{problem}</li>
+          ))}
+        </ul>
+      )}
+      {draft.instructions.map((line, index) => (
+        <p key={index} className={index === 0 ? '' : 'small'}>
+          {line}
+        </p>
+      ))}
+      <Button onClick={onClose} data-testid="profile-discard">
+        Close
+      </Button>
     </div>
   )
 }

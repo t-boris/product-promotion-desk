@@ -112,108 +112,113 @@ export interface WorldOptions {
 
 let sequence = 0
 
-export function makeWorld(options: WorldOptions = {}): World {
-  const connector = new FakeConnector({ id: 'fake', platform: 'fake', identity: options.identity === null ? 'ghost' : (options.identity ?? 'brand_account') })
-  const t = makeTestCore({ connectors: [connector], scheduleJitter: options.scheduleJitter, ...options.deps })
-  const core = t.core
-  const knowledge = new FakeKnowledge()
-  knowledge.approved = options.claims ?? [makeClaim('c1', 'Natal Mystic builds a natal chart from your birth date, time and place.'), makeClaim('c2', 'The app works on iPhone and Android.', { lineageId: 'lin-c2' })]
-  core.services.knowledge = knowledge
-
-  const store = new FlowStore(core)
-  const productId = newId()
-  const now = core.clock.now().toISOString()
+/** Inserts a product with an approved passport. The site's address does not end a new post here (DEC-044): a test that wants it turns the setting on (`add_site_link`). */
+function insertProduct(core: Core, p: { name: string; websiteUrl: string; description: string }, createdAt: string): Id {
+  const id = newId()
   core.db
     .prepare('INSERT INTO products (id, name, website_url, description, goals_json, active_passport_version_id, analysis_status, created_at, updated_at, add_site_link) VALUES (?, ?, ?, ?, json_array(), ?, ?, ?, ?, 0)')
-    // The site's address does not end a new post here (DEC-044): a test that wants it turns the setting on (`add_site_link`).
-    .run(productId, 'Natal Mystic', 'https://natalmystic.com', 'Astrology app', 'pv-1', 'complete', now, now)
+    .run(id, p.name, p.websiteUrl, p.description, 'pv-1', 'complete', createdAt, createdAt)
+  return id
+}
 
-  const world = {} as World
-  Object.assign(world, t, { connector, knowledge, store })
-  world.product = core.repos.product(productId)
-  world.monitor = core.services.monitor as MonitorService
-  world.drafting = core.services.drafting as DraftingService
-  world.sending = core.services.sending as SendingService
-
-  world.addProduct = (name) => {
-    sequence += 1
-    const id = newId()
-    core.db
-      .prepare('INSERT INTO products (id, name, website_url, description, goals_json, active_passport_version_id, analysis_status, created_at, updated_at, add_site_link) VALUES (?, ?, ?, ?, json_array(), ?, ?, ?, ?, 0)')
-      .run(id, name ?? `Product ${sequence}`, `https://product-${sequence}.test`, 'Another product', 'pv-1', 'complete', now, now)
-    return core.repos.product(id)
+/** Which channel is made: whose it is and where it is. `productId`: the product the world was made with, whose the channel is unless the test names another. */
+function channelPlace(world: World, productId: Id, opts: ChannelOptions): { productId: Id; accountId: Id; platform: string; connectorId: string; target: string } {
+  return {
+    productId: opts.productId ?? productId,
+    accountId: opts.accountId ?? world.account.id,
+    platform: opts.platform ?? 'fake',
+    connectorId: opts.connectorId ?? 'fake',
+    target: opts.target ?? `r/test${sequence}`
   }
+}
 
+/** How the channel works: what a test says of the channel wins over what it said of the whole world. */
+function channelWork(options: WorldOptions, opts: ChannelOptions): { mode: ChannelMode; settings: ChannelSettings; capabilities: Capability[] } {
+  return {
+    mode: opts.mode ?? options.mode ?? 'approval',
+    settings: { ...DEFAULT_CHANNEL_SETTINGS, ...(options.settings ?? {}), ...(opts.settings ?? {}) },
+    capabilities: opts.capabilities ?? options.capabilities ?? verifiedCapabilities()
+  }
+}
+
+type Adding = Pick<World, 'addProduct' | 'addAccount' | 'addChannel'>
+type Changing = Pick<World, 'setRole' | 'setSettings' | 'setMode'>
+type Reading = Pick<World, 'refresh' | 'opportunity' | 'card'>
+type Flowing = Pick<World, 'newOpportunity' | 'readyReply'>
+
+/** What a test adds to the world. Everything is dated with the moment the world was made (`now`). */
+function adding(world: World, options: WorldOptions, now: string): Adding {
+  const { core } = world
+  const productId = world.product.id
   // The account's product column belongs to the channels migration (DEC-009); it is filled in as soon as it exists,
   // so these tests run unchanged before and after that migration.
   const accountsHaveProduct = (core.db.prepare('PRAGMA table_info(accounts)').all() as { name: string }[]).some((c) => c.name === 'product_id')
-
-  // The role columns come with the channels migration (DEC-010); they are added here only if that migration is not
-  // part of this schema yet, with the names the account mapper reads.
-  world.setRole = (accountId, role) => {
-    const columns = (core.db.prepare('PRAGMA table_info(accounts)').all() as { name: string }[]).map((c) => c.name)
-    if (!columns.includes('role_name')) core.db.exec('ALTER TABLE accounts ADD COLUMN role_name TEXT')
-    if (!columns.includes('role_voice')) core.db.exec('ALTER TABLE accounts ADD COLUMN role_voice TEXT')
-    core.db.prepare('UPDATE accounts SET role_name = ?, role_voice = ? WHERE id = ?').run(role?.name ?? null, role?.voice ?? null, accountId)
-  }
-
-  world.addAccount = (opts = {}) => {
-    sequence += 1
-    const id = newId()
-    const identity = opts.identity === undefined ? 'brand_account' : opts.identity
-    core.db
-      .prepare('INSERT INTO accounts (id, platform, label, identity, partition, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, 'fake', opts.label ?? `Account ${sequence}`, identity, `part-${sequence}-${id}`, opts.status ?? 'ready', now)
-    if (accountsHaveProduct) core.db.prepare('UPDATE accounts SET product_id = ? WHERE id = ?').run(opts.productId === undefined ? productId : opts.productId, id)
-    return core.repos.account(id)
-  }
-
-  world.addChannel = (opts = {}) => {
-    sequence += 1
-    const id = newId()
-    const accountId = opts.accountId ?? world.account.id
-    const baselineDone = opts.baselineDone ?? true
-    const settings: ChannelSettings = { ...DEFAULT_CHANNEL_SETTINGS, ...(options.settings ?? {}), ...(opts.settings ?? {}) }
-    const target = opts.target ?? `r/test${sequence}`
-    core.db
-      .prepare(
-        `INSERT INTO channels (id, product_id, account_id, platform, connector_id, target, url, mode, settings_json, capabilities_json, status, status_detail, baseline_done_at, last_run_at, last_success_at, next_check_at, reads, created_at)
+  return {
+    addProduct: (name) => {
+      sequence += 1
+      return core.repos.product(insertProduct(core, { name: name ?? `Product ${sequence}`, websiteUrl: `https://product-${sequence}.test`, description: 'Another product' }, now))
+    },
+    addAccount: (opts = {}) => {
+      sequence += 1
+      const id = newId()
+      const identity = opts.identity === undefined ? 'brand_account' : opts.identity
+      core.db
+        .prepare('INSERT INTO accounts (id, platform, label, identity, partition, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, 'fake', opts.label ?? `Account ${sequence}`, identity, `part-${sequence}-${id}`, opts.status ?? 'ready', now)
+      if (accountsHaveProduct) core.db.prepare('UPDATE accounts SET product_id = ? WHERE id = ?').run(opts.productId === undefined ? productId : opts.productId, id)
+      return core.repos.account(id)
+    },
+    addChannel: (opts = {}) => {
+      sequence += 1
+      const id = newId()
+      const place = channelPlace(world, productId, opts)
+      const work = channelWork(options, opts)
+      const baselineDone = opts.baselineDone ?? true
+      const status = opts.status ?? (baselineDone ? 'active' : 'setup')
+      core.db
+        .prepare(
+          `INSERT INTO channels (id, product_id, account_id, platform, connector_id, target, url, mode, settings_json, capabilities_json, status, status_detail, baseline_done_at, last_run_at, last_success_at, next_check_at, reads, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL, ?, ?)`
-      )
-      .run(
-        id,
-        opts.productId ?? productId,
-        accountId,
-        opts.platform ?? 'fake',
-        opts.connectorId ?? 'fake',
-        target,
-        `https://fake.test/${target}`,
-        opts.mode ?? options.mode ?? 'approval',
-        toJson(settings),
-        toJson(opts.capabilities ?? options.capabilities ?? verifiedCapabilities()),
-        opts.status ?? (baselineDone ? 'active' : 'setup'),
-        baselineDone ? now : null,
-        opts.reads === false ? 0 : 1,
-        now
-      )
-    return core.repos.channel(id)
+        )
+        .run(id, place.productId, place.accountId, place.platform, place.connectorId, place.target, `https://fake.test/${place.target}`, work.mode, toJson(work.settings), toJson(work.capabilities), status, baselineDone ? now : null, opts.reads === false ? 0 : 1, now)
+      return core.repos.channel(id)
+    }
   }
+}
 
-  world.account = world.addAccount({ label: 'Main', identity: options.identity === undefined ? 'brand_account' : options.identity })
-  world.channel = world.addChannel({ baselineDone: options.baselineDone ?? true })
-
-  world.refresh = (channel) => core.repos.channel((channel ?? world.channel).id)
-  world.opportunity = (id) => store.requireOpportunity(id)
-  world.card = (id) => buildCard(core, store, store.requireOpportunity(id))
-  world.setSettings = (channelId, patch) => {
-    const channel = core.repos.channel(channelId)
-    core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?').run(toJson({ ...channel.settings, ...patch }), channelId)
+function changing({ core }: World): Changing {
+  return {
+    // The role columns come with the channels migration (DEC-010); they are added here only if that migration is not
+    // part of this schema yet, with the names the account mapper reads.
+    setRole: (accountId, role) => {
+      const columns = (core.db.prepare('PRAGMA table_info(accounts)').all() as { name: string }[]).map((c) => c.name)
+      if (!columns.includes('role_name')) core.db.exec('ALTER TABLE accounts ADD COLUMN role_name TEXT')
+      if (!columns.includes('role_voice')) core.db.exec('ALTER TABLE accounts ADD COLUMN role_voice TEXT')
+      core.db.prepare('UPDATE accounts SET role_name = ?, role_voice = ? WHERE id = ?').run(role?.name ?? null, role?.voice ?? null, accountId)
+    },
+    setSettings: (channelId, patch) => {
+      const channel = core.repos.channel(channelId)
+      core.db.prepare('UPDATE channels SET settings_json = ? WHERE id = ?').run(toJson({ ...channel.settings, ...patch }), channelId)
+    },
+    setMode: (channelId, mode) => {
+      core.db.prepare('UPDATE channels SET mode = ? WHERE id = ?').run(mode, channelId)
+    }
   }
-  world.setMode = (channelId, mode) => {
-    core.db.prepare('UPDATE channels SET mode = ? WHERE id = ?').run(mode, channelId)
-  }
+}
 
-  world.newOpportunity = async (opts = {}) => {
+function reading(world: World): Reading {
+  const { core, store } = world
+  return {
+    refresh: (channel) => core.repos.channel((channel ?? world.channel).id),
+    opportunity: (id) => store.requireOpportunity(id),
+    card: (id) => buildCard(core, store, store.requireOpportunity(id))
+  }
+}
+
+/** The ways a test brings an opportunity to where it starts: found by the monitor, or approved and ready to send. */
+function flowing(world: World): Flowing {
+  const { core, store, connector } = world
+  const newOpportunity: World['newOpportunity'] = async (opts = {}) => {
     const channel = opts.channel ?? world.channel
     const discussionId = opts.discussionId ?? 'd1'
     if (!connector.discussions.some((d) => d.externalId === discussionId)) connector.addDiscussion({ externalId: discussionId })
@@ -226,14 +231,37 @@ export function makeWorld(options: WorldOptions = {}): World {
     if (!row) throw new Error('fixture: the new comment did not create an opportunity')
     return store.requireOpportunity(row.id)
   }
-
-  world.readyReply = async (opts = {}) => {
+  const readyReply: World['readyReply'] = async (opts = {}) => {
     const opp = await world.newOpportunity({ channel: opts.channel, body: opts.body, discussionId: opts.discussionId })
     await core.router.call('opportunities.saveDraft', { id: opp.id, draft: { text: opts.text ?? 'Thanks for asking! It uses your birth date, time and place.' } })
     await core.router.call('opportunities.approve', { id: opp.id })
     return store.requireOpportunity(opp.id)
   }
+  return { newOpportunity, readyReply }
+}
 
+export function makeWorld(options: WorldOptions = {}): World {
+  const connector = new FakeConnector({ id: 'fake', platform: 'fake', identity: options.identity === null ? 'ghost' : (options.identity ?? 'brand_account') })
+  const t = makeTestCore({ connectors: [connector], scheduleJitter: options.scheduleJitter, ...options.deps })
+  const core = t.core
+  const knowledge = new FakeKnowledge()
+  knowledge.approved = options.claims ?? [makeClaim('c1', 'Natal Mystic builds a natal chart from your birth date, time and place.'), makeClaim('c2', 'The app works on iPhone and Android.', { lineageId: 'lin-c2' })]
+  core.services.knowledge = knowledge
+
+  const store = new FlowStore(core)
+  const now = core.clock.now().toISOString()
+  const productId = insertProduct(core, { name: 'Natal Mystic', websiteUrl: 'https://natalmystic.com', description: 'Astrology app' }, now)
+
+  const world = {} as World
+  Object.assign(world, t, { connector, knowledge, store })
+  world.product = core.repos.product(productId)
+  world.monitor = core.services.monitor as MonitorService
+  world.drafting = core.services.drafting as DraftingService
+  world.sending = core.services.sending as SendingService
+  Object.assign(world, adding(world, options, now), changing(world), reading(world), flowing(world))
+
+  world.account = world.addAccount({ label: 'Main', identity: options.identity === undefined ? 'brand_account' : options.identity })
+  world.channel = world.addChannel({ baselineDone: options.baselineDone ?? true })
   return world
 }
 

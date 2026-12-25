@@ -36,12 +36,17 @@ function parseSources(raw: unknown, now: string): ClaimSourceRef[] {
   })
 }
 
+function parseText(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : ''
+  if (!text) throw new ApiError('invalid_input', 'The claim text is empty.')
+  if (text.length > MAX_CLAIM_TEXT) throw new ApiError('invalid_input', `The claim is too long (limit ${MAX_CLAIM_TEXT} characters).`)
+  return text
+}
+
 export function parseClaimInput(raw: ClaimInput, now: string): ParsedClaimInput {
   if (!raw || typeof raw !== 'object') throw new ApiError('invalid_input', 'The claim is missing.')
   if (!PASSPORT_SECTIONS.includes(raw.section)) throw new ApiError('invalid_input', `Unknown passport section: ${String(raw.section)}`)
-  const text = typeof raw.text === 'string' ? raw.text.replace(/\s+/g, ' ').trim() : ''
-  if (!text) throw new ApiError('invalid_input', 'The claim text is empty.')
-  if (text.length > MAX_CLAIM_TEXT) throw new ApiError('invalid_input', `The claim is too long (limit ${MAX_CLAIM_TEXT} characters).`)
+  const text = parseText(raw.text)
   const kind = raw.kind !== undefined && (USER_KINDS as string[]).includes(raw.kind) ? raw.kind : undefined
   return {
     id: typeof raw.id === 'string' ? raw.id : undefined,

@@ -3,8 +3,8 @@ import { ListeningCard } from './weekly/ListeningCard'
 import { useState } from 'react'
 import { numbersLine } from '../../../shared/post-numbers'
 import { changeHint, planWords } from '../../../shared/mix-plan'
-import { groupRecaps } from '../../../shared/weekly-review'
-import type { Product, WeeklyReviewView } from '../../../shared/types'
+import { groupRecaps, type ChannelWeek } from '../../../shared/weekly-review'
+import type { Product, WeeklyChange, WeeklyPost, WeeklyReviewView } from '../../../shared/types'
 import { call, useAction, useQuery } from '../hooks'
 import { Badge, Button, Card, ErrorNote, Hint, Loading } from '../ui'
 import { AddressLink } from './AddressLink'
@@ -12,7 +12,7 @@ import { KIND_WORDS } from './channels/mix-card'
 import { ProductScreen } from './ProductScreen'
 import { relativeTime } from './inbox/inbox-groups'
 import { shortTime } from './posts/short-time'
-import { channelCell, channelColumns, followedText, knownNote, likesHeading, totals } from './weekly/weekly-view'
+import { channelCell, channelColumns, followedText, knownNote, likesHeading, totals, type Figure } from './weekly/weekly-view'
 import './weekly/weekly.css'
 
 /**
@@ -64,6 +64,12 @@ function ReviewBody({ product }: { product: Product }) {
   )
 }
 
+/** What a number is compared with, coloured by whether it stands above or below it; nothing when there is nothing to compare with. */
+function Beside({ figure }: { figure: Pick<Figure, 'beside' | 'tone'> }) {
+  if (!figure.beside) return null
+  return <span className={`weekly-beside${figure.tone ? ` ${figure.tone}` : ''}`}>{figure.beside}</span>
+}
+
 function Totals({ view }: { view: WeeklyReviewView }) {
   const note = knownNote(view.numbers.week)
   return (
@@ -73,12 +79,34 @@ function Totals({ view }: { view: WeeklyReviewView }) {
           <div key={figure.label}>
             <dt>{figure.label}</dt>
             <dd>{figure.value}</dd>
-            {figure.beside && <span className={`weekly-beside${figure.tone ? ` ${figure.tone}` : ''}`}>{figure.beside}</span>}
+            <Beside figure={figure} />
           </div>
         ))}
       </dl>
       <Hint>“Usual” is this product’s own average week of the four weeks before.{note ? ` ${note}` : ''}</Hint>
     </Card>
+  )
+}
+
+function ChannelRow({ row, target, columns }: { row: ChannelWeek; target: string; columns: ReturnType<typeof channelColumns> }) {
+  const { week, usual } = row
+  return (
+    <tr>
+      <td>
+        <a href={`#/channels/${row.channelId}/results`}>{target}</a>
+      </td>
+      <td className="num">{week.posts}</td>
+      <td className="num">{week.replies}</td>
+      {columns.map((key) => {
+        const cell = channelCell(week[key], usual[key])
+        return (
+          <td key={key} className="num">
+            {cell.value} <Beside figure={cell} />
+          </td>
+        )
+      })}
+      <td>{week.removed > 0 ? <Badge tone="bad">{week.removed} taken down</Badge> : <span className="muted">—</span>}</td>
+    </tr>
   )
 }
 
@@ -104,26 +132,20 @@ function Channels({ view }: { view: WeeklyReviewView }) {
         </thead>
         <tbody>
           {view.numbers.channels.map((c) => (
-            <tr key={c.channelId}>
-              <td>
-                <a href={`#/channels/${c.channelId}/results`}>{view.channels[c.channelId]?.target ?? 'A channel'}</a>
-              </td>
-              <td className="num">{c.week.posts}</td>
-              <td className="num">{c.week.replies}</td>
-              {columns.map((key) => {
-                const cell = channelCell(c.week[key], c.usual[key])
-                return (
-                  <td key={key} className="num">
-                    {cell.value} {cell.beside && <span className={`weekly-beside${cell.tone ? ` ${cell.tone}` : ''}`}>{cell.beside}</span>}
-                  </td>
-                )
-              })}
-              <td>{c.week.removed > 0 ? <Badge tone="bad">{c.week.removed} taken down</Badge> : <span className="muted">—</span>}</td>
-            </tr>
+            <ChannelRow key={c.channelId} row={c} target={view.channels[c.channelId]?.target ?? 'A channel'} columns={columns} />
           ))}
         </tbody>
       </table>
     </Card>
+  )
+}
+
+function WeekPoints({ title, points }: { title: string; points: string[] }) {
+  return (
+    <div>
+      <h3>{title}</h3>
+      {points.length > 0 ? <ul>{points.map((point) => <li key={point}>{point}</li>)}</ul> : <p className="muted">Nothing stood out.</p>}
+    </div>
   )
 }
 
@@ -165,92 +187,127 @@ function Words({ view, productId }: { view: WeeklyReviewView; productId: string 
       }
     >
       <div className="weekly-two" data-testid="weekly-words">
-        <div>
-          <h3>What worked</h3>
-          {view.words.worked.length > 0 ? <ul>{view.words.worked.map((point) => <li key={point}>{point}</li>)}</ul> : <p className="muted">Nothing stood out.</p>}
-        </div>
-        <div>
-          <h3>What did not</h3>
-          {view.words.didNot.length > 0 ? <ul>{view.words.didNot.map((point) => <li key={point}>{point}</li>)}</ul> : <p className="muted">Nothing stood out.</p>}
-        </div>
+        <WeekPoints title="What worked" points={view.words.worked} />
+        <WeekPoints title="What did not" points={view.words.didNot} />
       </div>
       <ErrorNote error={preparing.error} />
     </Card>
   )
 }
 
+type Decision = 'accept' | 'decline' | 'own'
+
+/** What accepting the change does to the plan of drafts, a line per setting. */
+function PlanOfChange({ change }: { change: WeeklyChange }) {
+  if (change.plan.length === 0) return null
+  return (
+    <div className="weekly-plan" data-testid="weekly-plan">
+      <p className="muted">{change.state === 'accepted' ? 'What it changes in the plan of drafts, for the two weeks after this one:' : 'Accepting it also changes the plan of drafts, for the two weeks after this one:'}</p>
+      <ul>
+        {change.plan.map((step) => (
+          <li key={`${step.channelId}-${step.kind}`}>
+            <strong>{step.target}</strong> · {KIND_WORDS[step.kind].label}: {planWords(step)}
+            {!step.applies && <span className="muted"> (not applied: you changed this setting since)</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function ChangeText({ change }: { change: WeeklyChange }) {
+  return (
+    <>
+      <p className="weekly-change-text" data-testid="weekly-change">
+        {change.text} {change.state === 'accepted' && <Badge tone="good">Accepted</Badge>}
+        {change.state === 'declined' && <Badge>Declined</Badge>}
+      </p>
+      {change.why && <p className="muted">Why: {change.why}</p>}
+      <PlanOfChange change={change} />
+      <Hint>{change.byOwner ? 'Written by you.' : 'Proposed by the AI from the numbers above; you decide.'}</Hint>
+    </>
+  )
+}
+
+function OwnChange({ text, busy, onText, onUse, onCancel }: { text: string; busy: boolean; onText: (text: string) => void; onUse: () => void; onCancel: () => void }) {
+  return (
+    <div className="weekly-own">
+      <textarea className="input short" value={text} onChange={(e) => onText(e.target.value)} placeholder="What will you do differently next week? One sentence." autoFocus data-testid="weekly-own-text" />
+      <div className="weekly-actions">
+        <Button variant="primary" onClick={onUse} disabled={busy || text.trim() === ''} data-testid="weekly-own-save">
+          Use this change
+        </Button>
+        <Button onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** The answers to the proposed change (the one already given is not offered again), and the way to write one's own. */
+function ChangeAnswers({ change, busy, onDecide, onWrite }: { change: WeeklyChange | null; busy: boolean; onDecide: (decision: Decision) => void; onWrite: () => void }) {
+  return (
+    <div className="weekly-actions">
+      {change && change.state !== 'accepted' && (
+        <Button variant={change.state === 'proposed' ? 'primary' : 'ghost'} onClick={() => onDecide('accept')} disabled={busy} data-testid="weekly-accept">
+          Accept for the next week
+        </Button>
+      )}
+      {change && change.state !== 'declined' && (
+        <Button onClick={() => onDecide('decline')} disabled={busy} data-testid="weekly-decline">
+          Not this one
+        </Button>
+      )}
+      <Button onClick={onWrite} disabled={busy} data-testid="weekly-own">
+        Write my own
+      </Button>
+    </div>
+  )
+}
+
 function Change({ view, productId }: { view: WeeklyReviewView; productId: string }) {
   const [writing, setWriting] = useState(false)
   const [text, setText] = useState('')
-  const [decide, deciding] = useAction(async (decision: 'accept' | 'decline' | 'own') => {
+  const [decide, deciding] = useAction(async (decision: Decision) => {
     await call('weekly.decide', { productId, week: view.week, decision, ...(decision === 'own' ? { text } : {}) })
     setWriting(false)
     setText('')
   })
   if (!view.ended) return null
   const change = view.change
-  const state = change?.state
   return (
     <Card title="One change for the next week" className="weekly-change">
       {change ? (
-        <>
-          <p className="weekly-change-text" data-testid="weekly-change">
-            {change.text} {state === 'accepted' && <Badge tone="good">Accepted</Badge>}
-            {state === 'declined' && <Badge>Declined</Badge>}
-          </p>
-          {change.why && <p className="muted">Why: {change.why}</p>}
-          {change.plan.length > 0 && (
-            <div className="weekly-plan" data-testid="weekly-plan">
-              <p className="muted">{state === 'accepted' ? 'What it changes in the plan of drafts, for the two weeks after this one:' : 'Accepting it also changes the plan of drafts, for the two weeks after this one:'}</p>
-              <ul>
-                {change.plan.map((step) => (
-                  <li key={`${step.channelId}-${step.kind}`}>
-                    <strong>{step.target}</strong> · {KIND_WORDS[step.kind].label}: {planWords(step)}
-                    {!step.applies && <span className="muted"> (not applied: you changed this setting since)</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <Hint>{change.byOwner ? 'Written by you.' : 'Proposed by the AI from the numbers above; you decide.'}</Hint>
-        </>
+        <ChangeText change={change} />
       ) : (
         <p className="muted" data-testid="weekly-no-change">
           No change yet. Prepare the review to get a proposal, or write your own.
         </p>
       )}
       {writing ? (
-        <div className="weekly-own">
-          <textarea className="input short" value={text} onChange={(e) => setText(e.target.value)} placeholder="What will you do differently next week? One sentence." autoFocus data-testid="weekly-own-text" />
-          <div className="weekly-actions">
-            <Button variant="primary" onClick={() => void decide('own')} disabled={deciding.busy || text.trim() === ''} data-testid="weekly-own-save">
-              Use this change
-            </Button>
-            <Button onClick={() => setWriting(false)} disabled={deciding.busy}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+        <OwnChange text={text} busy={deciding.busy} onText={setText} onUse={() => void decide('own')} onCancel={() => setWriting(false)} />
       ) : (
-        <div className="weekly-actions">
-          {change && state !== 'accepted' && (
-            <Button variant={state === 'proposed' ? 'primary' : 'ghost'} onClick={() => void decide('accept')} disabled={deciding.busy} data-testid="weekly-accept">
-              Accept for the next week
-            </Button>
-          )}
-          {change && state !== 'declined' && (
-            <Button onClick={() => void decide('decline')} disabled={deciding.busy} data-testid="weekly-decline">
-              Not this one
-            </Button>
-          )}
-          <Button onClick={() => setWriting(true)} disabled={deciding.busy} data-testid="weekly-own">
-            Write my own
-          </Button>
-        </div>
+        <ChangeAnswers change={change} busy={deciding.busy} onDecide={(decision) => void decide(decision)} onWrite={() => setWriting(true)} />
       )}
       <Hint>{changeHint(change)}</Hint>
       <ErrorNote error={deciding.error} />
     </Card>
+  )
+}
+
+type ReviewChannel = WeeklyReviewView['channels'][string]
+
+/** What the site shows under a post, in the words of its platform; null while its numbers are not read. */
+function shownNumbers(post: WeeklyPost, channel: ReviewChannel | undefined): string | null {
+  return post.numbers ? numbersLine(channel?.platform ?? '', post.numbers) : null
+}
+
+function PieceVersion({ post, channel }: { post: WeeklyPost; channel: ReviewChannel | undefined }) {
+  return (
+    <li>
+      {channel?.target ?? 'a channel'}: {shownNumbers(post, channel) ?? <span className="muted">numbers not read</span>} {post.removed && <Badge tone="bad">Removed</Badge>}
+    </li>
   )
 }
 
@@ -266,20 +323,35 @@ function Pieces({ view }: { view: WeeklyReviewView }) {
           <li key={recap.groupId}>
             <strong>{recap.versions[0]?.title || 'Untitled post'}</strong>
             <ul>
-              {recap.versions.map((post) => {
-                const channel = view.channels[post.channelId]
-                const line = post.numbers ? numbersLine(channel?.platform ?? '', post.numbers) : null
-                return (
-                  <li key={post.actionId}>
-                    {channel?.target ?? 'a channel'}: {line ?? <span className="muted">numbers not read</span>} {post.removed && <Badge tone="bad">Removed</Badge>}
-                  </li>
-                )
-              })}
+              {recap.versions.map((post) => (
+                <PieceVersion key={post.actionId} post={post} channel={view.channels[post.channelId]} />
+              ))}
             </ul>
           </li>
         ))}
       </ul>
     </Card>
+  )
+}
+
+function PostRow({ post, channel }: { post: WeeklyPost; channel: ReviewChannel | undefined }) {
+  const title = post.title || 'Untitled post'
+  return (
+    <tr>
+      <td>
+        {post.url ? (
+          <AddressLink url={post.url} channelId={post.channelId}>
+            {title}
+          </AddressLink>
+        ) : (
+          title
+        )}{' '}
+        {post.removed && <Badge tone="bad">Removed</Badge>}
+      </td>
+      <td className="muted">{channel?.target ?? ''}</td>
+      <td className="muted">{shortTime(post.sentAt)}</td>
+      <td>{shownNumbers(post, channel) ?? <span className="muted">not read</span>}</td>
+    </tr>
   )
 }
 
@@ -297,27 +369,9 @@ function PostsOfWeek({ view }: { view: WeeklyReviewView }) {
           </tr>
         </thead>
         <tbody>
-          {view.posts.map((post) => {
-            const platform = view.channels[post.channelId]?.platform ?? ''
-            const line = post.numbers ? numbersLine(platform, post.numbers) : null
-            return (
-              <tr key={post.actionId}>
-                <td>
-                  {post.url ? (
-                    <AddressLink url={post.url} channelId={post.channelId}>
-                      {post.title || 'Untitled post'}
-                    </AddressLink>
-                  ) : (
-                    post.title || 'Untitled post'
-                  )}{' '}
-                  {post.removed && <Badge tone="bad">Removed</Badge>}
-                </td>
-                <td className="muted">{view.channels[post.channelId]?.target ?? ''}</td>
-                <td className="muted">{shortTime(post.sentAt)}</td>
-                <td>{line ?? <span className="muted">not read</span>}</td>
-              </tr>
-            )
-          })}
+          {view.posts.map((post) => (
+            <PostRow key={post.actionId} post={post} channel={view.channels[post.channelId]} />
+          ))}
         </tbody>
       </table>
     </Card>

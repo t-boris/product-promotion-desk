@@ -11,7 +11,7 @@ import { imageSize } from '../media/image-size'
 import { pictureSaverOf } from '../media/save-picture'
 import { EXTENSION_BY_MIME } from './attachments'
 import type { FindingStore } from './findings'
-import { defaultDownloadDeps, downloadPicture } from './picture-download'
+import { defaultDownloadDeps, downloadPicture, type PictureResult } from './picture-download'
 
 export const PICTURE_FOLDER = 'post-pictures'
 /** How many pictures one pass fetches: a look can name dozens, and they are fetched a few at a time so the site is not hammered. */
@@ -24,6 +24,16 @@ const THUMB_MAX = 2048
 const MAX_PIXELS = 80_000_000
 /** The largest file shown whole, as it is: the screen's own image tools cannot read every kind of picture (a webp), and the page can. */
 const WHOLE_FILE_MAX = 4_000_000
+
+type WaitingPicture = ReturnType<FindingStore['waitingPictures']>[number]
+type DownloadedPicture = Extract<PictureResult, { ok: true }>
+
+/** What a pass has done so far; it outlives a failure in the middle of the pass, so what was fetched before is still told. */
+interface Tally {
+  kept: number
+  /** Whether any picture was fetched or marked with why not. */
+  changed: boolean
+}
 
 export class FindingPictures {
   private running: Promise<number> | null = null
@@ -54,44 +64,46 @@ export class FindingPictures {
   }
 
   private async pass(): Promise<number> {
-    let kept = 0
-    let changed = false
+    const tally: Tally = { kept: 0, changed: false }
     try {
       do {
         this.again = false
         for (;;) {
           const waiting = this.findings.waitingPictures(BATCH)
           if (waiting.length === 0) break
-          await mkdir(this.folder(), { recursive: true })
-          for (const picture of waiting) {
-            const got = await downloadPicture(picture.url, this.core.services.pictureDeps ?? defaultDownloadDeps)
-            changed = true
-            if (!got.ok) {
-              this.findings.failPicture(picture.id, got.reason)
-              continue
-            }
-            const size = imageSize(got.bytes, got.mime)
-            if (size && size.width * size.height > MAX_PIXELS) {
-              this.findings.failPicture(picture.id, 'The picture has too many pixels to keep.')
-              continue
-            }
-            const file = `${picture.id}${EXTENSION_BY_MIME[got.mime]}`
-            try {
-              await writeFile(join(this.folder(), file), got.bytes)
-            } catch {
-              this.findings.failPicture(picture.id, 'The picture could not be saved on this computer.')
-              continue
-            }
-            this.findings.setPictureFile(picture.id, { file, mime: got.mime, bytes: got.bytes.length, width: size?.width ?? null, height: size?.height ?? null })
-            kept += 1
-          }
+          await this.fetchBatch(waiting, tally)
         }
       } while (this.again)
     } catch (error) {
       this.core.log.error('pipeline', `Pictures of posts could not be fetched: ${error instanceof Error ? error.message : String(error)}`)
     }
-    if (changed) this.findings.notify()
-    return kept
+    if (tally.changed) this.findings.notify()
+    return tally.kept
+  }
+
+  private async fetchBatch(waiting: WaitingPicture[], tally: Tally): Promise<void> {
+    await mkdir(this.folder(), { recursive: true })
+    for (const picture of waiting) {
+      const got = await downloadPicture(picture.url, this.core.services.pictureDeps ?? defaultDownloadDeps)
+      tally.changed = true
+      const problem = got.ok ? await this.keep(picture.id, got) : got.reason
+      if (problem === null) tally.kept += 1
+      else this.findings.failPicture(picture.id, problem)
+    }
+  }
+
+  /** Writes a fetched picture into the folder and notes its file; the reason in words when it cannot be kept, null when it is. */
+  private async keep(id: Id, got: DownloadedPicture): Promise<string | null> {
+    const size = imageSize(got.bytes, got.mime)
+    if (size && size.width * size.height > MAX_PIXELS) return 'The picture has too many pixels to keep.'
+    const file = `${id}${EXTENSION_BY_MIME[got.mime]}`
+    try {
+      await writeFile(join(this.folder(), file), got.bytes)
+    } catch {
+      return 'The picture could not be saved on this computer.'
+    }
+    this.findings.setPictureFile(id, { file, mime: got.mime, bytes: got.bytes.length, width: size?.width ?? null, height: size?.height ?? null })
+    return null
   }
 
   /** Saves the stored file of a picture of a post where the owner chooses (the Save dialog), named by its place in the post ("post-picture-2.webp"); null when the dialog was closed. */

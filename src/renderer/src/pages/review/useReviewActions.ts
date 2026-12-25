@@ -32,6 +32,16 @@ export interface ReviewActions {
   check(id: Id, draft?: DraftInput): Promise<CheckOutcome>
 }
 
+/** Reads the text against the rules of an AI draft; a check that could not be made is an answer too, with why. */
+async function checkText(id: Id, draft: DraftInput | undefined): Promise<CheckOutcome> {
+  try {
+    const result = await call('drafts.check', { opportunityId: id, ...(draft ? { form: checkForm(draft) } : {}) })
+    return { findings: result.findings, error: null }
+  } catch (e) {
+    return { findings: [], error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 /**
  * The owner's actions on one review card, with one shared busy/error state so the card can disable its buttons
  * while a call is running and show why a call failed. `onDone` is called after any successful action.
@@ -45,6 +55,7 @@ export function useReviewActions(onDone?: (card: OpportunityCard) => void, settl
     onDone?.(card)
     return card
   })
+  const saveDraft = async (id: Id, draft: DraftInput): Promise<OpportunityCard> => call('opportunities.saveDraft', { id, draft: settle ? await settle(draft) : draft })
   // The check has its own flag: it is not a change to the card, and a failed check is a result, not an error of the card.
   const [checking, setChecking] = useState(false)
 
@@ -52,15 +63,15 @@ export function useReviewActions(onDone?: (card: OpportunityCard) => void, settl
     busy: state.busy || checking,
     error: state.error,
     prepare: (id) => perform(() => call('opportunities.prepareDraft', { id })),
-    save: (id, draft) => perform(async () => call('opportunities.saveDraft', { id, draft: settle ? await settle(draft) : draft })),
+    save: (id, draft) => perform(() => saveDraft(id, draft)),
     approve: (id, draft) =>
       perform(async () => {
-        if (draft) await call('opportunities.saveDraft', { id, draft: settle ? await settle(draft) : draft })
+        if (draft) await saveDraft(id, draft)
         return call('opportunities.approve', { id })
       }),
     approveAndSend: (id, draft) =>
       perform(async () => {
-        if (draft) await call('opportunities.saveDraft', { id, draft: settle ? await settle(draft) : draft })
+        if (draft) await saveDraft(id, draft)
         await call('opportunities.approve', { id })
         return call('opportunities.send', { id })
       }),
@@ -74,10 +85,7 @@ export function useReviewActions(onDone?: (card: OpportunityCard) => void, settl
     check: async (id, draft) => {
       setChecking(true)
       try {
-        const result = await call('drafts.check', { opportunityId: id, ...(draft ? { form: checkForm(draft) } : {}) })
-        return { findings: result.findings, error: null }
-      } catch (e) {
-        return { findings: [], error: e instanceof Error ? e.message : String(e) }
+        return await checkText(id, draft)
       } finally {
         setChecking(false)
       }

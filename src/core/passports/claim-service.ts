@@ -5,7 +5,7 @@
 import { ApiError } from '../../shared/api'
 import type { ClaimInput } from '../../shared/api'
 import type { Claim, ClaimKind, ClaimSourceRef, ClaimStatus, Id, PassportSection, PassportVersion } from '../../shared/types'
-import { parseClaimInput, isClaimStatus } from './claim-input'
+import { parseClaimInput, isClaimStatus, type ParsedClaimInput } from './claim-input'
 import type { ClaimPatch, ClaimsRepo } from './claims-repo'
 import { mentionsPricing } from './pricing'
 import type { ProductStore } from './store'
@@ -33,6 +33,48 @@ export interface ConflictFinding {
 
 const latest = (sources: ClaimSourceRef[]): string | null => (sources.length === 0 ? null : sources.map((s) => s.verifiedAt).sort().at(-1) ?? null)
 const sameSet = (a: Id[], b: Id[]): boolean => a.length === b.length && a.every((id) => b.includes(id))
+
+/** The kind a claim gets from the user's choice or, without one, from its sources and what it was before. */
+function intendedKind(input: ParsedClaimInput, original: Claim | null, sources: ClaimSourceRef[]): ClaimKind {
+  if (input.kind) return input.kind
+  if (input.sources !== undefined && sources.length > 0) return 'fact'
+  if (!original) return 'fact'
+  if (original.kind === 'contradiction') return sources.length > 0 ? 'fact' : 'assumption'
+  return original.kind
+}
+
+/** Whether the user changed the words of a fact and said nothing about its sources. */
+function isRewordedFact(input: ParsedClaimInput, original: Claim | null): boolean {
+  return original?.kind === 'fact' && input.sources === undefined && normalizeForCompare(input.text) !== normalizeForCompare(original.text)
+}
+
+/** The kind of a claim together with the sources that support it: only a fact has sources, and a fact always has one. */
+function kindWithSources(input: ParsedClaimInput, original: Claim | null, now: string): Pick<Claim, 'kind' | 'sources'> {
+  const sources = input.sources ?? original?.sources ?? []
+  const kind = intendedKind(input, original, sources)
+  if (kind !== 'fact') return { kind, sources: [] }
+  if (sources.length === 0) {
+    // The user states this fact themselves (or resolves a contradiction by stating the truth).
+    const statedByUser = input.kind === 'fact' || !original || original.kind === 'contradiction'
+    return statedByUser ? { kind, sources: [{ sourceId: null, ref: MANUAL_ENTRY_REF, verifiedAt: now }] } : { kind: 'assumption', sources: [] }
+  }
+  if (!isRewordedFact(input, original)) return { kind, sources }
+  // The wording no longer matches the original evidence verbatim: record that the user edited it, and when.
+  return { kind, sources: [...sources.filter((s) => s.ref !== MANUAL_EDIT_REF), { sourceId: null, ref: MANUAL_EDIT_REF, verifiedAt: now }] }
+}
+
+/** For every claim that takes part in an unresolved contradiction, the claims it conflicts with. */
+function conflictLinks(contradictions: Claim[]): Map<Id, Set<Id>> {
+  const links = new Map<Id, Set<Id>>()
+  for (const { conflictsWith } of contradictions) {
+    for (const id of conflictsWith) {
+      const set = links.get(id) ?? new Set<Id>()
+      for (const other of conflictsWith) if (other !== id) set.add(other)
+      links.set(id, set)
+    }
+  }
+  return links
+}
 
 export class ClaimService {
   constructor(
@@ -176,43 +218,24 @@ export class ClaimService {
   }
 
   /** Computes the new content of a claim from the user's input. `original` is null for a new claim. */
-  private shape(productId: Id, original: Claim | null, input: ReturnType<typeof parseClaimInput>): Required<Omit<ClaimPatch, 'status' | 'conflictsWith'>> {
-    const now = this.now()
-    const text = input.text
-    const sourcesGiven = input.sources !== undefined
-    let sources = input.sources ?? original?.sources ?? []
-    let kind: ClaimKind
-    if (input.kind) kind = input.kind
-    else if (sourcesGiven && sources.length > 0) kind = 'fact'
-    else if (!original) kind = 'fact'
-    else if (original.kind === 'fact') kind = 'fact'
-    else if (original.kind === 'contradiction') kind = sources.length > 0 ? 'fact' : 'assumption'
-    else kind = original.kind
-
-    if (kind === 'fact' && sources.length === 0) {
-      // The user states this fact themselves (or resolves a contradiction by stating the truth).
-      if (input.kind === 'fact' || !original || original.kind === 'contradiction') sources = [{ sourceId: null, ref: MANUAL_ENTRY_REF, verifiedAt: now }]
-      else kind = 'assumption'
-    } else if (kind === 'fact' && original?.kind === 'fact' && !sourcesGiven && normalizeForCompare(text) !== normalizeForCompare(original.text)) {
-      // The wording no longer matches the original evidence verbatim: record that the user edited it, and when.
-      sources = [...sources.filter((s) => s.ref !== MANUAL_EDIT_REF), { sourceId: null, ref: MANUAL_EDIT_REF, verifiedAt: now }]
-    }
-    if (kind !== 'fact') sources = []
-
-    const kinds = new Map(this.products.sources(productId).map((s) => [s.id, s.kind]))
-    const isCode = (s: ClaimSourceRef): boolean => s.sourceId !== null && kinds.get(s.sourceId) === 'code_folder'
-    let unconfirmedAvailability = original?.unconfirmedAvailability ?? false
-    if (sources.some((s) => !isCode(s))) unconfirmedAvailability = false
-    else if (sources.length > 0 && AVAILABILITY_SECTIONS.includes(input.section)) unconfirmedAvailability = true
-
+  private shape(productId: Id, original: Claim | null, input: ParsedClaimInput): Required<Omit<ClaimPatch, 'status' | 'conflictsWith'>> {
+    const { kind, sources } = kindWithSources(input, original, this.now())
     return {
       section: input.section,
-      text,
+      text: input.text,
       kind,
       sources,
       verifiedAt: kind === 'fact' ? latest(sources) : null,
-      unconfirmedAvailability
+      unconfirmedAvailability: this.availabilityUnconfirmed(productId, input.section, sources) ?? original?.unconfirmedAvailability ?? false
     }
+  }
+
+  /** Whether users may not actually have what the sources describe; null when the sources say nothing about it. */
+  private availabilityUnconfirmed(productId: Id, section: PassportSection, sources: ClaimSourceRef[]): boolean | null {
+    const kinds = new Map(this.products.sources(productId).map((s) => [s.id, s.kind]))
+    const isCode = (s: ClaimSourceRef): boolean => s.sourceId !== null && kinds.get(s.sourceId) === 'code_folder'
+    if (sources.some((s) => !isCode(s))) return false
+    return sources.length > 0 && AVAILABILITY_SECTIONS.includes(section) ? true : null
   }
 
   private differs(original: Claim, next: ClaimPatch): boolean {
@@ -256,9 +279,20 @@ export class ClaimService {
 
   /** Keeps conflict links consistent after any change to the claims of `versionId`. */
   private afterMutation(versionId: Id): void {
+    this.dropLostConflicts(versionId)
+    // Claims point at each other only while an unresolved contradiction links them.
+    const links = conflictLinks(this.repo.claims(versionId).filter(isUnresolvedContradiction))
+    for (const claim of this.repo.claims(versionId)) {
+      if (claim.kind === 'contradiction') continue
+      const wanted = [...(links.get(claim.id) ?? [])]
+      if (!sameSet(wanted, claim.conflictsWith)) this.repo.updateClaim(claim.id, { conflictsWith: wanted })
+    }
+  }
+
+  /** A contradiction that lost its claims is gone: nothing conflicts any more. Resolved ones stay as a record. */
+  private dropLostConflicts(versionId: Id): void {
     const claims = this.repo.claims(versionId)
     const alive = new Set(claims.map((c) => c.id))
-    // A contradiction that lost its claims is gone: nothing conflicts any more. Resolved ones stay as a record.
     for (const claim of claims.filter((c) => c.kind === 'contradiction')) {
       const peers = claim.conflictsWith.filter((id) => alive.has(id))
       if (peers.length < 2 && isUnresolvedContradiction(claim)) {
@@ -267,23 +301,6 @@ export class ClaimService {
       } else if (peers.length !== claim.conflictsWith.length) {
         this.repo.updateClaim(claim.id, { conflictsWith: peers })
       }
-    }
-    // Claims point at each other only while an unresolved contradiction links them.
-    const links = new Map<Id, Set<Id>>()
-    for (const claim of this.repo.claims(versionId).filter(isUnresolvedContradiction)) {
-      for (const a of claim.conflictsWith) {
-        for (const b of claim.conflictsWith) {
-          if (a === b) continue
-          const set = links.get(a) ?? new Set<Id>()
-          set.add(b)
-          links.set(a, set)
-        }
-      }
-    }
-    for (const claim of this.repo.claims(versionId)) {
-      if (claim.kind === 'contradiction') continue
-      const wanted = [...(links.get(claim.id) ?? [])]
-      if (!sameSet(wanted, claim.conflictsWith)) this.repo.updateClaim(claim.id, { conflictsWith: wanted })
     }
   }
 }

@@ -126,19 +126,42 @@ export function proposalPrompt(input: { channelId: Id; product: { name: string; 
   return { label: 'trial.propose', title: 'Proposing a trial for the channel', subject: input.channelId, prompt }
 }
 
+/** A line of the AI's answer as plain text; '' when it is missing or may not be shown. */
+function safeLine(value: unknown, max: number): string {
+  const text = typeof value === 'string' ? plainText(value, max) : ''
+  return unsafe(text) ? '' : text
+}
+
+const proposedHours = (value: unknown): number => (typeof value === 'number' && value >= 1 && value <= 10 ? Math.round(value) : DEFAULT_TRIAL_HOURS)
+
 export function readProposal(raw: unknown, metrics: readonly TrialMetric[]): Parsed<TrialProposal> {
   if (!isRecord(raw)) return { ok: false, error: 'The answer must be a JSON object with hypothesis, weeks, hoursPerWeek, metric, threshold and why.' }
-  const hypothesis = typeof raw.hypothesis === 'string' ? plainText(raw.hypothesis, MAX_HYPOTHESIS) : ''
-  if (hypothesis === '' || unsafe(hypothesis)) return { ok: false, error: 'hypothesis must be one or two plain sentences, with no promise and nothing about automation.' }
+  const hypothesis = safeLine(raw.hypothesis, MAX_HYPOTHESIS)
+  if (hypothesis === '') return { ok: false, error: 'hypothesis must be one or two plain sentences, with no promise and nothing about automation.' }
   const metric = metrics.find((m) => m === raw.metric)
   if (!metric) return { ok: false, error: `metric must be one of ${metrics.join(', ')}.` }
   const threshold = typeof raw.threshold === 'number' && Number.isFinite(raw.threshold) ? Math.round(raw.threshold) : 0
   if (threshold < 1) return { ok: false, error: 'threshold must be a whole number of at least 1.' }
   const weeks = TRIAL_WEEKS.find((w) => w === raw.weeks) ?? DEFAULT_TRIAL_WEEKS
-  const hours = typeof raw.hoursPerWeek === 'number' && raw.hoursPerWeek >= 1 && raw.hoursPerWeek <= 10 ? Math.round(raw.hoursPerWeek) : DEFAULT_TRIAL_HOURS
-  const label = typeof raw.ownLabel === 'string' ? plainText(raw.ownLabel, MAX_LABEL) : ''
-  const why = typeof raw.why === 'string' ? plainText(raw.why, 240) : ''
-  return { ok: true, value: { hypothesis, weeks, hoursPerWeek: hours, metric, ownLabel: metric === 'own' && label !== '' && !unsafe(label) ? label : null, threshold, why: unsafe(why) ? '' : why } }
+  const label = metric === 'own' ? safeLine(raw.ownLabel, MAX_LABEL) : ''
+  return { ok: true, value: { hypothesis, weeks, hoursPerWeek: proposedHours(raw.hoursPerWeek), metric, ownLabel: label === '' ? null : label, threshold, why: safeLine(raw.why, 240) } }
+}
+
+const isWholeFrom = (value: number, min: number, max = Infinity): boolean => Number.isInteger(value) && value >= min && value <= max
+
+/** The owner's name for a number only they see; null when the trial is judged by a number the application counts. */
+function ownLabelOf(terms: TrialTerms): string | null {
+  if (terms.metric !== 'own') return null
+  const label = plainText(terms.ownLabel ?? '', MAX_LABEL)
+  if (label === '') throw new ApiError('invalid_input', 'Name your own number in a few words, for example "sales in the shop".')
+  return label
+}
+
+/** What the owner says their own number came to; null when the trial is judged by a number the application counts. */
+function ownResultOf(trial: ChannelTrial, platform: string, typed: number | null | undefined): number | null {
+  if (trial.metric !== 'own') return null
+  if (typeof typed !== 'number' || !Number.isFinite(typed) || typed < 0) throw new ApiError('invalid_input', `Type ${metricName('own', platform, trial.ownLabel)} for the trial: the application cannot see it.`)
+  return Math.round(typed)
 }
 
 export class ChannelTrials {
@@ -184,15 +207,14 @@ export class ChannelTrials {
     const hypothesis = plainText(requireText(args.hypothesis, 'What you expect of the channel'), MAX_HYPOTHESIS)
     if (hypothesis === '') throw new ApiError('invalid_input', 'Say in a sentence what you expect of this channel.')
     if (!TRIAL_WEEKS.includes(args.weeks)) throw new ApiError('invalid_input', `A trial lasts ${TRIAL_WEEKS.join(', ')} weeks.`)
-    if (!Number.isInteger(args.hoursPerWeek) || args.hoursPerWeek < 1 || args.hoursPerWeek > 40) throw new ApiError('invalid_input', 'Hours a week must be a whole number from 1 to 40.')
+    if (!isWholeFrom(args.hoursPerWeek, 1, 40)) throw new ApiError('invalid_input', 'Hours a week must be a whole number from 1 to 40.')
     if (!metricsFor(this.numberKinds(channel)).includes(args.metric)) throw new ApiError('invalid_input', 'The application cannot read that number on this channel. Judge the trial by posts that stayed up, or by a number of your own.')
-    if (!Number.isInteger(args.threshold) || args.threshold < 1) throw new ApiError('invalid_input', 'The number that means "keep" must be a whole number of at least 1.')
-    const ownLabel = args.metric === 'own' ? plainText(args.ownLabel ?? '', MAX_LABEL) : ''
-    if (args.metric === 'own' && ownLabel === '') throw new ApiError('invalid_input', 'Name your own number in a few words, for example "sales in the shop".')
+    if (!isWholeFrom(args.threshold, 1)) throw new ApiError('invalid_input', 'The number that means "keep" must be a whole number of at least 1.')
+    const ownLabel = ownLabelOf(args)
     const now = this.core.clock.now()
     this.core.db
       .prepare('INSERT INTO channel_trials (id, channel_id, hypothesis, weeks, hours_per_week, metric, own_label, threshold, started_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(newId(), channel.id, hypothesis, args.weeks, args.hoursPerWeek, args.metric, ownLabel === '' ? null : ownLabel, args.threshold, now.toISOString(), new Date(now.getTime() + args.weeks * 7 * DAY_MS).toISOString())
+      .run(newId(), channel.id, hypothesis, args.weeks, args.hoursPerWeek, args.metric, ownLabel, args.threshold, now.toISOString(), new Date(now.getTime() + args.weeks * 7 * DAY_MS).toISOString())
     this.core.log.info('results', `A trial of ${args.weeks} weeks was started.`, channel.id)
     this.changed()
     return this.view(channel.id)
@@ -208,11 +230,7 @@ export class ChannelTrials {
       const from = Math.max(Date.parse(trial.endsAt), now.getTime())
       this.core.db.prepare('UPDATE channel_trials SET ends_at = ?, weeks = weeks + ? WHERE id = ?').run(new Date(from + EXTEND_WEEKS * 7 * DAY_MS).toISOString(), EXTEND_WEEKS, trial.id)
     } else {
-      let ownResult: number | null = null
-      if (trial.metric === 'own') {
-        if (typeof args.ownResult !== 'number' || !Number.isFinite(args.ownResult) || args.ownResult < 0) throw new ApiError('invalid_input', `Type ${metricName('own', channel.platform, trial.ownLabel)} for the trial: the application cannot see it.`)
-        ownResult = Math.round(args.ownResult)
-      }
+      const ownResult = ownResultOf(trial, channel.platform, args.ownResult)
       const progress = trialProgress({ ...trial, ownResult }, sendsOfChannel(this.core, channel.id, trial.startedAt), now.getTime())
       this.core.db.prepare('UPDATE channel_trials SET verdict = ?, decided_at = ?, own_result = ?, final_measured = ? WHERE id = ?').run(args.verdict, now.toISOString(), ownResult, progress.measured, trial.id)
       if (args.verdict === 'stop' && channel.status !== 'setup' && channel.status !== 'paused') this.store.updateChannel(channel.id, { status: 'paused', statusDetail: PARKED_DETAIL })

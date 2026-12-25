@@ -49,7 +49,20 @@ export function authorOf(message: TgMessage): string {
   return [from?.first_name, from?.last_name].filter(Boolean).join(' ') || 'someone'
 }
 
-const iso = (seconds: number): string => new Date(seconds * 1000).toISOString()
+/** Who said what, and when. */
+const saidIn = (message: TgMessage): Pick<StoredMessage, 'author' | 'body' | 'postedAt'> => ({ author: authorOf(message), body: bodyOf(message), postedAt: new Date(message.date * 1000).toISOString() })
+
+/** What the record of a channel's post says of its place: it stands under nothing, and no copy of it in a discussion group is known yet. */
+export function postRecord(chatId: string, messageId: number): Omit<StoredMessage, 'author' | 'body' | 'postedAt'> {
+  return { chatId, messageId, kind: 'post', rootChatId: null, rootId: null, parentId: null, groupChatId: null, groupMessageId: null }
+}
+
+/** The channel post this message of a discussion group is Telegram's own copy of; null for any other message. */
+function copiedPost(message: TgMessage): { chatId: string; messageId: number } | null {
+  const origin = message.forward_origin
+  if (!message.is_automatic_forward || origin?.type !== 'channel') return null
+  return origin.chat && typeof origin.message_id === 'number' ? { chatId: String(origin.chat.id), messageId: origin.message_id } : null
+}
 
 export class TelegramStore {
   constructor(private readonly db: Db) {}
@@ -102,27 +115,23 @@ export class TelegramStore {
   apply(accountId: string, update: TgUpdate): void {
     const post = update.channel_post ?? update.edited_channel_post
     if (post) {
-      this.put(accountId, { chatId: String(post.chat.id), messageId: post.message_id, kind: 'post', rootChatId: null, rootId: null, parentId: null, groupChatId: null, groupMessageId: null, author: authorOf(post), body: bodyOf(post), postedAt: iso(post.date) })
+      this.put(accountId, { ...postRecord(String(post.chat.id), post.message_id), ...saidIn(post) })
       return
     }
     const message = update.message ?? update.edited_message
-    if (!message) return
+    if (message) this.applyGroupMessage(accountId, message)
+  }
+
+  private applyGroupMessage(accountId: string, message: TgMessage): void {
     const groupId = String(message.chat.id)
-    const origin = message.forward_origin
-    if (message.is_automatic_forward && origin?.type === 'channel' && origin.chat && typeof origin.message_id === 'number') {
+    const original = copiedPost(message)
+    if (original) {
       // The bot does not receive the posts it sends itself, and may have missed one: the copy carries the post's words, so the post is known from it.
-      this.put(accountId, { chatId: String(origin.chat.id), messageId: origin.message_id, kind: 'post', rootChatId: null, rootId: null, parentId: null, groupChatId: groupId, groupMessageId: message.message_id, author: authorOf(message), body: bodyOf(message), postedAt: iso(message.date) })
+      this.put(accountId, { ...postRecord(original.chatId, original.messageId), groupChatId: groupId, groupMessageId: message.message_id, ...saidIn(message) })
       return
     }
     const parentId = message.reply_to_message?.message_id ?? null
-    const threadId = message.message_thread_id ?? parentId
-    if (threadId === null) return
-    let root = this.postByGroupMessage(accountId, groupId, threadId)
-    // A reply to a comment in a group without thread ids: the comment it answers knows its post.
-    if (!root && parentId !== null) {
-      const parent = this.get(accountId, groupId, parentId)
-      root = parent?.kind === 'comment' && parent.rootChatId && parent.rootId !== null ? this.get(accountId, parent.rootChatId, parent.rootId) : null
-    }
+    const root = this.postAbove(accountId, groupId, message.message_thread_id ?? null, parentId)
     if (!root) return
     this.put(accountId, {
       chatId: groupId,
@@ -131,12 +140,21 @@ export class TelegramStore {
       rootChatId: root.chatId,
       rootId: root.messageId,
       // A comment written straight under the post answers the post, not another comment.
-      parentId: parentId !== null && parentId !== root.groupMessageId ? parentId : null,
+      parentId: parentId !== root.groupMessageId ? parentId : null,
       groupChatId: null,
       groupMessageId: null,
-      author: authorOf(message),
-      body: bodyOf(message),
-      postedAt: iso(message.date)
+      ...saidIn(message)
     })
+  }
+
+  /** The post a message of a discussion group stands under; null when it belongs to no known post. */
+  private postAbove(accountId: string, groupId: string, threadId: number | null, parentId: number | null): StoredMessage | null {
+    const top = threadId ?? parentId
+    if (top === null) return null
+    const post = this.postByGroupMessage(accountId, groupId, top)
+    if (post || parentId === null) return post
+    // A reply to a comment in a group without thread ids: the comment it answers knows its post.
+    const parent = this.get(accountId, groupId, parentId)
+    return parent?.kind === 'comment' && parent.rootChatId && parent.rootId !== null ? this.get(accountId, parent.rootChatId, parent.rootId) : null
   }
 }

@@ -109,13 +109,21 @@ export async function runVisit(core: Core, request: VisitRequest, hooks: VisitHo
   const page = await core.browser.openVisit({ partition: request.partition, window: request.window, title: `${site.host}: the AI films this site for a video` })
   try {
     if (!hooks.signal.aborted) hooks.opened(page)
-    return await new Visit(core, request, hooks, limits, engine, page).run()
+    return await new Visit(core, request, hooks, limits, { engine, page }).run()
   } finally {
     await page.close().catch((error: unknown) => core.log.warn('studio', `The page of a visit did not close: ${words(error)}`))
   }
 }
 
+/** Who goes through the site, and where. */
+interface VisitCrew {
+  engine: AiEngine
+  page: VisitPage
+}
+
 class Visit {
+  private readonly engine: AiEngine
+  private readonly page: VisitPage
   private readonly site
   private titles: string[]
   private readonly done: Set<number>
@@ -136,9 +144,10 @@ class Visit {
     private readonly request: VisitRequest,
     private readonly hooks: VisitHooks,
     private readonly limits: VisitLimits,
-    private readonly engine: AiEngine,
-    private readonly page: VisitPage
+    crew: VisitCrew
   ) {
+    this.engine = crew.engine
+    this.page = crew.page
     this.site = visitSite(request.site)
     this.titles = [...(request.stepTitles ?? [])]
     this.done = new Set((request.doneSteps ?? []).map((step) => step.n))
@@ -193,9 +202,14 @@ class Visit {
     }
   }
 
-  private async work(): Promise<void> {
-    const { request, engine } = this
-    const toolbox = new BrowserToolbox({
+  /** For a retry: the steps as they were planned, and the ones that are done. */
+  private planned(): { titles?: string[]; done?: number[] } {
+    return this.titles.length > 0 ? { titles: this.titles, done: [...this.done] } : {}
+  }
+
+  /** What the AI may do in the browser, and what the application is told of it. */
+  private toolbox(): BrowserToolbox {
+    return new BrowserToolbox({
       withPage: (work) => this.page.withPage(work),
       hosts: [this.site.host],
       values: {},
@@ -208,8 +222,8 @@ class Visit {
       maxCalls: VISIT_MAX_CALLS,
       visit: {
         site: this.site,
-        language: request.language,
-        ...(this.titles.length > 0 ? { titles: this.titles, done: [...this.done] } : {}),
+        language: this.request.language,
+        ...this.planned(),
         minGapMs: VISIT_MIN_GAP_MS,
         planned: (titles) => {
           this.titles = titles
@@ -223,10 +237,12 @@ class Visit {
         ended: (ending) => this.end(ending)
       }
     })
-    const prompt = visitMissionPrompt(
-      { url: request.url, host: this.site.host, plan: request.plan, about: request.brief, language: request.language, ...(this.titles.length > 0 ? { titles: this.titles, done: [...this.done] } : {}) },
-      this.core.clock.now()
-    )
+  }
+
+  private async work(): Promise<void> {
+    const { request, engine } = this
+    const toolbox = this.toolbox()
+    const prompt = visitMissionPrompt({ url: request.url, host: this.site.host, plan: request.plan, about: request.brief, language: request.language, ...this.planned() }, this.core.clock.now())
     const opened = await (this.core.agentBridge as NonNullable<Core['agentBridge']>).open(toolbox)
     const run = engine
       .run(

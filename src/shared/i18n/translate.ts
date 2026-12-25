@@ -50,46 +50,64 @@ function lookupRunLine(line: string): string | null {
   return null
 }
 
+function lookupRule(line: string): string | null {
+  for (const [regex, replace] of PATTERNS) {
+    if (regex.test(line)) {
+      return line.replace(regex, (...args) => replace(...(args as string[])))
+    }
+  }
+  return null
+}
+
+/** Trailing punctuation variants when the base phrase is in the dictionary (e.g. "Status:", "Loading…"). */
+function lookupBeforeMark(line: string): string | null {
+  const last = line[line.length - 1]
+  if (last === ':' || last === '…') {
+    const hit = RU_EXACT[line.slice(0, -1)]
+    if (hit !== undefined) return `${hit}${last}`
+  }
+  if (line.endsWith('...')) {
+    const hit = RU_EXACT[line.slice(0, -3)]
+    if (hit !== undefined) return `${hit}…`
+  }
+  return null
+}
+
+function lookupInBrackets(line: string): string | null {
+  if (!line.startsWith('(') || !line.endsWith(')') || line.length <= 3) return null
+  const inner = lookupCore(line.slice(1, -1))
+  return inner === null ? null : `(${inner})`
+}
+
 function lookupCore(core: string): string | null {
   const direct = RU_EXACT[core]
   if (direct !== undefined) return direct
 
-  const normalized = core.includes('\n') || core.includes('  ') || core.includes('\t') ? core.replace(/\s+/g, ' ') : core
+  const normalized = /\n|\t| {2}/.test(core) ? core.replace(/\s+/g, ' ') : core
   if (normalized !== core) {
     const byNorm = RU_EXACT[normalized]
     if (byNorm !== undefined) return byNorm
   }
 
-  const run = lookupRunLine(normalized)
-  if (run !== null) return run
+  const line = lookupRunLine(normalized) ?? lookupRule(normalized)
+  if (line !== null || normalized.length <= 2) return line
+  return lookupBeforeMark(normalized) ?? lookupInBrackets(normalized)
+}
 
-  for (const [regex, replace] of PATTERNS) {
-    if (regex.test(normalized)) {
-      return normalized.replace(regex, (...args) => replace(...(args as string[])))
-    }
-  }
-
-  // Trailing punctuation variants when the base phrase is in the dictionary (e.g. "Status:", "Loading…").
-  if (normalized.length > 2) {
-    const last = normalized[normalized.length - 1]
-    if (last === ':' || last === '…') {
-      const base = normalized.slice(0, -1)
-      const hit = RU_EXACT[base]
-      if (hit !== undefined) return `${hit}${last}`
-    }
-    if (normalized.endsWith('...')) {
-      const base = normalized.slice(0, -3)
-      const hit = RU_EXACT[base]
-      if (hit !== undefined) return `${hit}…`
-    }
-    if (normalized.startsWith('(') && normalized.endsWith(')') && normalized.length > 3) {
-      const inner = normalized.slice(1, -1)
-      const innerHit = lookupCore(inner)
-      if (innerHit !== null) return `(${innerHit})`
-    }
-  }
-
-  return null
+/**
+ * Safe composite metadata lines joined with middle dots (e.g. "Account · Ready · 3 drafts"); null when no part has a Russian.
+ * Bounded by length and single-line so long user paragraphs are never split.
+ */
+function translateDottedLine(core: string): string | null {
+  if (core.length > 260 || core.includes('\n') || !core.includes(' · ')) return null
+  let changed = false
+  const mapped = core.split(' · ').map((part) => {
+    const hit = lookupCore(part.trim())
+    if (hit === null || hit === part.trim()) return part
+    changed = true
+    return hit
+  })
+  return changed ? mapped.join(' · ') : null
 }
 
 function translateCore(core: string): string {
@@ -103,23 +121,7 @@ function translateCore(core: string): string {
     if (restTranslated !== rest) return `· ${restTranslated}`
   }
 
-  // Safe composite metadata lines joined with middle dots (e.g. "Account · Ready · 3 drafts").
-  // Bounded by length and single-line so long user paragraphs are never split.
-  if (core.length <= 260 && !core.includes('\n') && core.includes(' · ')) {
-    const parts = core.split(' · ')
-    let changed = false
-    const mapped = parts.map((part) => {
-      const hit = lookupCore(part.trim())
-      if (hit !== null && hit !== part.trim()) {
-        changed = true
-        return hit
-      }
-      return part
-    })
-    if (changed) return mapped.join(' · ')
-  }
-
-  return core
+  return translateDottedLine(core) ?? core
 }
 
 /**

@@ -69,6 +69,15 @@ export interface AutoReplyCheck {
   claims: ClaimView[]
 }
 
+/** Why an answer to a thank-you is not a plain thank-you itself, or null when it is. */
+function thanksProblem({ reply, comment, claims }: AutoReplyCheck): string | null {
+  if (claims.length > 0) return 'a thank-you that relies on product facts is not a plain thank-you'
+  if (reply.length > AUTO_THANKS_MAX_CHARS) return 'a thank-you reply should be short'
+  if (comment.length > AUTO_THANKS_MAX_COMMENT_CHARS) return 'the comment is too long to be a plain thank-you'
+  if (asksQuestion(comment)) return 'the comment asks a question'
+  return null
+}
+
 /** The reason a reply may not be sent automatically, or null when every language-independent check passes. */
 export function autoReplyProblem(input: AutoReplyCheck): string | null {
   const { reply, comment } = input
@@ -78,13 +87,7 @@ export function autoReplyProblem(input: AutoReplyCheck): string | null {
   if (hasNumberOrCurrency(reply)) return 'the reply contains a number or an amount'
   if (reply.length > AUTO_MAX_REPLY_CHARS) return 'the reply is long enough to deserve your review'
 
-  if (input.category === 'thanks') {
-    if (input.claims.length > 0) return 'a thank-you that relies on product facts is not a plain thank-you'
-    if (reply.length > AUTO_THANKS_MAX_CHARS) return 'a thank-you reply should be short'
-    if (comment.length > AUTO_THANKS_MAX_COMMENT_CHARS) return 'the comment is too long to be a plain thank-you'
-    if (asksQuestion(comment)) return 'the comment asks a question'
-    return null
-  }
+  if (input.category === 'thanks') return thanksProblem(input)
   return unsupportedAnswer(reply, comment, input.claims)
 }
 

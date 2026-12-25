@@ -57,6 +57,15 @@ export function makeHarness(overrides: Partial<CoreDeps> = {}): Harness {
   const productId = seedProduct(base.core)
   const account = seedAccount(base.core)
   const automation = getAutomation(base.core)
+  const start: Harness['start'] = async ({ wait = true, ...options } = {}) => {
+    await startAutomation(base.core, {
+      notifier: sink,
+      ...options,
+      scheduler: { ...TEST_SCHEDULER, timers, ...options.scheduler }
+    })
+    if (wait) await automation.idle()
+    return automation
+  }
 
   const harness: Harness = {
     ...base,
@@ -71,15 +80,7 @@ export function makeHarness(overrides: Partial<CoreDeps> = {}): Harness {
     automation,
     // The interval is pinned so the timing tests do not move with the product's default (180 minutes, DEC-040); a test of the default passes its own settings.
     channel: (seed = {}) => seedChannel(base.core, { productId, accountId: account.id, ...seed, settings: { checkIntervalMin: HARNESS_INTERVAL_MIN, ...seed.settings } }),
-    start: async ({ wait = true, ...options } = {}) => {
-      await startAutomation(base.core, {
-        notifier: sink,
-        ...options,
-        scheduler: { ...TEST_SCHEDULER, timers, ...options.scheduler }
-      })
-      if (wait) await automation.idle()
-      return automation
-    },
+    start,
     elapse: async (ms) => {
       timers.advance(ms)
       await automation.idle()

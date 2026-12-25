@@ -147,6 +147,9 @@ export class CodexEngine extends CliEngine {
 /** The line that opens a section of the transcript `codex exec` prints to stderr: its own words ("codex"), a command ("exec"), a tool call, a search. */
 const SECTION_LINE = /^(codex|exec|thinking|tool|mcp\b.*|web search\b.*)$/i
 
+/** A line that opens a section without saying what is done in it. "web search:" with no query is only the start of a search; the line that names what is searched for is the progress. */
+const saysNothing = (line: string): boolean => line === '' || /^(codex|thinking|tool)$/i.test(line) || /^web search:?$/i.test(line)
+
 /**
  * What reaches the progress panel from the stderr of `codex exec`, one line at a time: the lines a person means to read (what Codex says, the commands and
  * tools it runs, the searches it makes). Not the banner and the prompt that come before the work, not what comes after "tokens used", and not data: the
@@ -156,29 +159,29 @@ const SECTION_LINE = /^(codex|exec|thinking|tool|mcp\b.*|web search\b.*)$/i
 export function codexProgress(forward: (line: string) => void): (line: string) => void {
   let mode: 'banner' | 'prompt' | 'work' | 'done' = 'banner'
   let data = false
-  return (raw) => {
-    const line = raw.trim()
-    if (mode === 'done') return
+  /** Whether the line is a part of the work: follows the transcript from the banner over the prompt to its end. */
+  const isWork = (line: string): boolean => {
+    if (mode === 'done') return false
     if (mode === 'banner') {
       if (line === 'user') mode = 'prompt'
-      return
+      return false
     }
     if (/^tokens used$/i.test(line)) {
       mode = 'done'
-      return
+      return false
     }
-    if (mode === 'prompt') {
-      if (!SECTION_LINE.test(line)) return
-      mode = 'work'
-    }
+    if (mode === 'prompt' && SECTION_LINE.test(line)) mode = 'work'
+    return mode === 'work'
+  }
+  /** Whether the line is data: the one that opens a stretch of it, and every line after that up to the next section. */
+  const isData = (line: string): boolean => {
     if (SECTION_LINE.test(line)) data = false
-    else if (data) return
-    if (/^[{[]/.test(line) || line.startsWith('```')) {
-      data = true
-      return
-    }
-    // "web search:" with no query is only the start of a search; the line that names what is searched for is the progress.
-    if (line === '' || /^(codex|thinking|tool)$/i.test(line) || /^web search:?$/i.test(line)) return
+    else if (!data) data = /^[{[]/.test(line) || line.startsWith('```')
+    return data
+  }
+  return (raw) => {
+    const line = raw.trim()
+    if (!isWork(line) || isData(line) || saysNothing(line)) return
     forward(line.slice(0, 200))
   }
 }

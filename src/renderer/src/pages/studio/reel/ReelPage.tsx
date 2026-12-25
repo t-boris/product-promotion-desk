@@ -39,17 +39,12 @@ export function ReelView({ desk, error = null }: { desk: ReelDesk; error?: strin
   )
 }
 
-/** An AI video from its request to the finished file. The core holds the state; this page shows it and passes on what the owner does. */
-export function ReelPage({ id }: { id: string }) {
-  const query = useQuery('reels.get', { id }, ['reels'])
-  const services = useQuery('reels.services', undefined, ['reels', 'settings'])
-  const engines = useQuery('engines.list', undefined, ['settings'])
-  const settings = useQuery('app.settings.get', undefined, ['settings'])
+/** The video as the owner sees it, and the two ways to change it: what a button asks for, and what is typed. */
+function useReelChanges(known: Reel | undefined): { reel: Reel | undefined; busy: boolean; error: string | null } & Pick<ReelDesk, 'act' | 'save'> {
   // What a change answered is shown at once; the core's next answer about the video takes its place.
   const [taken, setTaken] = useState<Reel | null>(null)
-  useEffect(() => setTaken(null), [query.data])
+  useEffect(() => setTaken(null), [known])
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [visit, setVisit] = useState<ReelShape | null>(null)
   /** Everything typed is saved before a button does its work, in the order it was typed. */
   const saving = useRef<Promise<unknown>>(Promise.resolve())
 
@@ -59,6 +54,7 @@ export function ReelPage({ id }: { id: string }) {
     if (next) setTaken(next)
     return true
   })
+  const act = async (work: () => Promise<Reel | void>): Promise<boolean> => (await run(work)) === true
   const save = (work: () => Promise<Reel>): Promise<boolean> => {
     const mine = saving.current.then(async () => {
       try {
@@ -73,28 +69,39 @@ export function ReelPage({ id }: { id: string }) {
     saving.current = mine
     return mine
   }
+  return { reel: taken ?? known, busy: running.busy, error: running.error ?? saveError, act, save }
+}
 
-  const reel = taken ?? query.data
-  if (!reel) {
-    return query.error ? (
-      <>
-        <ErrorNote error={query.error} />
-        <div className="row">
-          <a className="btn" href={studioHref()}>
-            Back to the Studio
-          </a>
-        </div>
-      </>
-    ) : (
-      <Loading what="Opening the video" />
-    )
-  }
-  const act = async (work: () => Promise<Reel | void>): Promise<boolean> => (await run(work)) === true
+/** In place of the video until it is read, or when it cannot be. */
+function NotOpened({ error }: { error: string | null }) {
+  if (!error) return <Loading what="Opening the video" />
+  return (
+    <>
+      <ErrorNote error={error} />
+      <div className="row">
+        <a className="btn" href={studioHref()}>
+          Back to the Studio
+        </a>
+      </div>
+    </>
+  )
+}
+
+/** An AI video from its request to the finished file. The core holds the state; this page shows it and passes on what the owner does. */
+export function ReelPage({ id }: { id: string }) {
+  const query = useQuery('reels.get', { id }, ['reels'])
+  const services = useQuery('reels.services', undefined, ['reels', 'settings'])
+  const engines = useQuery('engines.list', undefined, ['settings'])
+  const settings = useQuery('app.settings.get', undefined, ['settings'])
+  const { reel, busy, error, act, save } = useReelChanges(query.data)
+  /** The shape the site is about to be captured in, while the owner is asked for the consent. */
+  const [visit, setVisit] = useState<ReelShape | null>(null)
+  if (!reel) return <NotOpened error={query.error} />
   const desk: ReelDesk = {
     reel,
     services: services.data,
     engine: engines.data?.find((engine) => engine.id === settings.data?.engineId)?.label,
-    busy: running.busy,
+    busy,
     act,
     save,
     go: (stage) => void act(() => call('reels.stage', { id, stage })),
@@ -103,7 +110,7 @@ export function ReelPage({ id }: { id: string }) {
   const drawing = reel.scriptWork !== null || reel.visuals.some((visual) => visual.state === 'drawing' || visual.state === 'queued')
   return (
     <>
-      <ReelView desk={desk} error={running.error ?? saveError ?? services.error} />
+      <ReelView desk={desk} error={error ?? services.error} />
       {drawing && <AiProgressPanel subject={reel.id} />}
       {visit && (
         <DeskContext.Provider value={desk}>

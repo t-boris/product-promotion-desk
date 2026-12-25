@@ -11,7 +11,7 @@ import type { RunResult } from '../runs'
 import { UnusableAnswerError } from './ai-json'
 import type { ClaimService } from './claim-service'
 import { toSourceRef, type Finding } from './evidence'
-import { STAGE_ORDER, type ProductStore } from './store'
+import { STAGE_ORDER, type ProductStore, type StageRow } from './store'
 import { analyzeDocumentsStage } from './stages/analyze-documents'
 import { findContradictionsStage } from './stages/find-contradictions'
 import { readSiteStage } from './stages/read-site'
@@ -52,6 +52,18 @@ export function describeStageError(error: unknown): string {
     }
   }
   return `Unexpected error: ${error instanceof Error ? error.message : String(error)}`
+}
+
+/** Whether a finished stage can be used again: nothing its result depends on has changed. */
+function isReusable(row: StageRow, inputHash: string): boolean {
+  return row.status === 'done' && !!row.outputJson && (JSON.parse(row.outputJson) as Envelope).inputHash === inputHash
+}
+
+/** Why the AI stages after a failed one cannot work, or null when they still can. `known` is the reason found earlier. */
+function reasonToSkipLater(failed: StageDef, error: unknown, known: string | null): string | null {
+  if (error instanceof AiError && error.kind === 'unavailable') return 'the AI engine is not available.'
+  if (failed.name === 'synthesize') return known ?? 'there is no passport draft to check yet.'
+  return known
 }
 
 export class AnalysisRunner {
@@ -208,21 +220,13 @@ export class AnalysisRunner {
       setStage(stage.name)
       const inputHash = hashJson(stage.inputs(ctx))
       const previous = stored.get(stage.name)
-      if (previous?.status === 'done' && previous.outputJson && (JSON.parse(previous.outputJson) as Envelope).inputHash === inputHash) {
+      if (previous && isReusable(previous, inputHash)) {
         this.save(productId, stage.name, 'done', previous.detail)
         continue
       }
       this.save(productId, stage.name, 'running', stage.startMessage)
       try {
-        const result = await stage.run(ctx)
-        if (signal.aborted) throw new AiError('cancelled', 'stopped')
-        let detail = result.detail
-        tx(this.core.db, () => {
-          const extra = result.commit?.()
-          if (extra && extra.detail) detail = extra.detail
-          const envelope: Envelope = { inputHash, data: result.data }
-          this.save(productId, stage.name, result.status, detail, JSON.stringify(envelope))
-        })
+        await this.completeStage(stage, ctx, inputHash)
       } catch (error) {
         if (signal.aborted) {
           this.save(productId, stage.name, 'pending', 'Stopped before it finished; it runs again on resume.')
@@ -231,11 +235,23 @@ export class AnalysisRunner {
         const message = describeStageError(error)
         this.save(productId, stage.name, 'failed', message, null)
         this.core.log.warn('passports', `Analysis stage "${stage.name}" failed: ${message}`)
-        if (error instanceof AiError && error.kind === 'unavailable') skipReason = 'the AI engine is not available.'
-        if (stage.name === 'synthesize') skipReason ??= 'there is no passport draft to check yet.'
+        skipReason = reasonToSkipLater(stage, error, skipReason)
       }
     }
     return this.finished(productId)
+  }
+
+  /** Runs one stage and records it as finished together with what it adds to the passport. */
+  private async completeStage(stage: StageDef, ctx: StageContext, inputHash: string): Promise<void> {
+    const result = await stage.run(ctx)
+    if (ctx.signal.aborted) throw new AiError('cancelled', 'stopped')
+    let detail = result.detail
+    tx(this.core.db, () => {
+      const extra = result.commit?.()
+      if (extra && extra.detail) detail = extra.detail
+      const envelope: Envelope = { inputHash, data: result.data }
+      this.save(ctx.productId, stage.name, result.status, detail, JSON.stringify(envelope))
+    })
   }
 
   private paused(): Outcome {

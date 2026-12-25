@@ -33,19 +33,7 @@ export function CloudSignInForm({ mode, email: knownEmail = null }: { mode: Clou
     if (!busy) void signIn()
   }
 
-  const passwordField = (
-    <Field label="Password">
-      <input
-        className="input"
-        type="password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        autoComplete="current-password"
-        disabled={busy}
-        data-testid={`cloud-${mode}-password`}
-      />
-    </Field>
-  )
+  const passwordField = <PasswordField mode={mode} value={password} onChange={setPassword} disabled={busy} />
 
   return (
     <form className="cloud-form" onSubmit={(event) => event.preventDefault()} data-testid={`cloud-${mode}-form`}>
@@ -53,18 +41,7 @@ export function CloudSignInForm({ mode, email: knownEmail = null }: { mode: Clou
         passwordField
       ) : (
         <div className="form-row">
-          <Field label="Email">
-            <input
-              className="input"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="username"
-              spellCheck={false}
-              disabled={busy}
-              data-testid={`cloud-${mode}-email`}
-            />
-          </Field>
+          <EmailField mode={mode} value={email} onChange={setEmail} disabled={busy} />
           {passwordField}
         </div>
       )}
@@ -80,5 +57,45 @@ export function CloudSignInForm({ mode, email: knownEmail = null }: { mode: Clou
       </div>
       <ErrorNote error={creating.error ?? signingIn.error} />
     </form>
+  )
+}
+
+interface CredentialProps {
+  mode: CloudFormMode
+  value: string
+  onChange: (value: string) => void
+  disabled: boolean
+}
+
+function EmailField({ mode, value, onChange, disabled }: CredentialProps) {
+  return (
+    <Field label="Email">
+      <input
+        className="input"
+        type="email"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="username"
+        spellCheck={false}
+        disabled={disabled}
+        data-testid={`cloud-${mode}-email`}
+      />
+    </Field>
+  )
+}
+
+function PasswordField({ mode, value, onChange, disabled }: CredentialProps) {
+  return (
+    <Field label="Password">
+      <input
+        className="input"
+        type="password"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="current-password"
+        disabled={disabled}
+        data-testid={`cloud-${mode}-password`}
+      />
+    </Field>
   )
 }

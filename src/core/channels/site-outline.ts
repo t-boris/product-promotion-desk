@@ -117,6 +117,14 @@ export function parsePageOutline(raw: unknown): PageOutline | null {
 
 // ───────────────────────────── Which site, which links ─────────────────────────────
 
+/** A real public host name: no IP address, no localhost, no name of a private network. */
+function isPublicHost(host: string): boolean {
+  const labels = host.split('.')
+  const last = labels[labels.length - 1]
+  if (!host.includes('.') || host.startsWith('[') || host.includes(':')) return false
+  return !/^\d+$/.test(last) && !['localhost', 'local', 'internal'].includes(last)
+}
+
 /** The address as a site that can be read: http(s), no credentials, a real public host name (no IP address, no localhost). */
 export function publicSite(input: unknown): { url: string; host: string } {
   const text = typeof input === 'string' ? input.trim() : ''
@@ -129,11 +137,7 @@ export function publicSite(input: unknown): { url: string; host: string } {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new ApiError('invalid_input', 'Only http and https addresses can be read.')
   if (url.username || url.password) throw new ApiError('invalid_input', 'Addresses with a user name or password in them are not accepted.')
   const host = url.hostname.toLowerCase().replace(/\.$/, '')
-  const labels = host.split('.')
-  const last = labels[labels.length - 1]
-  if (!host.includes('.') || host.startsWith('[') || host.includes(':') || /^\d+$/.test(last) || host === 'localhost' || last === 'localhost' || last === 'local' || last === 'internal') {
-    throw new ApiError('invalid_input', 'Only public websites can be read: an IP address, localhost or a private network name is not accepted.')
-  }
+  if (!isPublicHost(host)) throw new ApiError('invalid_input', 'Only public websites can be read: an IP address, localhost or a private network name is not accepted.')
   url.hash = ''
   return { url: url.href, host }
 }
@@ -153,23 +157,36 @@ const USEFUL: [RegExp, number][] = [
   [/\b(thread|topic|discussion|forum|community|board|category|categories|latest|recent|comments?|reply|post|rules|guidelines)s?\b/i, 1]
 ]
 
+/** The page of the site a link leads to, without its fragment, or null when it is no plain web address of this site. */
+function sitePage(href: string, host: string): URL | null {
+  let target: URL
+  try {
+    target = new URL(href)
+  } catch {
+    return null
+  }
+  if ((target.protocol !== 'https:' && target.protocol !== 'http:') || target.username || target.password) return null
+  if (!sameSite(target.hostname, host)) return null
+  target.hash = ''
+  return target
+}
+
+const isSamePage = (a: URL, b: URL): boolean => a.href === b.href || (a.pathname === b.pathname && a.search === b.search)
+
+/** A page that is not the front page or a file, and that nothing says could change something by being opened. */
+const isSafeToOpen = (target: URL, text: string): boolean =>
+  target.pathname !== '/' && !FILE.test(target.pathname) && !RISKY.test(`${target.pathname}${target.search}`) && !RISKY.test(text)
+
+const usefulness = (target: URL, text: string): number => USEFUL.reduce((sum, [pattern, weight]) => sum + (pattern.test(`${target.pathname} ${text}`) ? weight : 0), 0)
+
 /** Up to `limit` same-site links worth reading next (where the discussions and the compose form are), never risky ones. */
 export function chooseLinks(links: { href: string; text: string }[], pageUrl: string, host: string, limit = 2): string[] {
   const here = new URL(pageUrl)
   const scored = new Map<string, number>()
   for (const link of links) {
-    let target: URL
-    try {
-      target = new URL(link.href)
-    } catch {
-      continue
-    }
-    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || target.username || target.password) continue
-    if (!sameSite(target.hostname, host)) continue
-    target.hash = ''
-    if (target.href === here.href || (target.pathname === here.pathname && target.search === here.search)) continue
-    if (target.pathname === '/' || FILE.test(target.pathname) || RISKY.test(`${target.pathname}${target.search}`) || RISKY.test(link.text)) continue
-    const score = USEFUL.reduce((sum, [pattern, weight]) => sum + (pattern.test(`${target.pathname} ${link.text}`) ? weight : 0), 0)
+    const target = sitePage(link.href, host)
+    if (!target || isSamePage(target, here) || !isSafeToOpen(target, link.text)) continue
+    const score = usefulness(target, link.text)
     if (score > 0 && !scored.has(target.href)) scored.set(target.href, score)
   }
   return [...scored.entries()]

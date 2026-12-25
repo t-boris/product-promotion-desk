@@ -7,9 +7,8 @@ import fs from 'node:fs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh = true, env = {} }) {
-  if (fresh) fs.rmSync(dataDir, { recursive: true, force: true })
-  const child = spawn(app, [...args, `--remote-debugging-port=${port}`], { cwd, env: { ...process.env, PPD_DATA_DIR: dataDir, ...env }, stdio: 'ignore' })
+/** Waits for the page of the application on its debugging port; undefined when none came. */
+async function waitForPage(port) {
   let target
   for (let i = 0; i < 80 && !target; i++) {
     try {
@@ -21,8 +20,11 @@ export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh =
     }
     if (!target) await sleep(500)
   }
-  if (!target) { child.kill(); throw new Error('no page target') }
-  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  return target
+}
+
+/** Opens the connection and returns `send`: one command of the protocol, resolved with its result. */
+async function commandsOver(ws) {
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
   let id = 0
   const pending = new Map()
@@ -36,8 +38,11 @@ export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh =
     }
   }
   const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })) })
-  await send('Page.enable'); await send('Runtime.enable')
+  return send
+}
 
+/** What a probe does with the page: evaluate, call the application, move about and take pictures. */
+function pageActions(send) {
   const ev = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
@@ -61,6 +66,18 @@ export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh =
     const w = await ev('window.innerWidth')
     await size(w, Math.min(Math.max(h, 640), 3000)); await sleep(250); await shot(file); await size(w, 880); await sleep(150)
   }
+  return { ev, api, size, go, clickText, shot, fullShot }
+}
+
+export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh = true, env = {} }) {
+  if (fresh) fs.rmSync(dataDir, { recursive: true, force: true })
+  const child = spawn(app, [...args, `--remote-debugging-port=${port}`], { cwd, env: { ...process.env, PPD_DATA_DIR: dataDir, ...env }, stdio: 'ignore' })
+  const target = await waitForPage(port)
+  if (!target) { child.kill(); throw new Error('no page target') }
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  const send = await commandsOver(ws)
+  await send('Page.enable'); await send('Runtime.enable')
+
   const stop = () => {
     try {
       ws.close()
@@ -69,7 +86,7 @@ export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh =
     }
     child.kill()
   }
-  return { child, send, ev, api, size, go, clickText, shot, fullShot, stop, sleep }
+  return { child, send, ...pageActions(send), stop, sleep }
 }
 
 // In-page measurement of the controls of the current screen (the "sweep" of lesson 12/25).

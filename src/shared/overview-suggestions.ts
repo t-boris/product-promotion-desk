@@ -45,80 +45,93 @@ function daysSince(at: string, now: Date): number {
   return Math.floor((now.getTime() - Date.parse(at)) / DAY_MS)
 }
 
-export function overviewSuggestions(input: SuggestionInput): Suggestion[] {
-  const { overview, channels, unusedNotes, now } = input
-  const attention: AttentionItem[] = overview.attention
-  const out: Suggestion[] = []
-
+/** Messages that may or may not have been published. */
+function unconfirmedResults(attention: AttentionItem[]): Suggestion[] {
   const unconfirmed = attention.filter((item) => item.kind === 'unknown_result').length
-  if (unconfirmed > 0) {
-    out.push({
+  if (unconfirmed === 0) return []
+  return [
+    {
       id: 'unconfirmed',
       text: `Check ${plural(unconfirmed, 'result', 'results')} the app could not confirm`,
       why: 'A message may or may not have been published, and it is not sent again until you say what happened.',
       actionLabel: 'Open the Inbox',
       action: { kind: 'inbox' }
-    })
-  }
+    }
+  ]
+}
 
+/** Drafts that wait for the owner's decision, on every channel together. */
+function waitingDrafts(overview: OverviewView): Suggestion[] {
   const waiting = overview.channels.reduce((sum, channel) => sum + channel.waiting, 0)
-  if (waiting > 0) {
-    out.push({
+  if (waiting <= 0) return []
+  return [
+    {
       id: 'waiting',
       text: `Decide on ${plural(waiting, 'draft', 'drafts')} that ${waiting === 1 ? 'waits' : 'wait'} for you`,
       why: 'Nothing is sent until you approve it.',
       actionLabel: 'Open the Inbox',
       action: { kind: 'inbox' }
-    })
-  }
+    }
+  ]
+}
 
-  const live = channels.filter((channel) => channel.productId === overview.productId && isActive(channel))
+const planFor = (channel: Channel): Suggestion => ({
+  id: `plan:${channel.id}`,
+  text: `Ask the AI for a plan for ${channel.target}`,
+  why: 'This channel has no plan yet: no goals, no rhythm, no rules the AI could follow.',
+  actionLabel: 'Open the plan',
+  action: { kind: 'channel', channelId: channel.id, tab: 'plan' }
+})
 
-  for (const channel of live.filter((c) => c.plan === null)) {
-    out.push({
-      id: `plan:${channel.id}`,
-      text: `Ask the AI for a plan for ${channel.target}`,
-      why: 'This channel has no plan yet: no goals, no rhythm, no rules the AI could follow.',
-      actionLabel: 'Open the plan',
-      action: { kind: 'channel', channelId: channel.id, tab: 'plan' }
-    })
-  }
+const mixFor = (channel: Channel): Suggestion => ({
+  id: `mix:${channel.id}`,
+  text: `Choose a content mix for ${channel.target}`,
+  why: 'No kind of own post is switched on there, so the AI prepares replies only.',
+  actionLabel: 'Open the content mix',
+  action: { kind: 'channel', channelId: channel.id, tab: 'mix' }
+})
 
-  for (const channel of live.filter((c) => !c.settings.mix.some((setting) => setting.enabled))) {
-    out.push({
-      id: `mix:${channel.id}`,
-      text: `Choose a content mix for ${channel.target}`,
-      why: 'No kind of own post is switched on there, so the AI prepares replies only.',
-      actionLabel: 'Open the content mix',
-      action: { kind: 'channel', channelId: channel.id, tab: 'mix' }
-    })
-  }
-
-  if (unusedNotes > 0 && live.length > 0) {
-    out.push({
+/** The owner's notes that no draft has used yet, when there is a channel to use them on. */
+function notesToUse(unusedNotes: number, live: Channel[]): Suggestion[] {
+  if (unusedNotes <= 0 || live.length === 0) return []
+  return [
+    {
       id: 'notes',
       text: `${plural(unusedNotes, 'note of yours is', 'notes of yours are')} waiting to become a post`,
       why: 'The AI writes about your own work only from what you tell it.',
       actionLabel: 'Open the content mix',
       action: { kind: 'channel', channelId: live[0].id, tab: 'mix' }
-    })
-  }
-
-  for (const channel of live) {
-    const tile = overview.channels.find((c) => c.channelId === channel.id)
-    // A channel that never sent anything is silent since it was made; one that was made today is not.
-    const since = tile?.lastSentAt ?? channel.createdAt
-    const silent = daysSince(since, now)
-    if (silent >= SILENT_DAYS) {
-      out.push({
-        id: `silent:${channel.id}`,
-        text: `Nothing was sent on ${channel.target} for ${silent} days`,
-        why: tile?.lastSentAt ? 'Its last confirmed send was that long ago.' : 'Nothing was ever sent there.',
-        actionLabel: 'Write a post',
-        action: { kind: 'posts' }
-      })
     }
-  }
+  ]
+}
 
-  return out.slice(0, MAX_SUGGESTIONS)
+/** A channel where nothing was sent for a while. */
+function silentChannel(channel: Channel, overview: OverviewView, now: Date): Suggestion[] {
+  const lastSentAt = overview.channels.find((c) => c.channelId === channel.id)?.lastSentAt
+  // A channel that never sent anything is silent since it was made; one that was made today is not.
+  const silent = daysSince(lastSentAt ?? channel.createdAt, now)
+  if (!(silent >= SILENT_DAYS)) return []
+  return [
+    {
+      id: `silent:${channel.id}`,
+      text: `Nothing was sent on ${channel.target} for ${silent} days`,
+      why: lastSentAt ? 'Its last confirmed send was that long ago.' : 'Nothing was ever sent there.',
+      actionLabel: 'Write a post',
+      action: { kind: 'posts' }
+    }
+  ]
+}
+
+/** The most pressing first: what waits for the owner's decision, then what a channel lacks, then where it is quiet. */
+export function overviewSuggestions(input: SuggestionInput): Suggestion[] {
+  const { overview, channels, unusedNotes, now } = input
+  const live = channels.filter((channel) => channel.productId === overview.productId && isActive(channel))
+  return [
+    ...unconfirmedResults(overview.attention),
+    ...waitingDrafts(overview),
+    ...live.filter((channel) => channel.plan === null).map(planFor),
+    ...live.filter((channel) => !channel.settings.mix.some((setting) => setting.enabled)).map(mixFor),
+    ...notesToUse(unusedNotes, live),
+    ...live.flatMap((channel) => silentChannel(channel, overview, now))
+  ].slice(0, MAX_SUGGESTIONS)
 }

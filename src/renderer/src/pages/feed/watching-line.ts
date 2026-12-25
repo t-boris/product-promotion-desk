@@ -123,13 +123,8 @@ function stopped(kind: Exclude<WatchingKind, 'watching'>, text: string): Watchin
   return { kind, watching: false, text, schedule: text }
 }
 
-/**
- * The line of one channel. A channel the app neither reads nor watches in the browser, or one not set up, is not watched whatever else is true; then
- * automation paused, which stops every channel; then the channel's own state: paused, needing the owner (its own words), or failing (still retried, at
- * the time it has). Only an active channel on a running schedule says "Watching", with how often, when it was last looked at and when it is next;
- * a channel watched in the browser says "in the browser" there (the reasons it is not watched are the same for every channel).
- */
-export function watchingLine(channel: WatchedChannel, ctx: WatchingContext): WatchingLine {
+/** Why the channel is not watched now, or null when it is. */
+function notWatching(channel: WatchedChannel, ctx: WatchingContext): WatchingLine | null {
   if (!isWatchable(channel)) return stopped('not_read', NOT_READ_LINE)
   if (channel.status === 'setup') return stopped('setup', 'Not watching yet: the channel is still being set up')
   if (ctx.automationPaused) return stopped('automation_paused', 'Not watching: automation is paused')
@@ -138,15 +133,20 @@ export function watchingLine(channel: WatchedChannel, ctx: WatchingContext): Wat
     const reason = failureReason(detail)
     return stopped('error', `Last check failed${reason ? ` · ${reason}` : ''} · retrying ${nextWords(channel.nextCheckAt, ctx)}`)
   }
-  switch (channel.status) {
-    case 'paused':
-      return stopped('channel_paused', 'Not watching: this channel is paused')
-    case 'needs_user':
-      return stopped('needs_you', `Not watching: needs you${detail ? ` · ${detail}` : ''}`)
-    case 'error':
-    case 'active':
-      break
-  }
+  if (channel.status === 'paused') return stopped('channel_paused', 'Not watching: this channel is paused')
+  if (channel.status === 'needs_user') return stopped('needs_you', `Not watching: needs you${detail ? ` · ${detail}` : ''}`)
+  return null
+}
+
+/**
+ * The line of one channel. A channel the app neither reads nor watches in the browser, or one not set up, is not watched whatever else is true; then
+ * automation paused, which stops every channel; then the channel's own state: paused, needing the owner (its own words), or failing (still retried, at
+ * the time it has). Only an active channel on a running schedule says "Watching", with how often, when it was last looked at and when it is next;
+ * a channel watched in the browser says "in the browser" there (the reasons it is not watched are the same for every channel).
+ */
+export function watchingLine(channel: WatchedChannel, ctx: WatchingContext): WatchingLine {
+  const reason = notWatching(channel, ctx)
+  if (reason) return reason
   const every = intervalWords(channel.settings.checkIntervalMin)
   const rest = `last ${lastWords(channel.lastRunAt, ctx)} · next ${nextWords(channel.nextCheckAt, ctx)}`
   const where = isWatchedInBrowser(channel) ? ' in the browser' : ''

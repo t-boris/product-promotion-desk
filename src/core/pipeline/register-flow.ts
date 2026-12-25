@@ -1,4 +1,5 @@
 import { requireText } from '../channels/errors'
+import type { Id } from '../../shared/types'
 import type { Core } from '../core'
 import { BrowserWatchFlow } from './browser-watch'
 import { DraftCheck } from './draft-check'
@@ -35,7 +36,7 @@ import { FindingTags } from './finding-tags'
 import { FindingTranslate } from './finding-translate'
 import { DraftingFlow } from './drafting'
 import { FindingStore } from './findings'
-import { registerFlowApi } from './flow-api'
+import { registerFlowApi, type FlowServices } from './flow-api'
 import { SendGate } from './gate'
 import { Ingestor } from './ingest'
 import { LoginWatch } from './login-watch'
@@ -50,6 +51,13 @@ import { FlowStore } from './store'
 import { TriageFlow } from './triage'
 import { registerStudio } from '../studio'
 
+/** What the parts of the flow are registered with: its services, and what reads the posts of the Feed after a look. */
+interface Flow extends FlowServices {
+  feedAnalysis: FeedAnalysis
+  tags: FindingTags
+  peopleBook: PeopleBook
+}
+
 /**
  * Registers the discussion → draft → approval → sending flow (I-4, I-5, I-6): the monitor, drafting, review,
  * gate and sending services (attached to `core.services`) and the opportunities.*, publications.*,
@@ -57,6 +65,36 @@ import { registerStudio } from '../studio'
  * and drafts.refine (the AI writes or improves the text of a draft; nothing is saved), and quick.* (the AI in the quick-post composer).
  */
 export function registerFlow(core: Core): void {
+  // The audience's own words (DEC-059) are taken from the posts the Feed read; the collection needs the publications flow, so it is made after it.
+  let words: AudienceWords | null = null
+  const flow = buildFlow(core, (productId) => words?.refreshSoon(productId))
+  registerFlowApi(flow)
+  const draftHelp = registerDraftWriting(flow)
+  registerAnswering(flow)
+  registerReading(flow)
+  registerQuickHelp(flow)
+  registerPostGroups(flow, draftHelp)
+  registerPositioning(flow)
+  registerStrategy(flow)
+  words = registerAudienceWords(flow)
+  registerAnswerCheck(flow)
+  registerListening(flow)
+  registerGoalsAndVisits(flow)
+  registerChoicesAndThemes(flow)
+  registerPeople(flow)
+  registerDraftReading(flow)
+  registerAccountHealth(flow)
+  registerSeasonalCalendar(flow)
+  registerChannelTrials(flow)
+  registerWeeklyReview(flow)
+  registerMix(flow)
+  registerDraftCheck(flow)
+  // The Studio (DEC-103): the ideas a product keeps for its posts; a post saved from one is linked to it by the two create handlers above.
+  registerStudio(core)
+}
+
+/** Makes the services of the flow and attaches them to `core.services`. `refreshWords` is told of a product whose Feed a look changed. */
+function buildFlow(core: Core, refreshWords: (productId: Id) => void): Flow {
   const store = new FlowStore(core)
   // The people met: every reader of a site hands what it read to the one book; the sync fills it from the comments stored.
   const peopleBook = new PeopleBook(core)
@@ -73,12 +111,10 @@ export function registerFlow(core: Core): void {
   const feedAnalysis = new FeedAnalysis(core, findings)
   // The tags of the posts: given by the AI to the noted posts that have none, again after a look.
   const tags = new FindingTags(core, findings)
-  // The audience's own words (DEC-059), taken from the posts the Feed read; `words` is set below, once the publications flow exists.
-  let words: AudienceWords | null = null
   const watcher = new BrowserWatchFlow(core, store, findings, ingestor, pictures, (productId) => {
     tags.refreshSoon(productId)
     feedAnalysis.refreshSoon(productId)
-    words?.refreshSoon(productId)
+    refreshWords(productId)
   })
   const monitor = new MonitorFlow(core, store, ingestor, watch, triage, watcher)
   const drafting = new DraftingFlow(core, store, review, sending)
@@ -89,7 +125,11 @@ export function registerFlow(core: Core): void {
   core.services.drafting = drafting
   core.services.sending = sending
 
-  registerFlowApi({ core, store, review, monitor, drafting, sending, publications, findings, watcher, pictures })
+  return { core, store, review, monitor, drafting, sending, publications, findings, watcher, pictures, feedAnalysis, tags, peopleBook }
+}
+
+/** The AI's help with the text of a draft: nothing of it is saved or sent. */
+function registerDraftWriting({ core, store }: Flow): DraftHelp {
   const draftHelp = new DraftHelp(core, store)
   core.router.register({ 'drafts.refine': (args) => draftHelp.refine(args) })
   // The Flair line of the post editor: what the community offers (read-only, kept ten minutes) and the AI's proposal from that list.
@@ -101,6 +141,11 @@ export function registerFlow(core: Core): void {
   // "Change a part": the AI changes the section the owner selected and nothing else; the owner sees old and new and decides.
   const sectionEditor = new SectionEditor(core, store)
   core.router.register({ 'drafts.editSection': (args) => sectionEditor.edit(args) })
+  return draftHelp
+}
+
+/** Answering a post of the Feed: the text the AI writes, and the owner's answer sent, planned or kept. */
+function registerAnswering({ core, store, findings, review }: Flow): void {
   // "Reply here" in the Feed: the AI writes the comment for one place of a thread it read. Nothing is stored or sent.
   const findingReply = new FindingReply(core, findings)
   core.router.register({ 'findings.writeReply': (args) => findingReply.write(args) })
@@ -116,6 +161,10 @@ export function registerFlow(core: Core): void {
     'findings.saveDraft': ({ id, place, text }) => findingSend.saveDraft({ id: requireText(id, 'The post'), place: place ?? null, text }),
     'findings.replies': ({ id }) => findingSend.replies(requireText(id, 'The post'))
   })
+}
+
+/** Reading the Feed: a post, the tags of the posts and the analysis of them all. */
+function registerReading({ core, findings, watcher, tags, feedAnalysis }: Flow): void {
   // Reading a post in the language the owner reads: translating it and its comments, and the AI's explanation of it. No post is changed, nothing is posted or sent.
   const translate = new FindingTranslate(core, findings)
   const assistant = new FindingAssistant(core, findings, (finding) => watcher.readPost(finding))
@@ -131,7 +180,10 @@ export function registerFlow(core: Core): void {
     'feed.analysis': ({ productId, channelId, days }) => feedAnalysis.get({ productId, channelId: channelId ?? null, days }),
     'feed.analyze': ({ productId, channelId, days }) => feedAnalysis.run({ productId, channelId: channelId ?? null, days })
   })
-  // The AI in the quick-post composer (REQ-004): the caption, the picture, the search for trends and the marketer. Nothing is stored.
+}
+
+/** The AI in the quick-post composer (REQ-004): the caption, the picture, the search for trends and the marketer. Nothing is stored. */
+function registerQuickHelp({ core }: Flow): void {
   const quickHelp = new QuickHelp(core)
   core.router.register({
     'quick.caption': (args) => quickHelp.caption(args),
@@ -139,13 +191,11 @@ export function registerFlow(core: Core): void {
     'quick.assess': (args) => quickHelp.assess(args),
     'quick.trends': (args) => quickHelp.trends(args)
   })
+}
+
+function registerPostGroups({ core, store, review, sending, publications }: Flow, draftHelp: DraftHelp): void {
   const groups = new PostGroupsFlow(core, store, review, sending, draftHelp, publications)
-  void groups
-    .giveVersionsTheirOwnSiteLinks()
-    .then((fixed) => {
-      if (fixed > 0) core.log.info('pipeline', `${fixed} post version(s) were given their own channel's site link`)
-    })
-    .catch((error) => core.log.warn('pipeline', `Giving post versions their own site link failed: ${error instanceof Error ? error.message : String(error)}`))
+  repairSiteLinks(core, groups)
   core.router.register({
     'postGroups.create': async ({ productId, channelIds, draft, ideaId, sessionId, angleId, suggestionId }) => {
       // As for one channel (flow-api.ts): what the post names is checked first, and every version is linked to it.
@@ -165,7 +215,20 @@ export function registerFlow(core: Core): void {
     'postGroups.sendAll': ({ id }) => groups.sendAll(id),
     'postGroups.remove': ({ id }) => groups.remove(id)
   })
-  // Positioning (DEC-059): five answers proposed from the approved passport and approved by the owner; the angle of the AI's proposed posts.
+}
+
+/** Versions stored before each channel had its own site link are given theirs when the application starts, in the background. */
+function repairSiteLinks(core: Core, groups: PostGroupsFlow): void {
+  void groups
+    .giveVersionsTheirOwnSiteLinks()
+    .then((fixed) => {
+      if (fixed > 0) core.log.info('pipeline', `${fixed} post version(s) were given their own channel's site link`)
+    })
+    .catch((error) => core.log.warn('pipeline', `Giving post versions their own site link failed: ${error instanceof Error ? error.message : String(error)}`))
+}
+
+/** Positioning (DEC-059): five answers proposed from the approved passport and approved by the owner; the angle of the AI's proposed posts. */
+function registerPositioning({ core }: Flow): void {
   const positioning = new Positioning(core)
   core.router.register({
     'positioning.get': (args) => positioning.get(args),
@@ -173,7 +236,10 @@ export function registerFlow(core: Core): void {
     'positioning.approve': (args) => positioning.approve(args),
     'positioning.dismiss': (args) => positioning.dismiss(args)
   })
-  // Promotion strategy (DEC-101): systematized catalog with automatic AI selection and safe operational defaults.
+}
+
+/** Promotion strategy (DEC-101): systematized catalog with automatic AI selection and safe operational defaults. */
+function registerStrategy({ core }: Flow): void {
   const strategy = new PromotionStrategyService(core)
   core.router.register({
     'strategy.get': (args) => strategy.get(args),
@@ -184,15 +250,21 @@ export function registerFlow(core: Core): void {
     'strategy.dismiss': (args) => strategy.dismiss(args),
     'strategy.clear': (args) => strategy.clear(args)
   })
+}
+
+function registerAudienceWords({ core, store, findings, publications }: Flow): AudienceWords {
   const bank = new AudienceWords(core, findings, async (channelId, focus) => buildCard(core, store, await publications.suggest(channelId, { focus, origin: 'From the audience\'s words' })))
-  words = bank
   core.router.register({
     'words.list': (args) => bank.view(args),
     'words.collect': (args) => bank.collect(args),
     'words.remove': (args) => bank.remove(args),
     'words.suggestPost': (args) => bank.suggestPost(args)
   })
-  // The AI-answer check (DEC-061): buyer questions asked through the engine with web search; the scheduler asks again after a month.
+  return bank
+}
+
+/** The AI-answer check (DEC-061): buyer questions asked through the engine with web search; the scheduler asks again after a month. */
+function registerAnswerCheck({ core }: Flow): void {
   const answers = new AnswerCheck(core)
   core.services.answers = answers
   core.router.register({
@@ -201,7 +273,10 @@ export function registerFlow(core: Core): void {
     'answers.propose': (args) => answers.propose(args),
     'answers.ask': (args) => answers.ask(args)
   })
-  // Wider listening (DEC-062): the product's name, phrases and competitors looked for on the open web; the scheduler looks again after a week.
+}
+
+/** Wider listening (DEC-062): the product's name, phrases and competitors looked for on the open web; the scheduler looks again after a week. */
+function registerListening({ core }: Flow): void {
   const listening = new Listening(core)
   core.services.listening = listening
   core.router.register({
@@ -210,6 +285,9 @@ export function registerFlow(core: Core): void {
     'listening.look': (args) => listening.look(args),
     'listening.dismiss': (args) => listening.dismiss(args)
   })
+}
+
+function registerGoalsAndVisits({ core }: Flow): void {
   // A goal's number and date (DEC-067): counted by the application; no AI.
   const goalTargets = new GoalTargets(core)
   core.router.register({
@@ -224,6 +302,9 @@ export function registerFlow(core: Core): void {
     'visits.setSource': (args) => visits.setSource(args),
     'visits.read': (args) => visits.read(args)
   })
+}
+
+function registerChoicesAndThemes({ core }: Flow): void {
   // The owner's choices about how a product is worked (DEC-071): a channel limit shown, a week with no time, launch venues for software.
   const choices = new Choices(core)
   core.router.register({
@@ -239,7 +320,10 @@ export function registerFlow(core: Core): void {
     'themes.save': (args) => themes.save(args),
     'themes.remove': (args) => themes.remove(args)
   })
-  // The people met: those the owner typed (DEC-066) and those the application read of; the owner's notes on them. No AI, nothing posted.
+}
+
+/** The people met: those the owner typed (DEC-066) and those the application read of; the owner's notes on them. No AI, nothing posted. */
+function registerPeople({ core, store, peopleBook }: Flow): void {
   const people = new People(core, peopleBook)
   const audience = new AudienceReads(core, store)
   core.services.audience = audience
@@ -257,11 +341,26 @@ export function registerFlow(core: Core): void {
     'people.audienceState': (args) => audience.state({ productId: requireText(args?.productId, 'The product') }),
     'people.readAudience': (args) => audience.readNow({ productId: requireText(args?.productId, 'The product') })
   })
-  // Translate my post (DEC-065): a translation of the editor's title and text; nothing is stored.
-  core.router.register({ 'drafts.translate': (args) => translateDraft(core, args), 'drafts.outline': (args) => outlineDraft(core, args), 'drafts.slides': (args) => slidesOfCaption(core, args), 'drafts.words': (args) => wordsOfDraft(core, args) })
-  // Account health (DEC-064): the share of what an account sent that carries the product's site, and its channels' reach, counted on demand.
+}
+
+/** The editor's text given back in another form: translated, as an outline, as slides, as a topic and keywords. Nothing is stored. */
+function registerDraftReading({ core }: Flow): void {
+  core.router.register({
+    // Translate my post (DEC-065): a translation of the editor's title and text; nothing is stored.
+    'drafts.translate': (args) => translateDraft(core, args),
+    'drafts.outline': (args) => outlineDraft(core, args),
+    'drafts.slides': (args) => slidesOfCaption(core, args),
+    'drafts.words': (args) => wordsOfDraft(core, args)
+  })
+}
+
+/** Account health (DEC-064): the share of what an account sent that carries the product's site, and its channels' reach, counted on demand. */
+function registerAccountHealth({ core }: Flow): void {
   core.router.register({ 'accounts.health': (args) => accountHealth(core, args), 'accounts.warmUp': (args) => setWarmUp(core, args) })
-  // The seasonal calendar (DEC-060): computed and listed dates, the owner's own, and a draft per date and channel on the owner's press.
+}
+
+/** The seasonal calendar (DEC-060): computed and listed dates, the owner's own, and a draft per date and channel on the owner's press. */
+function registerSeasonalCalendar({ core, store, publications }: Flow): void {
   const seasonal = new SeasonalCalendar(core, async (channelId, focus, origin) => buildCard(core, store, await publications.suggest(channelId, { focus, origin })))
   core.router.register({
     'seasonal.get': (args) => seasonal.view(args),
@@ -271,7 +370,10 @@ export function registerFlow(core: Core): void {
     'seasonal.skip': (args) => seasonal.skip(args),
     'seasonal.prepare': (args) => seasonal.prepare(args)
   })
-  // Channel trials (DEC-058): the terms written before the weeks are spent, the numbers counted, the owner's verdict.
+}
+
+/** Channel trials (DEC-058): the terms written before the weeks are spent, the numbers counted, the owner's verdict. */
+function registerChannelTrials({ core, store }: Flow): void {
   const trials = new ChannelTrials(core, store)
   core.router.register({
     'trials.get': ({ channelId }) => trials.view(channelId),
@@ -279,7 +381,10 @@ export function registerFlow(core: Core): void {
     'trials.decide': (args) => trials.decide(args),
     'trials.propose': ({ channelId }) => trials.propose(channelId)
   })
-  // The weekly review (DEC-057): the numbers are counted, the AI writes the words and one change, the owner answers. The scheduler prepares it on Monday.
+}
+
+/** The weekly review (DEC-057): the numbers are counted, the AI writes the words and one change, the owner answers. The scheduler prepares it on Monday. */
+function registerWeeklyReview({ core }: Flow): void {
   const weekly = new WeeklyReview(core)
   core.services.weekly = weekly
   core.router.register({
@@ -287,7 +392,10 @@ export function registerFlow(core: Core): void {
     'weekly.prepare': (args) => weekly.prepare(args),
     'weekly.decide': (args) => weekly.decide(args)
   })
-  // The content mix (DEC-033): drafts only; the scheduler's mix job calls `runDue`.
+}
+
+/** The content mix (DEC-033): drafts only; the scheduler's mix job calls `runDue`. */
+function registerMix({ core, store, publications }: Flow): void {
   const mix = new MixFlow(core, store, publications)
   core.services.mix = mix
   core.router.register({
@@ -297,8 +405,9 @@ export function registerFlow(core: Core): void {
     'updates.list': ({ productId }) => mix.listNotes(productId),
     'updates.remove': ({ id }) => mix.removeNote(id)
   })
+}
+
+function registerDraftCheck({ core, store }: Flow): void {
   const draftCheck = new DraftCheck(core, store)
   core.router.register({ 'drafts.check': (args) => draftCheck.check(args) })
-  // The Studio (DEC-103): the ideas a product keeps for its posts; a post saved from one is linked to it by the two create handlers above.
-  registerStudio(core)
 }

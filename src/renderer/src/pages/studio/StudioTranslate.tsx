@@ -1,14 +1,47 @@
 import { useSyncExternalStore } from 'react'
 import type { ReadingLanguage } from '../../../../shared/reading-language'
-import { textsSignature, type StudioTranslateKind, type TextField } from '../../../../shared/studio-translate'
+import { textsSignature, type StudioTranslateKind, type StudioTranslation, type TextField } from '../../../../shared/studio-translate'
 import { call, useAction } from '../../hooks'
 import { Button, ErrorNote } from '../../ui'
 import { useLanguage } from '../../i18n'
 import { LanguagePicker } from '../feed/PostTools'
-import { createTranslationStore, currentTranslation, translateLabel, translatePress, translatedLine, translationKey, translationLines, type KeptTranslation, type TranslationNames } from './translation-view'
+import { createTranslationStore, currentTranslation, translateLabel, translatePress, translatedLine, translationKey, translationLines, type KeptTranslation, type TranslationLine, type TranslationNames } from './translation-view'
 
 /** The translations of the window: a card that leaves the screen and comes back still has its own. */
 const translations = createTranslationStore()
+
+/** One translated text: the label its original has, a name beside the label when there is one, and the words. */
+function TranslatedText({ line, testId }: { line: TranslationLine; testId: string }) {
+  return (
+    <p className={`studio-translation-${line.look}`} data-testid={`translation-${line.key}-${testId}`}>
+      {line.label && (
+        <>
+          <span className="muted small">{line.label}</span>{' '}
+        </>
+      )}
+      {line.name && (
+        <>
+          <span className="muted small" data-no-i18n={line.nameIsData ? true : undefined}>
+            {line.name}
+          </span>{' '}
+        </>
+      )}
+      <span data-no-i18n>{line.look === 'hook' ? `“${line.text}”` : line.text}</span>
+    </p>
+  )
+}
+
+/** The translation under the original: what language it is in, and every text of the card in its order. */
+function OpenTranslation({ testId, translation, names }: { testId: string; translation: StudioTranslation; names?: TranslationNames }) {
+  return (
+    <div className="studio-translation" data-testid={`translation-${testId}`}>
+      <p className="muted small">{translatedLine(translation.language)}</p>
+      {translationLines(translation.fields, names).map((line) => (
+        <TranslatedText key={line.key} line={line} testId={testId} />
+      ))}
+    </div>
+  )
+}
 
 /**
  * "Translate" as a card of the Studio draws it: the button, the language to read in (the Feed's own list and the Feed's own choice, so the owner
@@ -47,28 +80,7 @@ export function TranslationView({
         <LanguagePicker value={language} onChange={onLanguage} disabled={busy} />
       </div>
       <ErrorNote error={error} />
-      {open && (
-        <div className="studio-translation" data-testid={`translation-${testId}`}>
-          <p className="muted small">{translatedLine(current.translation.language)}</p>
-          {translationLines(current.translation.fields, names).map((line) => (
-            <p key={line.key} className={`studio-translation-${line.look}`} data-testid={`translation-${line.key}-${testId}`}>
-              {line.label && (
-                <>
-                  <span className="muted small">{line.label}</span>{' '}
-                </>
-              )}
-              {line.name && (
-                <>
-                  <span className="muted small" data-no-i18n={line.nameIsData ? true : undefined}>
-                    {line.name}
-                  </span>{' '}
-                </>
-              )}
-              <span data-no-i18n>{line.look === 'hook' ? `“${line.text}”` : line.text}</span>
-            </p>
-          ))}
-        </div>
-      )}
+      {open && <OpenTranslation testId={testId} translation={current.translation} names={names} />}
     </div>
   )
 }

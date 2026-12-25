@@ -5,16 +5,44 @@ import { useDesk } from './desk'
 import { ReelNote, StageFoot } from './parts'
 import { WholeRecording, type RecordingMode } from './RecordingTools'
 import { FrameWords, ReelFrame, ShotPicture } from './ReelFrame'
-import { isApproved, isCropped, madeShape, sceneList, sceneNumbers, startsWithSources, upperFirst } from './reel-view'
+import { isApproved, isCropped, madeShape, sceneList, scenesOfShot, startsWithSources, upperFirst, visitSteps } from './reel-view'
 import { DeleteShotSheet } from './ShotTools'
 import { SourcesStage } from './SourcesStage'
 import { VisualCard } from './VisualCard'
+
+/** One screenshot with the scenes that show it, or the place of a deleted one. */
+function ShotTile({ step, onDelete }: { step: VisitStep; onDelete: () => void }) {
+  const { reel } = useDesk()
+  if (step.shotRemoved || !step.shot) {
+    return (
+      <div className="reel-tight">
+        <ReelFrame size={step.shot ?? { width: 9, height: 16 }} height={190}>
+          <FrameWords>The screenshot was deleted</FrameWords>
+        </ReelFrame>
+        <span className="muted">{`Step ${step.n}: the description was deleted`}</span>
+      </div>
+    )
+  }
+  const users = scenesOfShot(reel, step.n)
+  return (
+    <div className="reel-tight">
+      <ShotPicture step={step} height={190} />
+      <span translate="no">{step.title}</span>
+      <div className="row reel-between">
+        {users.length > 0 ? <Badge>{upperFirst(sceneList(users))}</Badge> : <span className="muted">Not used</span>}
+        <Button variant="quiet" onClick={onDelete} data-testid={`reel-shot-delete-${step.n}`}>
+          Delete…
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 /** Every screenshot of the site, used or not: the owner looks for personal data and deletes what must not stay. */
 function AllShots() {
   const { reel } = useDesk()
   const [deleting, setDeleting] = useState<VisitStep | null>(null)
-  const steps = (reel.visit?.steps ?? []).filter((step) => step.shot !== null || step.shotRemoved)
+  const steps = visitSteps(reel).filter((step) => step.shot !== null || step.shotRemoved)
   if (steps.length === 0) return null
   return (
     <section className="card">
@@ -24,34 +52,9 @@ function AllShots() {
       </div>
       <p className="hint">The application does not look for personal data itself: check the screenshots and delete those that must not stay.</p>
       <div className="reel-shots">
-        {steps.map((step) => {
-          const users = sceneNumbers(
-            reel,
-            reel.visuals.filter((visual) => visual.source === 'screenshot' && visual.shotStep === step.n).flatMap((visual) => visual.sceneIds)
-          )
-          if (step.shotRemoved || !step.shot) {
-            return (
-              <div key={step.n} className="reel-tight">
-                <ReelFrame size={step.shot ?? { width: 9, height: 16 }} height={190}>
-                  <FrameWords>The screenshot was deleted</FrameWords>
-                </ReelFrame>
-                <span className="muted">{`Step ${step.n}: the description was deleted`}</span>
-              </div>
-            )
-          }
-          return (
-            <div key={step.n} className="reel-tight">
-              <ShotPicture step={step} height={190} />
-              <span translate="no">{step.title}</span>
-              <div className="row reel-between">
-                {users.length > 0 ? <Badge>{upperFirst(sceneList(users))}</Badge> : <span className="muted">Not used</span>}
-                <Button variant="quiet" onClick={() => setDeleting(step)} data-testid={`reel-shot-delete-${step.n}`}>
-                  Delete…
-                </Button>
-              </div>
-            </div>
-          )
-        })}
+        {steps.map((step) => (
+          <ShotTile key={step.n} step={step} onDelete={() => setDeleting(step)} />
+        ))}
       </div>
       {deleting && <DeleteShotSheet step={deleting} onClose={() => setDeleting(null)} />}
     </section>

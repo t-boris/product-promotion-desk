@@ -75,6 +75,18 @@ export function canonicalAddress(raw: unknown): string | null {
 }
 
 function canonical(raw: unknown, unwrap: boolean): string | null {
+  const url = webPage(raw)
+  const host = url && publicHost(url)
+  if (!url || !host) return null
+  if (host === 'redd.it') return shortRedditAddress(url)
+  if (REDDIT_HOST.test(host)) return redditAddress(url)
+  const thread = unwrap && AMP_HOST.test(host) ? cachedRedditThread(url) : null
+  if (thread) return thread
+  const path = url.pathname.replace(/\/+$/, '')
+  return `https://${host}${url.port ? `:${url.port}` : ''}${path}${keptQuery(url, false)}${routedFragment(url)}`
+}
+
+function webPage(raw: unknown): URL | null {
   if (typeof raw !== 'string' || raw.length > 2000) return null
   let url: URL
   try {
@@ -82,27 +94,33 @@ function canonical(raw: unknown, unwrap: boolean): string | null {
   } catch {
     return null
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  return url.protocol === 'https:' || url.protocol === 'http:' ? url : null
+}
+
+/** The host without "www." and a closing dot; null for a number address or a name of a local network. */
+function publicHost(url: URL): string | null {
   const host = url.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '')
   if (!host.includes('.') || /^\d+(?:\.\d+){3}$/.test(host) || host.endsWith('.local') || host.endsWith('.internal')) return null
-  if (host === 'redd.it') {
-    const id = url.pathname.replace(/^\/+|\/+$/g, '').toLowerCase()
-    return /^[a-z0-9]+$/.test(id) ? `https://reddit.com/comments/${id}` : null
-  }
-  if (REDDIT_HOST.test(host)) {
-    const thread = REDDIT_THREAD.exec(url.pathname)
-    if (thread) return `https://reddit.com/comments/${thread[1]!.toLowerCase()}${thread[2] ? `/_/${thread[2].toLowerCase()}` : ''}`
-    const path = url.pathname.replace(/\/+$/, '')
-    return path === '' ? null : `https://reddit.com${path.toLowerCase()}`
-  }
-  if (unwrap && AMP_HOST.test(host)) {
-    // Only a Reddit thread is taken out of the cache's address: it is known by its ids, so nothing of the wrapper is needed to open it.
-    const inner = AMP_PATH.exec(url.pathname)
-    const original = inner ? canonical(`https://${inner[1]}`, false) : null
-    if (original && /^https:\/\/reddit\.com\/comments\//.test(original)) return original
-  }
+  return host
+}
+
+function shortRedditAddress(url: URL): string | null {
+  const id = url.pathname.replace(/^\/+|\/+$/g, '').toLowerCase()
+  return /^[a-z0-9]+$/.test(id) ? `https://reddit.com/comments/${id}` : null
+}
+
+function redditAddress(url: URL): string | null {
+  const thread = REDDIT_THREAD.exec(url.pathname)
+  if (thread) return `https://reddit.com/comments/${thread[1]!.toLowerCase()}${thread[2] ? `/_/${thread[2].toLowerCase()}` : ''}`
   const path = url.pathname.replace(/\/+$/, '')
-  return `https://${host}${url.port ? `:${url.port}` : ''}${path}${keptQuery(url, false)}${routedFragment(url)}`
+  return path === '' ? null : `https://reddit.com${path.toLowerCase()}`
+}
+
+/** Only a Reddit thread is taken out of the cache's address: it is known by its ids, so nothing of the wrapper is needed to open it. */
+function cachedRedditThread(url: URL): string | null {
+  const inner = AMP_PATH.exec(url.pathname)
+  const original = inner ? canonical(`https://${inner[1]}`, false) : null
+  return original && /^https:\/\/reddit\.com\/comments\//.test(original) ? original : null
 }
 
 /**
@@ -157,8 +175,15 @@ function addressIsPrivate(url: URL, names: readonly string[]): boolean {
   if (REDDIT_HOST.test(host) && /^\/(?:user|u)\/[^/]+\/?$/i.test(url.pathname)) return true
   if ([...url.searchParams.keys()].some((key) => PRIVATE_PARAMETER.test(key))) return true
   const rest = `${decoded(url.pathname)}${url.search ? `?${decoded(url.search.slice(1).replace(/\+/g, ' '))}` : ''}${decoded(routedFragment(url))}`
-  if (/[<>\\]/.test(rest) || holdsCredential(rest.replace(/[+_]/g, ' ')) || ADDRESS_EMAIL.test(rest) || ADDRESS_PHONE.test(rest) || SOCIAL_INSIDE.test(rest)) return true
-  // A name the reader of the source flagged (a child's name) is never kept, also not as a word of the address.
+  return holdsPrivateText(rest) || holdsName(rest, names)
+}
+
+function holdsPrivateText(rest: string): boolean {
+  return /[<>\\]/.test(rest) || holdsCredential(rest.replace(/[+_]/g, ' ')) || ADDRESS_EMAIL.test(rest) || ADDRESS_PHONE.test(rest) || SOCIAL_INSIDE.test(rest)
+}
+
+/** A name the reader of the source flagged (a child's name) is never kept, also not as a word of the address. */
+function holdsName(rest: string, names: readonly string[]): boolean {
   return names.some((raw) => {
     const name = raw.trim()
     return name.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(rest)
@@ -223,16 +248,18 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 const flat = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ').trim()
 const words = (value: string): string => flat(value.replace(/[^\p{L}\p{N}]+/gu, ' '))
 
+const quoteOf = (input: Record<string, unknown>): string => text(Array.isArray(input.quote) ? input.quote[0] : input.quote)
+const themeOf = (input: Record<string, unknown>): string => (isRecord(input.labels) ? text(input.labels.theme) : '')
+/** The source as it was read; empty when the reader did not hand it over. */
+const originalOf = (input: Record<string, unknown>): string => (input.source instanceof ResearchRead ? String(ResearchRead.open(input.source)) : '')
+
 /** Context discovered in one part of the source protects every extracted value and retained owner correction. */
 export function sourceNames(input: unknown): string[] {
   if (!isRecord(input)) return []
   const given = Array.isArray(input.names) ? input.names.filter((name): name is string => typeof name === 'string') : []
   const fields = ['title', 'channel', 'region', 'summary', 'relevance', ...EVIDENCE_FIELDS].map((field) => text(input[field]))
-  const quote = text(Array.isArray(input.quote) ? input.quote[0] : input.quote)
-  const theme = isRecord(input.labels) ? text(input.labels.theme) : ''
-  const original = input.source instanceof ResearchRead ? String(ResearchRead.open(input.source)) : ''
   // Each field is a statement of its own: don't accidentally combine words from two fields into a name.
-  return [...new Set([...given, ...[...fields, quote, theme, original].flatMap(childNames)])]
+  return [...new Set([...given, ...[...fields, quoteOf(input), themeOf(input), originalOf(input)].flatMap(childNames)])]
 }
 
 /** Detect source passages in a field, including a longer copied passage hidden in an otherwise new sentence. */
@@ -246,9 +273,13 @@ export function copiesSourceText(value: string, original: string): boolean {
 
   // Comparison by words also detects copying with changed punctuation or whitespace. Brief factual labels such as
   // "Paid $250" may still use the source's terms, but extended passages belong exclusively in the single quote field.
-  const sourceWords = ` ${words(source)} `
   const passageWords = ` ${words(passage)} `
-  if (complete.map(words).some((part) => part !== '' && passageWords.includes(` ${part} `))) return true
+  return complete.map(words).some((part) => part !== '' && passageWords.includes(` ${part} `)) || sharesLongRun(passage, source)
+}
+
+/** True when the passage repeats a run of whole words of the source that is at least 32 characters long. */
+function sharesLongRun(passage: string, source: string): boolean {
+  const sourceWords = ` ${words(source)} `
   const tokens = words(passage).split(' ')
   for (let index = 0; index < tokens.length; index++) {
     let chunk = tokens[index]!
@@ -307,61 +338,104 @@ function publishedAt(value: unknown): IsoTime | null {
   return iso === day ? day : new Date(time).toISOString()
 }
 
-/** Turns what was extracted from one source into the only record research may keep of it. Refuses instead of guessing. */
-export function minimize(input: unknown): Minimized {
-  if (!isRecord(input)) return { ok: false, reason: 'The source is not a record.' }
-  const address = canonicalAddress(input.url)
-  if (!address) return { ok: false, reason: 'The source has no public web address.' }
-  const origin = EVIDENCE_ORIGINS.find((o) => o === input.origin)
-  if (!origin) return { ok: false, reason: 'The source does not say where it was found.' }
+type RawFields = Record<'title' | 'channel' | 'region' | 'summary' | 'relevance' | 'quote' | EvidenceField, string>
 
-  const raw = {
+/** The kept texts of a source as the reader gave them, before anything is removed or shortened. */
+function rawFields(input: Record<string, unknown>): RawFields {
+  return {
     title: text(input.title), channel: text(input.channel), region: text(input.region), summary: text(input.summary),
-    relevance: text(input.relevance), quote: text(Array.isArray(input.quote) ? input.quote[0] : input.quote),
+    relevance: text(input.relevance), quote: quoteOf(input),
     ...Object.fromEntries(EVIDENCE_FIELDS.map((field) => [field, text(input[field])]))
-  } as Record<'title' | 'channel' | 'region' | 'summary' | 'relevance' | 'quote' | EvidenceField, string>
-  if (Object.values(raw).some(holdsCredential)) return { ok: false, reason: 'The source holds a password or a key.' }
+  } as RawFields
+}
 
-  // A name given away in one field is removed from all of them.
-  const theme = isRecord(input.labels) ? text(input.labels.theme) : ''
-  const original = input.source instanceof ResearchRead ? String(ResearchRead.open(input.source)) : ''
-  const names = sourceNames(input)
-  const url = publicAddress(input.url, names)
-  if (!url) return { ok: false, reason: 'Use a public thread link without personal data or credentials.' }
-  const clean = (value: string, max: number): string => scrubText(value, max, { names })
-  const record: MinimalEvidence = {
-    address, url, origin,
-    channelId: typeof input.channelId === 'string' && input.channelId !== '' ? input.channelId : null,
-    channel: clean(raw.channel, EVIDENCE_LIMITS.channel), title: clean(raw.title, EVIDENCE_LIMITS.title),
-    publishedAt: publishedAt(input.publishedAt), region: clean(raw.region, EVIDENCE_LIMITS.region),
+type Clean = (value: string, max: number) => string
+
+function cleanFields(raw: RawFields, clean: Clean): RawFields {
+  return {
+    channel: clean(raw.channel, EVIDENCE_LIMITS.channel), title: clean(raw.title, EVIDENCE_LIMITS.title), region: clean(raw.region, EVIDENCE_LIMITS.region),
     summary: clean(raw.summary, EVIDENCE_LIMITS.summary), relevance: clean(raw.relevance, EVIDENCE_LIMITS.field),
     quote: clean(raw.quote, EVIDENCE_LIMITS.quote),
     situation: clean(raw.situation, EVIDENCE_LIMITS.field), difficulty: clean(raw.difficulty, EVIDENCE_LIMITS.field),
     action: clean(raw.action, EVIDENCE_LIMITS.field), outcome: clean(raw.outcome, EVIDENCE_LIMITS.field), spending: clean(raw.spending, EVIDENCE_LIMITS.field)
   }
-  if (record.summary === '') return { ok: false, reason: 'The source has no summary.' }
+}
 
-  if (original) {
-    // The reader may have supplied a title, a short post and individual comments on separate lines. Compare both the
-    // original and its scrubbed form, before the storage bounds remove part of a copied passage.
-    const scrubbed = original.split('\n').map((part) => clean(part, 20_000)).join('\n')
-    const copied = (['summary', 'relevance', 'region', ...EVIDENCE_FIELDS] as const).some((field) =>
-      copiesSourceText(raw[field], original) || copiesSourceText(record[field], scrubbed)
-    )
-    if (copied) return { ok: false, reason: 'The summary copies the source text.' }
-    if (quotesWholeSource(raw.quote, original) || quotesWholeSource(record.quote, scrubbed) ||
-        quotesTooMuch(raw.quote, original) || quotesTooMuch(record.quote, scrubbed)) record.quote = ''
-  }
-  // What still announces a contact, a birthday or a child's name from which nothing could be removed is not kept: the rules do not guess.
-  if (unresolvedCue(record.summary, 'field')) return { ok: false, reason: 'The summary still gives personal details that could not be removed.' }
+/** What was taken from a source, beside the source itself. */
+interface SourceCheck {
+  raw: RawFields
+  record: MinimalEvidence
+  original: string
+  /** The original without personal data, as the texts of the record are. */
+  scrubbed: string
+}
+
+function copiesSource({ raw, record, original, scrubbed }: SourceCheck): boolean {
+  return (['summary', 'relevance', 'region', ...EVIDENCE_FIELDS] as const).some((field) =>
+    copiesSourceText(raw[field], original) || copiesSourceText(record[field], scrubbed)
+  )
+}
+
+function quoteIsTooLong({ raw, record, original, scrubbed }: SourceCheck): boolean {
+  return quotesWholeSource(raw.quote, original) || quotesWholeSource(record.quote, scrubbed) ||
+    quotesTooMuch(raw.quote, original) || quotesTooMuch(record.quote, scrubbed)
+}
+
+/** Empties every field but the summary that still announces a personal detail from which nothing could be removed. */
+function dropUnresolved(record: MinimalEvidence): void {
   for (const field of ['relevance', 'region', ...EVIDENCE_FIELDS] as const) if (unresolvedCue(record[field], 'field')) record[field] = ''
   if (unresolvedCue(record.title, 'title')) record.title = ''
   if (unresolvedCue(record.quote, 'quote')) record.quote = ''
-  // Labels are parsed from the same extracted fields at this single persistence boundary.
+}
+
+/** Labels are parsed from the same extracted fields at this single persistence boundary. */
+function minimizedLabels(input: Record<string, unknown>, raw: RawFields, names: string[]): LabelInput | undefined {
   const labels = isRecord(input.labels) ? readLabels({ ...input.labels, ...Object.fromEntries(EVIDENCE_FIELDS.map((field) => [field, raw[field]])) }) : undefined
-  if (labels) {
-    record.labels = cleanLabels(labels, names, original || undefined)
-    if (original && copiesSourceText(theme, original)) record.labels.theme = ''
+  if (!labels) return undefined
+  const original = originalOf(input)
+  const cleaned = cleanLabels(labels, names, original || undefined)
+  return original && copiesSourceText(themeOf(input), original) ? { ...cleaned, theme: '' } : cleaned
+}
+
+const refused = (reason: string): Minimized => ({ ok: false, reason })
+
+/** Turns what was extracted from one source into the only record research may keep of it. Refuses instead of guessing. */
+export function minimize(input: unknown): Minimized {
+  if (!isRecord(input)) return refused('The source is not a record.')
+  const address = canonicalAddress(input.url)
+  if (!address) return refused('The source has no public web address.')
+  const origin = EVIDENCE_ORIGINS.find((o) => o === input.origin)
+  if (!origin) return refused('The source does not say where it was found.')
+  const raw = rawFields(input)
+  if (Object.values(raw).some(holdsCredential)) return refused('The source holds a password or a key.')
+
+  // A name given away in one field is removed from all of them.
+  const names = sourceNames(input)
+  const url = publicAddress(input.url, names)
+  if (!url) return refused('Use a public thread link without personal data or credentials.')
+  return minimizeTexts(input, { address, url, origin }, raw, names)
+}
+
+/** The texts of a source whose address may be kept: scrubbed, bounded and compared with the source they were taken from. */
+function minimizeTexts(input: Record<string, unknown>, place: Pick<MinimalEvidence, 'address' | 'url' | 'origin'>, raw: RawFields, names: string[]): Minimized {
+  const clean: Clean = (value, max) => scrubText(value, max, { names })
+  const record: MinimalEvidence = {
+    ...place, channelId: typeof input.channelId === 'string' && input.channelId !== '' ? input.channelId : null,
+    publishedAt: publishedAt(input.publishedAt), ...cleanFields(raw, clean)
   }
+  if (record.summary === '') return refused('The source has no summary.')
+  const original = originalOf(input)
+  if (original) {
+    // The reader may have supplied a title, a short post and individual comments on separate lines. Compare both the
+    // original and its scrubbed form, before the storage bounds remove part of a copied passage.
+    const check: SourceCheck = { raw, record, original, scrubbed: original.split('\n').map((part) => clean(part, 20_000)).join('\n') }
+    if (copiesSource(check)) return refused('The summary copies the source text.')
+    if (quoteIsTooLong(check)) record.quote = ''
+  }
+  // What still announces a contact, a birthday or a child's name from which nothing could be removed is not kept: the rules do not guess.
+  if (unresolvedCue(record.summary, 'field')) return refused('The summary still gives personal details that could not be removed.')
+  dropUnresolved(record)
+  const labels = minimizedLabels(input, raw, names)
+  if (labels) record.labels = labels
   return { ok: true, record }
 }

@@ -16,6 +16,21 @@ export function register(core: Core): void {
   const visits: ReelVisits = new ReelVisits(core, store, (id) => void reels.write({ id }))
   const maker = new ReelMaker(core, store, services)
   const reels: ReelsService = new ReelsService(core, store, services, visuals, visits, maker)
+  serve(core, { reels, services, visuals, visits, maker })
+  reels.recover()
+  core.onShutdown(() => reels.shutdown())
+}
+
+interface Parts {
+  reels: ReelsService
+  services: ReelServices
+  visuals: ReelVisuals
+  visits: ReelVisits
+  maker: ReelMaker
+}
+
+/** Every method of `reels.*` and the part that answers it; a change of a video is answered with the whole video as the screen shows it. */
+function serve(core: Core, { reels, services, visuals, visits, maker }: Parts): void {
   const view = (id: string): ReturnType<ReelsService['get']> => reels.get({ id })
   core.router.register({
     'reels.list': (args) => reels.list(args),
@@ -61,6 +76,4 @@ export function register(core: Core): void {
     'reels.services.check': (args) => services.check(args),
     'reels.voice.sample': (args) => reels.sample(args)
   })
-  reels.recover()
-  core.onShutdown(() => reels.shutdown())
 }

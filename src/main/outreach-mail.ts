@@ -1,12 +1,13 @@
 // The working mailbox of the work with companies over IMAP (REQ-030, REQ-031), apart from the read-only mail channel. Folders are opened for reading
 // only; the one place that writes is the drafts folder, and only with a message the application made. There is no code here that sends, marks or
 // deletes anything else. The library's log is off and an error is told in this file's own words, so no address or text of a message reaches a log.
-import { ImapFlow, type FetchMessageObject, type ListResponse, type MessageStructureObject, type SearchObject } from 'imapflow'
+import { ImapFlow, type FetchMessageObject, type ListResponse, type MessageAddressObject, type MessageEnvelopeObject, type MessageStructureObject, type SearchObject } from 'imapflow'
 import { MailError, type MailArea, type MailItem, type MailLogin, type MailQuery, type MailSession, type NewDraft, type OutreachMailPort } from '../core/outreach/mail-port'
 import { htmlToPlain } from './mail-client'
 
 const HOST = 'imap.gmail.com'
 const TIMEOUT_MS = 30_000
+const DAY_MS = 86_400_000
 /** The most of one part that is read: a letter is far shorter, and what is cut off is quoted text. */
 const MAX_PART = 256 * 1024
 const USES: Record<MailArea, string> = { sent: '\\Sent', drafts: '\\Drafts', all: '\\All', spam: '\\Junk' }
@@ -14,16 +15,39 @@ const HEADERS = ['references', 'in-reply-to', 'auto-submitted', 'x-autoreply', '
 
 const word = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+/** What the library and the server say about a failure. */
+interface Failure {
+  authenticationFailed: boolean
+  code: string
+  text: string
+}
+/** The failures that are told apart, in the order they are asked about. */
+const FAILURES: { fits: (failure: Failure) => boolean; kind: MailError['kind']; words: string }[] = [
+  {
+    fits: ({ authenticationFailed, text }) => authenticationFailed || /AUTHENTICATIONFAILED|WEBALERT|invalid credentials|application-specific password|log in via your web browser/i.test(text),
+    kind: 'access', words: 'Gmail did not accept the sign-in. Check the account and its app password.'
+  },
+  {
+    fits: ({ text }) => /not enabled for imap|imap.*disabled|disabled for your domain/i.test(text),
+    kind: 'access', words: 'Gmail does not let programs read this mailbox over IMAP. Turn IMAP on in the settings of Gmail.'
+  },
+  {
+    fits: ({ code, text }) => /ETHROTTLE/.test(code) || /too many simultaneous|bandwidth|throttl|rate limit|OVERQUOTA/i.test(text),
+    kind: 'busy', words: 'Gmail asks to slow down. The check goes on later from the same place.'
+  },
+  {
+    fits: ({ code, text }) => /^(?:ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|NoConnection|EConnectionClosed|CONNECT_TIMEOUT|UPGRADE_TIMEOUT|GREETING_TIMEOUT)/i.test(code) || /timeout|timed out|connection|socket|getaddrinfo/i.test(text),
+    kind: 'network', words: 'The mailbox could not be reached. What was not read stays not read.'
+  }
+]
+
 /** What went wrong, in words without an address, a server's own text or a word of a message. */
 export function mailError(error: unknown): MailError {
   if (error instanceof MailError) return error
   const e = (error && typeof error === 'object' ? error : {}) as Record<string, unknown>
-  const text = `${word(e.serverResponseCode)} ${word(e.responseText)} ${word(e.message)}`, code = word(e.code)
-  if (e.authenticationFailed === true || /AUTHENTICATIONFAILED|WEBALERT|invalid credentials|application-specific password|log in via your web browser/i.test(text)) return new MailError('access', 'Gmail did not accept the sign-in. Check the account and its app password.', { cause: error })
-  if (/not enabled for imap|imap.*disabled|disabled for your domain/i.test(text)) return new MailError('access', 'Gmail does not let programs read this mailbox over IMAP. Turn IMAP on in the settings of Gmail.', { cause: error })
-  if (/ETHROTTLE/.test(code) || /too many simultaneous|bandwidth|throttl|rate limit|OVERQUOTA/i.test(text)) return new MailError('busy', 'Gmail asks to slow down. The check goes on later from the same place.', { cause: error })
-  if (/^(?:ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|NoConnection|EConnectionClosed|CONNECT_TIMEOUT|UPGRADE_TIMEOUT|GREETING_TIMEOUT)/i.test(code) || /timeout|timed out|connection|socket|getaddrinfo/i.test(text)) return new MailError('network', 'The mailbox could not be reached. What was not read stays not read.', { cause: error })
-  return new MailError('refused', 'Gmail refused the request.', { cause: error })
+  const failure: Failure = { authenticationFailed: e.authenticationFailed === true, code: word(e.code), text: `${word(e.serverResponseCode)} ${word(e.responseText)} ${word(e.message)}` }
+  const known = FAILURES.find(({ fits }) => fits(failure))
+  return known ? new MailError(known.kind, known.words, { cause: error }) : new MailError('refused', 'Gmail refused the request.', { cause: error })
 }
 
 const flat = (text: string): string => text.replace(/[\r\n]+/g, ' ').trim()
@@ -64,6 +88,9 @@ export function headersOf(raw: Buffer | undefined): Record<string, string> {
 }
 const idsIn = (text: string | undefined): string[] => text?.match(/<[^<>\s]+>/g) ?? []
 
+/** What a mail server says about a letter it could not deliver. */
+const REPORT_TYPES = ['message/delivery-status', 'text/rfc822-headers', 'message/global-delivery-status']
+
 /** The parts that hold words: the plain text, else the page made plain, and the report of a mail server. An attachment is never fetched. */
 export function wordParts(root: MessageStructureObject | undefined): { part: string; type: string }[] {
   const plain: { part: string; type: string }[] = [], html: { part: string; type: string }[] = [], report: { part: string; type: string }[] = []
@@ -74,12 +101,48 @@ export function wordParts(root: MessageStructureObject | undefined): { part: str
       if (type === 'text/plain') plain.push(part)
       else if (type === 'text/html') html.push(part)
     }
-    if (type === 'message/delivery-status' || type === 'text/rfc822-headers' || type === 'message/global-delivery-status') report.push(part)
+    if (REPORT_TYPES.includes(type)) report.push(part)
     // The letter inside a report is somebody's message of its own: only the report about it is read.
     if (type !== 'message/rfc822') node.childNodes?.forEach(walk)
   }
   if (root) walk(root)
   return [...(plain.length ? plain : html).slice(0, 3), ...report.slice(0, 3)]
+}
+
+/** What is looked for, each by itself: any of them is enough. */
+function alternativesOf(query: MailQuery): SearchObject[] {
+  return [
+    ...(query.threads ?? []).map((threadId): SearchObject => ({ threadId })), ...(query.from ?? []).map((from): SearchObject => ({ from: from.replace(/^@/, '') })),
+    ...(query.to ?? []).map((to): SearchObject => ({ to: to.replace(/^@/, '') })), ...(query.messageIds ?? []).map((id): SearchObject => ({ header: { 'message-id': id.replace(/^<|>$/g, '') } }))
+  ]
+}
+/** The days asked about, one more on each side. */
+function daysOf(query: MailQuery): SearchObject {
+  return {
+    ...(query.since ? { since: new Date(Date.parse(query.since) - DAY_MS) } : {}),
+    ...(query.before ? { before: new Date(Date.parse(query.before) + DAY_MS) } : {})
+  }
+}
+function stopIfAsked(query: MailQuery): void {
+  if (query.signal?.aborted) throw new MailError('stopped', 'Stopped.')
+}
+
+function peopleOf(list: MessageAddressObject[] | undefined): { address: string; name: string }[] {
+  return (list ?? []).map((p) => ({ address: (p.address ?? '').trim().toLowerCase(), name: flat(p.name ?? '') })).filter((p) => p.address)
+}
+/** How the letter names itself and the letters it answers. */
+function threadingOf(envelope: MessageEnvelopeObject, headers: Record<string, string>): Pick<MailItem, 'messageId' | 'inReplyTo' | 'references'> {
+  return { messageId: envelope.messageId?.trim() || null, inReplyTo: idsIn(headers['in-reply-to'] ?? envelope.inReplyTo)[0] ?? null, references: idsIn(headers.references) }
+}
+/** The message without its words, which are fetched apart. */
+function itemOf(m: FetchMessageObject): MailItem {
+  const envelope: MessageEnvelopeObject = m.envelope ?? {}
+  const headers = headersOf(m.headers), from = peopleOf(envelope.from)[0] ?? { address: '', name: '' }, to = peopleOf(envelope.to)
+  return {
+    uid: m.uid, gmailId: m.emailId ?? null, threadId: m.threadId ?? null, ...threadingOf(envelope, headers),
+    from: from.address, fromName: from.name, to: to.map((p) => p.address), toNames: to.map((p) => p.name), cc: [...peopleOf(envelope.cc), ...peopleOf(envelope.bcc)].map((p) => p.address),
+    subject: flat(envelope.subject ?? ''), at: new Date(m.internalDate || envelope.date || 0).toISOString(), headers, contentType: m.bodyStructure?.type ?? '', text: ''
+  }
 }
 
 class Session implements MailSession {
@@ -92,10 +155,7 @@ class Session implements MailSession {
   }
 
   async find(query: MailQuery): Promise<MailItem[]> {
-    const alternatives: SearchObject[] = [
-      ...(query.threads ?? []).map((threadId): SearchObject => ({ threadId })), ...(query.from ?? []).map((from): SearchObject => ({ from: from.replace(/^@/, '') })),
-      ...(query.to ?? []).map((to): SearchObject => ({ to: to.replace(/^@/, '') })), ...(query.messageIds ?? []).map((id): SearchObject => ({ header: { 'message-id': id.replace(/^<|>$/g, '') } }))
-    ]
+    const alternatives = alternativesOf(query)
     // Nothing to look for is no message, never the whole mailbox.
     if (alternatives.length === 0) return []
     // Where Gmail does not show "All mail", the inbox is read and the session says what is missing.
@@ -103,41 +163,37 @@ class Session implements MailSession {
     if (!path) return []
     const lock = await this.client.getMailboxLock(path, { readOnly: true })
     try {
-      const since = query.since ? { since: new Date(Date.parse(query.since) - 86_400_000) } : {}, before = query.before ? { before: new Date(Date.parse(query.before) + 86_400_000) } : {}
-      const uids = new Set<number>()
-      for (let i = 0; i < alternatives.length; i += 10) {
-        const some = alternatives.slice(i, i + 10)
-        const found = await this.client.search({ ...since, ...before, ...(some.length > 1 ? { or: some } : some[0]) }, { uid: true })
-        if (!Array.isArray(found)) throw new MailError('refused', 'Gmail refused the search.')
-        for (const uid of found) uids.add(uid)
-      }
-      const list = [...uids].sort((a, b) => a - b), items: MailItem[] = []
-      for (let i = 0; i < list.length; i += 50) {
-        if (query.signal?.aborted) throw new MailError('stopped', 'Stopped.')
-        const messages = await this.client.fetchAll(list.slice(i, i + 50).join(','), { uid: true, envelope: true, internalDate: true, bodyStructure: true, threadId: true, headers: HEADERS }, { uid: true })
-        for (const message of messages) {
-          if (query.signal?.aborted) throw new MailError('stopped', 'Stopped.')
-          const item = this.item(message)
-          if (!this.wanted(item, query)) continue
-          if (query.text) item.text = await this.words(message)
-          items.push(item)
-          query.onProgress?.(items.length)
-        }
-      }
-      return items
+      return await this.read(await this.search(alternatives, daysOf(query)), query)
     } finally {
       lock.release()
     }
   }
-  private item(m: FetchMessageObject): MailItem {
-    const people = (list: { address?: string; name?: string }[] | undefined): { address: string; name: string }[] => (list ?? []).map((p) => ({ address: (p.address ?? '').trim().toLowerCase(), name: flat(p.name ?? '') })).filter((p) => p.address)
-    const headers = headersOf(m.headers), from = people(m.envelope?.from)[0], to = people(m.envelope?.to)
-    const at = m.internalDate ? new Date(m.internalDate) : m.envelope?.date ? new Date(m.envelope.date) : new Date(0)
-    return {
-      uid: m.uid, gmailId: m.emailId ?? null, threadId: m.threadId ?? null, messageId: m.envelope?.messageId?.trim() || null, inReplyTo: idsIn(headers['in-reply-to'] ?? m.envelope?.inReplyTo)[0] ?? null, references: idsIn(headers.references),
-      from: from?.address ?? '', fromName: from?.name ?? '', to: to.map((p) => p.address), toNames: to.map((p) => p.name), cc: [...people(m.envelope?.cc), ...people(m.envelope?.bcc)].map((p) => p.address), subject: flat(m.envelope?.subject ?? ''), at: at.toISOString(), headers,
-      contentType: m.bodyStructure?.type ?? '', text: ''
+  /** The messages of the open folder that fit any of the alternatives, the oldest first. */
+  private async search(alternatives: SearchObject[], days: SearchObject): Promise<number[]> {
+    const uids = new Set<number>()
+    for (let i = 0; i < alternatives.length; i += 10) {
+      const some = alternatives.slice(i, i + 10)
+      const found = await this.client.search({ ...days, ...(some.length > 1 ? { or: some } : some[0]) }, { uid: true })
+      if (!Array.isArray(found)) throw new MailError('refused', 'Gmail refused the search.')
+      for (const uid of found) uids.add(uid)
     }
+    return [...uids].sort((a, b) => a - b)
+  }
+  private async read(uids: number[], query: MailQuery): Promise<MailItem[]> {
+    const items: MailItem[] = []
+    for (let i = 0; i < uids.length; i += 50) {
+      stopIfAsked(query)
+      const messages = await this.client.fetchAll(uids.slice(i, i + 50).join(','), { uid: true, envelope: true, internalDate: true, bodyStructure: true, threadId: true, headers: HEADERS }, { uid: true })
+      for (const message of messages) {
+        stopIfAsked(query)
+        const item = itemOf(message)
+        if (!this.wanted(item, query)) continue
+        if (query.text) item.text = await this.words(message)
+        items.push(item)
+        query.onProgress?.(items.length)
+      }
+    }
+    return items
   }
   /** The server matches parts of words; only what really fits the question is taken. */
   private wanted(item: MailItem, q: MailQuery): boolean {

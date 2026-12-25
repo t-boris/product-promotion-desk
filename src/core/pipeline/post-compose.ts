@@ -8,7 +8,7 @@
 
 import { openSync, readSync, closeSync } from 'node:fs'
 import type { DraftSource, PostLength } from '../../shared/types'
-import { formOf } from '../../shared/post-format'
+import { formOf, type PlatformForm } from '../../shared/post-format'
 import { fence, holdsCredential, isRecord, type Parsed } from '../assist/kit'
 import { collapseWhitespace } from '../passports/text'
 import type { AiTask } from '../ports'
@@ -131,34 +131,54 @@ export function composeSystem(): string {
 
 const claimPayload = (c: ClaimView): { id: string; text: string; section: string } => ({ id: c.id, text: c.text, section: c.section })
 
-export function composePrompt(input: ComposeInput): AiTask {
-  const { subject, material, pictures, brief, length } = input
+/** How many pictures and videos a post of the platform holds. */
+const mediaLimits = (form: PlatformForm): { pictures: number; videos: number } => ({
+  pictures: form.pictures === 'none' ? 0 : form.maxPictures,
+  videos: form.videos === 'none' ? 0 : form.maxVideos
+})
+
+/** What the AI is told of the channel, the product, the role and the approved facts. */
+function contextPayload(subject: ComposeSubject): Record<string, unknown> {
   const form = formOf(subject.channel.platform)
+  const limits = mediaLimits(form)
   const channel = {
     ...subject.channel,
     format: form.format,
     hasTitle: form.hasTitle,
     textLimit: form.textLimit,
-    maxPictures: form.pictures === 'none' ? 0 : form.maxPictures,
-    maxVideos: form.videos === 'none' ? 0 : form.maxVideos,
+    maxPictures: limits.pictures,
+    maxVideos: limits.videos,
     videoRequired: form.videos === 'required'
   }
-  const context = {
+  return {
     channel,
     product: subject.product,
     ...(subject.role ? { role: subject.role } : {}),
     knowledge: { approvedClaims: subject.approved.map(claimPayload), prohibited: subject.prohibited }
   }
-  const documents = material.texts.map((t, index) => ({ ref: `d${index + 1}`, file: t.relative, text: t.text, ...(t.truncated ? { cut: 'only the beginning is shown' } : {}) }))
-  const listed = {
-    documents,
+}
+
+/** The owner's material as the AI is shown it: the texts, and the names of what it cannot see. */
+function materialPayload(input: ComposeInput): Record<string, unknown> {
+  const { material, pictures } = input
+  return {
+    documents: material.texts.map((t, index) => ({ ref: `d${index + 1}`, file: t.relative, text: t.text, ...(t.truncated ? { cut: 'only the beginning is shown' } : {}) })),
     pictures: pictures.map((p) => ({ ref: p.ref, file: p.file.relative, ...(p.width && p.height ? { size: `${p.width}x${p.height}` } : {}) })),
     ...(input.morePictures > 0 ? { morePictures: `${input.morePictures} more pictures are not offered` } : {}),
     videos: (input.videos ?? []).map((v) => ({ ref: v.ref, file: v.file.relative, size: `${Math.max(1, Math.round(v.file.size / 1024 / 1024))} MB` })),
     ...((input.moreVideos ?? 0) > 0 ? { moreVideos: `${input.moreVideos} more videos are not offered` } : {}),
     otherFiles: material.files.filter((f) => f.kind === 'other').map((f) => `${f.relative} (${f.kind})`).slice(0, 30)
   }
-  const current = [input.form.title.trim() ? `Title: ${input.form.title}` : '', input.form.text.trim() ? `Text:\n${input.form.text}` : ''].filter(Boolean).join('\n')
+}
+
+/** What the editor holds already, in words; empty for a new post. */
+const editorText = (form: DraftFormInput): string => [form.title.trim() ? `Title: ${form.title}` : '', form.text.trim() ? `Text:\n${form.text}` : ''].filter(Boolean).join('\n')
+
+export function composePrompt(input: ComposeInput): AiTask {
+  const { brief, length } = input
+  const context = contextPayload(input.subject)
+  const listed = materialPayload(input)
+  const current = editorText(input.form)
   return {
     label: COMPOSE_LABEL,
     title: 'Writing the post from your material',
@@ -205,57 +225,84 @@ export function placedRefs(text: string): string[] {
   return [...text.matchAll(PLACED)].map((m) => m[2])
 }
 
-/** The answer, checked the way every AI text is checked, plus the pictures: only offered ones, each once, no more than the platform takes. */
-export function readComposeAnswer(raw: unknown, input: ComposeInput): Parsed<ComposeAnswer> {
-  if (!isRecord(raw)) return { ok: false, error: 'the answer must be a JSON object' }
-  if (typeof raw.title !== 'string') return { ok: false, error: '"title" must be a string' }
-  const title = collapseWhitespace(cleanDraft(raw.title))
-  if (!title) return { ok: false, error: '"title" is empty' }
-  if (title.length > MAX_TITLE_CHARS) return { ok: false, error: `"title" is longer than ${MAX_TITLE_CHARS} characters; shorten it` }
-  if (typeof raw.text !== 'string') return { ok: false, error: '"text" must be a string' }
-  const text = cleanDraft(raw.text)
-  if (!text) return { ok: false, error: '"text" is empty' }
-  if (text.length > MAX_POST_CHARS) return { ok: false, error: `"text" is longer than ${MAX_POST_CHARS} characters; shorten it` }
-  if (/^\s*(?:title|text)\s*:/i.test(text)) return { ok: false, error: '"text" starts with a "Title:" or "Text:" label; the title is its own field, so write the body only' }
-  const form = formOf(input.subject.channel.platform)
-  const textLimit = form.textLimit
-  if (textLimit !== null && Array.from(forChecks(text)).length > textLimit) {
-    return { ok: false, error: `"text" is longer than the ${textLimit} characters this platform takes; shorten it` }
-  }
-  const read = { title: forChecks(title), text: forChecks(text) }
-  if (holdsCredential(`${read.title}\n${read.text}`)) return { ok: false, error: 'the text holds a credential; write it without one' }
-  if (typeof raw.statesProductFacts !== 'boolean') return { ok: false, error: '"statesProductFacts" must be true or false' }
+const wrong = (error: string): { ok: false; error: string } => ({ ok: false, error })
 
+function readTitle(raw: unknown): Parsed<string> {
+  if (typeof raw !== 'string') return wrong('"title" must be a string')
+  const title = collapseWhitespace(cleanDraft(raw))
+  if (!title) return wrong('"title" is empty')
+  if (title.length > MAX_TITLE_CHARS) return wrong(`"title" is longer than ${MAX_TITLE_CHARS} characters; shorten it`)
+  return { ok: true, value: title }
+}
+
+function readBody(raw: unknown, textLimit: number | null): Parsed<string> {
+  if (typeof raw !== 'string') return wrong('"text" must be a string')
+  const text = cleanDraft(raw)
+  if (!text) return wrong('"text" is empty')
+  if (text.length > MAX_POST_CHARS) return wrong(`"text" is longer than ${MAX_POST_CHARS} characters; shorten it`)
+  if (/^\s*(?:title|text)\s*:/i.test(text)) return wrong('"text" starts with a "Title:" or "Text:" label; the title is its own field, so write the body only')
+  if (textLimit !== null && Array.from(forChecks(text)).length > textLimit) return wrong(`"text" is longer than the ${textLimit} characters this platform takes; shorten it`)
+  return { ok: true, value: text }
+}
+
+/** What is wrong with the files placed in the text: each must be an offered one, placed once and written the agreed way. Null when nothing is. */
+function refsProblem(text: string, refs: readonly string[], input: ComposeInput): string | null {
   const known = new Set([...input.pictures.map((p) => p.ref), ...(input.videos ?? []).map((v) => v.ref)])
-  const refs = placedRefs(text)
   const unknown = [...new Set(refs.filter((ref) => !known.has(ref)))]
-  if (unknown.length > 0) return { ok: false, error: `the text places files that are not in material.pictures or material.videos (${unknown.join(', ')}); use only the refs listed` }
+  if (unknown.length > 0) return `the text places files that are not in material.pictures or material.videos (${unknown.join(', ')}); use only the refs listed`
   const twice = refs.filter((ref, index) => refs.indexOf(ref) !== index)
-  if (twice.length > 0) return { ok: false, error: `a picture is placed twice (${[...new Set(twice)].join(', ')}); place each picture once` }
-  if ((text.match(STRAY) ?? []).length !== refs.length) return { ok: false, error: 'a picture is written the wrong way; write each as ![short description](file:p3) on a line of its own' }
+  if (twice.length > 0) return `a picture is placed twice (${[...new Set(twice)].join(', ')}); place each picture once`
+  if ((text.match(STRAY) ?? []).length !== refs.length) return 'a picture is written the wrong way; write each as ![short description](file:p3) on a line of its own'
+  return null
+}
+
+/** Whether the platform takes that many pictures and videos in one post, in words; null when it does. */
+function amountProblem(refs: readonly string[], input: ComposeInput, form: PlatformForm): string | null {
   const videoRefs = refs.filter((ref) => (input.videos ?? []).some((v) => v.ref === ref))
   const pictureRefs = refs.filter((ref) => !videoRefs.includes(ref))
-  const most = form.pictures === 'none' ? 0 : form.maxPictures
-  if (pictureRefs.length > most) return { ok: false, error: `the platform takes at most ${most} pictures; place fewer` }
-  const mostVideos = form.videos === 'none' ? 0 : form.maxVideos
-  if (videoRefs.length > mostVideos) return { ok: false, error: mostVideos === 0 ? 'the platform takes no video; place none' : `the platform takes at most ${mostVideos} video with a post; place one` }
-  if (videoRefs.length > 0 && pictureRefs.length > 0) return { ok: false, error: 'a video goes alone: place the video or the pictures, not both' }
+  const most = mediaLimits(form)
+  if (pictureRefs.length > most.pictures) return `the platform takes at most ${most.pictures} pictures; place fewer`
+  if (videoRefs.length > most.videos) return most.videos === 0 ? 'the platform takes no video; place none' : `the platform takes at most ${most.videos} video with a post; place one`
+  if (videoRefs.length > 0 && pictureRefs.length > 0) return 'a video goes alone: place the video or the pictures, not both'
+  return null
+}
 
-  const usedClaimIds = Array.isArray(raw.usedClaimIds) ? raw.usedClaimIds.filter((id): id is string => typeof id === 'string') : []
-  const sources = readSources(raw.sources)
+/** What the safety checks of every AI text say of this one. `read` is the title and the text as the checks take them. */
+function safetyProblems(read: { title: string; text: string }, answer: Pick<ComposeAnswer, 'usedClaimIds' | 'sources'> & { statesProductFacts: boolean }, input: ComposeInput): string[] {
   // The owner's material is the basis: its text, or the owner's own requirements, stand where approved facts stand for a post made from nothing.
   const grounded = input.material.texts.length > 0 || input.brief.trim() !== ''
-  const problems = aiTextProblems({
+  return aiTextProblems({
     title: read.title,
     text: read.text.replace(PLACED, ' '),
-    usedClaimIds,
-    statesProductFacts: grounded ? false : raw.statesProductFacts,
+    usedClaimIds: answer.usedClaimIds,
+    statesProductFacts: grounded ? false : answer.statesProductFacts,
     ownerText: input.form.title + '\n' + input.form.text,
     product: input.subject.product,
     approved: input.subject.approved,
     prohibited: input.subject.prohibited,
-    mustCite: !grounded && sources.length === 0
+    mustCite: !grounded && answer.sources.length === 0
   })
-  if (problems.length > 0) return { ok: false, error: `The text was blocked by the safety checks: ${problems.join('; ')}` }
-  return { ok: true, value: { title, text, usedClaimIds, sources } }
+}
+
+/** The answer, checked the way every AI text is checked, plus the pictures: only offered ones, each once, no more than the platform takes. */
+export function readComposeAnswer(raw: unknown, input: ComposeInput): Parsed<ComposeAnswer> {
+  if (!isRecord(raw)) return wrong('the answer must be a JSON object')
+  const title = readTitle(raw.title)
+  if (!title.ok) return title
+  const form = formOf(input.subject.channel.platform)
+  const text = readBody(raw.text, form.textLimit)
+  if (!text.ok) return text
+  const read = { title: forChecks(title.value), text: forChecks(text.value) }
+  if (holdsCredential(`${read.title}\n${read.text}`)) return wrong('the text holds a credential; write it without one')
+  if (typeof raw.statesProductFacts !== 'boolean') return wrong('"statesProductFacts" must be true or false')
+
+  const refs = placedRefs(text.value)
+  const misplaced = refsProblem(text.value, refs, input) ?? amountProblem(refs, input, form)
+  if (misplaced !== null) return wrong(misplaced)
+
+  const usedClaimIds = Array.isArray(raw.usedClaimIds) ? raw.usedClaimIds.filter((id): id is string => typeof id === 'string') : []
+  const sources = readSources(raw.sources)
+  const problems = safetyProblems(read, { usedClaimIds, sources, statesProductFacts: raw.statesProductFacts }, input)
+  if (problems.length > 0) return wrong(`The text was blocked by the safety checks: ${problems.join('; ')}`)
+  return { ok: true, value: { title: title.value, text: text.value, usedClaimIds, sources } }
 }

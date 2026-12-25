@@ -92,21 +92,33 @@ export interface InstagramPublishingLimit {
   }[]
 }
 
-function read<T>(response: HttpResponse, token: string): InstagramAnswer<T> {
-  let parsed: unknown
+type JsonObject = Record<string, unknown>
+
+const objectOf = (value: unknown): JsonObject | null => (value !== null && typeof value === 'object' ? (value as JsonObject) : null)
+const wordsOf = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
+
+/** The object an answer holds; null when it is not JSON, or not an object. */
+function bodyOf(response: HttpResponse): JsonObject | null {
   try {
-    parsed = JSON.parse(response.text)
+    return objectOf(JSON.parse(response.text))
   } catch {
-    parsed = null
+    return null
   }
-  const body = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
-  const nested = body && typeof body.error === 'object' && body.error !== null ? (body.error as Record<string, unknown>) : null
-  const flat = body && typeof body.error_type === 'string' ? body : null
-  const failure = nested ?? flat
-  if (response.status >= 200 && response.status < 300 && body && !failure) return { ok: true, result: body as T }
+}
+
+/** The refusal in a body, in either of its two shapes; null when the body holds none. */
+function failureIn(body: JsonObject | null): { code: unknown; said: unknown } | null {
+  const nested = objectOf(body?.error)
   // The words Instagram wrote for a person come first: its `message` is often one word ("Fatal").
-  const said = nested ? (typeof nested.error_user_msg === 'string' && nested.error_user_msg !== '' ? nested.error_user_msg : nested.message) : flat ? flat.error_message : undefined
-  const message = (typeof said === 'string' && said !== '' ? said : `HTTP ${response.status}`).replaceAll(token, '[token]')
+  if (nested) return { code: nested.code, said: wordsOf(nested.error_user_msg) ?? nested.message }
+  return typeof body?.error_type === 'string' ? { code: body.code, said: body.error_message } : null
+}
+
+function read<T>(response: HttpResponse, token: string): InstagramAnswer<T> {
+  const body = bodyOf(response)
+  const failure = failureIn(body)
+  if (response.status >= 200 && response.status < 300 && body && !failure) return { ok: true, result: body as T }
+  const message = (wordsOf(failure?.said) ?? `HTTP ${response.status}`).replaceAll(token, '[token]')
   return { ok: false, status: response.status, code: typeof failure?.code === 'number' ? failure.code : 0, message }
 }
 

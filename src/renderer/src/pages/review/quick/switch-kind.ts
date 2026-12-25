@@ -26,35 +26,47 @@ export const NOTHING_GIVEN: FormPair['given'] = { article: null, quick: null }
 /** The one picture or video a picture post carries of the owner's own (never the card, which is drawn when the post is saved). */
 const ownFileOf = (quick: QuickForm) => (quick.source === 'video' ? quick.video : quick.source === 'picture' ? quick.picture : null)
 
+const hasWords = (text: string): boolean => text.trim() !== ''
+
+/** The words of the other kind may go into a text that is empty, or that still holds what was carried into it before. */
+const takesWords = (text: string, given: string | null): boolean => !hasWords(text) || text === given
+
+/** The article's words, title and first file (a video before a picture) as a picture post. */
+function articleToQuick(pair: FormPair): FormPair {
+  const { form, quick, given } = pair
+  if (!hasWords(form.text) && !hasWords(form.title) && form.attachments.length === 0) return pair
+  let next = quick
+  if (takesWords(quick.caption, given.quick) && hasWords(form.text)) next = { ...next, caption: form.text }
+  // The card's headline follows the caption until it is set: an article's title is the better headline, when the card has none of its own.
+  if (!next.card.headlineEdited && hasWords(form.title)) next = withHeadline(next, form.title.trim())
+  const file = form.attachments.find((attachment) => isVideoMime(attachment.mime)) ?? form.attachments[0]
+  if (file) next = withMaterial(next, file)
+  return { form, quick: next, given: { ...given, quick: next.caption } }
+}
+
+/** The card's own headline (the owner's, or the AI's), or '' when there is none; a headline that only follows the caption is not one. */
+const ownHeadline = (quick: QuickForm): string => (isCardPicture(quick) && quick.card.headlineEdited ? drawnCard(quick).headline : '')
+
+/** The picture post's caption, own headline and own file as an article. */
+function quickToArticle(pair: FormPair): FormPair {
+  const { form, quick, given } = pair
+  const file = ownFileOf(quick)
+  if (!hasWords(quick.caption) && !file && !quick.card.headlineEdited) return pair
+  let next = form
+  if (takesWords(form.text, given.article) && hasWords(quick.caption)) next = { ...next, text: quick.caption }
+  const headline = ownHeadline(quick)
+  if (!hasWords(next.title) && hasWords(headline)) next = { ...next, title: headline }
+  if (file && next.attachments.length === 0) next = { ...next, attachments: [file] }
+  return { form: next, quick, given: { ...given, article: next.text } }
+}
+
 /**
  * The fields of the kind the form now shows (`to`), filled from the other kind's. The words are carried when the fields they go to are empty, or
  * still hold what was carried into them before (so the latest words follow the owner); words the owner changed there are never written over. A
  * picture or a video is carried only into fields that have none. An article's title becomes the card's headline, and the card's own headline the
  * article's title, each only where there is none.
  */
-export function carried(to: PostType, pair: FormPair): FormPair {
-  const { form, quick, given } = pair
-  if (to === 'quick') {
-    const untouched = quick.caption.trim() === '' || quick.caption === given.quick
-    if (form.text.trim() === '' && form.title.trim() === '' && form.attachments.length === 0) return pair
-    let next = quick
-    if (untouched && form.text.trim() !== '') next = { ...next, caption: form.text }
-    // The card's headline follows the caption until it is set: an article's title is the better headline, when the card has none of its own.
-    if (!next.card.headlineEdited && form.title.trim() !== '') next = withHeadline(next, form.title.trim())
-    const file = form.attachments.find((attachment) => isVideoMime(attachment.mime)) ?? form.attachments[0]
-    if (file) next = withMaterial(next, file)
-    return { form, quick: next, given: { ...given, quick: next.caption } }
-  }
-  const untouched = form.text.trim() === '' || form.text === given.article
-  const file = ownFileOf(quick)
-  if (quick.caption.trim() === '' && !file && !quick.card.headlineEdited) return pair
-  let next = form
-  if (untouched && quick.caption.trim() !== '') next = { ...next, text: quick.caption }
-  // The card's own headline (the owner's, or the AI's) is the article's title where it has none; a headline that only follows the caption is not one.
-  if (next.title.trim() === '' && isCardPicture(quick) && quick.card.headlineEdited && drawnCard(quick).headline.trim() !== '') next = { ...next, title: drawnCard(quick).headline }
-  if (file && next.attachments.length === 0) next = { ...next, attachments: [file] }
-  return { form: next, quick, given: { ...given, article: next.text } }
-}
+export const carried = (to: PostType, pair: FormPair): FormPair => (to === 'quick' ? articleToQuick(pair) : quickToArticle(pair))
 
 /**
  * The form after the ticks changed: its kind (`kindAfter`), and, when the kind changed, the fields of the new kind filled from the old one's.

@@ -133,36 +133,52 @@ export interface OwnDate {
   year: number | null
 }
 
+/** The new and full moons from about a month before `fromMs` to a little after `toMs`. */
+function moonEvents(fromMs: number, toMs: number): SeasonalEvent[] {
+  const events: SeasonalEvent[] = []
+  const k0 = Math.floor(((msToJd(fromMs) - 2451550.09766) / 29.530588861) - 1)
+  for (let k = k0; ; k++) {
+    const newMoon = moonPhaseMs(k, 0)
+    if (newMoon >= toMs + DAY_MS) break
+    events.push({ key: `moon:new:${localDay(newMoon)}`, kind: 'moon', name: 'New Moon', atMs: newMoon })
+    const full = moonPhaseMs(k, 0.5)
+    events.push({ key: `moon:full:${localDay(full)}`, kind: 'moon', name: 'Full Moon', atMs: full })
+  }
+  return events
+}
+
+/** The marks the Sun passes every 30 degrees: the start of a sign, and at every third one an equinox or a solstice. */
+function sunEvents(kinds: readonly CalendarKind[], fromMs: number, toMs: number): SeasonalEvent[] {
+  const events: SeasonalEvent[] = []
+  // The Sun moves about a degree a day: each 30-degree mark is searched in a window around where the mean motion puts it.
+  const startLongitude = sunLongitude(fromMs)
+  const first = Math.ceil(startLongitude / 30)
+  const days = (toMs - fromMs) / DAY_MS
+  for (let n = first; (n * 30 - startLongitude) / 0.9856 <= days + 3; n++) {
+    const guess = fromMs + ((n * 30 - startLongitude) / 0.9856) * DAY_MS
+    const degrees = (n * 30) % 360
+    const at = sunReaches(degrees, guess - 4 * DAY_MS, guess + 4 * DAY_MS)
+    if (kinds.includes('zodiac')) events.push({ key: `zodiac:${SIGNS[degrees / 30]!.toLowerCase()}:${localDay(at)}`, kind: 'zodiac', name: `Sun enters ${SIGNS[degrees / 30]}`, atMs: at })
+    if (kinds.includes('seasons') && TURNS[degrees]) events.push({ key: `seasons:${degrees}:${localDay(at)}`, kind: 'seasons', name: TURNS[degrees] as string, atMs: at })
+  }
+  return events
+}
+
+const giftEvents = (year: number): SeasonalEvent[] =>
+  giftDates(year).map((g) => ({ key: `gift:${g.id}:${year}`, kind: 'gifts', name: g.name, atMs: noon(year, g.month, g.day) }))
+
+const ownEvents = (own: readonly OwnDate[], year: number): SeasonalEvent[] =>
+  own.filter((o) => o.year === null || o.year === year).map((o) => ({ key: `own:${o.id}:${year}`, kind: 'own', name: o.name, atMs: noon(year, o.month, o.day) }))
+
 /** The events of the chosen calendars and the owner's own dates from `fromMs` up to (not including) `toMs`, the soonest first. */
 export function eventsBetween(kinds: readonly CalendarKind[], own: readonly OwnDate[], fromMs: number, toMs: number): SeasonalEvent[] {
   const events: SeasonalEvent[] = []
-  if (kinds.includes('moon')) {
-    const k0 = Math.floor(((msToJd(fromMs) - 2451550.09766) / 29.530588861) - 1)
-    for (let k = k0; ; k++) {
-      const newMoon = moonPhaseMs(k, 0)
-      if (newMoon >= toMs + DAY_MS) break
-      events.push({ key: `moon:new:${localDay(newMoon)}`, kind: 'moon', name: 'New Moon', atMs: newMoon })
-      const full = moonPhaseMs(k, 0.5)
-      events.push({ key: `moon:full:${localDay(full)}`, kind: 'moon', name: 'Full Moon', atMs: full })
-    }
-  }
-  if (kinds.includes('zodiac') || kinds.includes('seasons')) {
-    // The Sun moves about a degree a day: each 30-degree mark is searched in a window around where the mean motion puts it.
-    const startLongitude = sunLongitude(fromMs)
-    const first = Math.ceil(startLongitude / 30)
-    const days = (toMs - fromMs) / DAY_MS
-    for (let n = first; (n * 30 - startLongitude) / 0.9856 <= days + 3; n++) {
-      const guess = fromMs + ((n * 30 - startLongitude) / 0.9856) * DAY_MS
-      const at = sunReaches((n * 30) % 360, guess - 4 * DAY_MS, guess + 4 * DAY_MS)
-      const degrees = (n * 30) % 360
-      if (kinds.includes('zodiac')) events.push({ key: `zodiac:${SIGNS[degrees / 30]!.toLowerCase()}:${localDay(at)}`, kind: 'zodiac', name: `Sun enters ${SIGNS[degrees / 30]}`, atMs: at })
-      if (kinds.includes('seasons') && TURNS[degrees]) events.push({ key: `seasons:${degrees}:${localDay(at)}`, kind: 'seasons', name: TURNS[degrees] as string, atMs: at })
-    }
-  }
-  const years = [new Date(fromMs).getFullYear(), new Date(toMs).getFullYear()]
-  for (let year = years[0] as number; year <= (years[1] as number); year++) {
-    if (kinds.includes('gifts')) for (const g of giftDates(year)) events.push({ key: `gift:${g.id}:${year}`, kind: 'gifts', name: g.name, atMs: noon(year, g.month, g.day) })
-    for (const o of own) if (o.year === null || o.year === year) events.push({ key: `own:${o.id}:${year}`, kind: 'own', name: o.name, atMs: noon(year, o.month, o.day) })
+  if (kinds.includes('moon')) events.push(...moonEvents(fromMs, toMs))
+  if (kinds.includes('zodiac') || kinds.includes('seasons')) events.push(...sunEvents(kinds, fromMs, toMs))
+  const lastYear = new Date(toMs).getFullYear()
+  for (let year = new Date(fromMs).getFullYear(); year <= lastYear; year++) {
+    if (kinds.includes('gifts')) events.push(...giftEvents(year))
+    events.push(...ownEvents(own, year))
   }
   return events.filter((e) => e.atMs >= fromMs && e.atMs < toMs).sort((a, b) => a.atMs - b.atMs || a.key.localeCompare(b.key))
 }

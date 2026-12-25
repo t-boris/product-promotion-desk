@@ -5,9 +5,9 @@
 // found signed out) is made at most once an hour per account, so a wrong password cannot lock the account.
 
 import { ApiError } from '../../shared/api'
-import type { Account, SignInResult } from '../../shared/types'
+import type { Account, BrowserLoginCheck, SignInResult } from '../../shared/types'
 import type { Core } from '../core'
-import { TakeoverError, type SignInStatus } from '../ports'
+import { TakeoverError, type BrowserPage, type SignInStatus } from '../ports'
 import type { AccountsService } from './accounts'
 import { browserError } from './errors'
 import { hostMatches } from './presets'
@@ -49,6 +49,16 @@ interface FillOutcome {
   alerts: string[]
   hasCodeInput: boolean
 }
+
+/** What is typed into the sign-in form, and the site it may be typed on. */
+interface SavedLogin {
+  username: string
+  password: string
+  hosts: string[]
+}
+
+/** How the work with the form ended: with an answer for the owner already, or with a submitted form whose result the site still has to confirm. */
+type FormAttempt = { ended: SignInResult } | { submitted: FillOutcome }
 
 /**
  * Read-only probe run immediately after submitting a sign-in form, before checkLogin navigates away:
@@ -107,6 +117,12 @@ const sameIdentity = (a: string | null | undefined, b: string | null | undefined
   const cb = clean(b)
   return ca !== '' && cb !== '' && ca === cb
 }
+
+/** Both names are known and they are different people. */
+const isWrongPerson = (account: Account, browser: BrowserLoginCheck): boolean => Boolean(account.identity && browser.identity && !sameIdentity(account.identity, browser.identity))
+
+/** The owner's window is opened when the sign-in stops at something only the owner can do. */
+const opensWhenStopped = (options: SignInOptions): boolean => Boolean(options.openBrowser || options.handOff)
 
 const samePagePath = (a: string, b: string): boolean => {
   try {
@@ -225,61 +241,73 @@ export class SignInService {
     this.running.add(account.id)
     // Counted before the attempt: a crash in the middle must not allow an immediate second try.
     this.store.markLoginAttempt(account.id, this.core.clock.now().toISOString())
-    let outcome: FillOutcome
+    let attempt: FormAttempt
     try {
-      if (options.fresh) {
-        await this.accounts.resetBrowserSession(account.id)
-      }
-      outcome = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
-      if (outcome.stopped === STOPPED.no_form && options.openBrowser && !options.fresh) {
-        // No login form on the login page usually means the partition is already signed in.
-        // Check who is signed in; if a different account is stuck in this partition, wipe and sign in fresh.
-        const currentBrowser = await this.accounts.checkBrowserLogin(account.id).catch(() => null)
-        if (currentBrowser?.loggedIn) {
-          const wrongPerson = Boolean(account.identity && currentBrowser.identity && !sameIdentity(account.identity, currentBrowser.identity))
-          if (wrongPerson) {
-            this.core.log.info('accounts', `Browser of ${account.label} was signed in as ${currentBrowser.identity} instead of ${account.identity}; resetting its session to sign in fresh.`)
-            await this.accounts.resetBrowserSession(account.id)
-            outcome = await this.fill(account, { username, password, hosts: target.hosts }, target.url)
-          } else {
-            const refreshed = account.access === 'api' ? this.accounts.account(account.id) : await this.accounts.checkLogin(account.id, { signInAgain: false })
-            await this.openWindow(refreshed, this.accounts.postSignInUrl(refreshed, options.url))
-            return { account: refreshed, outcome: 'signed_in', detail: currentBrowser.detail }
-          }
-        }
-      }
-      if (outcome.stopped) {
-        if (options.openBrowser || options.handOff) await this.openWindow(account, target.url)
-        return this.needsYou(account, outcome.stopped)
-      }
+      attempt = await this.attemptForm(account, { username, password, hosts: target.hosts }, target.url, options)
     } catch (error) {
-      if (error instanceof ApiError) throw error
-      if (error instanceof TakeoverError) throw new ApiError('user_window_open', 'You took control of this account\'s browser. Give control back first, then sign in with the saved password.')
-      const failure = browserError(error, { code: 'sign_in_failed', message: (reason) => `Could not sign in: ${reason}` })
-      this.core.log.warn('accounts', `Sign-in of ${account.label} failed: ${failure.message}`)
-      throw failure
+      throw this.attemptFailure(account, error)
     } finally {
       this.running.delete(account.id)
     }
+    if ('ended' in attempt) return attempt.ended
 
+    const outcome = attempt.submitted
     const handoffUrl = isSafeHandoffUrl(outcome.afterUrl, target.url, target.hosts) ? outcome.afterUrl : target.url
+    return account.access === 'api' ? this.confirmInBrowser(account, outcome, handoffUrl, options) : this.confirmLogin(account, outcome, handoffUrl, options)
+  }
 
-    // For API accounts, verify the web browser session without altering the API connection's status or identity.
-    if (account.access === 'api') {
-      const browser = await this.accounts.checkBrowserLogin(account.id)
-      const current = this.accounts.account(account.id)
-      if (browser.loggedIn) {
-        this.core.log.info('accounts', `${account.label} was signed in in its browser with the saved password.`)
-        if (options.openBrowser) await this.openWindow(current, this.accounts.postSignInUrl(current, options.url))
-        return { account: current, outcome: 'signed_in', detail: browser.detail }
+  /** Fills the form in, and once more from a clean session when another person turns out to be signed in to this browser. */
+  private async attemptForm(account: Account, login: SavedLogin, url: string, options: SignInOptions): Promise<FormAttempt> {
+    if (options.fresh) await this.accounts.resetBrowserSession(account.id)
+    let outcome = await this.fill(account, login, url)
+    if (outcome.stopped === STOPPED.no_form && options.openBrowser && !options.fresh) {
+      // No login form on the login page usually means the partition is already signed in.
+      // Check who is signed in; if a different account is stuck in this partition, wipe and sign in fresh.
+      const browser = await this.accounts.checkBrowserLogin(account.id).catch(() => null)
+      if (browser?.loggedIn) {
+        if (!isWrongPerson(account, browser)) return { ended: await this.alreadySignedIn(account, browser, options) }
+        this.core.log.info('accounts', `Browser of ${account.label} was signed in as ${browser.identity} instead of ${account.identity}; resetting its session to sign in fresh.`)
+        await this.accounts.resetBrowserSession(account.id)
+        outcome = await this.fill(account, login, url)
       }
-      const why = failureDetail(browser.captcha, outcome)
-      this.core.log.info('accounts', `Browser sign-in of ${account.label} needs attention: ${why}`)
-      if (options.openBrowser || options.handOff) await this.openWindow(current, handoffUrl)
-      return { account: current, outcome: 'needs_you', detail: why }
     }
+    if (!outcome.stopped) return { submitted: outcome }
+    if (opensWhenStopped(options)) await this.openWindow(account, url)
+    return { ended: this.needsYou(account, outcome.stopped) }
+  }
 
-    // The site's own answer decides: the connector's login check, not the fact that a form was submitted.
+  private async alreadySignedIn(account: Account, browser: BrowserLoginCheck, options: SignInOptions): Promise<SignInResult> {
+    const refreshed = account.access === 'api' ? this.accounts.account(account.id) : await this.accounts.checkLogin(account.id, { signInAgain: false })
+    await this.openWindow(refreshed, this.accounts.postSignInUrl(refreshed, options.url))
+    return { account: refreshed, outcome: 'signed_in', detail: browser.detail }
+  }
+
+  /** What the owner is told when the attempt broke off; a failure nobody expected is also said in the log. */
+  private attemptFailure(account: Account, error: unknown): ApiError {
+    if (error instanceof ApiError) return error
+    if (error instanceof TakeoverError) return new ApiError('user_window_open', 'You took control of this account\'s browser. Give control back first, then sign in with the saved password.')
+    const failure = browserError(error, { code: 'sign_in_failed', message: (reason) => `Could not sign in: ${reason}` })
+    this.core.log.warn('accounts', `Sign-in of ${account.label} failed: ${failure.message}`)
+    return failure
+  }
+
+  /** For API accounts, verify the web browser session without altering the API connection's status or identity. */
+  private async confirmInBrowser(account: Account, outcome: FillOutcome, handoffUrl: string, options: SignInOptions): Promise<SignInResult> {
+    const browser = await this.accounts.checkBrowserLogin(account.id)
+    const current = this.accounts.account(account.id)
+    if (browser.loggedIn) {
+      this.core.log.info('accounts', `${account.label} was signed in in its browser with the saved password.`)
+      if (options.openBrowser) await this.openWindow(current, this.accounts.postSignInUrl(current, options.url))
+      return { account: current, outcome: 'signed_in', detail: browser.detail }
+    }
+    const why = failureDetail(browser.captcha, outcome)
+    this.core.log.info('accounts', `Browser sign-in of ${account.label} needs attention: ${why}`)
+    if (opensWhenStopped(options)) await this.openWindow(current, handoffUrl)
+    return { account: current, outcome: 'needs_you', detail: why }
+  }
+
+  /** The site's own answer decides: the connector's login check, not the fact that a form was submitted. */
+  private async confirmLogin(account: Account, outcome: FillOutcome, handoffUrl: string, options: SignInOptions): Promise<SignInResult> {
     const checked = await this.accounts.checkLogin(account.id)
     if (checked.status === 'ready') {
       this.core.log.info('accounts', `${account.label} was signed in with the saved password.`)
@@ -288,7 +316,7 @@ export class SignInService {
     }
     const why = failureDetail(checked.status === 'captcha', outcome)
     this.core.log.info('accounts', `Sign-in of ${account.label} needs attention: ${why}`)
-    if (options.openBrowser || options.handOff) await this.openWindow(checked, handoffUrl)
+    if (opensWhenStopped(options)) await this.openWindow(checked, handoffUrl)
     return { account: checked, outcome: 'needs_you', detail: why }
   }
 
@@ -296,37 +324,39 @@ export class SignInService {
    * Runs the form step(s) on the account's own page. After submission, briefly observes the page before
    * returning so redirects (2FA/challenge) and inline error alerts are captured before checkLogin navigates away.
    */
-  private async fill(account: Account, form: { username: string; password: string; hosts: string[] }, url: string): Promise<FillOutcome> {
+  private async fill(account: Account, login: SavedLogin, url: string): Promise<FillOutcome> {
     return this.core.browser.session(account).withAgentControl('sign-in', async (page) => {
       await page.goto(url)
-      let submitted = false
-      for (let step = 0; step < MAX_STEPS; step++) {
-        const { status } = await page.signIn(form)
-        if (status === 'submitted') {
-          submitted = true
-          break
-        }
-        if (status === 'next_step') {
-          await this.core.sleep(2500)
-          continue
-        }
-        return { stopped: STOPPED[status], afterUrl: url, alerts: [], hasCodeInput: false }
-      }
-      if (!submitted) return { stopped: STOPPED.no_form, afterUrl: url, alerts: [], hasCodeInput: false }
-
-      let afterUrl = url
-      let alerts: string[] = []
-      let hasCodeInput = false
-      for (let poll = 0; poll < POST_SUBMIT_POLLS; poll += 1) {
-        await this.core.sleep(POST_SUBMIT_POLL_MS)
-        afterUrl = (await page.url().catch(() => '')) || url
-        const feedback = await page.read<SignInFeedback | null | undefined>(signInFeedbackScript()).catch(() => null)
-        alerts = sanitizeAlerts(feedback?.alerts, form.password)
-        hasCodeInput = feedback?.hasCodeInput === true
-        if (!samePagePath(afterUrl, url) || alerts.length > 0 || hasCodeInput) break
-      }
-      return { stopped: null, afterUrl, alerts, hasCodeInput }
+      const stopped = await this.submitForm(page, login)
+      return stopped === null ? this.watchAfterSubmit(page, url, login.password) : { stopped, afterUrl: url, alerts: [], hasCodeInput: false }
     })
+  }
+
+  /** Goes through the steps of the form; null when it was submitted, otherwise what stopped it. */
+  private async submitForm(page: BrowserPage, login: SavedLogin): Promise<string | null> {
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const { status } = await page.signIn(login)
+      if (status === 'submitted') return null
+      if (status !== 'next_step') return STOPPED[status]
+      await this.core.sleep(2500)
+    }
+    return STOPPED.no_form
+  }
+
+  /** Looks at the page until it moves on, says something or asks for a code, or until the polls are used up. */
+  private async watchAfterSubmit(page: BrowserPage, url: string, password: string): Promise<FillOutcome> {
+    let afterUrl = url
+    let alerts: string[] = []
+    let hasCodeInput = false
+    for (let poll = 0; poll < POST_SUBMIT_POLLS; poll += 1) {
+      await this.core.sleep(POST_SUBMIT_POLL_MS)
+      afterUrl = (await page.url().catch(() => '')) || url
+      const feedback = await page.read<SignInFeedback | null | undefined>(signInFeedbackScript()).catch(() => null)
+      alerts = sanitizeAlerts(feedback?.alerts, password)
+      hasCodeInput = feedback?.hasCodeInput === true
+      if (!samePagePath(afterUrl, url) || alerts.length > 0 || hasCodeInput) break
+    }
+    return { stopped: null, afterUrl, alerts, hasCodeInput }
   }
 
   private needsYou(account: Account, detail: string): SignInResult {

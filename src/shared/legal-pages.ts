@@ -84,24 +84,33 @@ export function buildDataDeletionText(input: LegalPageInput): string {
     .join('\n')
 }
 
+const HEADING_NUMBER = /^\d+\.\s/
+
+/** The first block of a page: its title and, under it, the date it was updated. */
+function titleHtml(lines: string[], title: string): string {
+  return `<h1>${escapeHtml(lines[0] ?? title)}</h1>${lines[1] ? `<p class="meta">${escapeHtml(lines[1])}</p>` : ''}`
+}
+
+/** A numbered section: its heading, then a list when every line of it is an item, otherwise a paragraph. */
+function sectionHtml(headingLine: string, rest: string[]): string {
+  const heading = `<h2>${escapeHtml(headingLine)}</h2>`
+  if (rest.every((l) => l.startsWith('- '))) {
+    return `${heading}<ul>${rest.map((l) => `<li>${escapeHtml(l.slice(2))}</li>`).join('')}</ul>`
+  }
+  return `${heading}<p>${rest.map(escapeHtml).join('<br>')}</p>`
+}
+
+function blockHtml(block: string): string {
+  const lines = block.split('\n')
+  const [first = '', ...rest] = lines
+  if (rest.length > 0 && HEADING_NUMBER.test(first)) return sectionHtml(first, rest)
+  return `<p>${lines.map(escapeHtml).join('<br>')}</p>`
+}
+
 function wrapHtml(title: string, bodyText: string): string {
   const blocks = bodyText
     .split('\n\n')
-    .map((block, index) => {
-      const lines = block.split('\n')
-      if (index === 0) {
-        return `<h1>${escapeHtml(lines[0] ?? title)}</h1>${lines[1] ? `<p class="meta">${escapeHtml(lines[1])}</p>` : ''}`
-      }
-      if (lines.length > 1 && /^\d+\.\s/.test(lines[0] ?? '')) {
-        const heading = `<h2>${escapeHtml(lines[0]!)}</h2>`
-        const rest = lines.slice(1)
-        if (rest.every((l) => l.startsWith('- '))) {
-          return `${heading}<ul>${rest.map((l) => `<li>${escapeHtml(l.slice(2))}</li>`).join('')}</ul>`
-        }
-        return `${heading}<p>${rest.map(escapeHtml).join('<br>')}</p>`
-      }
-      return `<p>${lines.map(escapeHtml).join('<br>')}</p>`
-    })
+    .map((block, index) => (index === 0 ? titleHtml(block.split('\n'), title) : blockHtml(block)))
     .join('\n  ')
 
   return `<!doctype html>

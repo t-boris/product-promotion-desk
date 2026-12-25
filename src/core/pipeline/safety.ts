@@ -198,116 +198,170 @@ export function moneyTalkIn(text: string): string[] {
   return [...found].filter((fragment) => fragment !== '')
 }
 
-export function checkDraftSafety(input: SafetyInput): SafetyReport {
-  const violations: string[] = []
-  const findings: SafetyFinding[] = []
-  const flag = (violation: string, finding: SafetyFinding): void => {
-    violations.push(violation)
-    findings.push(finding)
-  }
-  const owner = input.mode === 'owner'
-  const body = [input.title ?? '', input.text, input.link ?? ''].join('\n')
+/** One rule that was broken: in the words of `violations`, and shaped for a screen. */
+interface BrokenRule {
+  violation: string
+  finding: SafetyFinding
+}
 
-  // 1. Only approved facts may be cited (an AI draft cites; the owner's own text does not).
-  const approvedById = new Map(input.approved.map((c) => [c.id, c]))
-  const unknown = owner ? [] : input.usedClaimIds.filter((id) => !approvedById.has(id))
-  if (unknown.length > 0) {
-    flag(`it relies on facts that are not approved (${unknown.length} unknown claim id(s))`, {
-      rule: 'unknown_claim',
-      title: 'A fact that is not approved',
-      quote: null,
-      why: 'The text rests on a fact that is not in the approved product knowledge.'
-    })
-  }
-  const usedClaims = owner
-    ? []
-    : input.usedClaimIds.flatMap((id) => {
-        const claim = approvedById.get(id)
-        return claim ? [claim] : []
-      })
-  for (const claim of usedClaims) {
-    if (claim.unconfirmedAvailability) {
-      flag(`it relies on a capability whose availability is unconfirmed: "${claim.text.slice(0, 80)}"`, {
+/** What may back a price, a discount or "free": the text of the facts that count, and what they are called to the owner. */
+interface Backing {
+  text: string
+  name: string
+}
+
+function unknownClaims(count: number): BrokenRule[] {
+  if (count === 0) return []
+  return [
+    {
+      violation: `it relies on facts that are not approved (${count} unknown claim id(s))`,
+      finding: {
+        rule: 'unknown_claim',
+        title: 'A fact that is not approved',
+        quote: null,
+        why: 'The text rests on a fact that is not in the approved product knowledge.'
+      }
+    }
+  ]
+}
+
+const unconfirmedClaims = (usedClaims: ClaimView[]): BrokenRule[] =>
+  usedClaims
+    .filter((claim) => claim.unconfirmedAvailability)
+    .map((claim) => ({
+      violation: `it relies on a capability whose availability is unconfirmed: "${claim.text.slice(0, 80)}"`,
+      finding: {
         rule: 'unconfirmed',
         title: 'A capability that is not confirmed',
         quote: claim.text.slice(0, QUOTE_MAX),
         why: 'The approved fact it rests on says the availability is not confirmed yet.'
-      })
-    }
-  }
+      }
+    }))
 
-  // 2. Prohibited statements must never appear.
-  for (const prohibited of input.prohibited) {
-    if (repeatsProhibitedClaim(body, prohibited)) {
-      flag(`it repeats a prohibited statement: "${prohibited.slice(0, 80)}"`, {
+const prohibitedStatements = (body: string, prohibited: string[]): BrokenRule[] =>
+  prohibited
+    .filter((statement) => repeatsProhibitedClaim(body, statement))
+    .map((statement) => ({
+      violation: `it repeats a prohibited statement: "${statement.slice(0, 80)}"`,
+      finding: {
         rule: 'prohibited',
         title: 'A statement your product knowledge prohibits',
-        quote: prohibited.replace(/\s+/g, ' ').trim().slice(0, QUOTE_MAX),
+        quote: statement.replace(/\s+/g, ' ').trim().slice(0, QUOTE_MAX),
         why: 'The text repeats, or nearly repeats, a statement the product knowledge says must never be made.'
-      })
-    }
-  }
+      }
+    }))
 
-  // 3. Money talk needs an approved supporting claim: the cited ones for an AI draft, any approved one for the owner's own text.
-  const claimText = (owner ? input.approved : usedClaims).map((c) => c.text).join('\n')
-  const backing = owner ? 'approved fact' : 'cited approved claim'
-  const amounts = [...body.matchAll(AMOUNT)]
-  if (amounts.length > 0) {
-    const supported = numbersIn(claimText)
-    const unsupported = amounts.filter((m) => ![...numbersIn(m[0])].every((n) => supported.has(n)))
-    if (unsupported.length > 0) {
-      flag(`it states a price (${unsupported[0][0].trim()}) that no cited approved claim supports`, {
+/** The first amount whose numbers no backing fact names. */
+function unsupportedPrice(body: string, backing: Backing): BrokenRule[] {
+  const supported = numbersIn(backing.text)
+  const amount = [...body.matchAll(AMOUNT)].find((m) => ![...numbersIn(m[0])].every((n) => supported.has(n)))
+  if (!amount) return []
+  const price = amount[0].trim()
+  return [
+    {
+      violation: `it states a price (${price}) that no cited approved claim supports`,
+      finding: {
         rule: 'price',
         title: 'A price no approved fact supports',
-        quote: clauseAround(body, { index: unsupported[0].index ?? 0, length: unsupported[0][0].length }),
-        why: `No ${backing} names ${unsupported[0][0].trim()}.`
-      })
+        quote: clauseAround(body, { index: amount.index ?? 0, length: amount[0].length }),
+        why: `No ${backing.name} names ${price}.`
+      }
     }
-  }
-  const discount = DISCOUNT.exec(body)
-  if (discount && !DISCOUNT.test(claimText)) {
-    flag('it mentions a discount or promotion that no cited approved claim supports', {
-      rule: 'discount',
-      title: 'A discount or promotion no approved fact supports',
-      quote: clauseAround(body, { index: discount.index, length: discount[0].length }),
-      why: `No ${backing} mentions a discount or a promotion.`
-    })
-  }
-  const free = FREE.exec(body)
-  if (free && !FREE.test(claimText)) {
-    flag('it says something is free that no cited approved claim supports', {
-      rule: 'free',
-      title: 'A free offer no approved fact states',
-      quote: clauseAround(body, { index: free.index, length: free[0].length }),
-      why: `No ${backing} says that anything is free, or for how long.`
-    })
-  }
+  ]
+}
 
-  // 4. Links only to the product's own addresses: every full address, bare domain, short link and link target.
-  const { hosts: found, unsafe } = linksIn(body)
-  const hosts = new Set(found)
-  if (input.link) {
-    const host = hostOf(input.link)
-    if (host) hosts.add(host)
-  }
-  for (const host of hosts) {
-    if (!hostAllowed(host, input.allowedHosts)) {
-      flag(`it links to ${host}, which is not the product's own address`, {
+function unsupportedDiscount(body: string, backing: Backing): BrokenRule[] {
+  const discount = DISCOUNT.exec(body)
+  if (!discount || DISCOUNT.test(backing.text)) return []
+  return [
+    {
+      violation: 'it mentions a discount or promotion that no cited approved claim supports',
+      finding: {
+        rule: 'discount',
+        title: 'A discount or promotion no approved fact supports',
+        quote: clauseAround(body, { index: discount.index, length: discount[0].length }),
+        why: `No ${backing.name} mentions a discount or a promotion.`
+      }
+    }
+  ]
+}
+
+function unsupportedFree(body: string, backing: Backing): BrokenRule[] {
+  const free = FREE.exec(body)
+  if (!free || FREE.test(backing.text)) return []
+  return [
+    {
+      violation: 'it says something is free that no cited approved claim supports',
+      finding: {
+        rule: 'free',
+        title: 'A free offer no approved fact states',
+        quote: clauseAround(body, { index: free.index, length: free[0].length }),
+        why: `No ${backing.name} says that anything is free, or for how long.`
+      }
+    }
+  ]
+}
+
+const foreignLinks = (hosts: string[], allowedHosts: string[]): BrokenRule[] =>
+  hosts
+    .filter((host) => !hostAllowed(host, allowedHosts))
+    .map((host) => ({
+      violation: `it links to ${host}, which is not the product's own address`,
+      finding: {
         rule: 'link',
         title: "A link that is not the product's own",
         quote: host,
-        why: input.allowedHosts.length > 0 ? `Only ${input.allowedHosts.slice(0, 3).join(', ')} may be linked.` : 'The product has no website, and no approved fact names an address.'
-      })
-    }
-  }
-  if (unsafe.length > 0) {
-    flag(`it holds a link that is not a web address (${unsafe[0]})`, {
-      rule: 'unsafe_link',
-      title: 'A link that is not a web address',
-      quote: unsafe[0],
-      why: 'Only web addresses may be linked.'
-    })
-  }
+        why: allowedHosts.length > 0 ? `Only ${allowedHosts.slice(0, 3).join(', ')} may be linked.` : 'The product has no website, and no approved fact names an address.'
+      }
+    }))
 
-  return { violations, usedClaims, findings }
+function unsafeLinks(unsafe: string[]): BrokenRule[] {
+  if (unsafe.length === 0) return []
+  return [
+    {
+      violation: `it holds a link that is not a web address (${unsafe[0]})`,
+      finding: {
+        rule: 'unsafe_link',
+        title: 'A link that is not a web address',
+        quote: unsafe[0],
+        why: 'Only web addresses may be linked.'
+      }
+    }
+  ]
+}
+
+/** Every full address, bare domain, short link and link target of the draft, and the address in its link field. */
+function linkProblems(body: string, input: SafetyInput): BrokenRule[] {
+  const { hosts, unsafe } = linksIn(body)
+  const linkHost = input.link ? hostOf(input.link) : null
+  const all = new Set(linkHost ? [...hosts, linkHost] : hosts)
+  return [...foreignLinks([...all], input.allowedHosts), ...unsafeLinks(unsafe)]
+}
+
+export function checkDraftSafety(input: SafetyInput): SafetyReport {
+  const owner = input.mode === 'owner'
+  const body = [input.title ?? '', input.text, input.link ?? ''].join('\n')
+  const approvedById = new Map(input.approved.map((c) => [c.id, c]))
+  // An AI draft cites the facts it rests on; the owner's own text does not.
+  const cited = (owner ? [] : input.usedClaimIds).map((id) => approvedById.get(id))
+  const usedClaims = cited.filter((claim): claim is ClaimView => claim !== undefined)
+  // Money talk needs an approved supporting claim: the cited ones for an AI draft, any approved one for the owner's own text.
+  const backing: Backing = {
+    text: (owner ? input.approved : usedClaims).map((c) => c.text).join('\n'),
+    name: owner ? 'approved fact' : 'cited approved claim'
+  }
+  const broken = [
+    // 1. Only approved facts may be cited.
+    ...unknownClaims(cited.length - usedClaims.length),
+    ...unconfirmedClaims(usedClaims),
+    // 2. Prohibited statements must never appear.
+    ...prohibitedStatements(body, input.prohibited),
+    // 3. No price, discount or "free" without its backing.
+    ...unsupportedPrice(body, backing),
+    ...unsupportedDiscount(body, backing),
+    ...unsupportedFree(body, backing),
+    // 4. Links only to the product's own addresses.
+    ...linkProblems(body, input)
+  ]
+  return { violations: broken.map((b) => b.violation), usedClaims, findings: broken.map((b) => b.finding) }
 }

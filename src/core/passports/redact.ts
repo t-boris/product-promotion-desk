@@ -3,16 +3,22 @@
 
 import { basename } from 'node:path'
 
+const CREDENTIAL_FILES = ['.npmrc', '.pypirc', '.netrc', '.htpasswd', '.git-credentials', '.dockercfg', '.pgpass']
+
+/** What a (lower-case) file name says about secrets inside. The first rule that matches gives the reason. */
+const SECRET_NAMES: { reason: string; matches: (name: string) => boolean }[] = [
+  { reason: 'environment file', matches: (name) => name === '.env' || name.startsWith('.env.') || name.endsWith('.env') || name === '.envrc' },
+  { reason: 'private key', matches: (name) => /^(?:id_(?:rsa|dsa|ecdsa|ed25519)|identity)(?:\.|$|-)/.test(name) },
+  { reason: 'key or certificate', matches: (name) => /\.(?:pem|key|p12|pfx|jks|keystore|ppk|p8|gpg|pgp|crt|cer|der|mobileprovision)$/.test(name) },
+  { reason: 'credentials file', matches: (name) => CREDENTIAL_FILES.includes(name) },
+  { reason: 'infrastructure state or variables', matches: (name) => /\.(?:tfstate|tfvars)(?:\.|$)/.test(name) || name.startsWith('terraform.tfstate') },
+  { reason: 'name suggests secrets', matches: (name) => /(?:secret|credential|password|passwd|private[-_.]?key|service[-_.]?account|keystore)/.test(name) }
+]
+
 /** Reason a file must never be read because of its name, or null when the name is harmless. */
 export function secretFileReason(path: string): string | null {
   const name = basename(path).toLowerCase()
-  if (name === '.env' || name.startsWith('.env.') || name.endsWith('.env') || name === '.envrc') return 'environment file'
-  if (/^(?:id_(?:rsa|dsa|ecdsa|ed25519)|identity)(?:\.|$|-)/.test(name)) return 'private key'
-  if (/\.(?:pem|key|p12|pfx|jks|keystore|ppk|p8|gpg|pgp|crt|cer|der|mobileprovision)$/.test(name)) return 'key or certificate'
-  if (['.npmrc', '.pypirc', '.netrc', '.htpasswd', '.git-credentials', '.dockercfg', '.pgpass'].includes(name)) return 'credentials file'
-  if (/\.(?:tfstate|tfvars)(?:\.|$)/.test(name) || name.startsWith('terraform.tfstate')) return 'infrastructure state or variables'
-  if (/(?:secret|credential|password|passwd|private[-_.]?key|service[-_.]?account|keystore)/.test(name)) return 'name suggests secrets'
-  return null
+  return SECRET_NAMES.find((rule) => rule.matches(name))?.reason ?? null
 }
 
 const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g

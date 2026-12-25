@@ -55,6 +55,36 @@ export interface ReelWorld {
 const answer = (status: number, body: unknown) => ({ status, text: JSON.stringify(body), headers: {} })
 const made = (type: 'audio' | 'video', bytes: Buffer) => answer(200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type, data: bytes.toString('base64') }] }] })
 
+const requestOf = (request: HttpRequest): Request | undefined => request.json as Request | undefined
+/** The words to be spoken, and the prompt of a scene, as they stand in a request. */
+const wordsIn = (body: Request | undefined): string => body?.input?.[0]?.content?.[0]?.text ?? ''
+const promptIn = (body: Request | undefined): string => body?.input?.at(-1)?.text ?? ''
+const keyIn = (request: HttpRequest): string => request.headers?.['x-goog-api-key'] ?? ''
+
+/** The two services, played: a key is checked, words are spoken at once, a scene is ordered and then asked about. */
+function playedServices(play: Play, sent: HttpRequest[]): HttpPort {
+  const ordered: string[] = []
+  const checked = (key: string) => ([VIDEO_KEY, VOICE_KEY, NEXT_KEY].includes(key) ? answer(200, { name: 'm' }) : answer(401, { error: { code: 401, message: 'API key not valid' } }))
+  const spoken = (words: string) => {
+    const sound = play.say(words)
+    return sound ? made('audio', sound) : answer(400, { error: { code: 'prohibited_content', message: 'The words are not allowed.' } })
+  }
+  const filmed = (prompt: string) => {
+    const film = play.film(prompt)
+    return film ? made('video', film) : answer(200, { status: 'failed', errors: [{ code: 'safety', message: 'Shows a recognizable person.' }] })
+  }
+  return {
+    request: async (request: HttpRequest) => {
+      sent.push(request)
+      const body = requestOf(request)
+      if (request.url.includes('/models/')) return checked(keyIn(request))
+      if (body?.model?.includes('tts')) return spoken(wordsIn(body))
+      if (request.method === 'POST') return answer(200, { id: `order-${ordered.push(promptIn(body)) - 1}`, status: 'in_progress' })
+      return filmed(ordered[Number(/order-(\d+)/.exec(request.url)?.[1])] ?? '')
+    }
+  } as HttpPort
+}
+
 /** The program that makes a video, stood in for: it writes a file of the asked length and reads the lengths of the files it wrote. */
 function standIn(play: Play): ProcessRunner {
   const lengths = new Map<string, number>()
@@ -71,58 +101,62 @@ function standIn(play: Play): ProcessRunner {
   }
 }
 
-/** `real`: the program itself; without it a stand-in that makes files in no time. */
-export function reelWorld(options: { real?: Pick<ReelTools, 'ffmpeg' | 'run'>; subtitle?: SubtitleDrawer } = {}): ReelWorld {
+interface WorldOptions {
+  /** The program itself; without it a stand-in that makes files in no time. */
+  real?: Pick<ReelTools, 'ffmpeg' | 'run'>
+  subtitle?: SubtitleDrawer
+}
+
+/** The tools of this computer, with every command and every subtitle written down. */
+function watchedTools(options: WorldOptions, play: Play, seen: Pick<ReelWorld, 'commands' | 'subtitles'>): ReelTools {
+  const run: ProcessRunner = options.real?.run ?? standIn(play)
+  return {
+    ffmpeg: options.real?.ffmpeg ?? '/app/ffmpeg',
+    run: (task) => {
+      seen.commands.push(task.command)
+      return run(task)
+    },
+    subtitle: async (text, size) => {
+      seen.subtitles.push({ text, size })
+      return options.subtitle ? options.subtitle(text, size) : Buffer.from('png')
+    }
+  }
+}
+
+/** The owner's key given to each of these services. */
+async function giveKeys(call: Call, roles: readonly ('video' | 'voice')[]): Promise<void> {
+  for (const role of roles) await call('reels.services.setKey', { role, serviceId: 'google-gemini', key: role === 'video' ? VIDEO_KEY : VOICE_KEY })
+}
+
+/** Asks for a video again and again until it is as expected. */
+async function waitFor(call: Call, id: string, done: (reel: Reel) => boolean, patienceMs: number): Promise<Reel> {
+  const end = Date.now() + patienceMs
+  while (Date.now() < end) {
+    const reel = await call('reels.get', { id })
+    if (done(reel)) return reel
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error(`The video did not get there: ${JSON.stringify(await call('reels.get', { id }), null, 1)}`)
+}
+
+export function reelWorld(options: WorldOptions = {}): ReelWorld {
   const dataDir = mkdtempSync(join(tmpdir(), 'ppd-reel-'))
   const dbPath = join(dataDir, 'test.db')
   const secrets = new MemorySecretStore()
   const play: Play = { say: () => Buffer.from('RIFF'), film: (prompt) => sizedMp4Bytes(720, 1280, { tag: prompt }), spoken: 1.5, assembles: true, clips: true }
   const sent: HttpRequest[] = []
-  const ordered: string[] = []
   const commands: string[] = []
   const subtitles: ReelWorld['subtitles'] = []
-  const http = {
-    request: async (request: HttpRequest) => {
-      sent.push(request)
-      const body = request.json as Request | undefined
-      if (request.url.includes('/models/')) return [VIDEO_KEY, VOICE_KEY, NEXT_KEY].includes(request.headers?.['x-goog-api-key'] ?? '') ? answer(200, { name: 'm' }) : answer(401, { error: { code: 401, message: 'API key not valid' } })
-      if (body?.model?.includes('tts')) {
-        const sound = play.say(body.input?.[0]?.content?.[0]?.text ?? '')
-        return sound ? made('audio', sound) : answer(400, { error: { code: 'prohibited_content', message: 'The words are not allowed.' } })
-      }
-      if (request.method === 'POST') return answer(200, { id: `order-${ordered.push(body?.input?.at(-1)?.text ?? '') - 1}`, status: 'in_progress' })
-      const film = play.film(ordered[Number(/order-(\d+)/.exec(request.url)?.[1])] ?? '')
-      return film ? made('video', film) : answer(200, { status: 'failed', errors: [{ code: 'safety', message: 'Shows a recognizable person.' }] })
-    }
-  } as HttpPort
-  const run: ProcessRunner = options.real?.run ?? standIn(play)
+  const http = playedServices(play, sent)
+  const reel = watchedTools(options, play, { commands, subtitles })
   let visits = 0
   const open = (): World => {
-    const world = makeWorld({
-      deps: {
-        dataDir,
-        dbPath,
-        secrets,
-        http,
-        sleep: () => new Promise((resolve) => setTimeout(resolve, 1)),
-        reel: {
-          ffmpeg: options.real?.ffmpeg ?? '/app/ffmpeg',
-          run: (task) => {
-            commands.push(task.command)
-            return run(task)
-          },
-          subtitle: async (text, size) => {
-            subtitles.push({ text, size })
-            return options.subtitle ? options.subtitle(text, size) : Buffer.from('png')
-          }
-        }
-      }
-    })
+    const world = makeWorld({ deps: { dataDir, dbPath, secrets, http, sleep: () => new Promise((resolve) => setTimeout(resolve, 1)), reel } })
     Object.assign(world.browser, { openVisit: async () => (visits++, new FakeVisitPage()) })
     return world
   }
   const call = ((method: never, args: never) => self.world.core.router.call(method, args)) as Call
-  const posted = (what: string): HttpRequest[] => sent.filter((r) => r.method === 'POST' && ((r.json as Request).model ?? '').includes(what))
+  const posted = (what: string): HttpRequest[] => sent.filter((r) => r.method === 'POST' && (requestOf(r)?.model ?? '').includes(what))
   const first = open()
   const self: ReelWorld = {
     world: first,
@@ -146,21 +180,11 @@ export function reelWorld(options: { real?: Pick<ReelTools, 'ffmpeg' | 'run'>; s
       await closeWorld(self.world)
       rmSync(dataDir, { recursive: true, force: true })
     },
-    keys: async (...roles) => {
-      for (const role of roles.length > 0 ? roles : (['video', 'voice'] as const)) await call('reels.services.setKey', { role, serviceId: 'google-gemini', key: role === 'video' ? VIDEO_KEY : VOICE_KEY })
-    },
-    until: async (id, done) => {
-      const end = Date.now() + (options.real ? 150_000 : 5_000)
-      while (Date.now() < end) {
-        const reel = await call('reels.get', { id })
-        if (done(reel)) return reel
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      }
-      throw new Error(`The video did not get there: ${JSON.stringify(await call('reels.get', { id }), null, 1)}`)
-    },
+    keys: (...roles) => giveKeys(call, roles.length > 0 ? roles : ['video', 'voice']),
+    until: (id, done) => waitFor(call, id, done, options.real ? 150_000 : 5_000),
     browserVisits: () => visits,
-    spokenWords: () => posted('tts').map((r) => (r.json as Request).input?.[0]?.content?.[0]?.text ?? ''),
-    orders: () => posted('omni').map((r) => ({ prompt: (r.json as Request).input?.at(-1)?.text ?? '', pictures: ((r.json as Request).input ?? []).flatMap((part) => (part.data ? [part.data] : [])), key: r.headers?.['x-goog-api-key'] ?? '' }))
+    spokenWords: () => posted('tts').map((r) => wordsIn(requestOf(r))),
+    orders: () => posted('omni').map((r) => ({ prompt: promptIn(requestOf(r)), pictures: (requestOf(r)?.input ?? []).flatMap((part) => (part.data ? [part.data] : [])), key: keyIn(r) }))
   }
   return self
 }

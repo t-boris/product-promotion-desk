@@ -21,23 +21,47 @@ const PLACEHOLDER: Record<'bold' | 'italic' | 'strike' | 'sup' | 'spoiler' | 'co
   link: 'link text'
 }
 
+/** Whether these marks stand just outside the selection. */
+const standsAround = ({ text, start, end }: Selection, open: string, close: string): boolean => text.slice(start - open.length, start) === open && text.slice(end, end + close.length) === close && start >= open.length
+
+/** Whether the mark is around the selection. `*` next to another `*` is the bold mark, not an italic one: italic on bold words adds a mark, it does not take half of the bold off. */
+function markedOutside(sel: Selection, mark: string): boolean {
+  const partOfBold = mark === '*' && (sel.text[sel.start - 2] === '*' || sel.text[sel.end + 1] === '*')
+  return !partOfBold && standsAround(sel, mark, mark)
+}
+
+/** Whether the selected words carry the mark themselves; bold words do not carry an italic one. */
+function markedInside(chosen: string, mark: string): boolean {
+  const chosenBold = mark === '*' && (chosen.startsWith('**') || chosen.endsWith('**'))
+  return !chosenBold && chosen.length >= mark.length * 2 + 1 && chosen.startsWith(mark) && chosen.endsWith(mark)
+}
+
 /** `**`, `*` or a backtick around the selection; around the words that are selected already, taken off. Nothing selected: a placeholder, selected. */
 function wrap(sel: Selection, mark: string, placeholder: string): Selection {
   const { text, start, end } = sel
   const chosen = text.slice(start, end)
-  // `*` next to another `*` is the bold mark, not an italic one: italic on bold words adds a mark, it does not take half of the bold off.
-  const partOfBold = mark === '*' && (text[start - 2] === '*' || text[end + 1] === '*')
-  if (!partOfBold && text.slice(start - mark.length, start) === mark && text.slice(end, end + mark.length) === mark && start >= mark.length) {
+  if (markedOutside(sel, mark)) {
     return { text: text.slice(0, start - mark.length) + chosen + text.slice(end + mark.length), start: start - mark.length, end: end - mark.length }
   }
-  const chosenBold = mark === '*' && (chosen.startsWith('**') || chosen.endsWith('**'))
-  if (!chosenBold && chosen.length >= mark.length * 2 + 1 && chosen.startsWith(mark) && chosen.endsWith(mark)) {
+  if (markedInside(chosen, mark)) {
     const inner = chosen.slice(mark.length, chosen.length - mark.length)
     return { text: text.slice(0, start) + inner + text.slice(end), start, end: start + inner.length }
   }
   const words = chosen === '' ? placeholder : chosen
   const next = text.slice(0, start) + mark + words + mark + text.slice(end)
   return { text: next, start: start + mark.length, end: start + mark.length + words.length }
+}
+
+const isBlank = (line: string): boolean => line.trim() === ''
+
+/** The mark put on each line with words, inside the spaces around them; when every such line is marked already, the marks taken off. */
+function toggleOnLines(lines: readonly string[], open: string, close: string): string[] {
+  const marked = (line: string): boolean => line.trim().startsWith(open) && line.trim().endsWith(close) && line.trim().length > open.length + close.length
+  if (lines.every((line) => isBlank(line) || marked(line))) {
+    const closing = new RegExp(`${close.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s*)$`)
+    return lines.map((line) => (isBlank(line) ? line : line.replace(open, '').replace(closing, '$1')))
+  }
+  return lines.map((line) => (isBlank(line) ? line : `${/^\s*/.exec(line)?.[0] ?? ''}${open}${line.trim()}${close}${/\s*$/.exec(line)?.[0] ?? ''}`))
 }
 
 /**
@@ -52,15 +76,11 @@ function wrapLines(sel: Selection, open: string, close: string, placeholder: str
     const next = text.slice(0, start) + open + placeholder + close + text.slice(end)
     return { text: next, start: start + open.length, end: start + open.length + placeholder.length }
   }
-  if (text.slice(start - open.length, start) === open && text.slice(end, end + close.length) === close && start >= open.length) {
+  if (standsAround(sel, open, close)) {
     return { text: text.slice(0, start - open.length) + chosen + text.slice(end + close.length), start: start - open.length, end: end - open.length }
   }
   const lines = chosen.split('\n')
-  const marked = (line: string): boolean => line.trim().startsWith(open) && line.trim().endsWith(close) && line.trim().length > open.length + close.length
-  const changed = lines.every((line) => line.trim() === '' || marked(line))
-    ? lines.map((line) => (line.trim() === '' ? line : line.replace(open, '').replace(new RegExp(`${close.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s*)$`), '$1')))
-    : lines.map((line) => (line.trim() === '' ? line : `${/^\s*/.exec(line)?.[0] ?? ''}${open}${line.trim()}${close}${/\s*$/.exec(line)?.[0] ?? ''}`))
-  const joined = changed.join('\n')
+  const joined = toggleOnLines(lines, open, close).join('\n')
   const next = text.slice(0, start) + joined + text.slice(end)
   // One line: the words stay selected inside their marks, like bold, so the same button takes the marks off again. Several lines: the marked lines are selected.
   if (lines.length === 1 && joined.trim().startsWith(open) && joined.trim().endsWith(close)) {
@@ -130,35 +150,25 @@ function link(sel: Selection): Selection {
   return { text: next, start: addressStart, end: addressStart + address.length }
 }
 
+/** What each button does with the selection. */
+const MARKS: Record<Mark, (sel: Selection) => Selection> = {
+  bold: (sel) => wrap(sel, '**', PLACEHOLDER.bold),
+  italic: (sel) => wrap(sel, '*', PLACEHOLDER.italic),
+  strike: (sel) => wrap(sel, '~~', PLACEHOLDER.strike),
+  sup: (sel) => wrapLines(sel, '^(', ')', PLACEHOLDER.sup),
+  spoiler: (sel) => wrapLines(sel, '>!', '!<', PLACEHOLDER.spoiler),
+  code: (sel) => wrap(sel, '`', PLACEHOLDER.code),
+  codeblock: codeBlock,
+  table,
+  heading: (sel) => prefixLines(sel, /^## /, () => '## '),
+  bullets: (sel) => prefixLines(sel, /^[-*+] /, () => '- '),
+  numbers: (sel) => prefixLines(sel, /^\d+[.)] /, (index) => `${index + 1}. `),
+  quote: (sel) => prefixLines(sel, /^> ?/, () => '> '),
+  link
+}
+
 export function applyMark(sel: Selection, mark: Mark): Selection {
-  switch (mark) {
-    case 'bold':
-      return wrap(sel, '**', PLACEHOLDER.bold)
-    case 'italic':
-      return wrap(sel, '*', PLACEHOLDER.italic)
-    case 'strike':
-      return wrap(sel, '~~', PLACEHOLDER.strike)
-    case 'sup':
-      return wrapLines(sel, '^(', ')', PLACEHOLDER.sup)
-    case 'spoiler':
-      return wrapLines(sel, '>!', '!<', PLACEHOLDER.spoiler)
-    case 'code':
-      return wrap(sel, '`', PLACEHOLDER.code)
-    case 'codeblock':
-      return codeBlock(sel)
-    case 'table':
-      return table(sel)
-    case 'heading':
-      return prefixLines(sel, /^## /, () => '## ')
-    case 'bullets':
-      return prefixLines(sel, /^[-*+] /, () => '- ')
-    case 'numbers':
-      return prefixLines(sel, /^\d+[.)] /, (index) => `${index + 1}. `)
-    case 'quote':
-      return prefixLines(sel, /^> ?/, () => '> ')
-    case 'link':
-      return link(sel)
-  }
+  return MARKS[mark](sel)
 }
 
 /** A picture on a paragraph of its own at the cursor; the cursor ends after it. The picture replaces what is selected. */

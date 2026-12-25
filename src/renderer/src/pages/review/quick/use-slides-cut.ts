@@ -2,7 +2,7 @@
 // The state lives with the composer and not with the carousel's editor, so an answer that arrives while the owner looks at another source (the
 // card, a picture, a video) still finds the slides it was asked for: they are kept in the form while another source is shown.
 
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useState, type Dispatch, type SetStateAction } from 'react'
 import type { CardSlide } from '../../../../../shared/quick-post'
 import type { Id } from '../../../../../shared/types'
 import { useAssistBlock } from '../../../assist/useAssistBlock'
@@ -10,6 +10,7 @@ import type { Blocked } from '../../../assist/block'
 import { call, useAction } from '../../../hooks'
 import { withSlides, type QuickForm } from './quick-form'
 import { canUndoCut, cutBlockedReason, cutFate, heldNote, type AppliedCut, type CutFate } from './slides-cut-logic'
+import { useLatest, useMounted } from './use-latest'
 
 export interface SlidesCut {
   /** Asks the AI. Nothing is asked while it is off. */
@@ -29,20 +30,15 @@ export interface SlidesCut {
   undo: () => void
 }
 
+const copyOf = (slides: readonly CardSlide[]): CardSlide[] => slides.map((slide) => ({ ...slide }))
+
 export function useSlidesCut({ productId, form, onChange, disabled }: { productId: Id; form: QuickForm; onChange: Dispatch<SetStateAction<QuickForm>>; disabled: boolean }): SlidesCut {
   const [applied, setApplied] = useState<AppliedCut | null>(null)
   const [held, setHeld] = useState<{ slides: CardSlide[]; fate: CutFate } | null>(null)
   const { blocked } = useAssistBlock({ productId, needsPassport: false, engineReady: false })
   // The form as it is when the answer arrives: the owner may keep working while the AI cuts.
-  const latest = useRef({ caption: form.caption, slides: form.slides, locked: disabled })
-  latest.current = { caption: form.caption, slides: form.slides, locked: disabled }
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
+  const latest = useLatest({ caption: form.caption, slides: form.slides, locked: disabled })
+  const mounted = useMounted()
 
   const put = (slides: readonly CardSlide[]): void => {
     const before = latest.current.slides
@@ -65,25 +61,17 @@ export function useSlidesCut({ productId, form, onChange, disabled }: { productI
 
   const reason = cutBlockedReason(form.caption)
   const off = blocked !== null || reason !== null || state.busy || disabled
-  return {
-    run: () => {
-      if (!off) void ask()
-    },
-    busy: state.busy,
-    error: state.error,
-    blocked,
-    reason,
-    off,
-    held: held ? { note: heldNote(held.fate) ?? '' } : null,
-    useHeld: () => {
-      if (held && !disabled) put(held.slides)
-    },
-    undoable: canUndoCut(form.slides, applied),
-    undo: () => {
-      if (!applied) return
-      const before = applied.before
-      onChange((current) => ({ ...current, slides: before.map((slide) => ({ ...slide })) }))
-      setApplied(null)
-    }
+  const run = (): void => {
+    if (!off) void ask()
   }
+  const putHeld = (): void => {
+    if (held && !disabled) put(held.slides)
+  }
+  const undo = (): void => {
+    if (!applied) return
+    onChange((current) => ({ ...current, slides: copyOf(applied.before) }))
+    setApplied(null)
+  }
+  const { busy, error } = state
+  return { run, busy, error, blocked, reason, off, held: held && { note: heldNote(held.fate) ?? '' }, useHeld: putHeld, undoable: canUndoCut(form.slides, applied), undo }
 }

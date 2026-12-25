@@ -6,7 +6,7 @@ import { mainActionOf } from './main-action'
 import { ownPostSummary } from './quick/labels'
 import { ReviewActionRow, ReviewBody, ReviewIdentity } from './ReviewParts'
 import { StandingNote } from './StandingNote'
-import { useReviewItem } from './useReviewItem'
+import { useReviewItem, type ReviewItem } from './useReviewItem'
 import './review.css'
 
 const EXCERPT = 160
@@ -41,6 +41,62 @@ interface Props {
   alsoPostTo?: boolean
 }
 
+/** Tells the list the card is in what the list decides by: the one filled button, and what is not saved. */
+function useTellList({ card, open, dirty, onMainAction, onDirty }: { open: boolean; dirty: boolean } & Pick<Props, 'card' | 'onMainAction' | 'onDirty'>): void {
+  const { id, state } = card.opportunity
+  // The list gives the one filled button to the first card that shows a main action; a closed card shows none.
+  const offersMain = open && mainActionOf(state, dirty) !== null
+  useLayoutEffect(() => {
+    if (!onMainAction) return
+    onMainAction(id, offersMain)
+    return () => onMainAction(id, false)
+  }, [id, offersMain, onMainAction])
+  // A group needs to know which versions have changes that are not saved.
+  useLayoutEffect(() => {
+    if (!onDirty) return
+    onDirty(id, dirty)
+    return () => onDirty(id, false)
+  }, [id, dirty, onDirty])
+}
+
+/** The head row: what the item is, when it last changed, and the button that opens and closes a compact card. */
+function ReviewHead({ card, productName, tags, collapsible, open, onToggle }: Pick<Props, 'card' | 'productName' | 'tags' | 'collapsible'> & { open: boolean; onToggle: () => void }) {
+  return (
+    <div className="review-head">
+      <ReviewIdentity card={card} productName={productName} tags={tags} />
+      <div className="review-when">
+        <span>{formatTime(card.opportunity.updatedAt)}</span>
+        {collapsible && (
+          <Button variant="quiet" className="accent" onClick={onToggle} data-testid="toggle-card">
+            {open ? 'Close' : 'Open'}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** What a closed card says: the first words of the item, that the platform took it down, and why it is held. */
+function ClosedSummary({ item }: { item: ReviewItem }) {
+  const { card } = item
+  const opp = card.opportunity
+  // A quick post has no title, and is named by the first words of its caption; an article is its title, else its text, as before.
+  const summary = item.standalone ? ownPostSummary(card.draft) : (card.comment?.body ?? 'Comment')
+  return (
+    <>
+      <div className="review-summary-line" data-testid="card-summary">
+        {excerpt(summary)}
+      </div>
+      {card.lastAction && isTakenDown(opp.state, card.lastAction) && <StandingNote action={card.lastAction} />}
+      {item.conflict && (
+        <div className="review-conflict" data-testid="card-conflict">
+          {opp.reason}
+        </div>
+      )}
+    </>
+  )
+}
+
 /**
  * One item that needs a decision, as one group box: a head row (state and kind tags, product, channel and the account it speaks
  * as, the time), the body (the thread, the draft as a compact form, what was approved or sent) and the actions at the bottom,
@@ -52,56 +108,20 @@ export function ReviewCard({ card, collapsible = false, defaultOpen = true, prod
   const [open, setOpen] = useState(defaultOpen || !collapsible)
   const opp = card.opportunity
   const item = useReviewItem(card, { frozen, alsoPostTo })
-  const { dirty } = item
-  // A quick post has no title, and is named by the first words of its caption; an article is its title, else its text, as before.
-  const summary = item.standalone ? ownPostSummary(card.draft) : (card.comment?.body ?? 'Comment')
-
-  // The list gives the one filled button to the first card that shows a main action; a closed card shows none.
-  const offersMain = open && mainActionOf(opp.state, dirty) !== null
-  useLayoutEffect(() => {
-    if (!onMainAction) return
-    onMainAction(opp.id, offersMain)
-    return () => onMainAction(opp.id, false)
-  }, [opp.id, offersMain, onMainAction])
-  // A group needs to know which versions have changes that are not saved.
-  useLayoutEffect(() => {
-    if (!onDirty) return
-    onDirty(opp.id, dirty)
-    return () => onDirty(opp.id, false)
-  }, [opp.id, dirty, onDirty])
+  useTellList({ card, open, dirty: item.dirty, onMainAction, onDirty })
 
   return (
     <div data-testid={`review-card-${opp.id}`} data-state={opp.state} data-review-item="">
       <Card className={`review-card${open ? ' open' : ''}`}>
-        <div className="review-head">
-          <ReviewIdentity card={card} productName={productName} tags={tags} />
-          <div className="review-when">
-            <span>{formatTime(opp.updatedAt)}</span>
-            {collapsible && (
-              <Button variant="quiet" className="accent" onClick={() => setOpen(!open)} data-testid="toggle-card">
-                {open ? 'Close' : 'Open'}
-              </Button>
-            )}
-          </div>
-        </div>
+        <ReviewHead card={card} productName={productName} tags={tags} collapsible={collapsible} open={open} onToggle={() => setOpen(!open)} />
 
-        {!open && (
-          <div className="review-summary-line" data-testid="card-summary">
-            {excerpt(summary)}
-          </div>
-        )}
-        {!open && card.lastAction && isTakenDown(opp.state, card.lastAction) && <StandingNote action={card.lastAction} />}
-        {!open && item.conflict && (
-          <div className="review-conflict" data-testid="card-conflict">
-            {opp.reason}
-          </div>
-        )}
-
-        {open && (
+        {open ? (
           <div className="review-body">
             <ReviewBody item={item} notes={notes} />
             <ReviewActionRow item={item} primaryAction={primaryAction} />
           </div>
+        ) : (
+          <ClosedSummary item={item} />
         )}
         {footer && <div className="review-foot">{footer}</div>}
       </Card>

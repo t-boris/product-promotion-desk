@@ -11,7 +11,7 @@ import { ApiError } from '../../shared/api'
 import { LANGUAGE_AUTO, MAX_TRANSCRIPT_TEXT, TRANSCRIPT_STATES, isSpeechLanguage, type MediaTranscript, type TranscriptSegment, type TranscriptionState } from '../../shared/transcripts'
 import { isAudioMime, isVideoMime, type Id } from '../../shared/types'
 import type { Core } from '../core'
-import type { TranscriptionTools } from '../ports'
+import type { ProcessRunner, TranscriptionTools } from '../ports'
 import { MODELS_FOLDER, MODEL_FILES, SPEECH_MODEL, VAD_MODEL, type ModelFetcher, type ModelFile } from './models'
 import { NoSoundError, soundToWav } from './sound'
 import { progressOf, readWhisperJson, textOf, timeoutFor, whisperArgs } from './whisper'
@@ -30,6 +30,29 @@ function parseSegments(json: unknown): TranscriptSegment[] {
   } catch {
     return []
   }
+}
+
+/** A recording in one of these states has its transcript, or will: it is not queued again unless the owner says so. */
+const KEPT_STATES: readonly MediaTranscript['state'][] = ['done', 'no_speech', 'waiting', 'running']
+
+/** The language a transcription is asked in: `auto` when none was chosen. */
+function languageAsked(language: string | undefined): string {
+  if (language === undefined || language === LANGUAGE_AUTO) return LANGUAGE_AUTO
+  if (!isSpeechLanguage(language)) throw new ApiError('invalid_input', 'Choose a language from the list.')
+  return language
+}
+
+/** One transcription on its way. */
+interface Run {
+  mediaId: Id
+  /** The time of the request it answers: a row requested anew since is not this run's any more. */
+  token: string
+  languageRequested: string
+  /** The folder of its work files, removed when it ends. */
+  work: string
+  signal: AbortSignal
+  /** The length of the recording; null until its sound was read. */
+  durationMs: number | null
 }
 
 export interface TranscriptionOptions {
@@ -138,10 +161,9 @@ export class TranscriptionService {
   request(args: { mediaId: Id; language?: string; again?: boolean }): MediaTranscript {
     if (!this.available) throw new ApiError('unavailable', NOT_ON_THIS_COMPUTER)
     const item = this.recording(args?.mediaId)
-    const language = args.language === undefined || args.language === LANGUAGE_AUTO ? LANGUAGE_AUTO : args.language
-    if (language !== LANGUAGE_AUTO && !isSpeechLanguage(language)) throw new ApiError('invalid_input', 'Choose a language from the list.')
+    const language = languageAsked(args.language)
     const existing = this.get(item.id)
-    if (existing && !args.again && (existing.state === 'done' || existing.state === 'no_speech' || existing.state === 'waiting' || existing.state === 'running')) return existing
+    if (existing && !args.again && KEPT_STATES.includes(existing.state)) return existing
     if (existing?.state === 'running') this.stopCurrent(item.id)
     const now = this.core.clock.now().toISOString()
     this.core.db
@@ -215,23 +237,26 @@ export class TranscriptionService {
   /** Starts the next waiting recording when none runs and the program and the model are there. */
   private pump(): void {
     if (this.pumping || this.closed || !this.available || !this.fetcher.ready()) return
-    this.pumping = (async () => {
-      // The loop starts a turn later, so that `pumping` is set before it can end; between its last look at the queue and its end nothing else runs.
-      await Promise.resolve()
-      try {
-        for (;;) {
-          if (this.closed || !this.fetcher.ready()) return
-          const next = this.core.db.prepare("SELECT media_id FROM media_transcripts WHERE state = 'waiting' ORDER BY created_at, rowid LIMIT 1").get() as { media_id: string } | undefined
-          if (!next) return
-          await this.transcribe(next.media_id)
-        }
-      } finally {
-        this.pumping = null
-      }
-    })()
+    this.pumping = this.drain()
   }
 
-  private finish(mediaId: Id, token: string, fields: { state: 'done' | 'no_speech' | 'failed'; language?: string | null; text?: string; segments?: TranscriptSegment[]; error?: string | null; durationMs?: number | null }): void {
+  /** Transcribes what waits, one recording after another, until nothing that can start is left. */
+  private async drain(): Promise<void> {
+    // The loop starts a turn later, so that `pumping` is set before it can end; between its last look at the queue and its end nothing else runs.
+    await Promise.resolve()
+    try {
+      for (;;) {
+        if (this.closed || !this.fetcher.ready()) return
+        const next = this.core.db.prepare("SELECT media_id FROM media_transcripts WHERE state = 'waiting' ORDER BY created_at, rowid LIMIT 1").get() as { media_id: string } | undefined
+        if (!next) return
+        await this.transcribe(next.media_id)
+      }
+    } finally {
+      this.pumping = null
+    }
+  }
+
+  private finish(run: Run, fields: { state: 'done' | 'no_speech' | 'failed'; language?: string | null; text?: string; segments?: TranscriptSegment[]; error?: string | null }): void {
     // Only the run that started it writes its end: a cancel or a new request in between has already said what the row is.
     this.core.db
       .prepare("UPDATE media_transcripts SET state = ?, progress = ?, language = ?, text = ?, segments_json = ?, error = ?, model = ?, duration_ms = ?, finished_at = ? WHERE media_id = ? AND state = 'running' AND created_at = ?")
@@ -243,69 +268,82 @@ export class TranscriptionService {
         JSON.stringify(fields.segments ?? []),
         fields.error ?? null,
         this.files.speech.name,
-        fields.durationMs ?? null,
+        run.durationMs,
         this.core.clock.now().toISOString(),
-        mediaId,
-        token
+        run.mediaId,
+        run.token
       )
     this.changed()
   }
 
   private async transcribe(mediaId: Id): Promise<void> {
-    const tools = this.tools as TranscriptionTools
     const row = this.core.db.prepare('SELECT language_requested, created_at FROM media_transcripts WHERE media_id = ?').get(mediaId) as { language_requested: string; created_at: string }
-    const token = row.created_at
     this.core.db.prepare("UPDATE media_transcripts SET state = 'running', progress = 0 WHERE media_id = ?").run(mediaId)
     const abort = new AbortController()
     this.current = { mediaId, abort }
     this.changed(false)
     const work = join(this.core.dataDir, 'tmp', WORK_FOLDER, mediaId)
-    let durationMs: number | null = null
+    const run: Run = { mediaId, token: row.created_at, languageRequested: row.language_requested, work, signal: abort.signal, durationMs: null }
     try {
-      const item = this.recording(mediaId)
-      await mkdir(work, { recursive: true })
-      const wav = join(work, 'sound.wav')
-      durationMs = await soundToWav({ run: tools.run, decoder: tools.decoder ?? null }, item.path, wav, isVideoMime(item.mime), abort.signal)
-      if (abort.signal.aborted) return
-      const outBase = join(work, 'result')
-      const result = await tools.run({
-        command: tools.binary as string,
-        args: whisperArgs({ model: this.fetcher.pathOf(this.files.speech), vadModel: this.fetcher.pathOf(this.files.vad), wav, language: row.language_requested, outBase }),
-        cwd: work,
-        env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '' },
-        timeoutMs: timeoutFor(durationMs),
-        signal: abort.signal,
-        onStderrLine: (line) => {
-          const percent = progressOf(line)
-          if (percent === null) return
-          this.core.db.prepare("UPDATE media_transcripts SET progress = ? WHERE media_id = ? AND state = 'running' AND created_at = ?").run(percent, mediaId, token)
-          const now = Date.now()
-          if (now - this.lastTick < PROGRESS_EVERY_MS) return
-          this.lastTick = now
-          this.changed(false)
-        }
-      })
-      if (result.outcome === 'aborted' || abort.signal.aborted) return
-      if (result.outcome === 'timeout') return this.finish(mediaId, token, { state: 'failed', error: 'The transcription took too long and was stopped. Try again.', durationMs })
-      if (result.outcome !== 'exited' || result.exitCode !== 0) {
-        this.core.log.warn('studio', `The transcription program failed (${result.outcome}, exit code ${result.exitCode ?? 'none'}): ${result.stderr.trim().split('\n').at(-1)?.slice(0, 300) ?? ''}`)
-        return this.finish(mediaId, token, { state: 'failed', error: 'The transcription program stopped with an error. Try again; the log says more.', durationMs })
-      }
-      const heard = readWhisperJson(JSON.parse(await readFile(`${outBase}.json`, 'utf8')))
-      if (heard.segments.length === 0) return this.finish(mediaId, token, { state: 'no_speech', durationMs })
-      // A chosen language is the language; a detected one is what the program says it worked in.
-      this.finish(mediaId, token, { state: 'done', language: row.language_requested === LANGUAGE_AUTO ? heard.language : row.language_requested, text: textOf(heard.segments), segments: heard.segments, durationMs })
-      this.core.log.info('studio', `A recording was transcribed: ${heard.segments.length} segment(s).`)
+      await this.hear(run)
     } catch (error) {
       if (abort.signal.aborted) return
       // A recording with no sound to read is not a failure of the transcription: nobody speaks in it.
-      if (error instanceof NoSoundError) this.finish(mediaId, token, { state: 'no_speech', error: error.message, durationMs })
-      else this.finish(mediaId, token, { state: 'failed', error: error instanceof ApiError || error instanceof Error ? error.message : String(error), durationMs })
+      if (error instanceof NoSoundError) this.finish(run, { state: 'no_speech', error: error.message })
+      else this.finish(run, { state: 'failed', error: error instanceof ApiError || error instanceof Error ? error.message : String(error) })
     } finally {
       this.current = null
       // A run that was stopped by the application closing waits again at the next start; one the owner stopped is already marked.
       await rm(work, { recursive: true, force: true }).catch(() => undefined)
     }
+  }
+
+  /** Reads the sound of the recording, has the program transcribe it and writes how that ended. A run that was stopped writes nothing. */
+  private async hear(run: Run): Promise<void> {
+    const tools = this.tools as TranscriptionTools
+    const item = this.recording(run.mediaId)
+    await mkdir(run.work, { recursive: true })
+    const wav = join(run.work, 'sound.wav')
+    const durationMs = await soundToWav({ run: tools.run, decoder: tools.decoder ?? null }, item.path, wav, isVideoMime(item.mime), run.signal)
+    run.durationMs = durationMs
+    if (run.signal.aborted) return
+    const outBase = join(run.work, 'result')
+    const result = await tools.run({
+      command: tools.binary as string,
+      args: whisperArgs({ model: this.fetcher.pathOf(this.files.speech), vadModel: this.fetcher.pathOf(this.files.vad), wav, language: run.languageRequested, outBase }),
+      cwd: run.work,
+      env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '' },
+      timeoutMs: timeoutFor(durationMs),
+      signal: run.signal,
+      onStderrLine: (line) => this.noteProgress(run, line)
+    })
+    if (result.outcome === 'aborted' || run.signal.aborted) return
+    const failure = this.failureOf(result)
+    if (failure !== null) return this.finish(run, { state: 'failed', error: failure })
+    const heard = readWhisperJson(JSON.parse(await readFile(`${outBase}.json`, 'utf8')))
+    if (heard.segments.length === 0) return this.finish(run, { state: 'no_speech' })
+    // A chosen language is the language; a detected one is what the program says it worked in.
+    this.finish(run, { state: 'done', language: run.languageRequested === LANGUAGE_AUTO ? heard.language : run.languageRequested, text: textOf(heard.segments), segments: heard.segments })
+    this.core.log.info('studio', `A recording was transcribed: ${heard.segments.length} segment(s).`)
+  }
+
+  /** Writes the percent of a progress line of the program; the screens are told a few times a second at most. */
+  private noteProgress(run: Run, line: string): void {
+    const percent = progressOf(line)
+    if (percent === null) return
+    this.core.db.prepare("UPDATE media_transcripts SET progress = ? WHERE media_id = ? AND state = 'running' AND created_at = ?").run(percent, run.mediaId, run.token)
+    const now = Date.now()
+    if (now - this.lastTick < PROGRESS_EVERY_MS) return
+    this.lastTick = now
+    this.changed(false)
+  }
+
+  /** What the owner is told when the program did not end well (the log says more); null when it did. */
+  private failureOf(result: Awaited<ReturnType<ProcessRunner>>): string | null {
+    if (result.outcome === 'timeout') return 'The transcription took too long and was stopped. Try again.'
+    if (result.outcome === 'exited' && result.exitCode === 0) return null
+    this.core.log.warn('studio', `The transcription program failed (${result.outcome}, exit code ${result.exitCode ?? 'none'}): ${result.stderr.trim().split('\n').at(-1)?.slice(0, 300) ?? ''}`)
+    return 'The transcription program stopped with an error. Try again; the log says more.'
   }
 }
 

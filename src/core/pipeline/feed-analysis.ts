@@ -123,56 +123,121 @@ export function analysisPrompt(input: AnalysisInput): AiTask {
   return { label: 'feed.analysis', title: 'Analyzing the Feed', subject: input.productId, prompt }
 }
 
-/** Reads and checks the answer: unknown or repeated posts are dropped, texts are plain and short, an unsafe idea is left out. A problem is handed back for one repair. */
-export function readAnalysis(raw: unknown, input: AnalysisInput): Parsed<Pick<StoredAnalysis, 'summary' | 'themes' | 'questions'>> {
-  if (!isRecord(raw)) return { ok: false, error: 'The answer must be a JSON object with summary, themes and questions.' }
-  const byKey = new Map(input.posts.map((p) => [p.key, p]))
-  if (!Array.isArray(raw.themes) || raw.themes.length === 0) return { ok: false, error: 'themes must be a list of 2 to 8 themes, each with name, summary, idea and posts.' }
+/** What the AI answers, before the application adds which posts it was shown. */
+type AnalysisAnswer = Pick<StoredAnalysis, 'summary' | 'themes' | 'questions'>
+
+/** A text of the AI as the card shows it: plain and short; nothing when it is no text or not safe to copy. */
+function shownText(value: unknown, max: number): string {
+  const text = typeof value === 'string' ? plainText(value, max) : ''
+  return unsafe(text) ? '' : text
+}
+
+/** The posts a theme names that are in the list and in no theme before it; each is marked as placed. */
+function placePosts(keys: unknown[], byKey: ReadonlyMap<string, AnalysisPost>, placed: Set<string>): Id[] {
+  const postIds: Id[] = []
+  for (const key of keys) {
+    if (typeof key !== 'string') continue
+    const post = byKey.get(key.trim().toLowerCase())
+    if (!post || placed.has(post.key)) continue
+    placed.add(post.key)
+    postIds.push(post.id)
+  }
+  return postIds
+}
+
+function readThemes(entries: unknown[], byKey: ReadonlyMap<string, AnalysisPost>): StoredAnalysis['themes'] {
   const placed = new Set<string>()
   const themes: StoredAnalysis['themes'] = []
-  for (const entry of raw.themes.slice(0, MAX_THEMES)) {
-    if (!isRecord(entry) || typeof entry.name !== 'string' || !Array.isArray(entry.posts)) continue
-    const name = plainText(entry.name, MAX_NAME)
-    if (name === '' || unsafe(name)) continue
-    const postIds: Id[] = []
-    for (const key of entry.posts) {
-      if (typeof key !== 'string') continue
-      const post = byKey.get(key.trim().toLowerCase())
-      if (!post || placed.has(post.key)) continue
-      placed.add(post.key)
-      postIds.push(post.id)
-    }
+  for (const entry of entries.slice(0, MAX_THEMES)) {
+    if (!isRecord(entry) || !Array.isArray(entry.posts)) continue
+    const name = shownText(entry.name, MAX_NAME)
+    if (name === '') continue
+    const postIds = placePosts(entry.posts, byKey, placed)
     if (postIds.length === 0) continue
-    const summary = typeof entry.summary === 'string' ? plainText(entry.summary, MAX_THEME_SUMMARY) : ''
-    const idea = typeof entry.idea === 'string' ? plainText(entry.idea, MAX_IDEA) : ''
-    themes.push({ id: `t${themes.length + 1}`, name, summary: unsafe(summary) ? '' : summary, idea: unsafe(idea) ? '' : idea, postIds })
+    themes.push({ id: `t${themes.length + 1}`, name, summary: shownText(entry.summary, MAX_THEME_SUMMARY), idea: shownText(entry.idea, MAX_IDEA), postIds })
   }
-  if (themes.length === 0) return { ok: false, error: 'No theme had a post of the list in it. Name themes and give the ids (like p3) of the posts that belong to each.' }
+  return themes
+}
+
+/** The open questions: only of posts that were read in full, one for a post. */
+function readQuestions(entries: unknown, byKey: ReadonlyMap<string, AnalysisPost>): StoredAnalysis['questions'] {
   const questions: StoredAnalysis['questions'] = []
-  if (Array.isArray(raw.questions)) {
-    const asked = new Set<string>()
-    for (const entry of raw.questions) {
-      if (questions.length >= MAX_QUESTIONS) break
-      if (!isRecord(entry) || typeof entry.post !== 'string' || typeof entry.question !== 'string') continue
-      const post = byKey.get(entry.post.trim().toLowerCase())
-      if (!post || !post.read || asked.has(post.key)) continue
-      const question = plainText(entry.question, MAX_QUESTION)
-      if (question === '' || unsafe(question)) continue
-      asked.add(post.key)
-      questions.push({ postId: post.id, question })
-    }
+  if (!Array.isArray(entries)) return questions
+  const asked = new Set<string>()
+  for (const entry of entries) {
+    if (questions.length >= MAX_QUESTIONS) break
+    if (!isRecord(entry) || typeof entry.post !== 'string') continue
+    const post = byKey.get(entry.post.trim().toLowerCase())
+    if (!post || !post.read || asked.has(post.key)) continue
+    const question = shownText(entry.question, MAX_QUESTION)
+    if (question === '') continue
+    asked.add(post.key)
+    questions.push({ postId: post.id, question })
   }
-  const summary = typeof raw.summary === 'string' ? plainText(raw.summary, MAX_SUMMARY) : ''
-  return { ok: true, value: { summary: unsafe(summary) ? '' : summary, themes, questions } }
+  return questions
+}
+
+/** Reads and checks the answer: unknown or repeated posts are dropped, texts are plain and short, an unsafe idea is left out. A problem is handed back for one repair. */
+export function readAnalysis(raw: unknown, input: AnalysisInput): Parsed<AnalysisAnswer> {
+  if (!isRecord(raw)) return { ok: false, error: 'The answer must be a JSON object with summary, themes and questions.' }
+  if (!Array.isArray(raw.themes) || raw.themes.length === 0) return { ok: false, error: 'themes must be a list of 2 to 8 themes, each with name, summary, idea and posts.' }
+  const byKey = new Map(input.posts.map((p) => [p.key, p]))
+  const themes = readThemes(raw.themes, byKey)
+  if (themes.length === 0) return { ok: false, error: 'No theme had a post of the list in it. Name themes and give the ids (like p3) of the posts that belong to each.' }
+  return { ok: true, value: { summary: shownText(raw.summary, MAX_SUMMARY), themes, questions: readQuestions(raw.questions, byKey) } }
 }
 
 /** The AI part, injectable so a test can script it. */
 export interface AnalysisHelper {
-  analyze(engine: AiEngine, input: AnalysisInput, options?: AiRunOptions): Promise<Pick<StoredAnalysis, 'summary' | 'themes' | 'questions'>>
+  analyze(engine: AiEngine, input: AnalysisInput, options?: AiRunOptions): Promise<AnalysisAnswer>
 }
 
 export const analysisHelper: AnalysisHelper = {
   analyze: (engine, input, options = {}) => askWithRepair(engine, analysisPrompt(input), (raw) => readAnalysis(raw, input), options)
+}
+
+// ───────────── the numbers of the card, counted by the application ─────────────
+
+const isNumber = (n: number | null): n is number => n !== null
+const sumOf = (numbers: number[]): number | null => (numbers.length > 0 ? numbers.reduce((a, b) => a + b, 0) : null)
+
+/** A stored theme with its numbers counted from the posts that are still there. */
+function countTheme(theme: StoredAnalysis['themes'][number], stored: { current: ReadonlySet<Id>; before: ReadonlySet<Id> }, byId: ReadonlyMap<Id, Finding>): FeedTheme {
+  const kept = theme.postIds.flatMap((id) => byId.get(id) ?? [])
+  const now = kept.filter((f) => stored.current.has(f.id))
+  const earlier = kept.filter((f) => stored.before.has(f.id))
+  return {
+    id: theme.id,
+    name: theme.name,
+    summary: theme.summary,
+    idea: theme.idea,
+    postIds: kept.map((f) => f.id),
+    posts: now.length,
+    before: earlier.length,
+    replies: sumOf(now.map((f) => f.replies).filter(isNumber)),
+    score: sumOf(now.map((f) => f.score).filter(isNumber)),
+    known: now.filter((f) => f.replies !== null || f.score !== null).length,
+    mostAnswered: false,
+    mostPopular: false,
+    growing: now.length >= 2 && now.length > earlier.length,
+    fading: earlier.length >= 2 && earlier.length > now.length
+  }
+}
+
+/**
+ * "Most answered" and "most popular" compare themes by the numbers of their posts, so they are said only where the numbers are good enough to compare: a theme
+ * counts when the sites showed a number for at least two of its posts and for at least half of them, and there must be two such themes. One post's four comments
+ * under a theme of ten posts is not what that theme draws.
+ */
+function markStandouts(themes: FeedTheme[]): void {
+  const comparable = themes.filter((t) => t.known >= 2 && t.known * 2 >= t.posts)
+  if (comparable.length < 2) return
+  const best = (pick: (t: FeedTheme) => number | null): FeedTheme | undefined =>
+    comparable.reduce<FeedTheme | undefined>((top, t) => ((pick(t) ?? 0) > (top ? (pick(top) ?? 0) : 0) ? t : top), undefined)
+  const answered = best((t) => t.replies)
+  const popular = best((t) => t.score)
+  if (answered) answered.mostAnswered = true
+  if (popular) popular.mostPopular = true
 }
 
 export interface FeedAnalysisArgs {
@@ -228,7 +293,7 @@ export class FeedAnalysis {
       days: scope.days,
       posts: window.posts
     }
-    let answer: Pick<StoredAnalysis, 'summary' | 'themes' | 'questions'>
+    let answer: AnalysisAnswer
     try {
       answer = await this.ai.analyze(engine, input)
     } catch (error) {
@@ -325,49 +390,11 @@ export class FeedAnalysis {
   private view(scope: Scope, stored: StoredAnalysis, at: string, stale: boolean): FeedAnalysisView {
     const ids = new Set<Id>([...stored.current, ...stored.before, ...stored.themes.flatMap((t) => t.postIds), ...stored.questions.map((q) => q.postId)])
     const byId = new Map(this.findings.byIds([...ids]).map((f) => [f.id, f]))
-    const current = new Set(stored.current)
-    const before = new Set(stored.before)
-    const themes: FeedTheme[] = stored.themes.map((t) => {
-      const now = t.postIds.filter((id) => current.has(id) && byId.has(id))
-      const earlier = t.postIds.filter((id) => before.has(id) && byId.has(id))
-      const replies = now.map((id) => byId.get(id)?.replies ?? null).filter((n): n is number => n !== null)
-      const scores = now.map((id) => byId.get(id)?.score ?? null).filter((n): n is number => n !== null)
-      const known = now.filter((id) => byId.get(id)?.replies != null || byId.get(id)?.score != null).length
-      return {
-        id: t.id,
-        name: t.name,
-        summary: t.summary,
-        idea: t.idea,
-        postIds: t.postIds.filter((id) => byId.has(id)),
-        posts: now.length,
-        before: earlier.length,
-        replies: replies.length > 0 ? replies.reduce((a, b) => a + b, 0) : null,
-        score: scores.length > 0 ? scores.reduce((a, b) => a + b, 0) : null,
-        known,
-        mostAnswered: false,
-        mostPopular: false,
-        growing: now.length >= 2 && now.length > earlier.length,
-        fading: earlier.length >= 2 && earlier.length > now.length
-      }
-    })
+    const periods = { current: new Set(stored.current), before: new Set(stored.before) }
+    const themes = stored.themes.map((t) => countTheme(t, periods, byId))
     themes.sort((a, b) => b.posts - a.posts || (b.replies ?? -1) - (a.replies ?? -1) || a.name.localeCompare(b.name))
-    // "Most answered" and "most popular" compare themes by the numbers of their posts, so they are said only where the numbers are good enough to compare: a theme
-    // counts when the sites showed a number for at least two of its posts and for at least half of them, and there must be two such themes. One post's four comments
-    // under a theme of ten posts is not what that theme draws.
-    const comparable = themes.filter((t) => t.known >= 2 && t.known * 2 >= t.posts)
-    const best = (pick: (t: FeedTheme) => number | null): FeedTheme | undefined =>
-      comparable.length < 2 ? undefined : comparable.reduce<FeedTheme | undefined>((top, t) => ((pick(t) ?? 0) > (top ? (pick(top) ?? 0) : 0) ? t : top), undefined)
-    const answered = best((t) => t.replies)
-    const popular = best((t) => t.score)
-    if (answered) answered.mostAnswered = true
-    if (popular) popular.mostPopular = true
-    const channelOf = new Map<Id, string>()
-    const questions: FeedQuestion[] = stored.questions.flatMap((q) => {
-      const f = byId.get(q.postId)
-      if (!f) return []
-      if (!channelOf.has(f.channelId)) channelOf.set(f.channelId, this.core.repos.channel(f.channelId).target)
-      return [{ postId: f.id, title: f.title, channel: channelOf.get(f.channelId) ?? '', question: q.question }]
-    })
+    markStandouts(themes)
+    const questions = this.questions(stored, byId)
     const compared = stored.before.some((id) => byId.has(id))
     if (!compared) {
       for (const t of themes) {
@@ -391,6 +418,17 @@ export class FeedAnalysis {
       total: stored.total,
       stale
     }
+  }
+
+  /** The open questions whose post is still there, each with the post and its channel. */
+  private questions(stored: StoredAnalysis, byId: ReadonlyMap<Id, Finding>): FeedQuestion[] {
+    const channelOf = new Map<Id, string>()
+    return stored.questions.flatMap((q) => {
+      const f = byId.get(q.postId)
+      if (!f) return []
+      if (!channelOf.has(f.channelId)) channelOf.set(f.channelId, this.core.repos.channel(f.channelId).target)
+      return [{ postId: f.id, title: f.title, channel: channelOf.get(f.channelId) ?? '', question: q.question }]
+    })
   }
 }
 

@@ -1,7 +1,37 @@
 import type { StudioIdea } from '../../../../shared/studio'
-import { formatTime } from '../../ui'
-import { numberParts, resultParts, standingOf } from './series-view'
+import { PostStandingLine } from './PostStandingLine'
+import { numberParts, resultParts } from './series-view'
 import { postsMadeLine } from './studio-view'
+
+type PostVersion = StudioIdea['posts'][number]['versions'][number]
+
+/** One post on one channel: the way to it, its channel and angle, where it stands, and the numbers of its site once it was sent. */
+function PostRow({ title, version, href }: { title: string; version: PostVersion; href: string }) {
+  const numbers = version.numbers ? numberParts(version.numbers) : []
+  return (
+    <li data-testid={`idea-post-row-${version.opportunityId}`}>
+      <a href={href} data-no-i18n={title ? true : undefined} data-testid={`idea-post-${version.opportunityId}`}>
+        {title || 'Untitled post'}
+      </a>
+      {version.channel && (
+        <span className="muted" data-no-i18n>
+          {version.channel}
+        </span>
+      )}
+      {version.angle && (
+        <span className="muted">
+          <span>Angle:</span> <span data-no-i18n>{version.angle}</span>
+        </span>
+      )}
+      <PostStandingLine standing={version} testId={`idea-post-state-${version.opportunityId}`} />
+      {version.state === 'confirmed' && (
+        <span className="studio-idea-results muted" data-testid={`idea-post-numbers-${version.opportunityId}`}>
+          {numbers.length > 0 ? numbers.map((part) => <span key={part}>{part}</span>) : <span>No numbers yet</span>}
+        </span>
+      )}
+    </li>
+  )
+}
 
 /**
  * The posts made from an idea: "N posts made" opens the list. Each line is one post on one channel: where it stands (draft, approved, scheduled,
@@ -23,43 +53,7 @@ export function IdeaPosts({ idea, postHrefOf, defaultOpen = false }: { idea: Pic
         )}
       </summary>
       <ul className="studio-idea-post-list">
-        {idea.posts.flatMap((post) =>
-          post.versions.map((version) => {
-            const standing = standingOf(version)
-            const numbers = version.numbers ? numberParts(version.numbers) : []
-            return (
-              <li key={version.opportunityId} data-testid={`idea-post-row-${version.opportunityId}`}>
-                <a href={postHrefOf(version.opportunityId)} data-no-i18n={post.title ? true : undefined} data-testid={`idea-post-${version.opportunityId}`}>
-                  {post.title || 'Untitled post'}
-                </a>
-                {version.channel && (
-                  <span className="muted" data-no-i18n>
-                    {version.channel}
-                  </span>
-                )}
-                {version.angle && (
-                  <span className="muted">
-                    <span>Angle:</span> <span data-no-i18n>{version.angle}</span>
-                  </span>
-                )}
-                <span data-testid={`idea-post-state-${version.opportunityId}`}>
-                  <span>{standing.label}</span>
-                  {standing.at && (
-                    <>
-                      {' '}
-                      <span data-no-i18n>{formatTime(standing.at)}</span>
-                    </>
-                  )}
-                </span>
-                {version.state === 'confirmed' && (
-                  <span className="studio-idea-results muted" data-testid={`idea-post-numbers-${version.opportunityId}`}>
-                    {numbers.length > 0 ? numbers.map((part) => <span key={part}>{part}</span>) : <span>No numbers yet</span>}
-                  </span>
-                )}
-              </li>
-            )
-          })
-        )}
+        {idea.posts.flatMap((post) => post.versions.map((version) => <PostRow key={version.opportunityId} title={post.title} version={version} href={postHrefOf(version.opportunityId)} />))}
       </ul>
     </details>
   )

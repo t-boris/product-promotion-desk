@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AiTaskState } from '../../shared/types'
 import { call, useAction, useQuery } from './hooks'
+import type { Tone } from './tone'
 import { Badge, Button } from './ui'
 
 /** A finished run stays on screen for a minute (the core keeps it that long); the clock here hides it without waiting for an event. */
@@ -34,18 +35,25 @@ function useActivity(subject?: string): { tasks: AiTaskState[]; now: number } {
   return { tasks, now }
 }
 
+/** How a run looks in each state: the note around it, the tag of its engine, and the state in words. */
+const TASK_LOOK: Record<AiTaskState['status'], { note: string; badge: Tone; state: string }> = {
+  running: { note: 'note', badge: 'info', state: 'working' },
+  done: { note: 'note good', badge: 'good', state: 'finished' },
+  stopped: { note: 'note warn', badge: 'warn', state: 'stopped' },
+  failed: { note: 'note warn', badge: 'warn', state: 'failed' }
+}
+
 function Task({ task, now, onStop, stopping }: { task: AiTaskState; now: number; onStop: () => void; stopping: boolean }) {
   const end = task.finishedAt ? new Date(task.finishedAt).getTime() : now
   const elapsed = clock(end - new Date(task.startedAt).getTime())
-  const tone = task.status === 'running' ? 'note' : task.status === 'done' ? 'note good' : 'note warn'
-  const state = task.status === 'running' ? 'working' : task.status === 'done' ? 'finished' : task.status === 'stopped' ? 'stopped' : 'failed'
+  const look = TASK_LOOK[task.status]
   return (
-    <div className={`${tone} ai-task`} data-testid={`ai-task-${task.id}`}>
+    <div className={`${look.note} ai-task`} data-testid={`ai-task-${task.id}`}>
       <div className="ai-task-head">
         <div>
-          <strong>{task.title}</strong> <Badge tone={task.status === 'running' ? 'info' : task.status === 'done' ? 'good' : 'warn'}>{task.engineLabel}</Badge>{' '}
+          <strong>{task.title}</strong> <Badge tone={look.badge}>{task.engineLabel}</Badge>{' '}
           <span className="muted small" data-testid={`ai-task-time-${task.id}`}>
-            {state} · {elapsed}
+            {look.state} · {elapsed}
           </span>
         </div>
         {task.status === 'running' && (
@@ -80,26 +88,38 @@ export function AiProgressPanel({ subject }: { subject?: string }) {
   )
 }
 
+/** The words of the pill: the first run that is going and how many more there are, or how the latest one ended. */
+function pillLabel(tasks: AiTaskState[], now: number): string {
+  const running = tasks.filter((task) => task.status === 'running')
+  const lead = running[0]
+  if (!lead) return `AI: ${tasks[0].title} ${tasks[0].status === 'done' ? 'finished' : tasks[0].status}`
+  const others = running.length > 1 ? ` (+${running.length - 1})` : ''
+  return `AI working: ${lead.title} · ${clock(now - new Date(lead.startedAt).getTime())}${others}`
+}
+
+/** The colour of the pill's dot once nothing runs. */
+function endedDot(status: AiTaskState['status']): string {
+  if (status === 'done') return 'good'
+  return status === 'failed' ? 'bad' : 'warn'
+}
+
 /** The top bar: one pill "AI working: what · 0:23" while something runs; it opens the same panel from any screen. Nothing when idle. */
 export function AiPill() {
   const { tasks, now } = useActivity()
   const [open, setOpen] = useState(false)
-  const running = tasks.filter((task) => task.status === 'running')
-  const lead = running[0]
+  const working = tasks.some((task) => task.status === 'running')
   useEffect(() => {
     if (tasks.length === 0) setOpen(false)
   }, [tasks.length])
   if (tasks.length === 0) return null
-  const label = lead
-    ? `AI working: ${lead.title} · ${clock(now - new Date(lead.startedAt).getTime())}${running.length > 1 ? ` (+${running.length - 1})` : ''}`
-    : `AI: ${tasks[0].title} ${tasks[0].status === 'done' ? 'finished' : tasks[0].status}`
+  const label = pillLabel(tasks, now)
   return (
     <div className="ai-pill" data-testid="ai-pill">
       {/* A toolbar capsule, never filled (a toolbar has no filled button): the accent label and a progress ring say it is working. */}
-      <Button variant={lead ? 'secondary' : 'ghost'} className="btn-toolbar ai-pill-btn" onClick={() => setOpen(!open)} aria-expanded={open} title={label} data-testid="ai-pill-button">
-        {lead && <span className="ai-ring" aria-hidden="true" />}
+      <Button variant={working ? 'secondary' : 'ghost'} className="btn-toolbar ai-pill-btn" onClick={() => setOpen(!open)} aria-expanded={open} title={label} data-testid="ai-pill-button">
+        {working && <span className="ai-ring" aria-hidden="true" />}
         {/* In a narrow toolbar the words give way to the ring (working) or a coloured dot (finished, failed, stopped), as the automation state does. */}
-        {!lead && <span className={`dot ai-pill-dot ${tasks[0].status === 'done' ? 'good' : tasks[0].status === 'failed' ? 'bad' : 'warn'}`} aria-hidden="true" />}
+        {!working && <span className={`dot ai-pill-dot ${endedDot(tasks[0].status)}`} aria-hidden="true" />}
         <span className="ai-pill-label">{label}</span>
       </Button>
       {open && (

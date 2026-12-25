@@ -18,17 +18,15 @@
 //    edit is still told by the hash of the text as it was read. Nothing sealed as a research read is accepted here at all. Any other thread is
 //    stored exactly as it was read.
 
-import type { Account, Channel, Comment, Id, Opportunity, OpportunityState } from '../../shared/types'
+import type { Account, Channel, Comment, Discussion, Id, Opportunity, OpportunityState } from '../../shared/types'
 import type { RemoteComment, RemoteDiscussion, RemoteInboxItem } from '../ports'
 import type { Core } from '../core'
 import { oneLine } from '../assist/kit'
-import { newId } from '../db/database'
-import { canonicalAddress, refuseResearchRead } from '../research/intake'
-import { researchExcerpt } from '../research/scrub'
-import { commentBodyHash } from './hash'
-import { postHash } from './reply-target'
+import { refuseResearchRead } from '../research/intake'
+import { ResearchThreads, isOurs, ownWordsOnly, type OwnMarks } from './research-threads'
 import type { ReviewFlow } from './review'
 import { OTHER_LOGIN_SPEAKS_REASON, type FlowStore } from './store'
+import { ThreadRows, type CommentPlace, type KeepText } from './thread-rows'
 import { matchedTerm } from './topic-match'
 import { normalizeIdentity } from './util'
 
@@ -73,12 +71,28 @@ export const AI_FOUND_PREFIX = 'AI found it relevant: '
 /** Opportunities that have not been sent and can still be withdrawn when the comment turns out to be our own. */
 const WITHDRAWABLE: OpportunityState[] = ['discovered', 'analyzing', 'needs_user', 'no_reply', 'draft', 'awaiting_approval', 'ready', 'deferred', 'error']
 
+/** What one read of a channel is stored with. */
+interface ReadPass {
+  channel: Channel
+  own: OwnMarks
+  /** Without it our own comments cannot be recognised and nothing is queued. */
+  identityKnown: boolean
+  baseline: boolean
+  now: string
+}
+
 export class Ingestor {
+  private readonly rows: ThreadRows
+  private readonly research: ResearchThreads
+
   constructor(
     private readonly core: Core,
     private readonly store: FlowStore,
     private readonly review: ReviewFlow
-  ) {}
+  ) {
+    this.rows = new ThreadRows(core)
+    this.research = new ResearchThreads(core)
+  }
 
   /** Stores one connector batch atomically. The first batch of a channel becomes its baseline. */
   ingest(channel: Channel, account: Account, discussions: RemoteDiscussion[]): IngestResult {
@@ -103,121 +117,80 @@ export class Ingestor {
   }
 
   /** Every login of the product writes as the product, and so does every confirmed send of it: what they wrote is our own, whichever login wrote it (DEC-010). */
-  private ownMarks(channel: Channel, account: Account): { identities: Set<string>; resultIds: Set<string> } {
+  private ownMarks(channel: Channel, account: Account): OwnMarks {
     const identities = new Set(this.store.productAccounts(channel.productId, account.id).filter((a) => a.id === account.id || a.platform === channel.platform).map((a) => normalizeIdentity(a.identity)))
     identities.delete('')
     return { identities, resultIds: new Set([...this.store.confirmedExternalIds(account.id), ...this.store.productConfirmedExternalIds(channel)]) }
   }
 
-  /**
-   * True when the thread is an owner-linked research question thread for this channel's product.
-   * Linked research threads are routed away from generic full-text ingestion, opportunity creation and automatic replies (REQ-021).
-   */
-  private isLinkedResearchThread(channelId: Id, threadExternalId: string): boolean {
-    return this.core.services.researchEvidence?.isLinkedThread(channelId, threadExternalId) === true
-  }
-
-  /**
-   * What is stored of a text of this thread. A third party's words in a thread of a research study are omitted (DEC-066); our own words, and every text of any other thread, are returned as they are. One lookup per thread.
-   */
-  private keeper(channelId: Id, threadExternalId: string): (text: string, isOwn: boolean) => string {
-    if (!this.core.services.researchEvidence?.guardsThread(channelId, threadExternalId)) return (text) => text
-    return (text, isOwn) => (isOwn ? text : researchExcerpt(text))
-  }
-
-  /** Research sees the same trustworthy identity and explicit deletion markers as the generic reader. */
-  private observeResearch(channel: Channel, remote: RemoteDiscussion, ownIdentities: Set<string>, ownResultIds: Set<string>): boolean {
-    const evidence = this.core.services.researchEvidence
-    const guarded = evidence?.guardsThread(channel.id, remote.externalId) || evidence?.guardsThread(channel.id, remote.url)
-    if (!evidence || !guarded) return false
-    const root = canonicalAddress(remote.url)
-    if (!root) return true
-    if (ownIdentities.has(normalizeIdentity(remote.author)) || ownResultIds.has(remote.externalId)) evidence.observeOwnForProduct(channel.productId, root)
-    for (const comment of remote.comments) {
-      if (ownIdentities.has(normalizeIdentity(comment.author)) || ownResultIds.has(comment.externalId)) {
-        const address = channel.platform === 'reddit' && /^t1_[a-z0-9]+$/.test(comment.externalId)
-          ? `${root}/_/${comment.externalId.slice(3)}` : comment.url
-        evidence.observeOwnForProduct(channel.productId, address)
-      }
-    }
-    for (const id of remote.removedCommentIds ?? []) evidence.observeRemovalForProduct(channel.productId, root, id)
-    return true
+  private readPass(channel: Channel, account: Account, baseline: boolean): ReadPass {
+    return { now: this.store.now(), identityKnown: normalizeIdentity(account.identity) !== '', own: this.ownMarks(channel, account), channel, baseline }
   }
 
   private apply(channel: Channel, account: Account, discussions: RemoteDiscussion[], baseline: boolean, newPosts = true): IngestResult {
-    const now = this.store.now()
-    const identity = normalizeIdentity(account.identity)
-    // Every login of the product writes as the product, so a comment by any of them is our own, not only the
-    // comments of the login this channel uses.
-    const { identities: ownIdentities, resultIds: ownResultIds } = this.ownMarks(channel, account)
+    const pass = this.readPass(channel, account, baseline)
     const result: IngestResult = {
       discussions: 0,
       comments: 0,
       newComments: 0,
       newOpportunities: 0,
       changedComments: 0,
-      identityUnknown: identity === ''
+      identityUnknown: !pass.identityKnown
     }
-
-    for (const remote of discussions) {
-      const guarded = this.observeResearch(channel, remote, ownIdentities, ownResultIds)
-      if (this.isLinkedResearchThread(channel.id, remote.externalId)) continue
-      const keep = guarded ? (text: string, isOwn: boolean): string => isOwn ? text : researchExcerpt(text) : this.keeper(channel.id, remote.externalId)
-      const ownPost = ownIdentities.has(normalizeIdentity(remote.author)) || ownResultIds.has(remote.externalId)
-      const seen = this.upsertDiscussion(channel.id, { ...remote, title: keep(remote.title, ownPost), body: keep(remote.body, ownPost) }, now)
-      const discussionId = seen.id
-      result.discussions++
-      if (seen.created) {
-        // A post first seen after the baseline, by someone else, that names a topic of the channel (never when our own comments cannot be told apart).
-        if (newPosts && !baseline && identity !== '' && !ownIdentities.has(normalizeIdentity(remote.author)) && !ownResultIds.has(remote.externalId) && remote.locked !== true && remote.archived !== true) {
-          if (this.queueNewPost(channel, discussionId, remote)) result.newOpportunities++
-        }
-      } else if (seen.changed) {
-        this.reactToPostChange(discussionId, remote.url)
-      }
-      for (const c of remote.comments) {
-        result.comments++
-        const isOwn = ownIdentities.has(normalizeIdentity(c.author)) || ownResultIds.has(c.externalId) ||
-          (guarded && this.core.services.researchEvidence?.knownOwn(channel.productId, canonicalAddress(c.url) ?? '') === true)
-        const existing = this.store.commentByExternalId(channel.id, c.externalId)
-        if (!existing) {
-          const stored = this.insertComment(channel.id, discussionId, c, baseline, isOwn, now, keep)
-          result.newComments++
-          // Never queue work when we cannot recognise our own comments: a reply chain with ourselves would be possible.
-          if (!baseline && !isOwn && identity !== '' && !this.store.opportunityForComment(stored.id)) {
-            if (!this.store.openReplyOpportunity(channel, stored).blocked) result.newOpportunities++
-          }
-          continue
-        }
-        if (this.updateExisting(existing, c, isOwn, now, keep, guarded)) result.changedComments++
-      }
-    }
+    for (const remote of discussions) this.applyDiscussion(pass, remote, newPosts, result)
     return result
   }
 
-  /** `created`: first time this channel sees the post. `changed`: its title, text or address is not what was stored. */
-  private upsertDiscussion(channelId: Id, d: RemoteDiscussion, now: string): { id: Id; created: boolean; changed: boolean } {
-    const row = this.core.db.prepare('SELECT id, url, title, body FROM discussions WHERE channel_id = ? AND external_id = ?').get(channelId, d.externalId) as
-      | { id: string; url: string; title: string; body: string }
-      | undefined
-    if (row) {
-      this.core.db.prepare('UPDATE discussions SET url = ?, title = ?, author = ?, body = ?, last_seen_at = ? WHERE id = ?').run(d.url, d.title, d.author, d.body, now, row.id)
-      return { id: row.id, created: false, changed: row.url !== d.url || postHash(row) !== postHash(d) }
+  /** Stores one thread as read and queues what is new in it, counting into `result`. `newPosts`: the post itself may be queued too. */
+  private applyDiscussion(pass: ReadPass, remote: RemoteDiscussion, newPosts: boolean, result: IngestResult): void {
+    const { channel, own, baseline, now } = pass
+    const guarded = this.research.observe(channel, remote, own)
+    if (this.research.isLinked(channel.id, remote.externalId)) return
+    const keep = guarded ? ownWordsOnly : this.research.keeper(channel.id, remote.externalId)
+    const ownPost = isOurs(own, remote)
+    const seen = this.rows.upsertDiscussion(channel.id, { ...remote, title: keep(remote.title, ownPost), body: keep(remote.body, ownPost) }, now)
+    result.discussions++
+    if (seen.created) {
+      // A post first seen after the baseline, by someone else, that names a topic of the channel (never when our own comments cannot be told apart).
+      if (newPosts && this.mayQueue(pass, ownPost) && this.queueNewPost(channel, seen.id, remote)) result.newOpportunities++
+    } else if (seen.changed) {
+      this.reactToPostChange(seen.id, remote.url)
     }
-    return { id: this.insertDiscussion(channelId, d, now), created: true, changed: false }
+    const place: CommentPlace = { channelId: channel.id, discussionId: seen.id, baseline, now, keep }
+    for (const c of remote.comments) this.applyComment(pass, place, c, guarded, result)
   }
 
-  /** `posted_at` is kept for every discussion that is stored from now on (DEC-040); a row stored before keeps none. */
-  private insertDiscussion(channelId: Id, d: Pick<RemoteDiscussion, 'externalId' | 'url' | 'title' | 'author' | 'body' | 'postedAt'>, now: string): Id {
-    const id = newId()
-    this.core.db
-      .prepare('INSERT INTO discussions (id, channel_id, external_id, url, title, author, body, posted_at, selected, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)')
-      .run(id, channelId, d.externalId, d.url, d.title, d.author, d.body, d.postedAt, now, now)
-    return id
+  private applyComment(pass: ReadPass, place: CommentPlace, c: RemoteComment, guarded: boolean, result: IngestResult): void {
+    const { channel, own } = pass
+    result.comments++
+    const isOwn = isOurs(own, c) || (guarded && this.research.knowsAsOurs(channel.productId, c))
+    const existing = this.store.commentByExternalId(channel.id, c.externalId)
+    if (existing) {
+      // In a thread of a study only what this read tells makes a comment ours; elsewhere a comment once known as ours stays ours.
+      const owned = isOwn || (!guarded && existing.isOwn)
+      const changed = this.rows.updateComment(existing, c, owned, place)
+      this.reactToReread(existing, c, isOwn, changed)
+      if (changed) result.changedComments++
+      return
+    }
+    const stored = this.rows.insertComment(c, isOwn, place)
+    result.newComments++
+    if (this.mayQueue(pass, isOwn) && this.queueReply(channel, stored)) result.newOpportunities++
   }
 
-  /** Queues the reply to a new post when it is about one of the channel's topics or queries. Returns whether a reply opportunity was opened. */
+  /** Never queue work when we cannot recognise our own comments: a reply chain with ourselves would be possible. Nor at the baseline, nor for our own words. */
+  private mayQueue(pass: ReadPass, isOwn: boolean): boolean {
+    return !pass.baseline && !isOwn && pass.identityKnown
+  }
+
+  /** Queues the reply to a comment stored just now. Returns whether a reply opportunity was opened. */
+  private queueReply(channel: Channel, stored: Comment, source?: RemoteInboxItem['kind']): boolean {
+    return !this.store.opportunityForComment(stored.id) && !this.store.openReplyOpportunity(channel, stored, source).blocked
+  }
+
+  /** Queues the reply to a new post that is still open to answers when it is about one of the channel's topics or queries. Returns whether a reply opportunity was opened. */
   private queueNewPost(channel: Channel, discussionId: Id, remote: RemoteDiscussion): boolean {
+    if (remote.locked === true || remote.archived === true) return false
     const term = matchedTerm({ title: remote.title, body: remote.body }, { topics: channel.settings.topics, queries: channel.settings.queries })
     if (term === null || this.store.opportunityForPost(discussionId)) return false
     const post = this.core.repos.discussion(discussionId)
@@ -230,32 +203,20 @@ export class Ingestor {
     if (opp) this.reactToChange(opp, newUrl, POST_EDITED_REASON)
   }
 
-  private insertComment(channelId: Id, discussionId: Id, c: RemoteComment, baseline: boolean, isOwn: boolean, now: string, keep: (text: string, isOwn: boolean) => string): Comment {
-    const id = newId()
-    this.core.db
-      .prepare(
-        `INSERT INTO comments (id, discussion_id, channel_id, external_id, parent_external_id, author, body, url, posted_at, baseline, is_own, hidden, content_hash, first_seen_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(id, discussionId, channelId, c.externalId, c.parentExternalId, c.author, keep(c.body, isOwn), c.url, c.postedAt, baseline ? 1 : 0, isOwn ? 1 : 0, c.hidden ? 1 : 0, commentBodyHash(c.body), now, now)
-    return this.core.repos.comment(id)
+  /** Stores the comments that stand around a post or an inbox item, as baseline: nothing in them is ever queued. One that is stored already is left as it is. */
+  private storeSurroundings(comments: RemoteComment[], own: OwnMarks, place: Omit<CommentPlace, 'baseline'>): void {
+    for (const c of comments) {
+      if (this.store.commentByExternalId(place.channelId, c.externalId)) continue
+      this.rows.insertComment(c, isOurs(own, c), { ...place, baseline: true })
+    }
   }
 
-  /** Updates a rediscovered comment in place. Returns true when its body changed. */
-  private updateExisting(existing: Comment, c: RemoteComment, isOwn: boolean, now: string, keep: (text: string, isOwn: boolean) => string, guarded = false): boolean {
-    const hash = commentBodyHash(c.body)
-    const changed = hash !== existing.contentHash || c.url !== existing.url
-    const owned = isOwn || (!guarded && existing.isOwn)
-    this.core.db
-      // What the platform says of a hidden comment replaces what is kept; a platform that does not say leaves it as it is.
-      .prepare('UPDATE comments SET last_seen_at = ?, body = ?, content_hash = ?, url = ?, is_own = ?, hidden = COALESCE(?, hidden) WHERE id = ?')
-      .run(now, keep(c.body, owned), hash, c.url, owned ? 1 : 0, c.hidden === undefined ? null : c.hidden ? 1 : 0, existing.id)
-
+  /** What a comment read again means for the opportunity it has: withdrawn when it turned out to be ours, back to review when it changed. */
+  private reactToReread(existing: Comment, c: RemoteComment, isOwn: boolean, changed: boolean): void {
     const opp = this.store.opportunityForComment(existing.id)
-    if (!opp) return changed
+    if (!opp) return
     if (!existing.isOwn && isOwn) this.withdrawOwn(opp)
     else if (changed) this.reactToChange(opp, c.url)
-    return changed
   }
 
   /** The comment turned out to be written by our own account (identity learned late): it must not get a reply. */
@@ -306,65 +267,50 @@ export class Ingestor {
   }
 
   private applyInbox(channel: Channel, account: Account, items: RemoteInboxItem[], baseline: boolean, threads: Map<string, RemoteDiscussion>): InboxIngestResult {
-    const now = this.store.now()
-    const identity = normalizeIdentity(account.identity)
-    const { identities: ownIdentities, resultIds: ownResultIds } = this.ownMarks(channel, account)
+    const pass = this.readPass(channel, account, baseline)
     const result: InboxIngestResult = { stored: 0, newOpportunities: 0, relabelled: 0 }
-
-    for (const item of items) {
-      const thread = threads.get(item.discussionExternalId)
-      if (thread) this.observeResearch(channel, thread, ownIdentities, ownResultIds)
-      const evidence = this.core.services.researchEvidence
-      if (evidence?.guardsThread(channel.id, item.discussionExternalId) &&
-          (ownIdentities.has(normalizeIdentity(item.comment.author)) || ownResultIds.has(item.comment.externalId))) {
-        evidence.observeOwnForProduct(channel.productId, item.comment.url)
-      }
-      if (this.isLinkedResearchThread(channel.id, item.discussionExternalId)) continue
-      const c = item.comment
-      const existing = this.store.commentByExternalId(channel.id, c.externalId)
-      if (existing) {
-        // Read again: nothing is stored twice. A comment that the discussion read queued as a plain comment is named for what it is.
-        const opp = existing.isOwn ? null : this.store.opportunityForComment(existing.id)
-        if (opp && opp.kind === 'reply' && opp.source === 'comment') {
-          this.store.updateOpportunity(opp.id, { source: item.kind })
-          result.relabelled++
-        }
-        continue
-      }
-      const isOwn = ownIdentities.has(normalizeIdentity(c.author)) || ownResultIds.has(c.externalId)
-      const keep = this.keeper(channel.id, item.discussionExternalId)
-      const discussionId = this.inboxDiscussion(channel, item, threads.get(item.discussionExternalId), ownIdentities, ownResultIds, now, keep)
-      const stored = this.insertComment(channel.id, discussionId, c, baseline, isOwn, now, keep)
-      result.stored++
-      // Never queue work when we cannot recognise our own comments: a reply chain with ourselves would be possible.
-      if (!baseline && !isOwn && identity !== '' && !this.store.opportunityForComment(stored.id)) {
-        if (!this.store.openReplyOpportunity(channel, stored, item.kind).blocked) result.newOpportunities++
-      }
-    }
+    for (const item of items) this.applyInboxItem(pass, item, threads.get(item.discussionExternalId), result)
     return result
   }
 
+  private applyInboxItem(pass: ReadPass, item: RemoteInboxItem, thread: RemoteDiscussion | undefined, result: InboxIngestResult): void {
+    const { channel, own, baseline, now } = pass
+    const c = item.comment
+    if (thread) this.research.observe(channel, thread, own)
+    this.research.observeInboxComment(channel, item.discussionExternalId, c, own)
+    if (this.research.isLinked(channel.id, item.discussionExternalId)) return
+
+    const existing = this.store.commentByExternalId(channel.id, c.externalId)
+    if (existing) {
+      // Read again: nothing is stored twice.
+      if (this.relabel(existing, item.kind)) result.relabelled++
+      return
+    }
+    const isOwn = isOurs(own, c)
+    const keep = this.research.keeper(channel.id, item.discussionExternalId)
+    const discussionId = this.inboxDiscussion(pass, item, thread, keep)
+    const stored = this.rows.insertComment(c, isOwn, { channelId: channel.id, discussionId, baseline, now, keep })
+    result.stored++
+    if (this.mayQueue(pass, isOwn) && this.queueReply(channel, stored, item.kind)) result.newOpportunities++
+  }
+
+  /** A comment that the discussion read queued as a plain comment is named for what the inbox says it is. Returns whether it was. */
+  private relabel(existing: Comment, kind: RemoteInboxItem['kind']): boolean {
+    const opp = existing.isOwn ? null : this.store.opportunityForComment(existing.id)
+    if (!opp || opp.kind !== 'reply' || opp.source !== 'comment') return false
+    this.store.updateOpportunity(opp.id, { source: kind })
+    return true
+  }
+
   /** The stored discussion of an inbox item: the one already stored, else the thread as read, else a bare one made from what the item says. */
-  private inboxDiscussion(
-    channel: Channel,
-    item: RemoteInboxItem,
-    thread: RemoteDiscussion | undefined,
-    ownIdentities: Set<string>,
-    ownResultIds: Set<string>,
-    now: string,
-    keep: (text: string, isOwn: boolean) => string
-  ): Id {
+  private inboxDiscussion({ channel, own, now }: ReadPass, item: RemoteInboxItem, thread: RemoteDiscussion | undefined, keep: KeepText): Id {
     const known = this.store.discussionByExternalId(channel.id, item.discussionExternalId)
     if (known) return known.id
     // Whose post it is cannot be told from an inbox item alone, so its title is treated as a third party's.
-    if (!thread) return this.insertDiscussion(channel.id, { externalId: item.discussionExternalId, url: item.discussionUrl, title: keep(item.discussionTitle, false), author: '', body: '', postedAt: null }, now)
-    const ownPost = ownIdentities.has(normalizeIdentity(thread.author)) || ownResultIds.has(thread.externalId)
-    const id = this.insertDiscussion(channel.id, { externalId: item.discussionExternalId, url: thread.url || item.discussionUrl, title: keep(thread.title || item.discussionTitle, ownPost), author: thread.author, body: keep(thread.body, ownPost), postedAt: thread.postedAt }, now)
-    for (const other of thread.comments) {
-      if (other.externalId === item.comment.externalId || this.store.commentByExternalId(channel.id, other.externalId)) continue
-      const isOwn = ownIdentities.has(normalizeIdentity(other.author)) || ownResultIds.has(other.externalId)
-      this.insertComment(channel.id, id, other, true, isOwn, now, keep)
-    }
+    if (!thread) return this.rows.insertDiscussion(channel.id, { externalId: item.discussionExternalId, url: item.discussionUrl, title: keep(item.discussionTitle, false), author: '', body: '', postedAt: null }, now)
+    const ownPost = isOurs(own, thread)
+    const id = this.rows.insertDiscussion(channel.id, { externalId: item.discussionExternalId, url: thread.url || item.discussionUrl, title: keep(thread.title || item.discussionTitle, ownPost), author: thread.author, body: keep(thread.body, ownPost), postedAt: thread.postedAt }, now)
+    this.storeSurroundings(thread.comments.filter((other) => other.externalId !== item.comment.externalId), own, { channelId: channel.id, discussionId: id, now, keep })
     return id
   }
 
@@ -375,8 +321,8 @@ export class Ingestor {
    * a whole listing: it reads the logins and the confirmed sends a single time.
    */
   ownPostTest(channel: Channel, account: Account): (post: Pick<RemoteDiscussion, 'author' | 'externalId'>) => boolean {
-    const { identities, resultIds } = this.ownMarks(channel, account)
-    return (post) => identities.has(normalizeIdentity(post.author)) || resultIds.has(post.externalId)
+    const own = this.ownMarks(channel, account)
+    return (post) => isOurs(own, post)
   }
 
   /**
@@ -400,31 +346,34 @@ export class Ingestor {
 
   private applyTriagedPost(channel: Channel, account: Account, post: RemoteDiscussion, relation: string): TriagedPostResult {
     const blocked = (reason: string): TriagedPostResult => ({ opportunity: null, opened: false, blocked: reason })
-    const { identities: ownIdentities, resultIds: ownResultIds } = this.ownMarks(channel, account)
-    this.observeResearch(channel, post, ownIdentities, ownResultIds)
-    if (this.isLinkedResearchThread(channel.id, post.externalId)) return blocked('This thread belongs to a research study; automatic replies are disabled.')
-    if (normalizeIdentity(account.identity) === '') return blocked(IDENTITY_UNKNOWN_REASON)
-    if (ownIdentities.has(normalizeIdentity(post.author)) || ownResultIds.has(post.externalId)) return blocked(OWN_POST_REASON)
-    if (post.locked === true || post.archived === true) return blocked(LOCKED_POST_REASON)
+    const own = this.ownMarks(channel, account)
+    this.research.observe(channel, post, own)
+    const refusal = this.triagedPostRefusal(channel, account, post, own)
+    if (refusal !== null) return blocked(refusal)
 
     // Never our own post here (refused above), so in a study's thread the post and what the AI said of it are a third party's words.
-    const keep = this.keeper(channel.id, post.externalId)
-    let discussion = this.store.discussionByExternalId(channel.id, post.externalId)
-    if (!discussion) {
-      const now = this.store.now()
-      const id = this.insertDiscussion(channel.id, { ...post, title: keep(post.title, false), body: keep(post.body, false) }, now)
-      for (const c of post.comments) {
-        if (this.store.commentByExternalId(channel.id, c.externalId)) continue
-        const isOwn = ownIdentities.has(normalizeIdentity(c.author)) || ownResultIds.has(c.externalId)
-        this.insertComment(channel.id, id, c, true, isOwn, now, keep)
-      }
-      discussion = this.core.repos.discussion(id)
-    }
+    const keep = this.research.keeper(channel.id, post.externalId)
+    const discussion = this.store.discussionByExternalId(channel.id, post.externalId) ?? this.storeTriagedPost(channel, post, own, keep)
 
     const existing = this.store.opportunityForPost(discussion.id)
     if (existing) return existing.state === 'cancelled' ? blocked(existing.reason || POST_SET_ASIDE_REASON) : { opportunity: existing, opened: false, blocked: null }
 
     const opened = this.store.openPostOpportunity(channel, discussion, `${AI_FOUND_PREFIX}${oneLine(keep(relation, false), 200)}`)
     return opened.blocked ? blocked(OTHER_LOGIN_SPEAKS_REASON) : { opportunity: opened.opportunity, opened: true, blocked: null }
+  }
+
+  /** Why this post is never answered, whatever the AI found, in words for the owner; null when it may be. */
+  private triagedPostRefusal(channel: Channel, account: Account, post: RemoteDiscussion, own: OwnMarks): string | null {
+    if (this.research.isLinked(channel.id, post.externalId)) return 'This thread belongs to a research study; automatic replies are disabled.'
+    if (normalizeIdentity(account.identity) === '') return IDENTITY_UNKNOWN_REASON
+    if (isOurs(own, post)) return OWN_POST_REASON
+    return post.locked === true || post.archived === true ? LOCKED_POST_REASON : null
+  }
+
+  private storeTriagedPost(channel: Channel, post: RemoteDiscussion, own: OwnMarks, keep: KeepText): Discussion {
+    const now = this.store.now()
+    const id = this.rows.insertDiscussion(channel.id, { ...post, title: keep(post.title, false), body: keep(post.body, false) }, now)
+    this.storeSurroundings(post.comments, own, { channelId: channel.id, discussionId: id, now, keep })
+    return this.core.repos.discussion(id)
   }
 }

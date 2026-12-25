@@ -8,7 +8,7 @@ export const GRAPH = 'https://graph.facebook.com/v27.0'
 export const REEL_UPLOAD = 'https://rupload.facebook.com/video-upload/v27.0'
 
 /** What Facebook says of a video on its way to being a Reel (`GET /{video-id}?fields=status`): its phases, each with its state and what went wrong. */
-interface GraphPhase {
+export interface GraphPhase {
   status?: string
   publish_status?: string
   error?: { message?: string }
@@ -82,6 +82,18 @@ export interface GraphInsights {
   data?: { name?: string; period?: string; values?: { value?: unknown }[] }[]
 }
 
+/** The object Facebook answered with; null when the answer is anything else (a page of HTML, nothing). */
+function objectIn(text: string): { error?: { message?: unknown; code?: unknown; error_subcode?: unknown } } | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+const numberOr = <T>(value: unknown, otherwise: T): number | T => (typeof value === 'number' ? value : otherwise)
+
 export class GraphApi {
   constructor(
     private readonly http: HttpPort,
@@ -122,19 +134,14 @@ export class GraphApi {
   }
 
   private read<T>(response: { status: number; text: string }): GraphAnswer<T> {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(response.text)
-    } catch {
-      parsed = null
-    }
-    const failure = parsed && typeof parsed === 'object' ? (parsed as { error?: { message?: unknown; code?: unknown; error_subcode?: unknown } }).error : undefined
-    if (response.status >= 200 && response.status < 300 && parsed && typeof parsed === 'object' && !failure) return { ok: true, result: parsed as T }
+    const answer = objectIn(response.text)
+    const failure = answer?.error
+    if (response.status >= 200 && response.status < 300 && answer && !failure) return { ok: true, result: answer as T }
     return {
       ok: false,
       status: response.status,
-      code: typeof failure?.code === 'number' ? failure.code : 0,
-      subcode: typeof failure?.error_subcode === 'number' ? failure.error_subcode : null,
+      code: numberOr(failure?.code, 0),
+      subcode: numberOr(failure?.error_subcode, null),
       message: typeof failure?.message === 'string' ? failure.message.replaceAll(this.token, '[token]') : `HTTP ${response.status}`
     }
   }

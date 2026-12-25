@@ -44,36 +44,41 @@ const clip = (text: string, max: number): string => {
   return one.length > max ? `${one.slice(0, Math.max(0, max - 1)).trimEnd()}…` : one
 }
 
+/** What a call of each tool is called in the record; `target` is what it was made on, in words that are safe to say, or empty. */
+const CALLS = new Map<string, (subject: StepSubject, target: string) => string>([
+  ['browser_snapshot', () => 'looked at the page'],
+  ['browser_navigate', ({ address }) => (address ? `opened ${clip(address, TRACE_ADDRESS_MAX)}` : 'opened an address')],
+  ['browser_click', describeClick],
+  ['browser_select', describeChoice],
+  ['browser_attach', () => 'put the pictures in'],
+  ['browser_flair', (_subject, target) => (target ? `chose the approved flair through ${target}` : 'chose the approved flair')],
+  ['browser_submit', (_subject, target) => (target ? `called browser_submit with ${target}` : 'called browser_submit')],
+  ['browser_scroll', () => 'scrolled'],
+  ['browser_wait_for', () => 'waited'],
+  ['ask_owner', () => 'asked the owner'],
+  ['report_result', ({ status }) => (status === 'done' || status === 'needs_owner' || status === 'failed' ? `reported ${status}` : 'reported')]
+])
+
+function describeClick(subject: StepSubject, target: string): string {
+  if (!target) return 'clicked'
+  return subject.afterPress ? `after the press, declined the site's offer: ${target}` : `clicked ${target}`
+}
+
+function describeChoice(subject: StepSubject, target: string): string {
+  if (!subject.option) return `chose in ${target || 'a list'}`
+  return `chose "${clip(subject.option, TRACE_LABEL_MAX)}"${target ? ` in ${target}` : ''}`
+}
+
+/** What a call was made on: a text box is named by its kind, because its name is what it holds. */
+function targetOf(subject: StepSubject): string {
+  if (subject.textBox) return 'a text box'
+  return subject.label ? `"${clip(subject.label, TRACE_LABEL_MAX)}"` : ''
+}
+
 /** A call of a tool in a few words. */
 export function describeCall(tool: string, subject: StepSubject = {}): string {
-  const target = subject.textBox ? 'a text box' : subject.label ? `"${clip(subject.label, TRACE_LABEL_MAX)}"` : ''
-  switch (tool) {
-    case 'browser_snapshot':
-      return 'looked at the page'
-    case 'browser_navigate':
-      return subject.address ? `opened ${clip(subject.address, TRACE_ADDRESS_MAX)}` : 'opened an address'
-    case 'browser_click':
-      if (subject.afterPress && target) return `after the press, declined the site's offer: ${target}`
-      return target ? `clicked ${target}` : 'clicked'
-    case 'browser_select':
-      return subject.option ? `chose "${clip(subject.option, TRACE_LABEL_MAX)}"${target ? ` in ${target}` : ''}` : `chose in ${target || 'a list'}`
-    case 'browser_attach':
-      return 'put the pictures in'
-    case 'browser_flair':
-      return target ? `chose the approved flair through ${target}` : 'chose the approved flair'
-    case 'browser_submit':
-      return target ? `called browser_submit with ${target}` : 'called browser_submit'
-    case 'browser_scroll':
-      return 'scrolled'
-    case 'browser_wait_for':
-      return 'waited'
-    case 'ask_owner':
-      return 'asked the owner'
-    case 'report_result':
-      return subject.status === 'done' || subject.status === 'needs_owner' || subject.status === 'failed' ? `reported ${subject.status}` : 'reported'
-    default:
-      return `called ${clip(tool, TRACE_LABEL_MAX)}`
-  }
+  const describe = CALLS.get(tool)
+  return describe ? describe(subject, targetOf(subject)) : `called ${clip(tool, TRACE_LABEL_MAX)}`
 }
 
 /** The first sentence of what the application answered, cut before any words of a page. */

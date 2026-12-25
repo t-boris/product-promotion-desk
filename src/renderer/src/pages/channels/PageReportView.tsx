@@ -1,4 +1,4 @@
-import type { PageReport } from '../../../../shared/types'
+import type { PageReport, PageRequestNote } from '../../../../shared/types'
 import { ViewableImage } from '../../pictures/ViewableImage'
 import { drawnPicture } from '../../pictures/picture-viewer'
 
@@ -14,7 +14,6 @@ export function PageReportView({ report, testId }: { report: PageReport | null; 
       </p>
     )
   }
-  const refused = (status: number | null, error: string | null): boolean => error !== null || (status !== null && status >= 400)
   return (
     <div className="stack well page-report" data-testid={testId}>
       <div>
@@ -32,21 +31,7 @@ export function PageReportView({ report, testId }: { report: PageReport | null; 
           </ul>
         )}
       </div>
-      <div className="small" data-testid={`${testId}-requests`}>
-        <strong>What the page sent</strong>
-        {report.requests.length === 0 ? (
-          <span className="muted"> nothing worth noting.</span>
-        ) : (
-          <ul className="plain-lines">
-            {report.requests.map((request, index) => (
-              <li key={index} className={refused(request.status, request.error) ? 'bad' : undefined}>
-                {request.method} {request.target} → {request.error ?? request.status}
-                {request.count > 1 ? ` ×${request.count}` : ''}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <PageRequests requests={report.requests} testId={`${testId}-requests`} />
       {report.consoleErrors.length > 0 && (
         <div className="small" data-testid={`${testId}-console`}>
           <strong>Errors in the page’s console</strong>
@@ -59,6 +44,29 @@ export function PageReportView({ report, testId }: { report: PageReport | null; 
       )}
       {report.screenshot ? <ViewableImage className="page-shot" src={report.screenshot} alt={`Screenshot of ${report.address}`} picture={drawnPicture(report.screenshot, `Screenshot of ${report.address}`, `Screenshot of ${report.address}`)} data-testid={`${testId}-shot`} /> : <span className="muted small">The page could not be captured.</span>}
       {report.savedAs && <span className="muted small">Saved as {report.savedAs}</span>}
+    </div>
+  )
+}
+
+const refused = (request: PageRequestNote): boolean => request.error !== null || (request.status !== null && request.status >= 400)
+
+/** The requests the page made, each with what the site answered; the refused ones stand out. */
+function PageRequests({ requests, testId }: { requests: PageRequestNote[]; testId: string }) {
+  return (
+    <div className="small" data-testid={testId}>
+      <strong>What the page sent</strong>
+      {requests.length === 0 ? (
+        <span className="muted"> nothing worth noting.</span>
+      ) : (
+        <ul className="plain-lines">
+          {requests.map((request, index) => (
+            <li key={index} className={refused(request) ? 'bad' : undefined}>
+              {request.method} {request.target} → {request.error ?? request.status}
+              {request.count > 1 ? ` ×${request.count}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

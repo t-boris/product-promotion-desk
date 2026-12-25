@@ -87,15 +87,22 @@ export const DEFAULT_CARD: QuickCard = { style: 'bold', colour: 'indigo', shape:
 
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value)
 
+const recordOf = (value: unknown): Record<string, unknown> | null => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null)
+
+/** The look of a card as it may be stored: a known style, colour and shape; anything else is refused (null). */
+function parseCardLook({ style, colour, shape }: Record<string, unknown>): Pick<QuickCard, 'style' | 'colour' | 'shape'> | null {
+  return oneOf(CARD_STYLES, style) && oneOf(CARD_COLOURS, colour) && oneOf(CARD_SHAPES, shape) ? { style, colour, shape } : null
+}
+
 /** The card parameters as they may be stored: a known style, colour and shape and a headline of a sane length; anything else is refused (null). */
 export function parseQuickCard(value: unknown): QuickCard | null {
-  if (typeof value !== 'object' || value === null) return null
-  const v = value as Record<string, unknown>
-  if (!oneOf(CARD_STYLES, v.style) || !oneOf(CARD_COLOURS, v.colour) || !oneOf(CARD_SHAPES, v.shape)) return null
+  const v = recordOf(value)
+  const look = v && parseCardLook(v)
+  if (!look) return null
   if (typeof v.headline !== 'string' || typeof v.headlineEdited !== 'boolean') return null
   const headline = v.headline.replace(/\s+/g, ' ').trim()
   if (characterCount(headline) > CARD_HEADLINE_MAX) return null
-  const card: QuickCard = { style: v.style, colour: v.colour, shape: v.shape, headline, headlineEdited: v.headlineEdited }
+  const card: QuickCard = { ...look, headline, headlineEdited: v.headlineEdited }
   if (v.slides === undefined || v.slides === null) return card
   const slides = parseSlides(v.slides)
   return slides ? { ...card, slides } : null
@@ -103,16 +110,22 @@ export function parseQuickCard(value: unknown): QuickCard | null {
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
+/** One slide as it may be stored: with a headline, within what a slide shows; anything else is refused (null). */
+function parseSlide(value: unknown): CardSlide | null {
+  const raw = recordOf(value)
+  if (!raw || typeof raw.headline !== 'string' || typeof raw.text !== 'string') return null
+  const slide = { headline: oneLine(raw.headline), text: oneLine(raw.text) }
+  const fits = slide.headline !== '' && characterCount(slide.headline) <= SLIDE_HEADLINE_MAX && characterCount(slide.text) <= SLIDE_TEXT_MAX
+  return fits ? slide : null
+}
+
 /** The slides of a carousel as they may be stored: two to ten, each with a headline, each within what a slide shows; anything else is refused (null). */
 export function parseSlides(value: unknown): CardSlide[] | null {
   if (!Array.isArray(value) || value.length < CAROUSEL_MIN_SLIDES || value.length > CAROUSEL_MAX_SLIDES) return null
   const slides: CardSlide[] = []
   for (const item of value) {
-    if (typeof item !== 'object' || item === null) return null
-    const raw = item as Record<string, unknown>
-    if (typeof raw.headline !== 'string' || typeof raw.text !== 'string') return null
-    const slide = { headline: oneLine(raw.headline), text: oneLine(raw.text) }
-    if (slide.headline === '' || characterCount(slide.headline) > SLIDE_HEADLINE_MAX || characterCount(slide.text) > SLIDE_TEXT_MAX) return null
+    const slide = parseSlide(item)
+    if (!slide) return null
     slides.push(slide)
   }
   return slides

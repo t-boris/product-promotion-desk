@@ -147,14 +147,24 @@
   }
 
   var picked = 0;
+  // [state, index of the letter or null for every letter, words, tone]; the first line that fits is used.
+  var LETTER_STATUS = [
+    ['mailed', null, 'Отправлено', ''],
+    ['letters-tone', null, 'Проверить снова', 'warn'],
+    ['letters-address', null, 'Нет почтового адреса', 'bad'],
+    ['letters-blocked', 2, 'Есть ошибки', 'bad'],
+    ['letters-missing', 0, 'Нет отказа', 'bad'],
+    ['letters-stopped', 4, 'Не писать', 'bad'],
+    ['letters-confirm-skip', 0, 'Нет отказа', 'bad'],
+    ['letters-confirm-skip', 4, 'Не писать', 'bad'],
+    ['letters-conflict', 0, 'Изменено в Gmail', 'warn'],
+    ['letters-conflict', null, 'Черновик совпадает', '']
+  ];
   function letterStatus(index, state) {
-    if (state === 'mailed') return ['Отправлено', ''];
-    if (state === 'letters-tone') return ['Проверить снова', 'warn'];
-    if (state === 'letters-address') return ['Нет почтового адреса', 'bad'];
-    if (state === 'letters-blocked' && index === 2) return ['Есть ошибки', 'bad'];
-    if ((state === 'letters-missing' || state === 'letters-confirm-skip') && index === 0) return ['Нет отказа', 'bad'];
-    if ((state === 'letters-stopped' || state === 'letters-confirm-skip') && index === 4) return ['Не писать', 'bad'];
-    if (state === 'letters-conflict') return index === 0 ? ['Изменено в Gmail', 'warn'] : ['Черновик совпадает', ''];
+    for (var i = 0; i < LETTER_STATUS.length; i++) {
+      var line = LETTER_STATUS[i];
+      if (line[0] === state && (line[1] === null || line[1] === index)) return [line[2], line[3]];
+    }
     return ['Согласовано', ''];
   }
   function showLetters(state) {
@@ -191,6 +201,45 @@
     document.body.classList.toggle('tone', state === 'letters-tone');
   }
 
+  // States without a tab of their own: tab -> the state it also stands for.
+  var ALSO_UNDER = { 'result-trial': 'result-moved', 'offer-site': 'offer-address', 'inbox': 'inbox-notice' };
+  // States of the result that do not belong to its first tab.
+  var RESULT_ASIDE = ['result-trial', 'result-moved', 'result-money'];
+  function isTabOn(target, state, key) {
+    if (target === 'result' && key === 'result') return RESULT_ASIDE.indexOf(state) === -1;
+    return target === state || ALSO_UNDER[target] === state;
+  }
+  function markTabs(state, key) {
+    all('[data-t]').forEach(function (node) { node.classList.toggle('active', node.getAttribute('data-t') === key); });
+    all('[data-x]').forEach(function (node) {
+      var on = isTabOn(node.getAttribute('data-x'), state, key);
+      node.classList.toggle(node.classList.contains('segmented-option') ? 'on' : 'active', on);
+    });
+  }
+  function markMenu(state, key) {
+    var area = state === 'research' ? 'research' : key === 'inbox' ? 'inbox' : 'companies';
+    all('[data-n]').forEach(function (node) { node.classList.toggle('active', node.getAttribute('data-n') === area); });
+  }
+
+  // Step of the import each of its states belongs to.
+  var IMPORT_STEPS = { 'import-connect': 1, 'import-params': 2, 'import-search': 2, 'import-none': 2, 'import-matches': 3, 'import-ambiguous': 3, 'import-done': 4, 'import-repeat': 4 };
+  function markImportSteps(state) {
+    all('[data-step]').forEach(function (node) {
+      var step = Number(node.getAttribute('data-step'));
+      node.className = step === IMPORT_STEPS[state] ? 'cur' : step < IMPORT_STEPS[state] ? 'done' : '';
+    });
+  }
+
+  // The reviewer's own bar: the screens, the states of the open one, and the note about the state.
+  function fillSwitcher(found) {
+    var screens = el('pv-screens'), states = el('pv-states');
+    screens.textContent = '';
+    states.textContent = '';
+    SCREENS.forEach(function (screen) { screens.appendChild(link(screen.s[0][0], screen.t, screen === found.screen)); });
+    found.screen.s.forEach(function (item) { states.appendChild(link(item[0], item[1], item === found.state)); });
+    el('pv-note').textContent = found.state[2];
+  }
+
   function show() {
     var state = window.location.hash.slice(1) || 'list';
     var found = find(state);
@@ -198,36 +247,14 @@
     var key = found.screen.k;
 
     all('[data-s]').forEach(function (node) { node.hidden = !visible(node.getAttribute('data-s'), state); });
-    all('[data-t]').forEach(function (node) { node.classList.toggle('active', node.getAttribute('data-t') === key); });
-    all('[data-x]').forEach(function (node) {
-      var target = node.getAttribute('data-x');
-      var on = target === state;
-      if (target === 'result' && key === 'result') on = state !== 'result-trial' && state !== 'result-moved' && state !== 'result-money';
-      if (target === 'result-trial' && state === 'result-moved') on = true;
-      if (target === 'offer-site' && state === 'offer-address') on = true;
-      if (target === 'inbox' && state === 'inbox-notice') on = true;
-      node.classList.toggle(node.classList.contains('segmented-option') ? 'on' : 'active', on);
-    });
-    all('[data-n]').forEach(function (node) {
-      var area = state === 'research' ? 'research' : key === 'inbox' ? 'inbox' : 'companies';
-      node.classList.toggle('active', node.getAttribute('data-n') === area);
-    });
-
-    var steps = { 'import-connect': 1, 'import-params': 2, 'import-search': 2, 'import-none': 2, 'import-matches': 3, 'import-ambiguous': 3, 'import-done': 4, 'import-repeat': 4 };
-    all('[data-step]').forEach(function (node) {
-      var step = Number(node.getAttribute('data-step'));
-      node.className = step === steps[state] ? 'cur' : step < steps[state] ? 'done' : '';
-    });
+    markTabs(state, key);
+    markMenu(state, key);
+    markImportSteps(state);
 
     if (ONE_LETTER[state] !== undefined) picked = ONE_LETTER[state];
     showLetters(state);
 
-    var screens = el('pv-screens'), states = el('pv-states');
-    screens.textContent = '';
-    states.textContent = '';
-    SCREENS.forEach(function (screen) { screens.appendChild(link(screen.s[0][0], screen.t, screen === found.screen)); });
-    found.screen.s.forEach(function (item) { states.appendChild(link(item[0], item[1], item === found.state)); });
-    el('pv-note').textContent = found.state[2];
+    fillSwitcher(found);
     el('switcher-pop').hidden = true;
     el('switcher').setAttribute('aria-expanded', 'false');
     document.querySelector('.content').scrollTop = 0;

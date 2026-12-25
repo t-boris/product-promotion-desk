@@ -40,22 +40,22 @@ function niceNumber(range: number, roundIt: boolean): number {
   return nice * 10 ** exponent
 }
 
+/** A flat series still needs an axis: one step either side (or 0..1 for zero), but not below an axis anchored at zero. */
+function aroundFlat(value: number, includeZero = false): [number, number] {
+  const pad = value === 0 ? 1 : Math.abs(value) * 0.1
+  return [includeZero && value >= 0 ? value : value - pad, value + pad]
+}
+
 /**
  * Round axis ticks that cover [min, max], about `count` of them. Counts are whole numbers, so a step is never below 1 when
  * `whole` is set. `includeZero` anchors the axis at zero (columns always do; a line may not).
  */
 export function niceTicks(min: number, max: number, count = 4, options: { includeZero?: boolean; whole?: boolean } = {}): number[] {
-  let lo = options.includeZero ? Math.min(0, min) : min
-  let hi = options.includeZero ? Math.max(0, max) : max
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [0, 1]
-  if (hi === lo) {
-    // A flat series still needs an axis: one step either side (or 0..1 for zero).
-    const pad = lo === 0 ? 1 : Math.abs(lo) * 0.1
-    lo -= options.includeZero && lo >= 0 ? 0 : pad
-    hi += pad
-  }
-  let step = niceNumber(niceNumber(hi - lo, false) / Math.max(count - 1, 1), true)
-  if (options.whole && step < 1) step = 1
+  const [low, high] = options.includeZero ? [Math.min(0, min), Math.max(0, max)] : [min, max]
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return [0, 1]
+  const [lo, hi] = high === low ? aroundFlat(low, options.includeZero) : [low, high]
+  const nice = niceNumber(niceNumber(hi - lo, false) / Math.max(count - 1, 1), true)
+  const step = options.whole ? Math.max(nice, 1) : nice
   const first = Math.floor(lo / step) * step
   const last = Math.ceil(hi / step) * step
   const ticks: number[] = []

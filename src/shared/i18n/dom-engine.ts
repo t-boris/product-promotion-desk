@@ -87,15 +87,17 @@ function isInsideOptOut(node: DomNodeLike): boolean {
   return false
 }
 
-/**
- * Distributes a translated multi-slot string back across the original text-node slots,
- * keeping verbatim dynamic slots (numbers, handles, dates, paths) in their own DOM text nodes
- * whenever they appear in order inside `translated`. Falls back to placing all text in slot 0.
- */
-export function distributeAcrossSlots(sources: readonly string[], translated: string): string[] {
-  if (sources.length <= 1) return [translated]
+/** A source slot whose text stands unchanged in the translated string, and where it stands there. */
+interface SlotAnchor {
+  slot: number
+  start: number
+  end: number
+  text: string
+}
 
-  const anchors: { slot: number; start: number; end: number; text: string }[] = []
+/** Finds, in order, the slots whose text the translation kept verbatim. */
+function findAnchors(sources: readonly string[], translated: string): SlotAnchor[] {
+  const anchors: SlotAnchor[] = []
   let cursor = 0
   for (let i = 0; i < sources.length; i++) {
     const src = sources[i]
@@ -108,47 +110,91 @@ export function distributeAcrossSlots(sources: readonly string[], translated: st
     anchors.push({ slot: i, start: idx, end: idx + src.length, text: src })
     cursor = idx + src.length
   }
+  return anchors
+}
 
+/** Puts the anchors into their own slots and the text between them into the slots between; null when some text has no slot to go to. */
+function fillAroundAnchors(slotCount: number, anchors: readonly SlotAnchor[], translated: string): string[] | null {
+  const out = new Array<string>(slotCount).fill('')
+  let nextSlot = 0
+  let prevEnd = 0
+
+  for (const anchor of anchors) {
+    const gapText = translated.slice(prevEnd, anchor.start)
+    if (gapText.length > 0) {
+      if (nextSlot >= anchor.slot) return null
+      out[nextSlot] = gapText
+    }
+    out[anchor.slot] = anchor.text
+    nextSlot = anchor.slot + 1
+    prevEnd = anchor.end
+  }
+
+  const tailText = translated.slice(prevEnd)
+  if (tailText.length > 0) {
+    if (nextSlot >= slotCount) return null
+    out[nextSlot] = tailText
+  }
+  return out
+}
+
+/**
+ * Distributes a translated multi-slot string back across the original text-node slots,
+ * keeping verbatim dynamic slots (numbers, handles, dates, paths) in their own DOM text nodes
+ * whenever they appear in order inside `translated`. Falls back to placing all text in slot 0.
+ */
+export function distributeAcrossSlots(sources: readonly string[], translated: string): string[] {
+  if (sources.length <= 1) return [translated]
+
+  const anchors = findAnchors(sources, translated)
   if (anchors.length > 0) {
-    const out = new Array<string>(sources.length).fill('')
-    let valid = true
-    let prevSlot = -1
-    let prevEnd = 0
-
-    for (const anchor of anchors) {
-      const gapText = translated.slice(prevEnd, anchor.start)
-      if (gapText.length > 0) {
-        const targetSlot = prevSlot + 1
-        if (targetSlot < anchor.slot) {
-          out[targetSlot] = gapText
-        } else {
-          valid = false
-          break
-        }
-      }
-      out[anchor.slot] = anchor.text
-      prevSlot = anchor.slot
-      prevEnd = anchor.end
-    }
-
-    if (valid) {
-      const tailText = translated.slice(prevEnd)
-      if (tailText.length > 0) {
-        const targetSlot = prevSlot + 1
-        if (targetSlot < sources.length) {
-          out[targetSlot] = tailText
-        } else {
-          valid = false
-        }
-      }
-    }
-
-    if (valid && out.join('') === translated) return out
+    const out = fillAroundAnchors(sources.length, anchors, translated)
+    if (out && out.join('') === translated) return out
   }
 
   const fallback = new Array<string>(sources.length).fill('')
   fallback[0] = translated
   return fallback
+}
+
+/** What a batch of mutations asks to be translated again. Sets, because one batch often names the same node several times. */
+interface MutationWork {
+  readonly mutatedTextNodes: Set<DomNodeLike>
+  readonly parentsToReconcile: Set<DomElementLike>
+  readonly elementsToWalk: Set<DomElementLike>
+  readonly attrUpdates: { el: DomElementLike; attr: TranslatableAttr }[]
+}
+
+function collectTextChange(node: DomNodeLike, work: MutationWork): void {
+  if (!isText(node)) return
+  work.mutatedTextNodes.add(node)
+  if (node.parentElement) work.parentsToReconcile.add(node.parentElement)
+}
+
+function collectChildChange(target: DomNodeLike, addedNodes: ArrayLike<DomNodeLike> | undefined, work: MutationWork): void {
+  if (isElement(target)) work.parentsToReconcile.add(target)
+  if (!addedNodes) return
+  for (let i = 0; i < addedNodes.length; i++) {
+    const added = addedNodes[i]
+    if (isElement(added)) work.elementsToWalk.add(added)
+    else if (isText(added) && added.parentElement) work.parentsToReconcile.add(added.parentElement)
+  }
+}
+
+function collectAttrChange(target: DomNodeLike, name: string | null | undefined, work: MutationWork): void {
+  if (!isElement(target)) return
+  const attr = TRANSLATABLE_ATTRIBUTES.find((known) => known === name)
+  if (attr) work.attrUpdates.push({ el: target, attr })
+}
+
+function collectMutationWork(mutations: readonly DomMutationLike[]): MutationWork {
+  const work: MutationWork = { mutatedTextNodes: new Set(), parentsToReconcile: new Set(), elementsToWalk: new Set(), attrUpdates: [] }
+  for (const m of mutations) {
+    if (m.type === 'characterData') collectTextChange(m.target, work)
+    else if (m.type === 'childList') collectChildChange(m.target, m.addedNodes, work)
+    else if (m.type === 'attributes') collectAttrChange(m.target, m.attributeName, work)
+  }
+  return work
 }
 
 export class DomTranslationSession {
@@ -171,48 +217,24 @@ export class DomTranslationSession {
     for (let i = 0; i < children.length; i++) {
       const child = children[i]
       if (isText(child)) {
-        const rec = this.textRecords.get(child)
-        if (rec) {
-          if ((child.nodeValue ?? '') === rec.rendered) {
-            child.nodeValue = rec.source
-          }
-          this.textRecords.delete(child)
-        }
+        this.restoreText(child)
       } else if (isElement(child)) {
         this.restoreSubtree(child)
       }
     }
   }
 
+  private restoreText(node: DomNodeLike): void {
+    const rec = this.textRecords.get(node)
+    if (!rec) return
+    if ((node.nodeValue ?? '') === rec.rendered) node.nodeValue = rec.source
+    this.textRecords.delete(node)
+  }
+
   /** Processes a batch of MutationObserver records while active in a non-English language. */
   applyMutations(mutations: readonly DomMutationLike[], lang: UiLanguage): void {
     if (lang === 'en') return
-
-    const mutatedTextNodes = new Set<DomNodeLike>()
-    const parentsToReconcile = new Set<DomElementLike>()
-    const elementsToWalk = new Set<DomElementLike>()
-    const attrUpdates: { el: DomElementLike; attr: TranslatableAttr }[] = []
-
-    for (const m of mutations) {
-      if (m.type === 'characterData' && isText(m.target)) {
-        mutatedTextNodes.add(m.target)
-        if (m.target.parentElement) parentsToReconcile.add(m.target.parentElement)
-      } else if (m.type === 'childList') {
-        if (isElement(m.target)) parentsToReconcile.add(m.target)
-        if (m.addedNodes) {
-          for (let i = 0; i < m.addedNodes.length; i++) {
-            const added = m.addedNodes[i]
-            if (isElement(added)) elementsToWalk.add(added)
-            else if (isText(added) && added.parentElement) parentsToReconcile.add(added.parentElement)
-          }
-        }
-      } else if (m.type === 'attributes' && isElement(m.target) && m.attributeName) {
-        const attr = m.attributeName as TranslatableAttr
-        if ((TRANSLATABLE_ATTRIBUTES as readonly string[]).includes(attr)) {
-          attrUpdates.push({ el: m.target, attr })
-        }
-      }
-    }
+    const { mutatedTextNodes, parentsToReconcile, elementsToWalk, attrUpdates } = collectMutationWork(mutations)
 
     for (const { el, attr } of attrUpdates) {
       if (!isInsideOptOut(el)) this.translateAttr(el, attr, lang, true)
@@ -251,24 +273,31 @@ export class DomTranslationSession {
   private translateAttr(el: DomElementLike, attr: TranslatableAttr, lang: UiLanguage, forcedExternal: boolean): void {
     const raw = el.getAttribute(attr)
     if (raw === null) {
-      const map = this.attrRecords.get(el)
-      if (map) delete map[attr]
+      this.forgetAttr(el, attr)
       return
     }
 
-    const map = this.attrRecords.get(el)
-    const rec = map?.[attr]
+    const rec = this.attrRecords.get(el)?.[attr]
     const source = !forcedExternal && rec && raw === rec.rendered ? rec.source : raw
     const translated = translateText(source, lang)
-
-    if (translated !== source) {
-      if (raw !== translated) el.setAttribute(attr, translated)
-      const targetMap = map ?? {}
-      targetMap[attr] = { source, rendered: translated }
-      if (!map) this.attrRecords.set(el, targetMap)
-    } else if (rec && map) {
-      delete map[attr]
+    if (translated === source) {
+      this.forgetAttr(el, attr)
+      return
     }
+
+    if (raw !== translated) el.setAttribute(attr, translated)
+    this.rememberAttr(el, attr, { source, rendered: translated })
+  }
+
+  private rememberAttr(el: DomElementLike, attr: TranslatableAttr, record: AttrRecord): void {
+    const map = this.attrRecords.get(el)
+    if (map) map[attr] = record
+    else this.attrRecords.set(el, { [attr]: record })
+  }
+
+  private forgetAttr(el: DomElementLike, attr: TranslatableAttr): void {
+    const map = this.attrRecords.get(el)
+    if (map) delete map[attr]
   }
 
   private restoreElementAttrs(el: DomElementLike): void {
@@ -307,24 +336,12 @@ export class DomTranslationSession {
   }
 
   private translateRun(run: readonly DomNodeLike[], lang: UiLanguage, mutatedNodes: ReadonlySet<DomNodeLike>): void {
-    const sources = run.map((node) => {
-      const current = node.nodeValue ?? ''
-      if (mutatedNodes.has(node)) return current
-      const rec = this.textRecords.get(node)
-      if (rec && current === rec.rendered) return rec.source
-      return current
-    })
+    const sources = run.map((node) => this.sourceOf(node, mutatedNodes))
 
     if (run.length === 1) {
-      const node = run[0]
-      const source = sources[0]
-      const translated = translateText(source, lang)
-      if (translated !== source) {
-        if ((node.nodeValue ?? '') !== translated) node.nodeValue = translated
-        this.textRecords.set(node, { source, rendered: translated })
-      } else {
-        this.textRecords.delete(node)
-      }
+      const translated = translateText(sources[0], lang)
+      if (translated !== sources[0]) this.renderText(run[0], sources[0], translated)
+      else this.textRecords.delete(run[0])
       return
     }
 
@@ -332,32 +349,39 @@ export class DomTranslationSession {
     const joinedTranslated = translateText(joined, lang)
     if (joinedTranslated !== joined) {
       const parts = distributeAcrossSlots(sources, joinedTranslated)
-      for (let i = 0; i < run.length; i++) {
-        const node = run[i]
-        const nextVal = parts[i]
-        if ((node.nodeValue ?? '') !== nextVal) node.nodeValue = nextVal
-        this.textRecords.set(node, { source: sources[i], rendered: nextVal })
-      }
+      run.forEach((node, i) => this.renderText(node, sources[i], parts[i]))
       return
     }
 
     // Combined run didn't match as a single template: translate any individual UI nodes in the run.
-    for (let i = 0; i < run.length; i++) {
-      const node = run[i]
-      const source = sources[i]
-      const translated = translateText(source, lang)
-      if (translated !== source) {
-        if ((node.nodeValue ?? '') !== translated) node.nodeValue = translated
-        this.textRecords.set(node, { source, rendered: translated })
-      } else {
-        // If previously merged into another node (e.g., node was cleared), restore its own source now.
-        const rec = this.textRecords.get(node)
-        if (rec && (node.nodeValue ?? '') === rec.rendered && rec.rendered !== source) {
-          node.nodeValue = source
-        }
-        this.textRecords.delete(node)
-      }
+    run.forEach((node, i) => this.translateNodeOfRun(node, sources[i], lang))
+  }
+
+  /** The English text of a node: what the page wrote, unless the node still shows the translation this session put there. */
+  private sourceOf(node: DomNodeLike, mutatedNodes: ReadonlySet<DomNodeLike>): string {
+    const current = node.nodeValue ?? ''
+    if (mutatedNodes.has(node)) return current
+    const rec = this.textRecords.get(node)
+    return rec && current === rec.rendered ? rec.source : current
+  }
+
+  private renderText(node: DomNodeLike, source: string, rendered: string): void {
+    if ((node.nodeValue ?? '') !== rendered) node.nodeValue = rendered
+    this.textRecords.set(node, { source, rendered })
+  }
+
+  private translateNodeOfRun(node: DomNodeLike, source: string, lang: UiLanguage): void {
+    const translated = translateText(source, lang)
+    if (translated !== source) {
+      this.renderText(node, source, translated)
+      return
     }
+    // If previously merged into another node (e.g., node was cleared), restore its own source now.
+    const rec = this.textRecords.get(node)
+    if (rec && (node.nodeValue ?? '') === rec.rendered && rec.rendered !== source) {
+      node.nodeValue = source
+    }
+    this.textRecords.delete(node)
   }
 }
 

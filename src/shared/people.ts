@@ -209,13 +209,15 @@ const PROFILE_PAGE: Record<string, { on: (host: string) => boolean; name: RegExp
   pinterest: { on: (host) => /(^|\.)pinterest\.[a-z.]{2,6}$/.test(host), name: /^[A-Za-z0-9_]{3,30}$/ }
 }
 
-/**
- * Who an address of a profile stands for, from the address alone: "https://www.instagram.com/moon.reader/" is "moon.reader". Null when the address
- * is not the page of one person on that platform (a post, a search, a community, a page of another site). The people the AI reads off a list are
- * named by this and never by what the AI typed. Facebook gives the name in the address, or the number of `profile.php?id=`: a key for the person,
- * not what the site shows (it shows a name). A site that is not listed gives the last part of the path.
- */
-export function handleFromProfileUrl(platform: string, address: string): string | null {
+/** An address of a page taken apart: its host in small letters and the parts of its path. */
+interface PageAddress {
+  url: URL
+  host: string
+  parts: string[]
+}
+
+/** Null when the text is not an address of a web page. */
+function pageAddress(address: string): PageAddress | null {
   let url: URL
   try {
     url = new URL(address.trim())
@@ -223,30 +225,57 @@ export function handleFromProfileUrl(platform: string, address: string): string 
     return null
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
-  const host = url.hostname.toLowerCase()
-  const parts = url.pathname.split('/').filter((part) => part !== '')
-  const first = parts[0] ?? ''
-  if (platform === 'reddit') {
-    if (!hostIs(host, 'reddit.com') || parts.length !== 2 || !/^(?:user|u)$/i.test(first)) return null
-    return /^[A-Za-z0-9_-]{2,30}$/.test(parts[1] as string) ? (parts[1] as string) : null
+  return { url, host: url.hostname.toLowerCase(), parts: url.pathname.split('/').filter((part) => part !== '') }
+}
+
+const isPerson = (name: string): boolean => !NOT_A_PERSON.has(name.toLowerCase())
+
+/** "/user/name" or "/u/name". */
+function redditName({ host, parts }: PageAddress): string | null {
+  if (!hostIs(host, 'reddit.com') || parts.length !== 2 || !/^(?:user|u)$/i.test(parts[0])) return null
+  return /^[A-Za-z0-9_-]{2,30}$/.test(parts[1]) ? parts[1] : null
+}
+
+/** "/@name". */
+function threadsName({ host, parts }: PageAddress): string | null {
+  if (!hostIs(host, 'threads.net', 'threads.com') || parts.length !== 1) return null
+  return /^@[A-Za-z0-9._]{1,30}$/.test(parts[0]) ? parts[0].slice(1) : null
+}
+
+/** "/name", or the number of "/profile.php?id=". */
+function facebookName({ url, host, parts }: PageAddress): string | null {
+  if (!hostIs(host, 'facebook.com', 'fb.com') || parts.length !== 1) return null
+  const [name] = parts
+  if (name.toLowerCase() === 'profile.php') {
+    const id = url.searchParams.get('id') ?? ''
+    return /^\d{5,25}$/.test(id) ? id : null
   }
-  if (platform === 'threads') {
-    if (!hostIs(host, 'threads.net', 'threads.com') || parts.length !== 1) return null
-    return /^@[A-Za-z0-9._]{1,30}$/.test(first) ? first.slice(1) : null
-  }
-  if (platform === 'facebook') {
-    if (!hostIs(host, 'facebook.com', 'fb.com')) return null
-    if (parts.length === 1 && first.toLowerCase() === 'profile.php') {
-      const id = url.searchParams.get('id') ?? ''
-      return /^\d{5,25}$/.test(id) ? id : null
-    }
-    return parts.length === 1 && /^[A-Za-z0-9.-]{2,80}$/.test(first) && !NOT_A_PERSON.has(first.toLowerCase()) && !/\.php$/i.test(first) ? first : null
-  }
+  return /^[A-Za-z0-9.-]{2,80}$/.test(name) && isPerson(name) && !/\.php$/i.test(name) ? name : null
+}
+
+/** A site the application has no rule for: the last part of the path, when it reads as a name. */
+function lastPartName({ parts }: PageAddress): string | null {
+  if (parts.length === 0 || parts.length > 3) return null
+  const last = parts[parts.length - 1].replace(/^@/, '')
+  return /^[\p{L}\p{N}._-]{2,60}$/u.test(last) && isPerson(last) ? last : null
+}
+
+/**
+ * Who an address of a profile stands for, from the address alone: "https://www.instagram.com/moon.reader/" is "moon.reader". Null when the address
+ * is not the page of one person on that platform (a post, a search, a community, a page of another site). The people the AI reads off a list are
+ * named by this and never by what the AI typed. Facebook gives the name in the address, or the number of `profile.php?id=`: a key for the person,
+ * not what the site shows (it shows a name). A site that is not listed gives the last part of the path.
+ */
+export function handleFromProfileUrl(platform: string, address: string): string | null {
+  const page = pageAddress(address)
+  if (!page) return null
+  if (platform === 'reddit') return redditName(page)
+  if (platform === 'threads') return threadsName(page)
+  if (platform === 'facebook') return facebookName(page)
   const rule = PROFILE_PAGE[platform]
-  if (rule) return rule.on(host) && parts.length === 1 && rule.name.test(first) && !NOT_A_PERSON.has(first.toLowerCase()) ? first : null
-  // A site the application has no rule for: the last part of the path, when it reads as a name.
-  const last = (parts.at(-1) ?? '').replace(/^@/, '')
-  return parts.length > 0 && parts.length <= 3 && /^[\p{L}\p{N}._-]{2,60}$/u.test(last) && !NOT_A_PERSON.has(last.toLowerCase()) ? last : null
+  if (!rule) return lastPartName(page)
+  const { host, parts } = page
+  return rule.on(host) && parts.length === 1 && rule.name.test(parts[0]) && isPerson(parts[0]) ? parts[0] : null
 }
 
 const NOBODY = new Set(['', '[deleted]', '[removed]', 'deleted', 'removed', 'anonymous', 'unknown', 'someone', 'somebody', 'channel'])

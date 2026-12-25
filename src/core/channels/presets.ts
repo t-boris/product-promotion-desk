@@ -281,6 +281,14 @@ export function expandHandle(preset: PlatformPreset, input: string): string {
  */
 const NOT_HANDLES = new Set(['explore', 'home', 'search', 'marketplace', 'ideas', 'reels', 'reel', 'stories', 'direct', 'accounts', 'settings', 'notifications', 'messages', 'watch', 'groups', 'pages', 'hashtag', 'login', 'signup', 'about', 'help', 'share', 'events', 'friends', 'compose', 'i', 'k', 'a', 'z'])
 
+/** The handle a page name stands for ("@yourbrand"), or null when the name is a page of the platform itself. */
+function handleFromName(preset: PlatformPreset, name: string): string | null {
+  // A page such as profile.php?id=1 is a script, not a name, and "explore" is a page of the platform: they stay named by their address.
+  if (NOT_HANDLES.has(name.toLowerCase().replace(/^@/, ''))) return null
+  if (preset.numberedPages && /^\d{8,}$/.test(name)) return null
+  return /^@?[A-Za-z0-9_.]{1,60}$/.test(name) && !/\.php$/i.test(name) ? `@${name.replace(/^@/, '')}` : null
+}
+
 /**
  * The handle an address of the platform stands for, written the way an owner writes it ("@yourbrand"), or null when the address is not the page
  * of one handle on this platform (a group, a search, the home page). Only a single name after the platform's own host counts.
@@ -296,11 +304,7 @@ export function handleOf(preset: PlatformPreset, url: string): string | null {
     if (!hostMatches(page.hostname, preset.hosts) || page.protocol !== base.protocol) return null
     const prefix = base.pathname
     if (!page.pathname.startsWith(prefix)) return null
-    const name = page.pathname.slice(prefix.length).replace(/\/+$/, '')
-    // A page such as profile.php?id=1 is a script, not a name, and "explore" is a page of the platform: they stay named by their address.
-    if (NOT_HANDLES.has(name.toLowerCase().replace(/^@/, ''))) return null
-    if (preset.numberedPages && /^\d{8,}$/.test(name)) return null
-    return /^@?[A-Za-z0-9_.]{1,60}$/.test(name) && !/\.php$/i.test(name) ? `@${name.replace(/^@/, '')}` : null
+    return handleFromName(preset, page.pathname.slice(prefix.length).replace(/\/+$/, ''))
   } catch {
     return null
   }

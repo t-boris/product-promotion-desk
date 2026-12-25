@@ -2,7 +2,7 @@
 // cycle are only a baseline and never trigger replies, unless the owner selects their discussion.
 
 import { ApiError } from '../../shared/api'
-import type { Discussion, Id } from '../../shared/types'
+import type { Channel, Discussion, Id } from '../../shared/types'
 import type { Core } from '../core'
 import { mapComment, mapDiscussion } from '../repos'
 import type { FlowStore } from './store'
@@ -13,6 +13,27 @@ type Row = Record<string, unknown>
 export function listDiscussions(core: Core, channelId: Id): Discussion[] {
   const rows = core.db.prepare('SELECT * FROM discussions WHERE channel_id = ? ORDER BY last_seen_at DESC, first_seen_at DESC, rowid DESC LIMIT 300').all(channelId) as Row[]
   return rows.map(mapDiscussion)
+}
+
+/** Opens a reply opportunity for every comment of others that was there at the first look, once per comment. */
+function openBaselineReplies(core: Core, store: FlowStore, channel: Channel, discussionId: Id): void {
+  const comments = core.db.prepare('SELECT * FROM comments WHERE discussion_id = ? AND baseline = 1 AND is_own = 0 ORDER BY COALESCE(posted_at, first_seen_at), rowid').all(discussionId) as Row[]
+  for (const row of comments) {
+    const comment = mapComment(row)
+    if (!store.opportunityForComment(comment.id)) store.openReplyOpportunity(channel, comment)
+  }
+}
+
+/** Withdraws the opportunities of those comments that have no draft yet. */
+function withdrawUntouched(core: Core, discussionId: Id): void {
+  core.db
+    .prepare(
+      `DELETE FROM opportunities
+             WHERE state = 'discovered'
+               AND comment_id IN (SELECT id FROM comments WHERE discussion_id = ? AND baseline = 1)
+               AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.opportunity_id = opportunities.id)`
+    )
+    .run(discussionId)
 }
 
 /**
@@ -32,22 +53,8 @@ export function selectOlder(core: Core, store: FlowStore, channelId: Id, discuss
       if (!row) throw new ApiError('not_found', `Discussion not found in this channel: ${id}`)
       core.db.prepare('UPDATE discussions SET selected = ? WHERE id = ?').run(selected ? 1 : 0, id)
 
-      if (selected) {
-        const comments = core.db.prepare('SELECT * FROM comments WHERE discussion_id = ? AND baseline = 1 AND is_own = 0 ORDER BY COALESCE(posted_at, first_seen_at), rowid').all(id) as Row[]
-        for (const c of comments) {
-          const comment = mapComment(c)
-          if (!store.opportunityForComment(comment.id)) store.openReplyOpportunity(channel, comment)
-        }
-      } else {
-        core.db
-          .prepare(
-            `DELETE FROM opportunities
-             WHERE state = 'discovered'
-               AND comment_id IN (SELECT id FROM comments WHERE discussion_id = ? AND baseline = 1)
-               AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.opportunity_id = opportunities.id)`
-          )
-          .run(id)
-      }
+      if (selected) openBaselineReplies(core, store, channel, id)
+      else withdrawUntouched(core, id)
     }
   })()
   store.notify()

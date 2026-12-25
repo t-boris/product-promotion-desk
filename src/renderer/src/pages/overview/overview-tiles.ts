@@ -55,30 +55,29 @@ export function followersOf(line: TileLine | null | undefined): number | null {
 const byNumber = (a: number | null, b: number | null): number => (a === null ? (b === null ? 0 : 1) : b === null ? -1 : b - a)
 const text = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
 
+const readAt = (channel: OverviewChannel): number | null => (channel.lastSuccessAt ? Date.parse(channel.lastSuccessAt) : null)
+
+type TileLines = ReadonlyMap<Id, TileLine | null>
+
+/** How each order compares two channels; 0 leaves them as they were given. */
+const COMPARE: Record<OverviewSort, (a: OverviewChannel, b: OverviewChannel, lines: TileLines) => number> = {
+  favorites: () => 0,
+  name: (a, b) => text(a.target, b.target),
+  platform: (a, b) => text(platformLabel(a.platform), platformLabel(b.platform)) || text(a.target, b.target),
+  followers: (a, b, lines) => byNumber(followersOf(lines.get(a.channelId)), followersOf(lines.get(b.channelId))),
+  read: (a, b) => byNumber(readAt(a), readAt(b)),
+  sent: (a, b) => b.sent - a.sent
+}
+
 /**
  * The tiles in the chosen order. Starred channels come first in every order; within the starred and within the rest the order is the chosen one,
  * and channels the order cannot tell apart stay as they were given (the existing order of the Overview).
  */
-export function sortTiles(channels: readonly OverviewChannel[], sort: OverviewSort, lines: ReadonlyMap<Id, TileLine | null>): OverviewChannel[] {
-  const compare = (a: OverviewChannel, b: OverviewChannel): number => {
-    switch (sort) {
-      case 'favorites':
-        return 0
-      case 'name':
-        return text(a.target, b.target)
-      case 'platform':
-        return text(platformLabel(a.platform), platformLabel(b.platform)) || text(a.target, b.target)
-      case 'followers':
-        return byNumber(followersOf(lines.get(a.channelId)), followersOf(lines.get(b.channelId)))
-      case 'read':
-        return byNumber(a.lastSuccessAt ? Date.parse(a.lastSuccessAt) : null, b.lastSuccessAt ? Date.parse(b.lastSuccessAt) : null)
-      case 'sent':
-        return b.sent - a.sent
-    }
-  }
+export function sortTiles(channels: readonly OverviewChannel[], sort: OverviewSort, lines: TileLines): OverviewChannel[] {
+  const compare = COMPARE[sort]
   return channels
     .map((channel, index) => ({ channel, index }))
-    .sort((a, b) => Number(b.channel.starred) - Number(a.channel.starred) || compare(a.channel, b.channel) || a.index - b.index)
+    .sort((a, b) => Number(b.channel.starred) - Number(a.channel.starred) || compare(a.channel, b.channel, lines) || a.index - b.index)
     .map((entry) => entry.channel)
 }
 
