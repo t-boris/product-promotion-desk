@@ -96,7 +96,9 @@ function SaidInPosts({ posts }: { posts: AudienceWord['posts'] }) {
 }
 
 function WordRow({ entry, channels }: { entry: AudienceWord; channels: ChannelChoice[] }) {
-  const [channelId, setChannelId] = useState(channels[0]?.id ?? '')
+  const [chosen, setChosen] = useState<string | null>(null)
+  // The channels may arrive after the words: until the owner chooses, the first one stands.
+  const channelId = chosen ?? channels[0]?.id ?? ''
   const [open, setOpen] = useState(false)
   const [remove, removing] = useAction(() => call('words.remove', { id: entry.id }))
   const [prepare, preparing] = useAction(async () => {
@@ -115,7 +117,7 @@ function WordRow({ entry, channels }: { entry: AudienceWord; channels: ChannelCh
         </button>
         {entry.kind !== 'phrase' && channels.length > 0 && (
           <>
-            <select className="input words-channel" value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label="Channel for the post" disabled={preparing.busy}>
+            <select className="input words-channel" value={channelId} onChange={(e) => setChosen(e.target.value)} aria-label="Channel for the post" disabled={preparing.busy}>
               {channels.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.target}
