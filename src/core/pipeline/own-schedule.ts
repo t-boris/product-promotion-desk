@@ -16,7 +16,7 @@ import { newId } from '../db/database'
 import { SendBlockedError, type GateGrant, type SendGate } from './gate'
 import type { ReviewFlow } from './review'
 import { SEND_LOCKED_STATES, type FlowStore } from './store'
-import { errorMessage, type KeyedMutex } from './util'
+import { errorMessage, isGone, type KeyedMutex } from './util'
 
 /** A post is handed over only when its time is at least this much further than the platform's own minimum: the hand-over itself takes time. */
 export const HAND_OVER_MARGIN_MS = 5 * 60_000
@@ -130,8 +130,9 @@ export class OwnSchedule {
     this.deps.core.log.error('send', problem, kept.channelId)
     try {
       if (!SEND_LOCKED_STATES.includes(this.deps.store.requireOpportunity(kept.opportunityId).state)) this.deps.store.updateOpportunity(kept.opportunityId, { reason: problem })
-    } catch {
+    } catch (error) {
       // The item itself was deleted: the log line is what is left.
+      if (!isGone(error)) this.deps.core.log.warn('send', `The problem was not written on the post: ${errorMessage(error)}`, kept.channelId)
     }
     this.deps.store.notify()
   }
@@ -404,8 +405,9 @@ export class OwnSchedule {
         const pair = this.connector(kept.channelId)
         const reading = await pair.connector.readScheduled?.(pair.ctx, kept.externalId)
         if (reading?.state === 'published') url = reading.url
-      } catch {
+      } catch (error) {
         // Published all the same: it is recorded without its address.
+        core.log.warn('send', `The address of a post ${label} published could not be read: ${errorMessage(error)}`, kept.channelId)
       }
       this.recordPublished(kept, url, kept.externalId, `${label} had already published this post as it was approved for ${kept.publishAt}; what was changed after that was not published.`)
       return true
@@ -416,8 +418,9 @@ export class OwnSchedule {
       // The words this file put on the item are no longer true; the owner's own reason (an edit, a deferral) stays.
       const opp = store.requireOpportunity(kept.opportunityId)
       if (opp.reason === keptNote(store.requireChannel(kept.channelId).platform) || opp.reason === said) store.updateOpportunity(kept.opportunityId, { reason: '' })
-    } catch {
+    } catch (error) {
       // Deleted item: nothing to clear.
+      if (!isGone(error)) core.log.warn('send', `The old words on the post were not cleared: ${errorMessage(error)}`, kept.channelId)
     }
     core.log.info('send', `The post ${label} kept for ${kept.publishAt} was taken back: it is no longer what was approved for that time.`, kept.channelId)
     store.notify()

@@ -111,8 +111,8 @@ export class FindingPictures {
     if (this.core.mediaTools) {
       try {
         return { dataUrl: await this.core.mediaTools.thumbnail(path, wanted) }
-      } catch {
-        // falls through to the whole file
+      } catch (error) {
+        this.core.log.info('feed', `No smaller copy of a picture could be made, so the file itself is shown: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     try {

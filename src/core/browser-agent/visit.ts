@@ -11,6 +11,7 @@
 //  - steps are done one after another, and a step is done only when the AI has looked at the page after its last action.
 // There are no tools for keys, scripts or files.
 
+import { noteProblem } from '../../shared/problems'
 import { VISIT_MAX_STEPS } from '../../shared/reel'
 import { fence, oneLine } from '../assist/kit'
 import type { McpTool, McpToolResult } from '../mcp/protocol'
@@ -359,8 +360,9 @@ export class VisitDesk {
           this.setup.at(plainAddress(snapshot.url))
           return await this.withoutSecrets(page, snapshot)
         }
-      } catch {
+      } catch (error) {
         // The page is being replaced: look again.
+        noteProblem('visit', 'A look at the page failed and is repeated', error)
       }
       await this.host.sleep(LOOK_AGAIN_MS)
     }
@@ -391,12 +393,7 @@ export class VisitDesk {
 
   /** Of a page of another site, only its host is said: nothing it shows is for the AI. */
   private elsewhere(snapshot: PageSnapshot): string {
-    let host = 'another site'
-    try {
-      host = new URL(snapshot.url).host || host
-    } catch {
-      // Not an address: the words above say enough.
-    }
+    const host = (URL.canParse(snapshot.url) && new URL(snapshot.url).host) || 'another site'
     return `The window is on ${host}, which is not the site of this visit (${this.setup.site.host}), so what it shows is not read to you and nothing can be pressed there. If the site sent you there to sign in, call visit_sign_in; otherwise go back with browser_navigate.`
   }
 

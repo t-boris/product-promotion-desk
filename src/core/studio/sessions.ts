@@ -10,6 +10,7 @@
 //  - A dropped angle stays as a row, like a rejected idea: its title tells the AI what the owner does not want.
 //  - One angle at a time is chosen for the post. Choosing keeps it; dropping it clears the choice.
 
+import { jsonOrUndefined } from '../../shared/problems'
 import { ApiError } from '../../shared/api'
 import {
   ANGLE_FORMATS,
@@ -65,37 +66,19 @@ function parseAngleScores(json: unknown): {
   scores: IdeaScores
   fit: PlatformFit[]
 } {
+  const value = jsonOrUndefined(typeof json === 'string' ? json : '{}')
+  const read = isRecord(value) ? value : {}
   const scores = {} as IdeaScores
-  for (const key of IDEA_SCORE_KEYS) scores[key] = { value: 5, reason: '' }
-  let fit: PlatformFit[] = []
-  try {
-    const value: unknown = JSON.parse(typeof json === 'string' ? json : '{}')
-    if (isRecord(value)) {
-      for (const key of IDEA_SCORE_KEYS) {
-        const entry = value[key]
-        if (isRecord(entry) && typeof entry.value === 'number')
-          scores[key] = {
-            value: entry.value,
-            reason: typeof entry.reason === 'string' ? entry.reason : ''
-          }
-      }
-      if (Array.isArray(value.fit)) {
-        fit = (value.fit as unknown[]).flatMap((entry) =>
-          isRecord(entry) && typeof entry.platform === 'string' && typeof entry.value === 'number'
-            ? [
-                {
-                  platform: entry.platform,
-                  value: entry.value,
-                  reason: typeof entry.reason === 'string' ? entry.reason : ''
-                }
-              ]
-            : []
-        )
-      }
-    }
-  } catch {
-    // The plain middles stand.
+  for (const key of IDEA_SCORE_KEYS) {
+    const entry = read[key]
+    const judged = isRecord(entry) && typeof entry.value === 'number'
+    scores[key] = judged ? { value: entry.value as number, reason: typeof entry.reason === 'string' ? entry.reason : '' } : { value: 5, reason: '' }
   }
+  const fit = (Array.isArray(read.fit) ? (read.fit as unknown[]) : []).flatMap((entry): PlatformFit[] =>
+    isRecord(entry) && typeof entry.platform === 'string' && typeof entry.value === 'number'
+      ? [{ platform: entry.platform, value: entry.value, reason: typeof entry.reason === 'string' ? entry.reason : '' }]
+      : []
+  )
   return { scores, fit }
 }
 

@@ -6,6 +6,7 @@
 // how a mouse press, a key or a file reaches the page, so that is all a driver has to say. The host check, the vocabulary of the steps and
 // their wording are in one place.
 
+import { noteProblem } from '../shared/problems'
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { PageStep, PageStepResult } from '../core/ports'
@@ -81,12 +82,9 @@ function wrongHost(host: string): PageStepResult {
 }
 
 export async function runPageStep(driver: StepDriver, step: PageStep, hosts: string[], alive?: () => void): Promise<PageStepResult> {
-  let host = ''
-  try {
-    host = new URL(driver.currentUrl()).hostname.toLowerCase()
-  } catch {
-    // No page yet.
-  }
+  const address = driver.currentUrl()
+  // No page yet: no host.
+  const host = URL.canParse(address) ? new URL(address).hostname.toLowerCase() : ''
   if (!hosts.some((domain) => host === domain || host.endsWith(`.${domain}`))) return wrongHost(host)
 
   if (step.do === 'key') {
@@ -171,8 +169,9 @@ export async function runPageStep(driver: StepDriver, step: PageStep, hosts: str
             await settle()
             return { status: 'done', detail: `Typed into ${step.ref} with keystrokes.` }
           }
-        } catch {
-          // Fall through to script fallback if the debugger cannot attach or keystroke dispatch fails.
+        } catch (error) {
+          // The debugger cannot attach or a keystroke was not taken: the script below types instead.
+          noteProblem('browser', 'Typing with keystrokes failed, so a script types', error)
         }
       }
     }

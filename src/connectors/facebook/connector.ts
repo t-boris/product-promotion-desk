@@ -1,3 +1,4 @@
+import { noteProblem } from '../../shared/problems'
 import { keyPlaceMismatch } from '../../shared/key-place'
 import type { Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
 import { isVideoMime } from '../../shared/types'
@@ -517,8 +518,9 @@ export class FacebookPageConnector implements Connector {
       const made = await api.get<{ permalink_url?: string }>(id, { fields: 'permalink_url' })
       // Facebook writes the address of a video from the site's root.
       if (made.ok && made.result.permalink_url) return made.result.permalink_url.startsWith('/') ? `https://www.facebook.com${made.result.permalink_url}` : made.result.permalink_url
-    } catch {
+    } catch (error) {
       // Published all the same: the address by id opens it.
+      noteProblem('facebook', 'The address of a published post could not be read', error)
     }
     return `https://www.facebook.com/${id}`
   }
@@ -585,8 +587,9 @@ export class FacebookPageConnector implements Connector {
       try {
         const made = await this.findPublished(ctx, attempt)
         if (made) return { status: 'confirmed', url: made.url, externalId: made.externalId }
-      } catch {
+      } catch (error) {
         // A look that failed is followed by the next one: the video is with Facebook either way.
+        noteProblem('facebook', 'A look at the video failed and is repeated', error)
       }
     }
     return { status: 'unknown', error: 'Facebook took the video, and the post is not on the Page yet: it publishes a video once it has processed it. The application looks for it again; you can also look at the Page and say whether it is there.' }
@@ -656,8 +659,9 @@ export class FacebookPageConnector implements Connector {
           await this.coverOfReel(api, videoId, cover)
           return located({ status: 'confirmed', url: await this.addressOf(api, videoId), externalId: externalIdOf(videoId) }, location)
         }
-      } catch {
+      } catch (error) {
         // A look that failed is followed by the next one: the video is with Facebook either way.
+        noteProblem('facebook', 'A look at the video failed and is repeated', error)
       }
     }
     return located(
@@ -674,8 +678,9 @@ export class FacebookPageConnector implements Connector {
     if (!cover) return
     try {
       await api.post(`${videoId}/thumbnails`, { source: { path: cover.path, name: cover.name, mime: cover.mime }, is_preferred: 'true' })
-    } catch {
+    } catch (error) {
       // The Reel is published; without the picture Facebook keeps the frame it chose itself.
+      noteProblem('facebook', 'The Reel was published without the chosen cover', error)
     }
   }
 

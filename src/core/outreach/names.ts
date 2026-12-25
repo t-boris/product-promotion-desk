@@ -41,9 +41,17 @@ export function withoutNames({ companies, people, clients, addresses = [] }: Nam
   }
 }
 
+/** The words of a link; one with a stray percent sign is read as it stands. */
+function decoded(link: string): string {
+  try {
+    return decodeURIComponent(link)
+  } catch {
+    return link
+  }
+}
+
 /** Whether a link itself names a company, a person or an end client: "/profile/acme-studio" tells who it is as the name does. */
 export function linkNames(url: string, clean: (raw: string) => string): boolean {
-  let words = url.replace(/^https?:\/\//i, '')
-  try { words = decodeURIComponent(words) } catch { /* A stray percent sign: the link is read as it stands. */ }
+  const words = decoded(url.replace(/^https?:\/\//i, ''))
   return [words, words.replace(/[^\p{L}\p{N}@.]+/gu, ' ')].some((w) => /\[(?:person|client|address|removed)\]|\bCompany \d+\b/.test(clean(w)))
 }

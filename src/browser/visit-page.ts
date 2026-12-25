@@ -5,6 +5,7 @@
 // is drawn larger than the window is, which only the input has to know (`input`). When the owner looks, the page is shown at the size of the window; it
 // then fills only the corner of the pictures of the recording, and that corner is cut out. Measured on Electron 45, on screens of one and two pixels.
 
+import { noteProblem } from '../shared/problems'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { nativeImage, type WebContents } from 'electron'
 import { ControlledSession } from '../core/browser-session'
@@ -183,8 +184,9 @@ export class ElectronVisitPage implements VisitPage {
     while (!this.closed && !this.surface.contents.isDestroyed()) {
       try {
         this.recorder?.checked(await this.check())
-      } catch {
-        // The page is being closed.
+      } catch (error) {
+        // The page is being closed, or replaced by the next one.
+        if (!this.closed) noteProblem('visit', 'A look for a password field failed and is repeated', error)
       }
       await pause(CHECK_EVERY_MS)
     }

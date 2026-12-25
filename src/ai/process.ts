@@ -2,6 +2,7 @@
 // A timeout, an abort or an output overflow kills the whole process group (the CLI may have spawned helpers),
 // first politely and then forcefully, so a hanging engine can neither block nor crash the application (REQ-005).
 
+import { noteProblem } from '../shared/problems'
 import { spawn, type ChildProcess } from 'node:child_process'
 
 export interface ProcessOptions {
@@ -79,8 +80,9 @@ export function runProcess(options: ProcessOptions): Promise<ProcessResult> {
       } catch {
         try {
           child.kill(sig)
-        } catch {
-          // Already gone.
+        } catch (error) {
+          // Usually already gone.
+          noteProblem('ai', `The signal ${sig} did not reach the engine`, error)
         }
       }
     }

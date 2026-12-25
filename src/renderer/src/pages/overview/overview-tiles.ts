@@ -2,6 +2,7 @@
 // their own pages or only the places they watch, and sorts. Pure, so it is tested from src/main/overview-logic.test.ts. A channel that is
 // hidden here is hidden from the tiles and from nothing else.
 
+import { remember } from '../../remember'
 import { platformLabel } from '../../../../shared/post-format'
 import type { Id, OverviewChannel } from '../../../../shared/types'
 import type { TileLine } from './overview-data'
@@ -120,9 +121,5 @@ export function readOverviewPrefs(storage: PrefsStorage | undefined, productId: 
 
 /** Keeps the choice for this product. Storage that refuses (a full or closed one) loses the choice and nothing else. */
 export function writeOverviewPrefs(storage: PrefsStorage | undefined, productId: Id, prefs: OverviewPrefs): void {
-  try {
-    storage?.setItem(prefsKey(productId), JSON.stringify(prefs))
-  } catch {
-    // The choice still holds for this visit.
-  }
+  remember(() => storage, prefsKey(productId), JSON.stringify(prefs))
 }

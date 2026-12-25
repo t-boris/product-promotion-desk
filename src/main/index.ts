@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { BrowserWindow, Menu, app, clipboard, ipcMain, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage } from 'electron'
+import { setProblemSink } from '../shared/problems'
 import { ApiError, IPC_EVENT, IPC_INVOKE, type ApiEvent, type ApiMethod } from '../shared/api'
 import { APP_NAME } from '../shared/app-name'
 import { createEngines } from '../ai'
@@ -135,6 +136,9 @@ async function start(): Promise<void> {
     scheduleJitter: true,
     echoLogs: !app.isPackaged
   })
+
+  // Failures the code lives through where it has no log of its own.
+  setProblemSink((source, text) => core.log.warn(source, text))
 
   // The same handlers serve Electron IPC and the loopback web mode.
   ipcMain.handle(IPC_INVOKE, async (_event, payload: { method: ApiMethod; args: unknown }) => {

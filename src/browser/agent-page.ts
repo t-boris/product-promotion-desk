@@ -1,6 +1,7 @@
 // The agent's page: raw operations on a WebContents. Authorization and the hand-over to the user are enforced by
 // ControlledSession (src/core/browser-session.ts); this class only performs the page operations.
 
+import { noteProblem } from '../shared/problems'
 import type { WebContents } from 'electron'
 import type { PageStep, PageStepResult } from '../core/ports'
 import { withTimeout } from './poll'
@@ -68,8 +69,9 @@ export class ElectronRawPage extends ScriptedPage {
     if (contents && !contents.isDestroyed() && contents.debugger.isAttached()) {
       try {
         contents.debugger.detach()
-      } catch {
-        // Ignore if already detached while closing.
+      } catch (error) {
+        // Usually already detached while closing.
+        noteProblem('browser', 'The page was not let go of cleanly', error)
       }
     }
     this.surface?.dispose()
@@ -153,8 +155,9 @@ export class ElectronRawPage extends ScriptedPage {
       if (!debuggerApi.isAttached()) debuggerApi.attach('1.3')
       await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
       this.focusEmulated.add(contents)
-    } catch {
-      // Best-effort: if DevTools is already attached or the fake/host does not support Emulation, continue normally.
+    } catch (error) {
+      // The page is worked on all the same: DevTools may be attached to it already.
+      noteProblem('browser', 'The page does not count as the one in front', error)
     }
   }
 

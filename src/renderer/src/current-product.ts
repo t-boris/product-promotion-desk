@@ -2,6 +2,7 @@
 // holds the rules and the small store that keeps the choice, with no React and no DOM types, so they are tested from
 // src/main/renderer-logic.test.ts. The hook that reads the list of products is `product-context.ts`.
 
+import { remember } from './remember'
 import type { Product } from '../../shared/types'
 
 /** The place the choice is kept in browser storage. The old Products page used this key for "the product seen last", so a choice made before the redesign carries over. */
@@ -22,11 +23,7 @@ export function readLastProduct(storage: ProductStorage | undefined): string | n
 }
 
 export function saveLastProduct(storage: ProductStorage | undefined, id: string): void {
-  try {
-    storage?.setItem(LAST_PRODUCT_KEY, id)
-  } catch {
-    // Remembering is a convenience; without it the newest product opens.
-  }
+  remember(() => storage, LAST_PRODUCT_KEY, id)
 }
 
 /** What the owner chose, and a product the app itself just made. */

@@ -516,13 +516,7 @@ export class AccountsService {
       if (account.platform === 'x') return `https://x.com/${handle}`
     }
     const presetLogin = presetFor(account.platform)?.loginUrl
-    if (presetLogin) {
-      try {
-        return `${new URL(presetLogin).origin}/`
-      } catch {
-        // fall through
-      }
-    }
+    if (presetLogin && URL.canParse(presetLogin)) return `${new URL(presetLogin).origin}/`
     return this.defaultUrl(account)
   }
 
@@ -597,8 +591,9 @@ export class AccountsService {
       try {
         const normalized = connector.normalizeTarget(preset ? expandHandle(preset, typed) : typed)
         if (normalized.url && (!preset || addressOnPlatform(preset, normalized.url))) return normalized.url
-      } catch {
+      } catch (error) {
         // Not an address of this platform: the page where channels are found is opened instead.
+        this.core.log.info('accounts', `The page where channels are found is opened instead of the address typed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     const browse = preset?.browseUrl || connector?.channelGuide?.().browseUrl || ''
@@ -676,17 +671,14 @@ export class AccountsService {
 
   /** A request of the account's page failed or was refused: one short line, so a silent refusal by a site shows up in the log. */
   private pageNote(accountId: string, note: string): void {
-    let label = accountId
+    let label: string
     if (accountId.startsWith(MAILBOX_BROWSER_ID_PREFIX)) {
       const mailboxId = accountId.slice(MAILBOX_BROWSER_ID_PREFIX.length)
       const mailbox = this.store.listMailboxes().find((m) => m.id === mailboxId)
       label = mailbox ? `mailbox ${mailbox.address}` : 'mailbox'
     } else {
-      try {
-        label = this.account(accountId).label
-      } catch {
-        // The account is gone; the note still helps.
-      }
+      // The account may be gone; the note still helps.
+      label = this.core.repos.listAccounts().find((a) => a.id === accountId)?.label ?? accountId
     }
     this.core.log.info('accounts', `Page of ${label}: ${note}`)
   }

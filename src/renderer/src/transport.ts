@@ -1,3 +1,4 @@
+import { jsonOrUndefined, noteProblem } from '../../shared/problems'
 import {
   ApiError,
   WEB_TOKEN_HEADER,
@@ -61,11 +62,18 @@ function httpTransport(): Transport {
     if (source) return
     source = new EventSource(`/events?token=${encodeURIComponent(token)}`)
     source.onmessage = (message) => {
-      try {
-        const event = JSON.parse(message.data as string) as ApiEvent
-        for (const h of handlers) h(event)
-      } catch {
-        // Ignore malformed frames.
+      const event = jsonOrUndefined(message.data as string) as ApiEvent | undefined
+      if (event === undefined) {
+        noteProblem('window', 'An event of the core could not be read')
+        return
+      }
+      for (const h of handlers) {
+        try {
+          h(event)
+        } catch (error) {
+          // One part of the screen that fails must not keep the event from the others.
+          noteProblem('window', `A part of the screen failed on the event "${event.type}"`, error)
+        }
       }
     }
   }

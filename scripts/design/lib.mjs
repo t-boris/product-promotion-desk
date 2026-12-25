@@ -15,8 +15,9 @@ export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh =
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
       target = list.find((t) => t.type === 'page' && !t.url.startsWith('devtools'))
-    } catch {
-      // not listening yet
+    } catch (error) {
+      // Not listening yet; the last look says why it never did.
+      if (i === 79) console.warn(`The application did not answer on port ${port}: ${error.message}`)
     }
     if (!target) await sleep(500)
   }
@@ -63,8 +64,8 @@ export async function start({ app, args = [], cwd, dataDir, port = 9333, fresh =
   const stop = () => {
     try {
       ws.close()
-    } catch {
-      // already closed
+    } catch (error) {
+      console.warn(`The connection to the page was not closed cleanly: ${error.message}`)
     }
     child.kill()
   }

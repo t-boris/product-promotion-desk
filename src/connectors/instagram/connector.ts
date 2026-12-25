@@ -1,3 +1,4 @@
+import { noteProblem } from '../../shared/problems'
 import type { PublishingQuota } from '../../shared/api'
 import { keyPlaceMismatch } from '../../shared/key-place'
 import { hasInstagramMediaOptions, instagramMediaFitProblems, normalizeAltText, parseInstagramUserTags } from '../../shared/instagram-media'
@@ -670,8 +671,9 @@ export class InstagramApiConnector implements Connector {
     try {
       const made = await api.get<InstagramMedia>(id, { fields: 'permalink' })
       if (made.ok && made.result.permalink) return made.result.permalink
-    } catch {
+    } catch (error) {
       // Published all the same.
+      noteProblem('instagram', 'The address of a published post could not be read', error)
     }
     return fallback
   }

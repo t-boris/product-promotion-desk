@@ -50,8 +50,9 @@ export async function collectInbox(
     core.log.warn('monitor', why, channel.id)
     try {
       store.noteCapability(channel.id, 'read_inbox', 'needs_check', why)
-    } catch {
+    } catch (noteError) {
       // Recording the reason must not turn a failed inbox read into a failed cycle.
+      core.log.warn('monitor', `The reason was not kept with the channel: ${errorMessage(noteError)}`, channel.id)
     }
     return { newOpportunities: 0, note: 'inbox not read' }
   }

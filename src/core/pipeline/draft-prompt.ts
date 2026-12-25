@@ -2,6 +2,7 @@
 // answer is parsed and checked by hand (DEC-005: no schema library). Whatever it says, the application's own
 // checks and the SendGate decide what may be sent.
 
+import { jsonOrUndefined } from '../../shared/problems'
 import type { ActiveStrategyBrief } from '../../shared/promotion-strategies'
 import { cleanTopicTag, topicTagProblem } from '../../shared/topic-tag'
 import type { CommentCategory, OpportunityDecision } from '../../shared/types'
@@ -84,21 +85,10 @@ function extractJson(text: string): unknown {
   let body = text.trim()
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(body)
   if (fenced) body = fenced[1]
-  try {
-    return JSON.parse(body)
-  } catch {
-    // Some engines add a sentence around the object; take the outermost braces.
-    const start = body.indexOf('{')
-    const end = body.lastIndexOf('}')
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(body.slice(start, end + 1))
-      } catch {
-        // fall through
-      }
-    }
-  }
-  throw new ProposalError('the answer is not valid JSON')
+  // Some engines add a sentence around the object: then the outermost braces are taken.
+  const read = jsonOrUndefined(body) ?? jsonOrUndefined(body.slice(body.indexOf('{'), body.lastIndexOf('}') + 1))
+  if (read === undefined) throw new ProposalError('the answer is not valid JSON')
+  return read
 }
 
 function asObject(value: unknown): Record<string, unknown> {

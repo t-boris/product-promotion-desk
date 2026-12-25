@@ -6,6 +6,7 @@
 //  - After a sleep (large gap between ticks) or a restart, overdue channels are spread out instead of fired at once.
 //  - While automation is paused nothing scheduled starts; explicit user actions do not pass through here.
 
+import { noteProblem } from '../../shared/problems'
 import type { Channel, Id } from '../../shared/types'
 import { WATCH_TIMEOUT_MS } from '../browser-agent/watch'
 import type { Core } from '../core'
@@ -267,8 +268,9 @@ export class Scheduler {
       .catch((error: unknown) => {
         try {
           this.core.log.error('scheduler', `Run bookkeeping for ${channel.target} failed: ${message(error)}`, channel.id)
-        } catch {
-          // Database already closed during shutdown.
+        } catch (logError) {
+          // Database already closed during shutdown: the console is what is left.
+          noteProblem('scheduler', `Run bookkeeping for ${channel.target} failed (${message(error)}), and the log did not take it`, logError)
         }
       })
       .finally(() => {

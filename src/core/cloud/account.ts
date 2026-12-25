@@ -1,6 +1,7 @@
 // The owner's account of the cloud copy on this computer: the session cookie is kept in this Mac's vault (never in the database or a log),
 // and a short-lived token is made from it when a call needs one, kept until shortly before it ends.
 
+import { noteProblem } from '../../shared/problems'
 import { SecretOpenError, type SecretStore } from '../ports'
 import { CloudError, tokenExpiry, type NeonAuth, type TokenSource } from './client'
 import { CLOUD_SECRETS_KEY, CLOUD_SESSION_KEY } from './secrets-copy'
@@ -68,8 +69,9 @@ export class CloudAccount implements TokenSource {
     try {
       const cookie = await this.secrets.get(CLOUD_SESSION_KEY)
       if (cookie) await this.auth.signOut(cookie)
-    } catch {
+    } catch (error) {
       // Offline or unreadable: the session is forgotten here anyway and ends by itself in the cloud.
+      noteProblem('cloud', 'The session was not ended in the cloud', error)
     }
     this.secrets.delete(CLOUD_SESSION_KEY)
     this.secrets.delete(CLOUD_SECRETS_KEY)

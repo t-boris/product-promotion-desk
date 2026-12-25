@@ -24,6 +24,7 @@
 // comment, `created_at` of a comment the AI read). The marks are kept in memory: the application reads everything once at each start, in pieces, so
 // whatever a mark missed (a clock set back, an account added, a post learned to be the owner's own after its comments were passed over) is put right then.
 
+import { noteProblem } from '../../shared/problems'
 import type { InteractionKind } from '../../shared/people'
 import type { Id } from '../../shared/types'
 import type { Core } from '../core'
@@ -140,8 +141,9 @@ export class PeopleSync {
   private failed(productId: Id | null, error: unknown): void {
     try {
       this.core.log.warn('people', `The people could not be filled from what was read${productId ? ` (product ${productId})` : ''}: ${errorMessage(error)}`)
-    } catch {
-      // The log is in the same database: when that is closed there is nowhere to write, and nothing to do.
+    } catch (logError) {
+      // The log is in the same database: when that is closed the console is what is left.
+      noteProblem('people', `The people could not be filled (${errorMessage(error)}), and the log did not take it`, logError)
     }
   }
 

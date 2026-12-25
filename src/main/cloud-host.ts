@@ -1,6 +1,7 @@
 // What the cloud copy needs of this Mac: its name as the owner knows it, and the cloud's addresses (the built-in ones, or a file named by
 // PPD_CLOUD_CONFIG for a test project).
 
+import { noteProblem } from '../shared/problems'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
@@ -13,8 +14,8 @@ export function computerName(): string {
     try {
       const name = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 2_000 }).trim()
       if (name) return name
-    } catch {
-      // Falls back to the network name.
+    } catch (error) {
+      noteProblem('cloud', 'The name of this Mac was not read, so its network name is used', error)
     }
   }
   return hostname().replace(/\.local$/, '') || 'This computer'

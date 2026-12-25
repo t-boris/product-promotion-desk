@@ -1,3 +1,4 @@
+import { jsonOrUndefined, noteProblem } from '../shared/problems'
 import { session as electronSession, type Session, type WebContents } from 'electron'
 import type { Account, PageReport, UiLanguage } from '../shared/types'
 import { ControlledSession } from '../core/browser-session'
@@ -85,32 +86,13 @@ export function describeInstagramPublishRequest(url: string, method: string, upl
   let captionLen: number | null = null
   const trimmed = raw.trim()
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try {
-      captionLen = findCaptionLen(JSON.parse(trimmed))
-    } catch {
-      // Fall through to form/regex parsing below.
-    }
+    captionLen = findCaptionLen(jsonOrUndefined(trimmed))
   }
   if (captionLen === null && trimmed.length > 0) {
-    try {
-      const params = new URLSearchParams(trimmed)
-      friendly = params.get('fb_api_req_friendly_name')
-      const direct = params.get('caption') ?? params.get('caption_text')
-      if (direct !== null) {
-        captionLen = direct.length
-      } else {
-        const vars = params.get('variables')
-        if (vars) {
-          try {
-            captionLen = findCaptionLen(JSON.parse(vars))
-          } catch {
-            // Ignore malformed JSON variables.
-          }
-        }
-      }
-    } catch {
-      // Ignore malformed form bodies.
-    }
+    const params = new URLSearchParams(trimmed)
+    friendly = params.get('fb_api_req_friendly_name')
+    const direct = params.get('caption') ?? params.get('caption_text')
+    captionLen = direct !== null ? direct.length : findCaptionLen(jsonOrUndefined(params.get('variables') ?? ''))
   }
   if (isGraphql && captionLen === null && (!friendly || !/(?:create|publish|configure|share|upload|media)/i.test(friendly))) {
     return null
@@ -444,8 +426,9 @@ export class ElectronBrowserService implements BrowserService, PageObserver {
             const note = describeInstagramPublishRequest(details.url, details.method, details.uploadData)
             const accountId = note ? this.accountIdForPartition(partition) : null
             if (note && accountId) this.onPageNote?.(accountId, note)
-          } catch {
+          } catch (error) {
             // Never block or interfere with network requests.
+            noteProblem('browser', 'A publish request of Instagram could not be described', error)
           }
           callback({})
         }

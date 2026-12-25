@@ -6,6 +6,7 @@
 // link inside a folder that points elsewhere is not followed, and a folder is walked only so far (depth, number of files, size of text) so a huge folder cannot swamp
 // the AI or the screen. What was left out is counted and said, never silent.
 
+import { noteProblem } from '../../shared/problems'
 import { lstatSync, readdirSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative } from 'node:path'
 import { classifyDocument, readDocumentText } from '../passports/documents'
@@ -121,8 +122,9 @@ export function readMaterial(paths: readonly string[], limits: MaterialLimits = 
         // A link inside a folder is not followed: it may point anywhere on the computer.
         const stat: Stats = lstatSync(full)
         if (!stat.isSymbolicLink()) entries.push({ name, full, stat })
-      } catch {
+      } catch (error) {
         // A file that vanished or cannot be read is simply not listed.
+        noteProblem('material', 'A file of the folder could not be read and is not listed', error)
       }
     }
     for (const entry of entries.filter((e) => e.stat.isFile()).sort((a, b) => byName(a.name, b.name))) add(entry.full, relative(root, entry.full), entry.stat.size)

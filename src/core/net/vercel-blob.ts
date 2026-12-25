@@ -3,6 +3,7 @@
 // and deletes them right after a platform fetches the temporary media (`POST https://vercel.com/api/blob/delete`).
 // Security: the BLOB_READ_WRITE_TOKEN stays only in the encrypted keychain vault and is NEVER logged or persisted in SQLite.
 
+import { jsonOrUndefined } from '../../shared/problems'
 import type { HttpFile, HttpPort } from '../ports'
 
 export const VERCEL_BLOB_API_BASE = 'https://vercel.com/api/blob'
@@ -32,15 +33,10 @@ export function vercelBlobTokenProblem(raw: string): string | null {
 }
 
 function vercelRefusalOf(status: number, text: string): string {
-  let code = ''
-  let message = ''
-  try {
-    const parsed = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }
-    if (typeof parsed?.error?.code === 'string') code = parsed.error.code
-    if (typeof parsed?.error?.message === 'string') message = parsed.error.message
-  } catch {
-    // plain text or empty response
-  }
+  // The answer may also be plain text or empty.
+  const said = (jsonOrUndefined(text) as { error?: { code?: unknown; message?: unknown } } | null | undefined)?.error
+  const code = typeof said?.code === 'string' ? said.code : ''
+  const message = typeof said?.message === 'string' ? said.message : ''
   const combined = `${code} ${message}`
   if (/private/i.test(combined) && /public/i.test(combined)) {
     return `This Vercel Blob store is private (${message || code}). Create a Public Blob store in Vercel Storage so Instagram and Threads can fetch temporary post media.`
@@ -110,13 +106,8 @@ export class VercelBlobStore {
     if (answer.status < 200 || answer.status >= 300) {
       throw new Error(`Vercel Blob did not accept the file: ${vercelRefusalOf(answer.status, answer.text)}`)
     }
-    let url = ''
-    try {
-      const parsed = JSON.parse(answer.text) as { url?: unknown }
-      if (typeof parsed?.url === 'string') url = parsed.url.trim()
-    } catch {
-      // handled below
-    }
+    const given = (jsonOrUndefined(answer.text) as { url?: unknown } | null | undefined)?.url
+    const url = typeof given === 'string' ? given.trim() : ''
     if (!/^https:\/\//i.test(url)) {
       throw new Error('Vercel Blob accepted the file but did not return a public HTTPS address.')
     }

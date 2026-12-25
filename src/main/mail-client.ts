@@ -4,6 +4,7 @@
 // mailbox locks are opened read-only so nothing in the owner's mailbox is ever deleted or altered,
 // and only plain-text content is returned (never raw HTML rendered into the app).
 
+import { noteProblem } from '../shared/problems'
 import { ImapFlow } from 'imapflow'
 import { simpleParser, type AddressObject } from 'mailparser'
 import type { ImapConfig, MailPort, RemoteMailBody, RemoteMailHeader } from '../core/ports'
@@ -147,8 +148,9 @@ async function withClient<T>(config: ImapConfig, fn: (client: ImapFlow) => Promi
   } catch (error) {
     try {
       client.close()
-    } catch {
-      // already closed
+    } catch (closeError) {
+      // Usually already closed.
+      noteProblem('mail', 'The connection to the mailbox was not closed cleanly', closeError)
     }
     throw new Error(describeImapError(error, config), { cause: error })
   }
@@ -160,8 +162,9 @@ async function withClient<T>(config: ImapConfig, fn: (client: ImapFlow) => Promi
     await client.logout().catch(() => {
       try {
         client.close()
-      } catch {
-        // already closed
+      } catch (closeError) {
+        // Usually already closed.
+        noteProblem('mail', 'The connection to the mailbox was not closed cleanly', closeError)
       }
     })
   }
@@ -204,8 +207,9 @@ export class ImapMailClient implements MailPort {
               if (!from) from = addressList(parsed.from)[0] ?? ''
               if (!subject && parsed.subject) subject = parsed.subject
               if (!messageId && parsed.messageId) messageId = parsed.messageId
-            } catch {
-              // Envelope metadata is still valid if snippet parsing fails on a truncated 8 KB slice.
+            } catch (error) {
+              // What the envelope says is still valid: only the first 8 KB of the letter are read here, and they may end anywhere.
+              noteProblem('mail', 'The beginning of a letter could not be read', error)
             }
           }
           const received = msg.internalDate instanceof Date ? msg.internalDate : msg.envelope?.date instanceof Date ? msg.envelope.date : new Date()

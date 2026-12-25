@@ -32,8 +32,8 @@ if (builtVersion !== pkg.version) {
 // An explicit quit is how a running instance is stopped; automation resumes only when the new app is launched.
 try {
   execFileSync('osascript', ['-e', `tell application "${pkg.productName}" to quit`], { stdio: 'ignore' })
-} catch {
-  // Not running.
+} catch (error) {
+  console.warn(`${pkg.productName} was not asked to quit: ${error.message}`)
 }
 
 if (existsSync(target)) rmSync(target, { recursive: true, force: true })
@@ -43,8 +43,8 @@ console.log(identity === '-' ? 'Signing ad hoc (set PPD_SIGN_IDENTITY to sign wi
 run('codesign', ['--force', '--deep', '--sign', identity, target])
 try {
   run('xattr', ['-cr', target])
-} catch {
-  // No extended attributes to clear.
+} catch (error) {
+  console.warn(`The extended attributes were not cleared, so macOS may ask before the first start: ${error.message}`)
 }
 
 const installed = bundleVersion(target)

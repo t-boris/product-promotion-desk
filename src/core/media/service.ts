@@ -405,8 +405,8 @@ export class MediaService {
     for (const name of names.filter((n) => n.startsWith('incoming-'))) {
       try {
         if ((await stat(join(folder, name))).mtimeMs < hourAgo) await rm(join(folder, name), { force: true })
-      } catch {
-        // gone already
+      } catch (error) {
+        this.core.log.warn('media', `A file of an unfinished add was not removed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
   }

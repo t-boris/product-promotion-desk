@@ -1,3 +1,4 @@
+import { noteProblem } from '../../shared/problems'
 import type { PublishingQuota } from '../../shared/api'
 import { keyPlaceMismatch } from '../../shared/key-place'
 import type { Capability, CapabilityKey, CapabilityStatus, Channel, MetricReading } from '../../shared/types'
@@ -561,8 +562,9 @@ export class ThreadsApiConnector implements Connector {
     try {
       const made = await api.get<ThreadsMedia>(id, { fields: 'permalink' })
       if (made.ok && made.result.permalink) return made.result.permalink
-    } catch {
+    } catch (error) {
       // Published all the same.
+      noteProblem('threads', 'The address of a published post could not be read', error)
     }
     return this.address(profile)
   }

@@ -7,6 +7,7 @@
 // (downloaded, the application starts again) → holder; elsewhere → (Take over now) → taking; holder → (a request seen, or Leave this
 // computer) → elsewhere; holder → (another computer took it over) → lost.
 
+import { noteProblem } from '../../shared/problems'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ApiError } from '../../shared/api'
@@ -194,8 +195,9 @@ export class DeskService implements DeskGate {
     const before = this.changes()
     try {
       this.core.log[level](SOURCE, message)
-    } catch {
-      // The database may be closing at quit: there is nowhere left to write.
+    } catch (error) {
+      // The database may be closing at quit: the line goes to the console.
+      noteProblem(SOURCE, `${message} (not in the log)`, error)
     }
     this.ownWrites += this.changes() - before
   }
@@ -413,8 +415,9 @@ export class DeskService implements DeskGate {
       if (uploaded.secretsSkipped) this.note('warn', CLOUD_WORDS.secretsNotCopied)
       try {
         await pruneSnapshots(client, this.setup.options.keepSnapshots, uploaded.vaultCopy?.key ?? null)
-      } catch {
+      } catch (error) {
         // The next save prunes.
+        this.note('warn', `Old copies in the cloud were not removed; the next save tries again: ${error instanceof Error ? error.message : String(error)}`)
       }
       this.running = null
       this.progress = null
@@ -475,8 +478,9 @@ export class DeskService implements DeskGate {
       // with an empty database (and without this computer's own settings).
       await this.core.db.backup(join(folder, 'ppd.sqlite'))
       leftBehind = folder
-    } catch {
+    } catch (error) {
       // The database itself stays where it is; only the copy aside is missing.
+      this.note('error', `The copy of this computer's data could not be put aside: ${error instanceof Error ? error.message : String(error)}`)
     }
     const state = this.state()
     this.update({

@@ -8,9 +8,10 @@
 // answer and never call the encryptor. Everything that does ask is asynchronous, because macOS may show a prompt for it and the
 // application must go on answering while that prompt is open.
 
+import { jsonOrUndefined, noteProblem } from '../shared/problems'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { SecretOpenError, type SecretClipboard, type SecretStore } from '../core/ports'
 import type { VaultUnavailable } from '../shared/types'
 
@@ -44,8 +45,9 @@ export class FileVault implements SecretStore {
     let usable = false
     try {
       usable = await this.encryptor.isAsyncEncryptionAvailable()
-    } catch {
+    } catch (error) {
       // A keychain that cannot be asked is the same as one that said no.
+      noteProblem('vault', 'The keychain could not be asked', error)
     }
     // On a Mac there is always a keychain, so "no" means macOS refused the app its item or the keychain is locked; elsewhere there is none.
     this.block = usable ? null : this.platform === 'darwin' ? 'refused' : 'no_keychain'
@@ -58,17 +60,18 @@ export class FileVault implements SecretStore {
 
   private load(): VaultFile {
     if (this.cache) return this.cache
-    let loaded: VaultFile = { version: 1, values: {} }
-    if (existsSync(this.path)) {
-      try {
-        const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as Partial<VaultFile>
-        if (parsed.version === 1 && parsed.values && typeof parsed.values === 'object') loaded = { version: 1, values: { ...parsed.values } }
-      } catch {
-        // An unreadable file is treated as empty; it is replaced by the next save, never read as text anywhere.
-      }
-    }
-    this.cache = loaded
-    return loaded
+    this.cache = existsSync(this.path) ? this.read() : { version: 1, values: {} }
+    return this.cache
+  }
+
+  /** The values of the file. One that is not a vault is put aside before the next save replaces it, and never read as text anywhere. */
+  private read(): VaultFile {
+    const parsed = jsonOrUndefined(readFileSync(this.path, 'utf8')) as Partial<VaultFile> | null | undefined
+    if (parsed?.version === 1 && parsed.values && typeof parsed.values === 'object') return { version: 1, values: { ...parsed.values } }
+    const aside = `${this.path}.unreadable`
+    renameSync(this.path, aside)
+    noteProblem('vault', `The file of saved passwords cannot be read. It was kept as ${basename(aside)}, and the passwords have to be entered again`)
+    return { version: 1, values: {} }
   }
 
   private write(file: VaultFile): void {

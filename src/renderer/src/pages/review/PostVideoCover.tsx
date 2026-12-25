@@ -1,3 +1,4 @@
+import { noteProblem } from '../../../../shared/problems'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Attachment, VideoCover } from '../../../../shared/types'
 import { videoShapeOf } from '../../../../shared/video-shape'
@@ -150,8 +151,9 @@ export function VideoCoverChooser({ productId, mediaId, mime, name, ratio, start
           const frame = { atMs: time, url: frameDataUrl(silent, STRIP_SIDE) }
           if (current) setStrip((before) => [...before, frame])
         }
-      } catch {
+      } catch (error) {
         // The row is a help: without it the slider still chooses any moment.
+        noteProblem('window', 'The row of frames could not be made', error)
       } finally {
         // The unseen player gives the video back, however the row ended.
         silent?.removeAttribute('src')

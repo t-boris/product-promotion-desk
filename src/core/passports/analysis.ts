@@ -129,8 +129,8 @@ export class AnalysisRunner {
     }
     try {
       this.store.setAnalysisStatus(productId, final)
-    } catch {
-      // The product was deleted while the analysis ran.
+    } catch (error) {
+      this.core.log.error('passports', `The state of the analysis was not saved: ${error instanceof Error ? error.message : String(error)}`)
     }
     this.core.events.changed('products', 'passport')
   }
@@ -189,8 +189,9 @@ export class AnalysisRunner {
     try {
       const stage = this.store.saveStage(productId, name, status, detail, outputJson)
       this.core.events.emit({ type: 'analysis', productId, stage })
-    } catch {
-      // The product was deleted while the analysis ran.
+    } catch (error) {
+      // The product may have been deleted while the analysis ran.
+      this.core.log.warn('passports', `The stage "${name}" of the analysis was not saved: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 

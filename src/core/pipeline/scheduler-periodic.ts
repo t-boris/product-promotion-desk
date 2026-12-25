@@ -2,6 +2,7 @@
 // sends, metrics refresh and the daily digest. Every task is guarded so it never overlaps itself and a failure
 // is logged instead of escaping into the tick loop.
 
+import { noteProblem } from '../../shared/problems'
 import type { Core } from '../core'
 import { sendDueDigests } from './attention-digest'
 import type { NotificationSink } from './attention-notify'
@@ -301,8 +302,9 @@ export class PeriodicTasks {
     this.lastLoggedMs.set(name, now)
     try {
       this.core.log.error('scheduler', `Background task "${name}" failed: ${error instanceof Error ? error.message : String(error)}`)
-    } catch {
-      // The database may already be closed during shutdown; there is nowhere left to report to.
+    } catch (logError) {
+      // The database may already be closed during shutdown: the console is what is left.
+      noteProblem('scheduler', `Background task "${name}" failed (${error instanceof Error ? error.message : String(error)}), and the log did not take it`, logError)
     }
   }
 }

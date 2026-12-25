@@ -110,19 +110,11 @@ function checkStopped(stop: AccountCheckStop): MissionResult {
 export function missionHosts(...urls: string[]): string[] {
   const hosts = new Set<string>()
   for (const url of urls) {
-    try {
-      const host = new URL(url).hostname.toLowerCase().replace(/^(?:www|old|new|m|mobile|np)\./, '')
-      if (host) {
-        hosts.add(host)
-        for (const group of HOST_ALIASES) {
-          if (group.includes(host)) {
-            for (const alias of group) hosts.add(alias)
-          }
-        }
-      }
-    } catch {
-      // an address that is not one adds no host
-    }
+    // An address that is not one adds no host.
+    const host = URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/^(?:www|old|new|m|mobile|np)\./, '') : ''
+    if (!host) continue
+    hosts.add(host)
+    for (const alias of HOST_ALIASES.filter((group) => group.includes(host)).flat()) hosts.add(alias)
   }
   return [...hosts]
 }
