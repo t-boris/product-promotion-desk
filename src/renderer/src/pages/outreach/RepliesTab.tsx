@@ -95,17 +95,25 @@ function Reminders({ reminders }: { reminders: MailEvent[] }) {
 
 /** What to do about one company, by what it said (REQ-035). Nothing is done by itself. */
 function Advice({ companyId, list, ended }: { companyId: Id; list: MailEvent[]; ended: boolean }) {
+  const away = list.find((e) => e.kind === 'away' && e.returnAt === null && e.seenAt === null && e.confirmedAt === null)
+  return (
+    <>
+      {ended ? <Note testId="outreach-ended">The company said no, so this attempt is closed. No answer and no reminder is proposed for it.</Note> : <NextStep companyId={companyId} list={list} />}
+      {away && <Hint>The person is away and does not say until when. No reminder comes until you press "Noted" on that message.</Hint>}
+    </>
+  )
+}
+
+/** The next step with a company that has not said no: its task, the example it asks for, the address a letter came back from. */
+function NextStep({ companyId, list }: { companyId: Id; list: MailEvent[] }) {
   const { view } = useDesk()
   const said = (label: HumanLabel): boolean => list.some((e) => e.kind === 'human' && e.labels.includes(label))
-  const away = list.find((e) => e.kind === 'away' && e.returnAt === null && e.seenAt === null && e.confirmedAt === null)
   const bounced = list.some((e) => e.kind === 'bounced')
   return (
     <>
-      {ended && <Note testId="outreach-ended">The company said no, so this attempt is closed. No answer and no reminder is proposed for it.</Note>}
-      {!ended && said('task') && <Note tone="good" testId="outreach-advice-task" actions={<a className="btn" href={outreachHref(view.campaign.id, 'result')}>Write down the task</a>}>They gave a task. Write down the one action the client should be able to do, the expected result and the date of the meeting.</Note>}
-      {!ended && !said('task') && said('example') && <ExampleAdvice />}
-      {!ended && bounced && <Note tone="warn" testId="outreach-advice-address" actions={<a className="btn" href={outreachHref(view.campaign.id, 'companies', companyId)}>Check the address</a>}>A letter came back. Compare the address with its source. The recipient is not changed by itself.</Note>}
-      {away && <Hint>The person is away and does not say until when. No reminder comes until you press "Noted" on that message.</Hint>}
+      {said('task') && <Note tone="good" testId="outreach-advice-task" actions={<a className="btn" href={outreachHref(view.campaign.id, 'result')}>Write down the task</a>}>They gave a task. Write down the one action the client should be able to do, the expected result and the date of the meeting.</Note>}
+      {!said('task') && said('example') && <ExampleAdvice />}
+      {bounced && <Note tone="warn" testId="outreach-advice-address" actions={<a className="btn" href={outreachHref(view.campaign.id, 'companies', companyId)}>Check the address</a>}>A letter came back. Compare the address with its source. The recipient is not changed by itself.</Note>}
     </>
   )
 }

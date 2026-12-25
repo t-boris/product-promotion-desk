@@ -228,8 +228,7 @@ export class ResearchQuestions {
   /** One explicit association per product/thread, with the original question and author snapshot.
    * Search registration alone does not make a source a question thread. */
   async link(ref: StudyRef, version: number, channelId: Id, targetKey: string, url: string): Promise<ResearchQuestionsView> {
-    const study = this.studies.startJob(ref, (current) => current)
-    if (version !== study.version) throw new ApiError('conflict', 'The question or draft changed. Reopen the latest version.')
+    const study = this.startedStudy(ref, version)
     const target = this.choice(study, channelId, targetKey)
     const address = publicAddress(url)
     const externalId = address && redditThread(url, target.target)
@@ -239,23 +238,31 @@ export class ResearchQuestions {
     const channel = this.studies.requireChannel(ref, channelId)
     const reader = this.core.connectorContext(channelId)
     requireReadable(channel, reader)
-    const verified = await this.evidence.checkThread(ref, { channelId, externalId, url: address }, async () => {
-      try {
-        const post = await this.fetchThread(thread, reader)
-        return post && isThatThread(post, thread) ? this.ownership(thread, channel, post) : null
-      } catch (error) {
-        throw new ApiError('invalid_state', authIssueOf(error) === 'login'
-          ? 'Sign in to the selected Reddit account before verifying the thread.'
-          : 'The thread could not be verified. Try again when it is accessible.')
-      }
-    }, (ownership) => {
-      const current = this.studies.startJob(ref, (s) => s)
-      if (current.version !== version) throw new ApiError('conflict', 'The question or draft changed. Reopen the latest version.')
-      this.choice(current, channelId, targetKey)
+    const verified = await this.evidence.checkThread(ref, { channelId, externalId, url: address }, () => this.verifiedOwnership(thread, channel, reader), (ownership) => {
+      this.choice(this.startedStudy(ref, version), channelId, targetKey)
       if (!this.alreadyLinked(thread)) this.saveLink(thread, version, ownership)
     })
     if (!verified) throw new ApiError('invalid_state', 'The thread could not be verified. Try again when it is accessible.')
     return this.touched(ref)
+  }
+
+  /** The study for work that starts now; refused when its question is no longer the one the owner saw. */
+  private startedStudy(ref: StudyRef, version: number): ResearchStudy {
+    const study = this.studies.startJob(ref, (current) => current)
+    if (study.version !== version) throw new ApiError('conflict', 'The question or draft changed. Reopen the latest version.')
+    return study
+  }
+
+  /** Reads the thread and says whose it is; null when what the site shows is not that thread. */
+  private async verifiedOwnership(thread: ThreadToLink, channel: Channel, reader: ReturnType<Core['connectorContext']>): Promise<ThreadOwnership | null> {
+    try {
+      const post = await this.fetchThread(thread, reader)
+      return post && isThatThread(post, thread) ? this.ownership(thread, channel, post) : null
+    } catch (error) {
+      throw new ApiError('invalid_state', authIssueOf(error) === 'login'
+        ? 'Sign in to the selected Reddit account before verifying the thread.'
+        : 'The thread could not be verified. Try again when it is accessible.')
+    }
   }
 
   /** True when the thread is linked with this study and author already; a link with another study or author is refused. */

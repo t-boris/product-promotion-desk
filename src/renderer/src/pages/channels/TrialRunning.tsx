@@ -16,11 +16,13 @@ interface RunningTrialProps {
 /** Whether the owner's own number, which the application cannot see, is typed and is a number a verdict can be given on. */
 const isOwnResult = (text: string): boolean => text.trim() !== '' && Number.isFinite(Number(text)) && Number(text) >= 0
 
+type Verdict = 'keep' | 'stop' | 'extend'
+
 /** The trial that is on, or over and waiting for the verdict: what was expected, how far it is, and the three verdicts. */
 export function TrialRunning({ view, trial, progress }: RunningTrialProps) {
   const [own, setOwn] = useState('')
   const needsOwn = trial.metric === 'own'
-  const [decide, deciding] = useAction((verdict: 'keep' | 'stop' | 'extend') => call('trials.decide', { channelId: view.channelId, verdict, ...(needsOwn && verdict !== 'extend' ? { ownResult: own.trim() === '' ? null : Number(own) } : {}) }))
+  const [decide, deciding] = useAction((verdict: Verdict) => call('trials.decide', { channelId: view.channelId, verdict, ...(needsOwn && verdict !== 'extend' ? { ownResult: own.trim() === '' ? null : Number(own) } : {}) }))
   const ownMissing = needsOwn && !isOwnResult(own)
   return (
     <div className="trial-running" data-testid="trial-running">
@@ -32,19 +34,26 @@ export function TrialRunning({ view, trial, progress }: RunningTrialProps) {
           <input className="input trial-number" type="number" min={0} value={own} onChange={(e) => setOwn(e.target.value)} data-testid="trial-own-result" />
         </Field>
       )}
-      <div className="trial-actions">
-        <Button variant={progress.ended && progress.met !== false ? 'primary' : 'ghost'} onClick={() => void decide('keep')} disabled={deciding.busy || ownMissing} data-testid="trial-keep">
-          Keep the channel
-        </Button>
-        <Button onClick={() => void decide('stop')} disabled={deciding.busy || ownMissing} data-testid="trial-stop">
-          Stop and park it
-        </Button>
-        <Button onClick={() => void decide('extend')} disabled={deciding.busy} data-testid="trial-extend">
-          Extend by {EXTEND_WEEKS} weeks
-        </Button>
-      </div>
+      <VerdictButtons progress={progress} busy={deciding.busy} ownMissing={ownMissing} onVerdict={(verdict) => void decide(verdict)} />
       <Hint>“Stop and park it” pauses the channel: nothing is deleted and nothing more is prepared for it until you resume it.</Hint>
       <ErrorNote error={deciding.error} />
+    </div>
+  )
+}
+
+/** The three verdicts. `ownMissing`: the owner's number is not typed yet; without it the trial can only be extended. */
+function VerdictButtons({ progress, busy, ownMissing, onVerdict }: { progress: TrialProgress; busy: boolean; ownMissing: boolean; onVerdict: (verdict: Verdict) => void }) {
+  return (
+    <div className="trial-actions">
+      <Button variant={progress.ended && progress.met !== false ? 'primary' : 'ghost'} onClick={() => onVerdict('keep')} disabled={busy || ownMissing} data-testid="trial-keep">
+        Keep the channel
+      </Button>
+      <Button onClick={() => onVerdict('stop')} disabled={busy || ownMissing} data-testid="trial-stop">
+        Stop and park it
+      </Button>
+      <Button onClick={() => onVerdict('extend')} disabled={busy} data-testid="trial-extend">
+        Extend by {EXTEND_WEEKS} weeks
+      </Button>
     </div>
   )
 }

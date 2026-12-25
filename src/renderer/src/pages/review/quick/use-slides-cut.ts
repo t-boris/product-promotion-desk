@@ -30,11 +30,19 @@ export interface SlidesCut {
   undo: () => void
 }
 
+/** Slides that arrived when they could not be put in, and why. */
+interface HeldSlides {
+  slides: CardSlide[]
+  fate: CutFate
+}
+
+const saidOf = (held: HeldSlides | null): SlidesCut['held'] => held && { note: heldNote(held.fate) ?? '' }
+
 const copyOf = (slides: readonly CardSlide[]): CardSlide[] => slides.map((slide) => ({ ...slide }))
 
 export function useSlidesCut({ productId, form, onChange, disabled }: { productId: Id; form: QuickForm; onChange: Dispatch<SetStateAction<QuickForm>>; disabled: boolean }): SlidesCut {
   const [applied, setApplied] = useState<AppliedCut | null>(null)
-  const [held, setHeld] = useState<{ slides: CardSlide[]; fate: CutFate } | null>(null)
+  const [held, setHeld] = useState<HeldSlides | null>(null)
   const { blocked } = useAssistBlock({ productId, needsPassport: false, engineReady: false })
   // The form as it is when the answer arrives: the owner may keep working while the AI cuts.
   const latest = useLatest({ caption: form.caption, slides: form.slides, locked: disabled })
@@ -73,5 +81,5 @@ export function useSlidesCut({ productId, form, onChange, disabled }: { productI
     setApplied(null)
   }
   const { busy, error } = state
-  return { run, busy, error, blocked, reason, off, held: held && { note: heldNote(held.fate) ?? '' }, useHeld: putHeld, undoable: canUndoCut(form.slides, applied), undo }
+  return { run, busy, error, blocked, reason, off, held: saidOf(held), useHeld: putHeld, undoable: canUndoCut(form.slides, applied), undo }
 }

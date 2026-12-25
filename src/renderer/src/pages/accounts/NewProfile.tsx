@@ -53,18 +53,15 @@ interface NewProfileProps {
   onCancel?: () => void
 }
 
-/** Names a profile, picks Business vs Personal, and says what it is for; the AI proposes the identity afterwards. */
-export function NewProfile({ platforms, products, startProduct = null, freeAccounts, onCreated, onCancel }: NewProfileProps) {
-  // The form is the next step of the screen while it is open: "Make the profile" is its one filled button unless a form opened after it owns it.
-  const submitVariant = useOpenForm()
+/** What is typed for the new profile, and the making of it. */
+function useProfileDraft({ startProduct, products, onCreated }: { startProduct: string | null; products: Product[]; onCreated: (profile: Profile) => void }) {
   const [kind, setKind] = useState<ProfileKind>(startProduct !== null ? 'business' : 'personal')
   const [label, setLabel] = useState('')
   const [purpose, setPurpose] = useState('')
   const [chosen, setChosen] = useState<string[]>([])
   const [productId, setProductId] = useState(startProduct !== null && products.some((p) => p.id === startProduct) ? startProduct : '')
   const [taken, setTaken] = useState<string[]>([])
-  const [create, state] = useAction((args: { kind: ProfileKind; label: string; purpose?: string; platforms: string[]; productId: string | null; accountIds: string[] }) => call('profiles.create', args))
-  const words = WORDS[kind]
+  const [create, creating] = useAction((args: { kind: ProfileKind; label: string; purpose?: string; platforms: string[]; productId: string | null; accountIds: string[] }) => call('profiles.create', args))
   const unnamed = !label.trim()
 
   async function submit(event: FormEvent): Promise<void> {
@@ -73,33 +70,43 @@ export function NewProfile({ platforms, products, startProduct = null, freeAccou
     const profile = await create({ kind, label: label.trim(), purpose: purpose.trim() || undefined, platforms: chosen, productId: productId || null, accountIds: taken })
     if (profile) onCreated(profile)
   }
+  return { kind, setKind, label, setLabel, purpose, setPurpose, chosen, setChosen, productId, setProductId, taken, setTaken, unnamed, creating, submit }
+}
+
+/** Names a profile, picks Business vs Personal, and says what it is for; the AI proposes the identity afterwards. */
+export function NewProfile({ platforms, products, startProduct = null, freeAccounts, onCreated, onCancel }: NewProfileProps) {
+  // The form is the next step of the screen while it is open: "Make the profile" is its one filled button unless a form opened after it owns it.
+  const submitVariant = useOpenForm()
+  const draft = useProfileDraft({ startProduct, products, onCreated })
+  const { unnamed, creating } = draft
+  const words = WORDS[draft.kind]
 
   return (
-    <form onSubmit={(e) => void submit(e)} data-testid="create-profile-form">
-      <KindField kind={kind} onChange={setKind} />
+    <form onSubmit={(e) => void draft.submit(e)} data-testid="create-profile-form">
+      <KindField kind={draft.kind} onChange={draft.setKind} />
       <div className="note" data-testid="new-profile-kind-note">
         {words.note}
       </div>
       <div className="form-row">
         <Field label="Name of the profile" hint={words.nameHint}>
-          <input className="input" value={label} maxLength={80} placeholder={words.nameExample} onChange={(e) => setLabel(e.target.value)} data-testid="new-profile-label" />
+          <input className="input" value={draft.label} maxLength={80} placeholder={words.nameExample} onChange={(e) => draft.setLabel(e.target.value)} data-testid="new-profile-label" />
         </Field>
-        <ProductField label={words.product} products={products} value={productId} onChange={setProductId} />
+        <ProductField label={words.product} products={products} value={draft.productId} onChange={draft.setProductId} />
       </div>
       <Field label="What is this profile for? (optional)" hint={words.purposeHint}>
-        <textarea className="input short" value={purpose} maxLength={400} onChange={(e) => setPurpose(e.target.value)} data-testid="new-profile-purpose" />
+        <textarea className="input short" value={draft.purpose} maxLength={400} onChange={(e) => draft.setPurpose(e.target.value)} data-testid="new-profile-purpose" />
       </Field>
-      {freeAccounts.length > 0 && <OwnAccountsField hint={words.accountsHint} accounts={freeAccounts} platforms={platforms} taken={taken} onTaken={setTaken} />}
-      <PlatformsField hint={words.platformsHint} platforms={platforms} chosen={chosen} onChosen={setChosen} />
+      {freeAccounts.length > 0 && <OwnAccountsField hint={words.accountsHint} accounts={freeAccounts} platforms={platforms} taken={draft.taken} onTaken={draft.setTaken} />}
+      <PlatformsField hint={words.platformsHint} platforms={platforms} chosen={draft.chosen} onChosen={draft.setChosen} />
       <div className="row">
-        <Button variant={submitVariant} type="submit" disabled={unnamed || state.busy} data-testid="profile-create">
-          {state.busy ? 'Making…' : words.make}
+        <Button variant={submitVariant} type="submit" disabled={unnamed || creating.busy} data-testid="profile-create">
+          {creating.busy ? 'Making…' : words.make}
         </Button>
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         {unnamed && <Hint data-testid="profile-create-reason">Name the profile first.</Hint>}
       </div>
       <p className="muted small">{words.after}</p>
-      <ErrorNote error={state.error} />
+      <ErrorNote error={creating.error} />
     </form>
   )
 }

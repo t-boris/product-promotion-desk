@@ -150,17 +150,10 @@ const SECTION_LINE = /^(codex|exec|thinking|tool|mcp\b.*|web search\b.*)$/i
 /** A line that opens a section without saying what is done in it. "web search:" with no query is only the start of a search; the line that names what is searched for is the progress. */
 const saysNothing = (line: string): boolean => line === '' || /^(codex|thinking|tool)$/i.test(line) || /^web search:?$/i.test(line)
 
-/**
- * What reaches the progress panel from the stderr of `codex exec`, one line at a time: the lines a person means to read (what Codex says, the commands and
- * tools it runs, the searches it makes). Not the banner and the prompt that come before the work, not what comes after "tokens used", and not data: the
- * answer (JSON over many lines) and what a tool returns are in the transcript too, and a fragment of them (`},`, `"title": ...`) says nothing to the owner.
- * A line that opens data (`{`, `[` or a code fence) starts a stretch that runs to the next section line. Pure: the lines go to `forward`.
- */
-export function codexProgress(forward: (line: string) => void): (line: string) => void {
+/** Whether each line is a part of the work: follows the transcript from the banner over the prompt to its end. */
+function workFollower(): (line: string) => boolean {
   let mode: 'banner' | 'prompt' | 'work' | 'done' = 'banner'
-  let data = false
-  /** Whether the line is a part of the work: follows the transcript from the banner over the prompt to its end. */
-  const isWork = (line: string): boolean => {
+  return (line) => {
     if (mode === 'done') return false
     if (mode === 'banner') {
       if (line === 'user') mode = 'prompt'
@@ -173,12 +166,27 @@ export function codexProgress(forward: (line: string) => void): (line: string) =
     if (mode === 'prompt' && SECTION_LINE.test(line)) mode = 'work'
     return mode === 'work'
   }
-  /** Whether the line is data: the one that opens a stretch of it, and every line after that up to the next section. */
-  const isData = (line: string): boolean => {
+}
+
+/** Whether each line is data: the one that opens a stretch of it, and every line after that up to the next section. */
+function dataFollower(): (line: string) => boolean {
+  let data = false
+  return (line) => {
     if (SECTION_LINE.test(line)) data = false
     else if (!data) data = /^[{[]/.test(line) || line.startsWith('```')
     return data
   }
+}
+
+/**
+ * What reaches the progress panel from the stderr of `codex exec`, one line at a time: the lines a person means to read (what Codex says, the commands and
+ * tools it runs, the searches it makes). Not the banner and the prompt that come before the work, not what comes after "tokens used", and not data: the
+ * answer (JSON over many lines) and what a tool returns are in the transcript too, and a fragment of them (`},`, `"title": ...`) says nothing to the owner.
+ * A line that opens data (`{`, `[` or a code fence) starts a stretch that runs to the next section line. Pure: the lines go to `forward`.
+ */
+export function codexProgress(forward: (line: string) => void): (line: string) => void {
+  const isWork = workFollower()
+  const isData = dataFollower()
   return (raw) => {
     const line = raw.trim()
     if (!isWork(line) || isData(line) || saysNothing(line)) return

@@ -26,6 +26,12 @@ function ownWording(field: CorrectableField, value: unknown, names: readonly str
   return text
 }
 
+function correctableField(name: string): CorrectableField {
+  const field = CORRECTABLE_FIELDS.find((f) => f === name)
+  if (!field) throw new ApiError('invalid_input', 'That part of a source cannot be corrected.')
+  return field
+}
+
 export class EvidenceCuration {
   constructor(
     private readonly core: Core,
@@ -38,19 +44,24 @@ export class EvidenceCuration {
     const evidence = this.records.one(ref)
     const now = this.core.clock.now().toISOString()
     let changed = false
+    // A child named in one correction is a child in all of them.
     const names = Object.values(changes).flatMap((value) => typeof value === 'string' ? childNames(value) : [])
     tx(this.core.db, () => {
       for (const [name, value] of Object.entries(changes)) {
-        const field = CORRECTABLE_FIELDS.find((f) => f === name)
-        if (!field) throw new ApiError('invalid_input', 'That part of a source cannot be corrected.')
-        if (value === undefined) continue
-        changed = (value === null ? this.takeBack(evidence.id, field) : this.replace(evidence, field, ownWording(field, value, names), now)) || changed
+        const field = correctableField(name)
+        if (value !== undefined) changed = this.correctField(evidence, field, value, { names, now }) || changed
       }
       changed = this.privacy.scrubRetainedAliases(ref, [evidence.id], names) || changed
       keepOneQuote(this.core, evidence.id)
       if (changed) this.core.db.prepare('UPDATE research_evidence SET updated_at = ? WHERE id = ?').run(now, evidence.id)
     })
     return changed ? this.records.touched(ref) : evidence
+  }
+
+  /** Writes one correction, or takes it back when the value is null. True when anything changed. */
+  private correctField(evidence: Evidence, field: CorrectableField, value: unknown, { names, now }: { names: readonly string[]; now: IsoTime }): boolean {
+    if (value === null) return this.takeBack(evidence.id, field)
+    return this.replace(evidence, field, ownWording(field, value, names), now)
   }
 
   private takeBack(evidenceId: Id, field: CorrectableField): boolean {

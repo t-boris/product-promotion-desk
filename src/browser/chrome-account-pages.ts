@@ -25,6 +25,9 @@ export interface OwnerPagesListener {
   ownerGone(): void
 }
 
+/** The page of a target, or null when it is gone or cannot be opened. */
+const pageOf = (target: Target): Promise<Page | null> => target.page().catch(() => null)
+
 export class AccountPages {
   /** The AI's own pages: the one it opened, and the pop-ups that page opened. The AI drives these and nothing else. */
   private readonly agentPages = new Set<Page>()
@@ -177,10 +180,10 @@ export class AccountPages {
    */
   private async classify(target: Target): Promise<void> {
     if (target.type() !== 'page' || this.isRetired) return
-    const page = await target.page().catch(() => null)
+    const page = await pageOf(target)
     if (!page || page.isClosed() || this.isKnown(page)) return
     const opener = target.opener()
-    const openerPage = opener ? await opener.page().catch(() => null) : null
+    const openerPage = opener ? await pageOf(opener) : null
     if (openerPage && this.agentPages.has(openerPage)) {
       this.agentPages.add(page)
       return

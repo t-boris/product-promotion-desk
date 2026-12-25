@@ -3,6 +3,12 @@ import type { Product } from '../../../../shared/types'
 import { call, useAction } from '../../hooks'
 import { applySiteProposal, proposalFits, siteProposalNote, type ProductForm } from './site-proposal'
 
+/** The fields as they are saved: without the spaces around them. */
+const trimmed = (form: ProductForm): ProductForm => ({ name: form.name.trim(), websiteUrl: form.websiteUrl.trim(), description: form.description.trim() })
+
+/** What the product is created from; a field left empty is not sent. */
+const productArgs = ({ name, websiteUrl, description }: ProductForm): Parameters<typeof call<'products.create'>>[1] => ({ name, websiteUrl: websiteUrl || undefined, description: description || undefined })
+
 /** What is typed for a new product, the AI's help that fills it from the website, and the create itself. */
 export function useNewProduct(onCreated: (product: Product) => void) {
   const [form, setForm] = useState<ProductForm>({ name: '', websiteUrl: '', description: '' })
@@ -28,21 +34,19 @@ export function useNewProduct(onCreated: (product: Product) => void) {
     setSiteNote(siteProposalNote(applied))
   })
 
-  const name = form.name.trim()
-  const websiteUrl = form.websiteUrl.trim()
-  const description = form.description.trim()
-  const missingSource = websiteUrl === '' && description === ''
-  const canSubmit = name !== '' && !missingSource && !creating.busy
+  const typed = trimmed(form)
+  const missingSource = typed.websiteUrl === '' && typed.description === ''
+  const canSubmit = typed.name !== '' && !missingSource && !creating.busy
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
     if (!canSubmit) return
-    const product = await create({ name, websiteUrl: websiteUrl || undefined, description: description || undefined })
+    const product = await create(productArgs(typed))
     if (product) onCreated(product)
   }
 
   const change = (patch: Partial<ProductForm>): void => setForm((current) => ({ ...current, ...patch }))
-  return { form, change, siteNote, fillFromSite, filling, creating, submit, canSubmit, needsSource: name !== '' && missingSource }
+  return { form, change, siteNote, fillFromSite, filling, creating, submit, canSubmit, needsSource: typed.name !== '' && missingSource }
 }
 
 export type NewProductState = ReturnType<typeof useNewProduct>

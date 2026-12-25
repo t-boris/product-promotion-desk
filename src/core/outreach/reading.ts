@@ -145,15 +145,20 @@ function matchOfReport(item: MailItem, ids: Set<string>, sends: Send[]): Match |
   return guess ? { link: 'review', basis: named.length ? 'conflict' : 'address', companyId: guess.companyId, sendId: guess.id } : null
 }
 
+/** Two letters to different companies in one thread, or ids and thread that name different companies: the owner decides. */
+function companiesConflict(byId: Send[], byThread: Send[]): boolean {
+  const companies = new Set((byId.length ? byId : byThread).map((s) => s.companyId))
+  if (companies.size > 1) return true
+  return byId.length > 0 && byThread.length > 0 && !byThread.some((s) => companies.has(s.companyId))
+}
+
 /** An answer: the ids of the message it answers come first, then the provider's thread. Null when it answers none of the letters. */
 function matchOfAnswer(item: MailItem, ids: Set<string>, sends: Send[]): Match | null {
   const byId = sends.filter((s) => s.messageId && ids.has(bareId(s.messageId)))
   const byThread = sends.filter((s) => s.threadId && s.threadId === item.threadId)
   const answered = byId.length ? byId : byThread
   if (!answered.length) return null
-  const companiesOf = new Set(answered.map((s) => s.companyId))
-  // Two letters to different companies in one thread, or ids and thread that name different companies: the owner decides.
-  if (companiesOf.size > 1 || (byId.length && byThread.length && !byThread.some((s) => companiesOf.has(s.companyId)))) return { link: 'review', basis: 'conflict', companyId: null, sendId: null }
+  if (companiesConflict(byId, byThread)) return { link: 'review', basis: 'conflict', companyId: null, sendId: null }
   const exact = answered.find((s) => s.to === item.from)
   if (exact) return { link: 'linked', basis: byId.length ? 'reply_to' : 'thread', companyId: exact.companyId, sendId: exact.id }
   return { link: 'review', basis: 'colleague', companyId: answered[0]!.companyId, sendId: answered[0]!.id }

@@ -19,6 +19,9 @@ interface Correction {
 function correctionOf(e: MailEvent, companies: Company[]): Correction {
   return { kind: e.kind, labels: e.labels, returnAt: e.returnAt?.slice(0, 10) ?? '', whole: e.wholeCompany ?? false, company: e.companyId ?? companies[0]?.id ?? '', reason: '' }
 }
+/** The corrected label as it is sent. */
+const labelInput = ({ kind, labels, returnAt, whole, reason }: Correction) => ({ kind, labels, returnAt: returnAt || null, wholeCompany: whole, reason })
+
 interface CorrectionFormProps {
   draft: Correction
   change: (patch: Partial<Correction>) => void
@@ -35,7 +38,7 @@ export function EventLine({ e }: { e: MailEvent }) {
   const [read, reading] = useAction(async () => setWords((await call('outreach.event.words', { ...campaign, id: e.id })).text))
   const form = { draft, change: (patch: Partial<Correction>) => setDraft((d) => ({ ...d, ...patch })), onCancel: () => setMode(null) }
   const link = (companyId: Id | null): Promise<boolean> => run('outreach.event.link', { id: e.id, companyId, reason: draft.reason })
-  const label = (): Promise<boolean> => run('outreach.event.label', { id: e.id, input: { kind: draft.kind, labels: draft.labels, returnAt: draft.returnAt || null, wholeCompany: draft.whole, reason: draft.reason } })
+  const label = (): Promise<boolean> => run('outreach.event.label', { id: e.id, input: labelInput(draft) })
   return (
     <li data-testid="outreach-event">
       <div className="outreach-grow">

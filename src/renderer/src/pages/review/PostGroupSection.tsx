@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState } from 'react'
+import { useCallback, useLayoutEffect, useState, type ComponentProps } from 'react'
 import { platformLabel } from '../../../../shared/post-format'
 import type { Id, PostGroupCard, PostVersion } from '../../../../shared/types'
 import { Badge, Button, Card, ConfirmAction, ErrorNote, Hint, formatTime, useMainVariant } from '../../ui'
@@ -145,6 +145,11 @@ function GroupProgress({ steps, versions }: { steps: GroupSteps; versions: reado
   )
 }
 
+/** The button of one step of the group; while that step runs, the button says so. */
+function StepButton({ step, running, label, ...button }: { step: GroupMain | 'adapt'; running: GroupSteps['running']; label: string } & Omit<ComponentProps<typeof Button>, 'children'>) {
+  return <Button {...button}>{running === step ? BUSY_WORD[step] : label}</Button>
+}
+
 /** The buttons of the group: "Adapt with AI", "Send all now", "Approve all" while something waits for it, and "Delete". `filled`: the main one is the screen's filled button. */
 function GroupButtons({ versions, state, steps, main, filled }: { versions: readonly PostVersion[]; state: GroupState; steps: GroupSteps; main: GroupMain; filled: boolean }) {
   const approveBlock = stepBlocker(state)
@@ -155,9 +160,7 @@ function GroupButtons({ versions, state, steps, main, filled }: { versions: read
   const variantOf = (action: GroupMain): 'primary' | 'secondary' => (main === action && filled ? 'primary' : 'secondary')
 
   const sendButton = (
-    <Button variant={variantOf('send')} onClick={() => void steps.send()} disabled={state.working || sendBlock !== null} data-testid="group-send">
-      {steps.running === 'send' ? BUSY_WORD.send : sendAllLabel(versions)}
-    </Button>
+    <StepButton step="send" running={steps.running} label={sendAllLabel(versions)} variant={variantOf('send')} onClick={() => void steps.send()} disabled={state.working || sendBlock !== null} data-testid="group-send" />
   )
   return (
     <div className="review-actions" data-testid="group-buttons">
@@ -167,15 +170,11 @@ function GroupButtons({ versions, state, steps, main, filled }: { versions: read
             {reason}
           </span>
         )}
-        <Button variant="secondary" icon="sparkles" onClick={() => void steps.adapt()} disabled={state.working || approveBlock !== null} data-testid="group-adapt">
-          {steps.running === 'adapt' ? BUSY_WORD.adapt : 'Adapt with AI'}
-        </Button>
+        <StepButton step="adapt" running={steps.running} label="Adapt with AI" variant="secondary" icon="sparkles" onClick={() => void steps.adapt()} disabled={state.working || approveBlock !== null} data-testid="group-adapt" />
         {main === 'approve' ? (
           <>
             {sendButton}
-            <Button variant={variantOf('approve')} onClick={() => void steps.approve()} disabled={state.working || approveBlock !== null} data-testid="group-approve">
-              {steps.running === 'approve' ? BUSY_WORD.approve : approveAllLabel(versions)}
-            </Button>
+            <StepButton step="approve" running={steps.running} label={approveAllLabel(versions)} variant={variantOf('approve')} onClick={() => void steps.approve()} disabled={state.working || approveBlock !== null} data-testid="group-approve" />
           </>
         ) : (
           sendButton

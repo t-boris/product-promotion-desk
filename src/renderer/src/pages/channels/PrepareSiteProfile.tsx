@@ -3,12 +3,14 @@ import type { SavedSiteProfile, SiteProfileDraft } from '../../../../shared/type
 import { call, useAction } from '../../hooks'
 import { Badge, Button, ErrorNote, useOpenForm } from '../../ui'
 
-/**
- * "Prepare a site profile with AI" for a site the app has no prepared support for. The app only looks at the site (it
- * opens pages in this login's browser; it types and clicks nothing). The AI drafts a profile, which is shown here in plain
- * lines and saved only when the owner says so. A saved profile proves nothing: abilities stay "Needs verification".
- */
-export function PrepareSiteProfile({ productId, accountId, url }: { productId: string; accountId: string; url: string }) {
+interface SiteProfileProps {
+  productId: string
+  accountId: string
+  url: string
+}
+
+/** The draft the AI prepares and the profile saved from it; preparing again starts from nothing. */
+function useSiteProfile({ productId, accountId, url }: SiteProfileProps) {
   const [draft, setDraft] = useState<SiteProfileDraft | null>(null)
   const [saved, setSaved] = useState<SavedSiteProfile | null>(null)
   const [prepare, preparing] = useAction(() => call('channels.draftProfile', { productId, accountId, url }))
@@ -25,7 +27,16 @@ export function PrepareSiteProfile({ productId, accountId, url }: { productId: s
     const result = await save(d)
     if (result) setSaved(result)
   }
+  return { draft, saved, preparing, saving, run, keep, discard: () => setDraft(null) }
+}
 
+/**
+ * "Prepare a site profile with AI" for a site the app has no prepared support for. The app only looks at the site (it
+ * opens pages in this login's browser; it types and clicks nothing). The AI drafts a profile, which is shown here in plain
+ * lines and saved only when the owner says so. A saved profile proves nothing: abilities stay "Needs verification".
+ */
+export function PrepareSiteProfile(props: SiteProfileProps) {
+  const { draft, saved, preparing, saving, run, keep, discard } = useSiteProfile(props)
   const reviewable = canBeSaved(draft)
   // A draft waiting to be saved owns the filled button while it is the form opened last; the channel's own next step steps back until it is saved or discarded.
   const saveVariant = useOpenForm(reviewable && saved === null)
@@ -48,13 +59,13 @@ export function PrepareSiteProfile({ productId, accountId, url }: { productId: s
             <Button variant={saveVariant} onClick={() => void keep(draft)} disabled={saving.busy} data-testid="profile-save">
               {saving.busy ? 'Saving…' : 'Save this profile'}
             </Button>
-            <Button onClick={() => setDraft(null)} disabled={saving.busy} data-testid="profile-discard">
+            <Button onClick={discard} disabled={saving.busy} data-testid="profile-discard">
               Discard
             </Button>
           </div>
         </DraftToSave>
       )}
-      {draft && !reviewable && <NoProfile draft={draft} onClose={() => setDraft(null)} />}
+      {draft && !reviewable && <NoProfile draft={draft} onClose={discard} />}
     </div>
   )
 }

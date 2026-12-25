@@ -210,6 +210,11 @@ interface FeedSeen {
 }
 
 /**
+ * How far the page is scrolled before a look (counted from 0): slightly, to wake up below-the-fold ProfileTimeline lazy loaders.
+ */
+const SCROLL_BEFORE_LOOK = new Map([[2, 600], [4, 1200]])
+
+/**
  * Scans visible feed articles on Facebook / Threads / X / LinkedIn profiles and groups for a fresh post matching the approved caption.
  */
 async function findFeedPost(search: PostSearch): Promise<PublishedRef | null> {
@@ -219,10 +224,10 @@ async function findFeedPost(search: PostSearch): Promise<PublishedRef | null> {
   const seen: FeedSeen = { bodyLength: 0, rawArticles: 0, loadedArticles: 0 }
   let loadedFeedLooks = 0
   // Facebook/Threads/X render profile headers and skeleton shimmer articles before real timeline posts hydrate;
-  // scroll slightly to wake up below-the-fold ProfileTimeline lazy loaders and only exit early once real loaded articles appear.
+  // only exit early once real loaded articles appear.
   for (let look = 0; look < 8; look++) {
-    if (look === 2) await page.read<number>(browserScrollScript(600)).catch(() => 0)
-    if (look === 4) await page.read<number>(browserScrollScript(1200)).catch(() => 0)
+    const scrollTo = SCROLL_BEFORE_LOOK.get(look)
+    if (scrollTo !== undefined) await page.read<number>(browserScrollScript(scrollTo)).catch(() => 0)
     const signedOut = await wall.asksToSignIn()
     const probe = await page.read<BrowserFeedProbe>(browserFeedVerifyScript(search.needles))
     noteFeed(seen, probe)

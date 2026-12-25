@@ -275,23 +275,31 @@ export class ReelVisits {
   next(id: Id, next: 'retry' | 'captured' | 'without'): StoredReel {
     const { doc } = this.store.get(id)
     if (doc.visit?.state !== 'stopped' || this.live.has(id)) throw new ApiError('invalid_state', 'The visit did not stop.')
-    if (next === 'retry') {
-      const reel = this.store.edit(id, (now) => {
-        if (!now.visit) return
-        now.visit.state = 'running'
-        now.visit.stop = null
-        now.visit.carriedOn = null
-        now.stage = 'visit'
-        for (const step of now.visit.steps) if (step.state !== 'done') step.state = 'waiting'
-      })
-      this.launch(id, true)
-      return reel
-    }
+    if (next === 'retry') return this.retry(id)
     if (next !== 'captured' && next !== 'without') throw new ApiError('invalid_input', 'Choose how to go on.')
     if (next === 'captured' && !doc.visit.steps.some((step) => step.state === 'done')) throw new ApiError('invalid_state', 'Nothing was captured on the site. Try again, or write the script without it.')
+    return this.carryOn(id, next)
+  }
+
+  /** The visit again from the first step that was not done. */
+  private retry(id: Id): StoredReel {
+    const reel = this.store.edit(id, (now) => {
+      if (!now.visit) return
+      now.visit.state = 'running'
+      now.visit.stop = null
+      now.visit.carriedOn = null
+      now.stage = 'visit'
+      for (const step of now.visit.steps) if (step.state !== 'done') step.state = 'waiting'
+    })
+    this.launch(id, true)
+    return reel
+  }
+
+  /** On without the steps the visit did not come to. */
+  private carryOn(id: Id, how: 'captured' | 'without'): StoredReel {
     return this.store.edit(id, (now) => {
       if (!now.visit) return
-      now.visit.carriedOn = next
+      now.visit.carriedOn = how
       for (const step of now.visit.steps) if (step.state === 'waiting') step.state = 'skipped'
     })
   }

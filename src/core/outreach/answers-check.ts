@@ -63,6 +63,19 @@ function newsOf(event: MailEvent): string | null {
   return event.kind === 'bounced' ? 'A letter was not delivered.' : null
 }
 
+/** Away until a day, or, when no day is said, until the owner has looked at the message. */
+function stillAway(e: MailEvent, now: string): boolean {
+  return e.returnAt !== null ? e.returnAt >= now.slice(0, 10) : e.kind === 'away' && e.seenAt === null && e.confirmedAt === null
+}
+
+/** Whether an event of a company means its silence is not to be told of: it was told already, somebody answered, or an answer is awaited later. */
+const endsSilence = (e: MailEvent, now: string): boolean => e.source === 'reminder' || e.link === 'review' || ['human', 'bounced'].includes(e.kind) || stillAway(e, now)
+
+/** What is kept of a reminder: an event without a message. */
+const reminderOf = (companyId: Id, now: string): Omit<MailEvent, 'id'> => ({
+  source: 'reminder', companyId, sendId: null, link: 'linked', basis: null, kind: 'unknown', labels: [], rules: [], confirmedAt: null, from: '', subject: '', receivedAt: now, threadId: null, gmailId: null, returnAt: null, seenAt: null, corrections: []
+})
+
 export class AnswersCheck {
   constructor(private readonly base: OutreachBase, private readonly connection: MailboxConnection) {}
   private get store(): OutreachBase['store'] { return this.base.store }
@@ -182,25 +195,20 @@ export class AnswersCheck {
     if (!watch.remind) return
     const events = this.store.events(ref.campaignId)
     const now = this.store.now()
-    const silent = this.store.companies(ref.campaignId).filter((company) => {
-      const sent = this.store.sends(ref.campaignId).filter((s) => s.companyId === company.id && s.confirmedBy === 'provider')
-      const last = sent.at(-1)
-      if (!last || this.store.blocked(ref.productId, last.to)) return false
-      if (events.some((e) => e.companyId === company.id && (e.source === 'reminder' || e.link === 'review' || ['human', 'bounced'].includes(e.kind) || this.stillAway(e, now)))) return false
-      return workingDays(last.sentAt, now, watch.timezone, watch.daysOff) >= watch.remindDays
-    })
-    for (const company of silent) {
-      this.store.addEvent(ref.campaignId, `reminder:${company.id}`, { source: 'reminder', companyId: company.id, sendId: null, link: 'linked', basis: null, kind: 'unknown', labels: [], rules: [], confirmedAt: null, from: '', subject: '', receivedAt: now, threadId: null, gmailId: null, returnAt: null, seenAt: null, corrections: [] })
-    }
+    const silent = this.store.companies(ref.campaignId).filter((company) => this.isSilent(ref, company.id, watch, events, now))
+    for (const company of silent) this.store.addEvent(ref.campaignId, `reminder:${company.id}`, reminderOf(company.id, now))
     const fresh = this.store.events(ref.campaignId).filter((e) => e.source === 'reminder' && !e.notifiedAt)
     // Eight quiet companies are one notification.
     for (const event of fresh.slice(1)) this.store.told(event.id)
     if (fresh.length) this.tell(ref)
   }
 
-  /** Away until a day, or, when no day is said, until the owner has looked at the message. */
-  private stillAway(e: MailEvent, now: string): boolean {
-    return e.returnAt !== null ? e.returnAt >= now.slice(0, 10) : e.kind === 'away' && e.seenAt === null && e.confirmedAt === null
+  /** Whether a company has not answered its last letter for the working days the owner chose. */
+  private isSilent(ref: CampaignRef, companyId: Id, watch: Watch, events: MailEvent[], now: string): boolean {
+    const last = this.sent(ref).filter((s) => s.companyId === companyId).at(-1)
+    if (!last || this.store.blocked(ref.productId, last.to)) return false
+    if (events.some((e) => e.companyId === companyId && endsSilence(e, now))) return false
+    return workingDays(last.sentAt, now, watch.timezone, watch.daysOff) >= watch.remindDays
   }
 
   /** Called by the scheduler. A sleep or a closed application is made up for by one check from the last boundary. */

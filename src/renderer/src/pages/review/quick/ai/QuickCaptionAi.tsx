@@ -63,6 +63,16 @@ function CaptionUndo({ onUndo }: { onUndo: () => void }) {
   )
 }
 
+/** What became of the answer: it was not put in, with why, or it is in the caption and can be undone. */
+function CaptionOutcome({ skipped, applied, onUndo }: Pick<ReturnType<typeof useCaptionRun>, 'skipped' | 'applied'> & { onUndo: (before: string) => void }) {
+  return (
+    <>
+      {skipped && <StatusLine testId="quick-caption-ai-skipped">{skippedNote(skipped)}</StatusLine>}
+      {applied && <CaptionUndo onUndo={() => onUndo(applied.before)} />}
+    </>
+  )
+}
+
 /**
  * The AI beside the caption's label (REQ-004): "Write with AI" writes an empty caption, "Improve with AI" rewrites a filled one (the owner can say what
  * to change). It writes for the platform's own form and from the approved product knowledge; an angle the owner chose from the trends steers it, and
@@ -104,8 +114,7 @@ export function QuickCaptionAi(props: QuickCaptionAiProps) {
         <AngleNote angle={angle} testId="quick-caption-ai-angle" />
         <StopNote id={id} stop={stop} testId="quick-caption-ai" />
         <CaptionRunNotes fromStudio={Boolean(studio) && !improves} busy={busy} error={error} off={off} onRetry={() => void run()} />
-        {skipped && <StatusLine testId="quick-caption-ai-skipped">{skippedNote(skipped)}</StatusLine>}
-        {applied && <CaptionUndo onUndo={() => undo(applied.before)} />}
+        <CaptionOutcome skipped={skipped} applied={applied} onUndo={undo} />
       </div>
     </div>
   )

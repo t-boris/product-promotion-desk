@@ -146,25 +146,32 @@ function readStep(item: unknown, accepts: PlatformInfo['accepts']): ChannelPlanS
   return { title, detail, format, youPrepare, frequency, kind: readKind(item.kind), everyDays: readEveryDays(item.everyDays) }
 }
 
-function readPlan(raw: unknown, input: PlanInput): Parsed<PlanDraft> {
-  if (!isRecord(raw)) return { ok: false, error: 'the answer must be a JSON object' }
-  if (!Array.isArray(raw.steps)) return { ok: false, error: '"steps" must be an array' }
+/** The usable steps of the answer. A single bad step is dropped; only a wrong overall shape or an empty result asks the engine to try again. */
+function readSteps(raw: unknown[], accepts: PlatformInfo['accepts']): ChannelPlanStep[] {
   const steps: ChannelPlanStep[] = []
-  for (const item of raw.steps) {
+  for (const item of raw) {
     if (steps.length >= MAX_PLAN_STEPS) break
-    // A single bad step is dropped; only a wrong overall shape or an empty result asks the engine to try again.
-    const step = readStep(item, input.platform.accepts)
+    const step = readStep(item, accepts)
     if (step) steps.push(step)
   }
-  if (steps.length === 0) return { ok: false, error: 'the plan has no usable step: each needs a title, a detail and a format this platform accepts, and no unsafe advice' }
+  return steps
+}
 
-  const watchOut = (Array.isArray(raw.watchOut) ? raw.watchOut : [])
+function readWatchOut(raw: unknown): string[] {
+  return (Array.isArray(raw) ? raw : [])
     .map((point) => textOrNull(point, MAX_WATCH))
     .filter((point): point is string => point !== null && !unsafe(point))
     .slice(0, MAX_WATCH_OUT)
+}
+
+function readPlan(raw: unknown, input: PlanInput): Parsed<PlanDraft> {
+  if (!isRecord(raw)) return { ok: false, error: 'the answer must be a JSON object' }
+  if (!Array.isArray(raw.steps)) return { ok: false, error: '"steps" must be an array' }
+  const steps = readSteps(raw.steps, input.platform.accepts)
+  if (steps.length === 0) return { ok: false, error: 'the plan has no usable step: each needs a title, a detail and a format this platform accepts, and no unsafe advice' }
   const summary = textOrNull(raw.summary, MAX_SUMMARY)
   if (!summary || badAdvice(summary)) return { ok: false, error: '"summary" must be one or two plain sentences' }
-  return { ok: true, value: { summary, steps, watchOut } }
+  return { ok: true, value: { summary, steps, watchOut: readWatchOut(raw.watchOut) } }
 }
 
 /**

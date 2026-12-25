@@ -141,20 +141,23 @@ export class ReviewFlow implements PipelineHooks {
     if (problem) throw new ApiError('invalid_attachment', problem)
     this.assertPostFits(opp, draft)
 
-    this.core.db.transaction(() => {
-      const current = this.store.requireOpportunity(id)
-      assertApprovable(current)
-      if (this.store.otherLoginSpeakingFor(current)) throw new ApiError('invalid_state', OTHER_LOGIN_SPEAKS_REASON)
-      const latest = this.core.repos.latestDraft(id)
-      if (!latest || latest.id !== draft.id) throw new ApiError('conflict', 'The draft changed while you were approving. Review it again.')
-      this.bindOwnerApproval(current, latest)
-      // Approving never publishes by itself. A publication whose planned time is already behind us is not picked
-      // up by the scheduler either (it only sends what was approved before its time): the owner presses Send.
-      const lateSchedule = current.scheduledAt !== null && Date.parse(current.scheduledAt) <= this.core.clock.now().getTime()
-      this.store.updateOpportunity(id, { state: 'ready', reason: lateSchedule ? 'The scheduled time has already passed; press Send to publish it now.' : '' })
-    })()
+    this.core.db.transaction(() => this.approveChecked(id, draft.id))()
     this.store.notify()
     return this.store.requireOpportunity(id)
+  }
+
+  /** The approval of the draft that was checked. Runs inside a transaction and reads everything again: the files were checked in between. */
+  private approveChecked(id: Id, checkedDraftId: Id): void {
+    const current = this.store.requireOpportunity(id)
+    assertApprovable(current)
+    if (this.store.otherLoginSpeakingFor(current)) throw new ApiError('invalid_state', OTHER_LOGIN_SPEAKS_REASON)
+    const latest = this.core.repos.latestDraft(id)
+    if (!latest || latest.id !== checkedDraftId) throw new ApiError('conflict', 'The draft changed while you were approving. Review it again.')
+    this.bindOwnerApproval(current, latest)
+    // Approving never publishes by itself. A publication whose planned time is already behind us is not picked
+    // up by the scheduler either (it only sends what was approved before its time): the owner presses Send.
+    const lateSchedule = current.scheduledAt !== null && Date.parse(current.scheduledAt) <= this.core.clock.now().getTime()
+    this.store.updateOpportunity(id, { state: 'ready', reason: lateSchedule ? 'The scheduled time has already passed; press Send to publish it now.' : '' })
   }
 
   /** Refuses the approval of what the platform cannot show or this application cannot send. */

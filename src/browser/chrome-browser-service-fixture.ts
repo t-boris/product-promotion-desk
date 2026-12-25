@@ -7,6 +7,7 @@ import { afterEach, beforeEach } from 'vitest'
 import type { Browser, Page } from 'puppeteer-core'
 import type { Account } from '../shared/types'
 import { ChromeBrowserService } from './chrome-browser-service'
+import type { LaunchChrome } from './chrome-launcher'
 import { fakeBrowser, type FakeBrowser, type FakePage } from './chrome-fakes'
 
 export const account = (id: string, partition = `persist:ppd-${id}`): Account => ({ id, platform: 'facebook', browser: 'chrome', access: 'browser', signsInVia: null, label: id, identity: null, partition, status: 'login_required', createdAt: '2026-01-01T00:00:00.000Z', productId: null, role: null, loginName: null, email: null, mailboxId: null, profileId: null }) as Account
@@ -15,6 +16,14 @@ export const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Googl
 
 export let dataDir: string
 export let launches: Array<{ executable: string; args: string[]; browser: FakeBrowser & Browser }>
+
+/** Starts a fake browser and notes how it was started; the start is over when `gate` is. */
+const launchFake = (gate?: Promise<void>): LaunchChrome => async (executable, args) => {
+  const browser = fakeBrowser()
+  launches.push({ executable, args, browser })
+  await gate
+  return browser
+}
 
 /** Makes services on fake browsers; `chrome` says where Chrome is on the Mac at that moment, or null when it is not there. */
 export function serviceMaker(chrome: () => string | null = () => CHROME_PATH) {
@@ -27,12 +36,7 @@ export function serviceMaker(chrome: () => string | null = () => CHROME_PATH) {
         dataDir,
         diagnosticsDir: options.diagnostics ? join(dataDir, 'diagnostics') : undefined,
         find: chrome,
-        launch: async (executable, args) => {
-          const browser = fakeBrowser()
-          launches.push({ executable, args, browser })
-          await options.launchGate
-          return browser
-        },
+        launch: launchFake(options.launchGate),
         env: {}
       }
     )

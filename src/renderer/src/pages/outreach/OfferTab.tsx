@@ -25,9 +25,19 @@ function OfferCard() {
     <Card title={last ? `Offer, version ${last.version}` : 'Offer'} actions={!locked && !form && <Button onClick={() => setForm(last ? termsOf(last) : EMPTY_OFFER)} data-testid="outreach-offer-edit">{last ? 'Make a new version' : 'Write the offer'}</Button>}>
       {form && <OfferForm form={form} onChange={setForm} onClose={() => setForm(null)} />}
       {!form && (last ? <Terms offer={last} /> : <Hint>What you promise, what is included and which one action you ask for. The letters are written from this.</Hint>)}
-      {offers.length > 1 && <Disclosure title="Earlier versions" aside={String(offers.length - 1)}>{offers.slice(0, -1).reverse().map((o) => <Disclosure key={o.id} title={`Version ${o.version}`}><Terms offer={o} /></Disclosure>)}</Disclosure>}
+      <EarlierVersions offers={offers} />
       <Hint>Letters that were sent keep their version when the terms change.</Hint>
     </Card>
+  )
+}
+
+/** Every version but the last, the newest first. */
+function EarlierVersions({ offers }: { offers: Kept<'offer'>[] }) {
+  if (offers.length < 2) return null
+  return (
+    <Disclosure title="Earlier versions" aside={String(offers.length - 1)}>
+      {offers.slice(0, -1).reverse().map((o) => <Disclosure key={o.id} title={`Version ${o.version}`}><Terms offer={o} /></Disclosure>)}
+    </Disclosure>
   )
 }
 

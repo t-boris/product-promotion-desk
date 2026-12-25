@@ -33,6 +33,11 @@ export interface ChromeHandle {
   ensureShown(): Promise<void>
 }
 
+/** What Chrome answers about the window of a page. */
+interface WindowBoundsReply {
+  bounds: { windowState?: string }
+}
+
 /** The handle of a page the AI opened in this browser. `released` is told when the page is let go of, before it is closed. */
 export function chromeHandle(page: Page, cdp: CDPSession, browser: Browser, released: () => void): ChromeHandle {
   const windowId = async (): Promise<number> => ((await cdp.send('Browser.getWindowForTarget')) as { windowId: number }).windowId
@@ -51,7 +56,7 @@ export function chromeHandle(page: Page, cdp: CDPSession, browser: Browser, rele
     },
     ensureShown: async () => {
       const id = await windowId()
-      const { bounds } = (await cdp.send('Browser.getWindowBounds', { windowId: id })) as { bounds: { windowState?: string } }
+      const { bounds } = (await cdp.send('Browser.getWindowBounds', { windowId: id })) as WindowBoundsReply
       if (bounds.windowState === 'minimized') await unminimise(id)
     }
   }

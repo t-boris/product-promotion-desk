@@ -6,6 +6,16 @@ import { call, useAction } from '../hooks'
 import type { PageId } from '../route'
 import type { MessageActions } from './Message'
 
+/** A message of the owner still waits for its answer. */
+const isAnswering = (view: AssistantView | undefined): boolean => view?.messages.some((message) => message.kind === 'text' && message.status === 'waiting') ?? false
+
+/** What is new in the conversation counts as seen once the panel shows it. */
+function useSeen(view: AssistantView | undefined, productId: string): void {
+  useEffect(() => {
+    if (view?.unseen) void call('assistant.seen', { productId }).catch(() => undefined)
+  }, [view?.unseen, productId])
+}
+
 /** `studyId` is the study open on the screen: the assistant is told where the owner is. */
 export function useConversation({ productId, page, studyId, view }: { productId: string; page: PageId; studyId: string | null; view: AssistantView | undefined }) {
   const [marked, setMarked] = useState<string | null>(null)
@@ -16,12 +26,9 @@ export function useConversation({ productId, page, studyId, view }: { productId:
     return true
   })
   const [act, acting] = useAction((work: () => Promise<unknown>) => work())
-  const answering = view?.messages.some((message) => message.kind === 'text' && message.status === 'waiting') ?? false
+  const answering = isAnswering(view)
   const busy = sending.busy || acting.busy
-
-  useEffect(() => {
-    if (view?.unseen) void call('assistant.seen', { productId }).catch(() => undefined)
-  }, [view?.unseen, productId])
+  useSeen(view, productId)
 
   const say = async (words: string, typed = false): Promise<void> => {
     if (!words.trim() || answering || busy) return

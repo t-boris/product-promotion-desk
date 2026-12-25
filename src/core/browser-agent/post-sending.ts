@@ -195,6 +195,9 @@ function countLook(before: LooksInARow, look: SendingLook | null): LooksInARow {
   return { quiet: look.busy.length === 0 ? before.quiet + 1 : 0, unreadable: 0 }
 }
 
+/** What a look showed, as it is kept for the report of the wait. */
+const signsOf = (look: SendingLook): string[] => (look.done ? ['done'] : look.busy)
+
 /** How a look ends the wait; null when the page is looked at again. */
 function endedByLook(look: SendingLook | null, inARow: LooksInARow): SendingWait['state'] | null {
   if (!look) return inARow.unreadable >= UNREADABLE_LOOKS ? 'unreadable' : null
@@ -221,7 +224,7 @@ export async function waitForSending(deps: SendingWaitDeps): Promise<SendingWait
     // A look that fails is a page that cannot be read now: the same as one that answers nothing.
     const look = await deps.look().catch(() => null)
     if (deps.signal.aborted) return end('stopped')
-    if (look) signs = look.done ? ['done'] : look.busy
+    if (look) signs = signsOf(look)
     inARow = countLook(inARow, look)
     const ended = endedByLook(look, inARow)
     if (ended) return end(ended)

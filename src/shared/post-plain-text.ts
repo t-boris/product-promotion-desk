@@ -19,32 +19,30 @@ export function raisedWords(words: string): string {
 
 /** The words of an inline run without its marks: a link shows its address after the words, a picture shows nothing. */
 export function inlineToPlain(inlines: Inline[]): string {
-  return inlines
-    .map((node): string => {
-      switch (node.t) {
-        case 'text':
-          return node.v
-        case 'code':
-          return node.v
-        case 'strong':
-        case 'em':
-        case 'strike':
-        case 'spoiler':
-          return inlineToPlain(node.c)
-        case 'sup':
-          return raisedWords(inlineToPlain(node.c))
-        case 'link': {
-          const words = inlineToPlain(node.c)
-          return words === node.href || words === '' ? node.href : `${words} (${node.href})`
-        }
-        case 'image':
-          return GAP
-        case 'br':
-          return '\n'
-      }
-    })
-    .join('')
+  return inlines.map(nodeToPlain).join('')
 }
+
+function nodeToPlain(node: Inline): string {
+  switch (node.t) {
+    case 'text':
+    case 'code':
+      return node.v
+    case 'sup':
+      return raisedWords(inlineToPlain(node.c))
+    case 'link':
+      return linkToPlain(node.href, inlineToPlain(node.c))
+    case 'image':
+      return GAP
+    case 'br':
+      return '\n'
+    default:
+      // Bold, italic, crossed out and hidden words have no plain form: only the words stay.
+      return inlineToPlain(node.c)
+  }
+}
+
+/** A link whose words are its address, or that has no words, shows the address once. */
+const linkToPlain = (href: string, words: string): string => (words === href || words === '' ? href : `${words} (${href})`)
 
 /** The marks a text uses that not every platform has: what the owner should be told a platform does with them. */
 export interface MarksUsed {

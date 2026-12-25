@@ -56,6 +56,18 @@ export function Pictures({ rendered, kind, thumbs, live, video, swipe }: Picture
       </div>
     )
   }
+  return <PicturesTogether all={all} shown={shown} more={more} kind={kind} thumbs={thumbs} live={live} />
+}
+
+interface TogetherProps extends Pick<PicturesProps, 'kind' | 'thumbs' | 'live'> {
+  all: readonly Attached[]
+  /** How many of them the layout shows, and how many it only counts. */
+  shown: number
+  more: number
+}
+
+/** The files laid out together: the last one shown says how many more there are, and Instagram counts them all on the first. */
+function PicturesTogether({ all, shown, more, kind, thumbs, live }: TogetherProps) {
   const items = all.slice(0, shown)
   const viewable = viewablesOf(all, thumbs)
   const instagram = kind === 'instagram'

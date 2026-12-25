@@ -30,28 +30,40 @@ function reviewBlockedReason(current: ResearchClarificationDraft | undefined, un
   return current.review && !current.review.invalidatedAt ? 'This version is already reviewed locally.' : null
 }
 
-export function useClarificationDraft({ study, thread, story, suggestion, reload }: ClarificationEditorProps) {
+type ClarificationOperation = 'save' | 'review' | 'reject'
+
+/** What an operation works on: the newest version, the one that still counts, the message it answers, and the text as it is typed. */
+interface ClarificationState {
+  latest: ResearchClarificationDraft | undefined
+  current: ResearchClarificationDraft | undefined
+  targetMessageId: ResearchReplyStory['clarifyTargetMessageId']
+  text: string
+}
+
+async function carryOut(operation: ClarificationOperation, study: ResearchStudy, thread: ResearchLinkedThreadStatus, { latest, current, targetMessageId, text }: ClarificationState): Promise<void> {
   const ref = { productId: study.productId, studyId: study.id }
+  if (operation === 'save' && targetMessageId) {
+    await call('research.clarifications.save', { ...ref, linkedThreadId: thread.id, targetMessageId, expectedDraftId: latest?.id ?? null, text })
+  }
+  if (operation === 'review' && current) await call('research.clarifications.review', { ...ref, clarificationId: current.id })
+  if (operation === 'reject' && latest) await call('research.clarifications.reject', { ...ref, clarificationId: latest.id })
+}
+
+/** The newest version while it still counts: not rejected, and the message it answers is still there. */
+function currentClarification(latest: ResearchClarificationDraft | undefined): ResearchClarificationDraft | undefined {
+  return latest && !latest.rejectedAt && latest.targetActive ? latest : undefined
+}
+
+export function useClarificationDraft({ study, thread, story, suggestion, reload }: ClarificationEditorProps) {
   const latest = latestClarification(story)
-  const current = latest && !latest.rejectedAt && latest.targetActive ? latest : undefined
+  const current = currentClarification(latest)
   const [text, setText] = useState(current?.text ?? thread.clarificationSuggestion ?? suggestion)
   const unchanged = !!current && current.text === text.trim()
 
-  const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
-    if (operation === 'save') {
-      if (!story.clarifyTargetMessageId) return
-      await call('research.clarifications.save', {
-        ...ref,
-        linkedThreadId: thread.id,
-        targetMessageId: story.clarifyTargetMessageId,
-        expectedDraftId: latest?.id ?? null,
-        text
-      })
-    } else if (operation === 'review' && current) {
-      await call('research.clarifications.review', { ...ref, clarificationId: current.id })
-    } else if (operation === 'reject' && latest) {
-      await call('research.clarifications.reject', { ...ref, clarificationId: latest.id })
-    }
+  const [invoke, action] = useAction(async (operation: ClarificationOperation) => {
+    const targetMessageId = story.clarifyTargetMessageId
+    if (operation === 'save' && !targetMessageId) return
+    await carryOut(operation, study, thread, { latest, current, targetMessageId, text })
     reload()
   })
 

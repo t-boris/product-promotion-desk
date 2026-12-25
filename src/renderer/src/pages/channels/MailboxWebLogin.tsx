@@ -13,18 +13,14 @@ export function MailboxWebLogin({ mailbox, webmail, web, busy }: MailboxGuidePro
   return (
     <More label={loginTitle(plainBrowser, mailbox.hasWebPassword)}>
       <div className="stack" style={{ gap: 'var(--space-2)' }} data-testid={`mailbox-web-login-${mailbox.id}`}>
-        <Hint>
-          {plainBrowser
-            ? 'Separate from the IMAP app password below. Stored only in your encrypted system keychain vault — copy it with one click when signing into Google/Apple in the dedicated Chrome window.'
-            : 'Separate from the IMAP app password below. Stored only in your encrypted system keychain vault — lets the app fill in your login on the provider’s HTTPS page inside this mailbox’s browser, then hands the window to you for any 2-Step Verification.'}
-        </Hint>
+        <Hint>{loginHint(plainBrowser)}</Hint>
         <PasswordToSave mailbox={mailbox} web={web} busy={busy} />
         <div className="row" style={{ flexWrap: 'wrap', gap: 'var(--space-2)' }}>
           {canSignIn && (plainBrowser || mailbox.hasWebPassword) && <SignInButton mailbox={mailbox} web={web} busy={busy} />}
           <CopyButton text={mailbox.address} label="Copy e-mail" testId={`mailbox-copy-email-${mailbox.id}`} />
           {mailbox.hasWebPassword && <SavedPasswordButtons mailbox={mailbox} web={web} busy={busy} />}
         </div>
-        {mailbox.hasWebPassword && !canSignIn && <Hint>Enter an https:// Webmail URL below so the app knows where to sign in.</Hint>}
+        {mailbox.hasWebPassword && !canSignIn && <Hint>{NO_SIGN_IN_ADDRESS}</Hint>}
         {web.note && (
           <p className="muted small" data-testid={`mailbox-web-signin-note-${mailbox.id}`}>
             {web.note}
@@ -39,6 +35,15 @@ function loginTitle(plainBrowser: boolean, saved: boolean): string {
   if (plainBrowser) return saved ? 'Saved webmail login password (for copying into Chrome)' : 'Optional: store webmail login password in vault for quick copy'
   return saved ? 'Mailbox browser & saved web login password' : 'Optional: save webmail login password to sign in automatically'
 }
+
+function loginHint(plainBrowser: boolean): string {
+  return plainBrowser
+    ? 'Separate from the IMAP app password below. Stored only in your encrypted system keychain vault — copy it with one click when signing into Google/Apple in the dedicated Chrome window.'
+    : 'Separate from the IMAP app password below. Stored only in your encrypted system keychain vault — lets the app fill in your login on the provider’s HTTPS page inside this mailbox’s browser, then hands the window to you for any 2-Step Verification.'
+}
+
+/** Said when a login password is saved and there is no page to use it on. */
+const NO_SIGN_IN_ADDRESS = 'Enter an https:// Webmail URL below so the app knows where to sign in.'
 
 type LoginPartProps = Omit<MailboxGuideProps, 'webmail'>
 

@@ -73,23 +73,28 @@ function writingWithVideo(kept: KeptPost | null, video: Attachment | null, fresh
   return { channelId: kept.channelId, plannedAt: kept.plannedAt, origin: kept.origin ?? undefined, kept, video: video ?? undefined }
 }
 
+/** Opens the post as it was left, a new post with the finished video, or both together; with neither there is nothing to open. */
+function openLeftPost(kept: KeptPost | null, video: Attachment | null, freshId: Id, { open, setVideoPut }: Pick<WritingState, 'open' | 'setVideoPut'>): void {
+  if (!kept && !video) return
+  setVideoPut(kept !== null && video !== null)
+  open(writingWithVideo(kept, video, freshId))
+}
+
 /**
  * A post left for the Studio, where its video is made, opens again as it was; the video's page also names the finished video, for that post or
  * a new one. The error is of reading that video.
  */
-function useAskedVideo(productId: Id, channels: Channel[], target: Channel | undefined, { open, setVideoPut }: WritingState): string | null {
+function useAskedVideo(productId: Id, channels: Channel[], target: Channel | undefined, writer: WritingState): string | null {
   const [asked, setAsked] = useState(() => askedVideoAtStart(productId))
-  const media = useQuery('media.item', { id: asked?.mediaId ?? '' }, [], { skip: !asked?.mediaId })
-  const reading = !!asked?.mediaId && media.data === undefined && !media.error
+  const mediaId = asked?.mediaId
+  const media = useQuery('media.item', { id: mediaId ?? '' }, [], { skip: !mediaId })
+  const reading = !!mediaId && media.data === undefined && !media.error
   useEffect(() => {
     if (!asked || !target || reading) return
     const kept = asked.formKey ? keptPost(productId, asked.formKey) : null
     const video = media.data?.productId === productId ? toAttachment(media.data) : null
-    if (kept || video) {
-      setVideoPut(kept !== null && video !== null)
-      // The form is gone after a restart of the application: the video still starts a new post, on a channel that shows videos when there is one.
-      open(writingWithVideo(kept, video, channelForVideo(channels, target).id))
-    }
+    // The form is gone after a restart of the application: the video still starts a new post, on a channel that shows videos when there is one.
+    openLeftPost(kept, video, channelForVideo(channels, target).id, writer)
     setAsked(null)
     forgetAsked()
   }, [asked, media.data, media.error, target?.id])

@@ -176,7 +176,6 @@ export class OutreachAi {
 
   /** The same letter in another tone or another wording: what it says, to whom and under which terms stays. */
   rewrite({ campaign, company }: Pick<LetterSubject, 'campaign' | 'company'>, letter: LetterWords, how: 'formal' | 'another', signal: AbortSignal): Promise<LetterWords> {
-    const links = letter.body.match(/https?:\/\/[^\s<>()]+[^\s<>().,;:!?]/g) ?? []
     return this.ask(campaign.productId, signal, () => ({
       label: 'outreach.tone', title: 'Rewording a letter', subject: campaign.id, timeoutMs: 180_000,
       prompt: [
@@ -187,22 +186,38 @@ export class OutreachAi {
         fence('letter', JSON.stringify({ subject: letter.subject, body: letter.body.replace(EMAIL, ''), statements: letter.facts.map((f, index) => ({ index, text: f.text })) })),
         'Reply with JSON only.', '{"subject":"…","body":"…","statements":[{"index":0,"text":"…"}]}'
       ].join('\n')
-    }), (raw) => {
-      if (!isRecord(raw)) return { ok: false, error: 'Return one object.' }
-      const subject = plainText(String(raw.subject ?? ''), 200), body = letterText(raw.body)
-      if (!subject || body.length < 40) return { ok: false, error: 'subject and body must be filled.' }
-      const lost = links.find((url) => !body.includes(url))
-      if (lost) return { ok: false, error: `The link ${lost} must stay.` }
-      if (letter.body.includes(company.name) && !body.includes(company.name)) return { ok: false, error: 'The name of the company must stay.' }
-      const said = Array.isArray(raw.statements) ? raw.statements.filter(isRecord) : []
-      const facts = letter.facts.map((f, index) => ({ ...f, text: long(said.find((s) => s.index === index)?.text, 600) || f.text }))
-      // A statement nobody confirmed must stay visible as such: a new wording must not hide it from the check. One that is confirmed (the example,
-      // the scope, a condition) must not get lost: only the tone changes.
-      const flat = (s: string): string => s.replace(/\s+/g, ' ').toLowerCase(), before = flat(letter.body)
-      if (facts.some((f, index) => (!f.confirmed || before.includes(flat(letter.facts[index]!.text))) && !flat(body).includes(flat(f.text)))) return { ok: false, error: 'Every statement must be given exactly as it stands in the new body.' }
-      return { ok: true, value: { subject, body, facts } }
-    })
+    }), (raw) => readRewording(raw, letter, company.name))
   }
+}
+
+/** The new wording of a letter; it is handed back when a link, the name of the company or a statement of the letter got lost in it. */
+function readRewording(raw: unknown, letter: LetterWords, companyName: string): Parsed<LetterWords> {
+  if (!isRecord(raw)) return { ok: false, error: 'Return one object.' }
+  const subject = plainText(String(raw.subject ?? ''), 200), body = letterText(raw.body)
+  if (!subject || body.length < 40) return { ok: false, error: 'subject and body must be filled.' }
+  const links = letter.body.match(/https?:\/\/[^\s<>()]+[^\s<>().,;:!?]/g) ?? []
+  const lost = links.find((url) => !body.includes(url))
+  if (lost) return { ok: false, error: `The link ${lost} must stay.` }
+  if (letter.body.includes(companyName) && !body.includes(companyName)) return { ok: false, error: 'The name of the company must stay.' }
+  const facts = rewordedFacts(raw.statements, letter.facts)
+  if (losesStatement(letter, { body, facts })) return { ok: false, error: 'Every statement must be given exactly as it stands in the new body.' }
+  return { ok: true, value: { subject, body, facts } }
+}
+
+/** The statements of the letter in the words the answer gives them; one it does not name keeps its own. */
+function rewordedFacts(raw: unknown, facts: LetterFact[]): LetterFact[] {
+  const said = Array.isArray(raw) ? raw.filter(isRecord) : []
+  return facts.map((f, index) => ({ ...f, text: long(said.find((s) => s.index === index)?.text, 600) || f.text }))
+}
+
+/**
+ * A statement nobody confirmed must stay visible as such: a new wording must not hide it from the check. One that is confirmed (the example,
+ * the scope, a condition) must not get lost: only the tone changes.
+ */
+function losesStatement(letter: LetterWords, next: Pick<LetterWords, 'body' | 'facts'>): boolean {
+  const flat = (s: string): string => s.replace(/\s+/g, ' ').toLowerCase()
+  const before = flat(letter.body), after = flat(next.body)
+  return next.facts.some((f, index) => (!f.confirmed || before.includes(flat(letter.facts[index]!.text))) && !after.includes(flat(f.text)))
 }
 
 /** The body as plain text with its paragraphs; markup a model adds is taken out. */

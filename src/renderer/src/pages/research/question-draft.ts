@@ -42,6 +42,11 @@ async function saveQuestion(study: ResearchStudy, expectedDraftId: string | null
   })
 }
 
+/** The newest draft while it still counts: not rejected, and written for the study as it is now. */
+function currentDraft(latest: ResearchDraftVersion | undefined, study: ResearchStudy): ResearchDraftVersion | undefined {
+  return latest && !latest.rejectedAt && latest.questionVersion === study.version ? latest : undefined
+}
+
 /** The four fields: they start from the saved draft, or from the suggested question when there is none. */
 function useQuestionFields(current: ResearchDraftVersion | undefined, view: ResearchQuestionsView) {
   const [key, setKey] = useState(current?.target.key ?? '')
@@ -52,11 +57,8 @@ function useQuestionFields(current: ResearchDraftVersion | undefined, view: Rese
   return { fields, setKey, setTitle, setText, setDisclosure }
 }
 
-export function useQuestionDraft({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
-  const ref = { productId: study.productId, studyId: study.id }
-  const latest = view.drafts[0]
-  const current = latest && !latest.rejectedAt && latest.questionVersion === study.version ? latest : undefined
-  const { fields, setKey, setTitle, setText, setDisclosure } = useQuestionFields(current, view)
+/** The community and account the question is for; choosing another one brings its suggested question and its disclosure. */
+function useQuestionTarget(current: ResearchDraftVersion | undefined, view: ResearchQuestionsView, { fields, setKey, setTitle, setText, setDisclosure }: ReturnType<typeof useQuestionFields>) {
   const targetOf = (key: string) => view.targets.find((choice) => choice.key === key)
   const suggestionFor = (choice: ResearchDraftTarget | undefined) => choice?.suggestion ?? view.suggestion
   const target = targetOf(fields.key)
@@ -70,17 +72,37 @@ export function useQuestionDraft({ study, view, reload }: { study: ResearchStudy
     setDisclosure(nextTarget?.disclosure ?? '')
     setKey(nextKey)
   }
+  return { target, selectTarget }
+}
+
+type QuestionOperation = 'save' | 'review' | 'reject'
+
+/** What an operation works on: the newest draft, the one that still counts, and the question as it is typed. */
+interface QuestionState {
+  latest: ResearchDraftVersion | undefined
+  current: ResearchDraftVersion | undefined
+  target: ResearchDraftTarget | undefined
+  fields: QuestionFields
+}
+
+async function carryOut(operation: QuestionOperation, study: ResearchStudy, { latest, current, target, fields }: QuestionState): Promise<void> {
+  const ref = { productId: study.productId, studyId: study.id }
+  if (operation === 'save' && target) await saveQuestion(study, latest?.id ?? null, target, fields)
+  if (operation === 'review' && current) await call('research.questions.review', { ...ref, draftId: current.id })
+  if (operation === 'reject' && latest) await call('research.questions.reject', { ...ref, draftId: latest.id })
+}
+
+export function useQuestionDraft({ study, view, reload }: { study: ResearchStudy; view: ResearchQuestionsView; reload: () => void }) {
+  const latest = view.drafts[0]
+  const current = currentDraft(latest, study)
+  const question = useQuestionFields(current, view)
+  const { fields, setTitle, setText, setDisclosure } = question
+  const { target, selectTarget } = useQuestionTarget(current, view, question)
   const disclosure = effectiveDisclosure(target, fields.disclosure)
   const unchanged = !!current && sameAsSaved(current, fields, disclosure)
-  const [invoke, action] = useAction(async (operation: 'save' | 'review' | 'reject') => {
-    if (operation === 'save') {
-      if (!target) return
-      await saveQuestion(study, latest?.id ?? null, target, fields)
-    } else if (operation === 'review' && current) {
-      await call('research.questions.review', { ...ref, draftId: current.id })
-    } else if (operation === 'reject' && latest) {
-      await call('research.questions.reject', { ...ref, draftId: latest.id })
-    }
+  const [invoke, action] = useAction(async (operation: QuestionOperation) => {
+    if (operation === 'save' && !target) return
+    await carryOut(operation, study, { latest, current, target, fields })
     reload()
   })
   const missing = missingPart(target, fields, disclosure)

@@ -34,6 +34,13 @@ function refuseByAssessment(account: Account, channel: Channel): void {
   if (known.status === 'needs_user' && known.checkedAt !== null) throw new ApiError('cannot_join', NEEDS_YOU_FIRST(channel.target))
 }
 
+/** Refuses a join that the community, read just now, shows to be done, or not possible. */
+function refuseByMembership(account: Account, channel: Channel, state: Membership): void {
+  if (state.banned) throw new ApiError('cannot_join', `${account.label} is banned from ${channel.target}.`)
+  if (state.member === true) throw new ApiError('already_member', `${account.label} has already joined ${channel.target}.`)
+  if (state.access === 'private') throw new ApiError('cannot_join', PRIVATE_COMMUNITY(channel.target))
+}
+
 /** How a join that did not make the account a member ends, and what the owner is told: the AI's report first, then what the application could read. */
 function notJoined(account: Account, reported: Live['reported'], state: MembershipRead | null, timedOut: boolean): { status: AgentRun['status']; words: string } {
   const says = (fallback: string): string => (reported?.reason ? `The AI says: ${reported.reason}` : fallback)
@@ -76,20 +83,19 @@ export class JoinMissions {
 
   /** The live check before the AI is asked to join, and the brief it gets. Throws when joining is not possible or not something a button does. */
   private async mission(account: Account, channel: Channel, connector: Connector): Promise<Mission> {
-    let state: Membership
-    try {
-      state = await connector.membership!(this.desk.core.connectorContext(channel.id).ctx)
-    } catch (error) {
-      throw browserError(error, { code: 'read_failed', message: (reason) => `Could not check whether ${account.label} has joined ${channel.target}: ${reason}` })
-    }
-    if (state.banned) throw new ApiError('cannot_join', `${account.label} is banned from ${channel.target}.`)
-    if (state.member === true) throw new ApiError('already_member', `${account.label} has already joined ${channel.target}.`)
-    if (state.access === 'private') {
-      throw new ApiError('cannot_join', PRIVATE_COMMUNITY(channel.target))
-    }
+    refuseByMembership(account, channel, await this.membershipBefore(account, channel, connector))
     const platform = presetFor(account.platform)?.label ?? connector.label ?? account.platform
     const join = { channelId: channel.id, community: channel.target.replace(/^\/?r\//i, ''), destination: channel.url, platform, accountLabel: account.label }
     return { goal: `Join ${channel.target} on ${platform} with ${account.label}.`, facts: [], startUrl: channel.url, hosts: this.desk.accounts.signInTarget(account).hosts, values: {}, join }
+  }
+
+  /** What the account is in the community before the join; a community that cannot be read is refused in words. */
+  private async membershipBefore(account: Account, channel: Channel, connector: Connector): Promise<Membership> {
+    try {
+      return await connector.membership!(this.desk.core.connectorContext(channel.id).ctx)
+    } catch (error) {
+      throw browserError(error, { code: 'read_failed', message: (reason) => `Could not check whether ${account.label} has joined ${channel.target}: ${reason}` })
+    }
   }
 
   /**

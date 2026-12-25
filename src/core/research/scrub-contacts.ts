@@ -28,12 +28,15 @@ export const REACH = '(?:DM|PM|message|msg|text|contact|find|reach|follow|add|wr
 const looksLikeHandle = (nick: string): boolean => /\p{L}/u.test(nick) && /[_\d@#]|\p{L}\.\p{L}/u.test(nick)
 const plainWord = (nick: string): boolean => NOT_A_NAME.has(nick.toLocaleLowerCase())
 
+/** An account name by its form, or any word but an everyday one when its phrase ends with it. */
+const handleOrLastWord = (nick: string, stops: boolean): boolean => looksLikeHandle(nick) || (stops && !plainWord(nick))
+
 const SOCIAL: [RegExp, (nick: string, stops: boolean) => boolean][] = [
   // "IG: jane_doe", "tg: janedoe", "Telegram username party_jane", "Instagram handle is jane"
-  [new RegExp(`${BEFORE}${PLATFORM}(?:\\s+${HANDLE_KIND})?\\s*[:=]\\s*(${NICK})`, 'giu'), (nick, stops) => looksLikeHandle(nick) || (stops && !plainWord(nick))],
-  [new RegExp(`${BEFORE}${PLATFORM}\\s+${HANDLE_KIND}\\s+(?:(?:is|es)\\s+)?(${NICK})`, 'giu'), (nick, stops) => looksLikeHandle(nick) || (stops && !plainWord(nick))],
+  [new RegExp(`${BEFORE}${PLATFORM}(?:\\s+${HANDLE_KIND})?\\s*[:=]\\s*(${NICK})`, 'giu'), handleOrLastWord],
+  [new RegExp(`${BEFORE}${PLATFORM}\\s+${HANDLE_KIND}\\s+(?:(?:is|es)\\s+)?(${NICK})`, 'giu'), handleOrLastWord],
   // "my insta is mia_mom22": a possessive says a contact is being given
-  [new RegExp(`(?<=${BEFORE}${MINE}\\s+)${PLATFORM}(?:\\s+${HANDLE_KIND})?\\s+(?:(?:is|es|as)\\s+|[-–—]\\s*)?(${NICK})`, 'giu'), (nick, stops) => looksLikeHandle(nick) || (stops && !plainWord(nick))],
+  [new RegExp(`(?<=${BEFORE}${MINE}\\s+)${PLATFORM}(?:\\s+${HANDLE_KIND})?\\s+(?:(?:is|es|as)\\s+|[-–—]\\s*)?(${NICK})`, 'giu'), handleOrLastWord],
   // "find me on Instagram as jane.doe", "DM me on IG jane_doe"
   [new RegExp(`(?<=${BEFORE}${REACH}\\s+(?:(?:me|us)\\s+)?(?:on|via|in|at|through|en|por|в|на)\\s+)${PLATFORM}\\s+(?:as\\s+|at\\s+)(${NICK})`, 'giu'), (nick) => !plainWord(nick)],
   // "Discord jane#1234", "IG jane_doe": the word beside the platform is an account name by its form
@@ -42,7 +45,7 @@ const SOCIAL: [RegExp, (nick: string, stops: boolean) => boolean][] = [
   [new RegExp(`${BEFORE}${REACH}\\s+(?:(?:me|us)\\s+)?(?:on|via|in|at|through|en|por|в|на)\\s+${PLATFORM}\\s*:?\\s+(${NICK})`, 'giu'), (nick, stops) => stops && !plainWord(nick)],
   // "snap me: coolmom", "insta me @jane"
   [new RegExp(`${BEFORE}(?:snap|insta|ig|kik|venmo|dm|pm|message|text|add|follow|find)\\s+(?:me|us)\\s*[:@]\\s*(${NICK})`, 'giu'),
-    (nick, stops) => looksLikeHandle(nick) || (stops && !plainWord(nick) && !/^\d/.test(nick))],
+    (nick, stops) => handleOrLastWord(nick, stops && !/^\d/.test(nick))],
   [new RegExp(`${BEFORE}(?:snap|insta|ig|kik|venmo|dm|pm|message|text|add|follow|find)\\s+(?:me|us)\\s+(?:at|on)\\s+(${NICK})`, 'giu'), (nick) => looksLikeHandle(nick)],
   // "ig janedoe" as a whole note or one item of a list
   [new RegExp(`(?<=^\\s*|[,;.(]\\s*|${BEFORE}(?:or|and|y|o|и|или)\\s+)${SHORT_PLATFORM}\\s+(${NICK})${STOP}`, 'giu'), (nick) => !plainWord(nick)],

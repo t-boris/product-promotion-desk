@@ -20,8 +20,16 @@ function Chosen({ picture }: { picture: Attachment }) {
   )
 }
 
-/** Where a picture is pasted or dropped, showing the one chosen. What is dropped is handed on whole (`onDropped`), which takes or refuses it in words. */
-export function PictureDropzone({ picture, disabled, canPick, onPasted, onDropped }: { picture: Attachment | null; disabled: boolean; canPick: boolean; onPasted: (images: File[]) => void; onDropped: (files: FileList) => void }) {
+interface DropzoneProps {
+  picture: Attachment | null
+  disabled: boolean
+  canPick: boolean
+  onPasted: (images: File[]) => void
+  onDropped: (files: FileList) => void
+}
+
+/** What the place does with a paste and with files dragged over it. `over`: files are held above it now. */
+function useFilesTaken({ disabled, onPasted, onDropped }: Pick<DropzoneProps, 'disabled' | 'onPasted' | 'onDropped'>) {
   const [over, setOver] = useState(false)
   const onPaste = (event: ClipboardEvent<HTMLDivElement>): void => {
     const images = imageFilesOf(event.clipboardData.files)
@@ -35,21 +43,24 @@ export function PictureDropzone({ picture, disabled, canPick, onPasted, onDroppe
     if (event.dataTransfer.files.length > 0) event.preventDefault()
     if (!disabled) onDropped(event.dataTransfer.files)
   }
+  const onDragOver = (event: DragEvent<HTMLDivElement>): void => {
+    if (disabled || !Array.from(event.dataTransfer.types).includes('Files')) return
+    event.preventDefault()
+    setOver(true)
+  }
+  return { over, handlers: { onPaste, onDrop, onDragOver, onDragLeave: () => setOver(false) } }
+}
+
+/** Where a picture is pasted or dropped, showing the one chosen. What is dropped is handed on whole (`onDropped`), which takes or refuses it in words. */
+export function PictureDropzone({ picture, disabled, canPick, onPasted, onDropped }: DropzoneProps) {
+  const { over, handlers } = useFilesTaken({ disabled, onPasted, onDropped })
   return (
     <div
       className={`quick-dropzone${over ? ' over' : ''}${picture ? ' filled' : ''}`}
       tabIndex={disabled ? -1 : 0}
       role="group"
       aria-label="Picture of the post"
-      onPaste={onPaste}
-      onDrop={onDrop}
-      onDragOver={(e) => {
-        if (!disabled && Array.from(e.dataTransfer.types).includes('Files')) {
-          e.preventDefault()
-          setOver(true)
-        }
-      }}
-      onDragLeave={() => setOver(false)}
+      {...handlers}
       data-testid="quick-dropzone"
     >
       {picture ? (

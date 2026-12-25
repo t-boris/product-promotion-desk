@@ -8,28 +8,8 @@ import { ApiError } from '../../shared/api'
 export const OUTLINE_MAX_CHARS = 20_000
 const LINE_MAX_CHARS = 300
 
-/**
- * A script for BrowserPage.read(): lists the elements of the page as indented lines
- * `tag#id.class[role=..][aria-label=..][type=..][href=/path]["short text"]`, without scripts and styles, collapsing
- * runs of identical siblings (a list of 40 topics shows two and "38 more like"). Form values are never read.
- */
-export function outlineScript(): string {
-  return `(() => {
-  const MAX = ${OUTLINE_MAX_CHARS};
-  const LINE = ${LINE_MAX_CHARS};
-  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'PATH', 'LINK', 'META', 'HEAD', 'IFRAME', 'CANVAS', 'OBJECT', 'EMBED', 'VIDEO', 'AUDIO', 'BR', 'HR']);
-  const lines = [];
-  let size = 0;
-  const clip = (value, n) => String(value == null ? '' : value).replace(/\\s+/g, ' ').trim().slice(0, n);
-  const classes = (el) => (typeof el.className === 'string' ? el.className : '').split(/\\s+/).filter(Boolean).slice(0, 4);
-  const signature = (el) => el.tagName + '|' + classes(el).join('.') + '|' + (el.getAttribute('role') || '');
-  const emit = (depth, text) => {
-    if (size >= MAX) return;
-    const line = '  '.repeat(Math.min(depth, 14)) + text.slice(0, LINE);
-    lines.push(line);
-    size += line.length + 1;
-  };
-  const pathOf = (href) => {
+/** Part of the outline script: what one element says of itself, and whether it is worth a line. Uses `clip` and `classes` of the script. */
+const DESCRIBE_ELEMENT = `  const pathOf = (href) => {
     try { return new URL(href, document.baseURI || location.href).pathname.slice(0, 80); } catch (e) { return ''; }
   };
   const describe = (el) => {
@@ -54,7 +34,10 @@ export function outlineScript(): string {
     if (own) out += ' "' + own + '"';
     return { text: out, show: marked || own !== '' };
   };
-  const walk = (el, depth) => {
+`
+
+/** Part of the outline script: goes down the page and collapses runs of identical siblings. Uses `describe`, `signature`, `emit` and the limits of the script. */
+const WALK_ELEMENTS = `  const walk = (el, depth) => {
     if (size >= MAX || depth > 24) return;
     if (SKIP.has(String(el.tagName).toUpperCase()) || el.hidden || el.getAttribute('aria-hidden') === 'true') return;
     const info = describe(el);
@@ -71,7 +54,30 @@ export function outlineScript(): string {
       i = j;
     }
   };
-  if (document.body) walk(document.body, 0);
+`
+
+/**
+ * A script for BrowserPage.read(): lists the elements of the page as indented lines
+ * `tag#id.class[role=..][aria-label=..][type=..][href=/path]["short text"]`, without scripts and styles, collapsing
+ * runs of identical siblings (a list of 40 topics shows two and "38 more like"). Form values are never read.
+ */
+export function outlineScript(): string {
+  return `(() => {
+  const MAX = ${OUTLINE_MAX_CHARS};
+  const LINE = ${LINE_MAX_CHARS};
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'PATH', 'LINK', 'META', 'HEAD', 'IFRAME', 'CANVAS', 'OBJECT', 'EMBED', 'VIDEO', 'AUDIO', 'BR', 'HR']);
+  const lines = [];
+  let size = 0;
+  const clip = (value, n) => String(value == null ? '' : value).replace(/\\s+/g, ' ').trim().slice(0, n);
+  const classes = (el) => (typeof el.className === 'string' ? el.className : '').split(/\\s+/).filter(Boolean).slice(0, 4);
+  const signature = (el) => el.tagName + '|' + classes(el).join('.') + '|' + (el.getAttribute('role') || '');
+  const emit = (depth, text) => {
+    if (size >= MAX) return;
+    const line = '  '.repeat(Math.min(depth, 14)) + text.slice(0, LINE);
+    lines.push(line);
+    size += line.length + 1;
+  };
+${DESCRIBE_ELEMENT}${WALK_ELEMENTS}  if (document.body) walk(document.body, 0);
   const links = Array.from(document.querySelectorAll('a[href]')).slice(0, 400).map((a) => ({ href: String(a.href || ''), text: clip(a.textContent, 80) }));
   return { title: clip(document.title, 200), outline: lines.join('\\n'), links: links };
 })()`

@@ -12,7 +12,7 @@ import { newId } from '../db/database'
 import type { SearchEnded } from '../services'
 import type { ResearchEvidence } from './evidence'
 import { canonicalAddress } from './intake'
-import type { Progress } from './search-job'
+import type { Dispatch, Progress, SearchJob } from './search-job'
 import { publicAddress, redditThread, SearchReader } from './search-reader'
 import type { RequestMeter } from './requests'
 import type { ResearchStudies } from './studies'
@@ -252,19 +252,12 @@ export class ResearchSearch {
     const before = new Set(this.evidence.list(ref).map((item) => item.id))
     let failure: string | null = null
     const indices = retryIndex === undefined ? sources.map((_, i) => i) : [retryIndex]
-    const dispatch = <T>(work: () => T): T => this.studies.startJob(ref, (current) => {
-      if (current.version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
-      return work()
-    })
+    const dispatch = this.dispatcher(run)
     dispatch(() => this.running.add(study.id))
     try {
       for (const i of indices) results[i] = { status: 'pending', found: 0 }
       this.remember(study, plan, runId, results)
-      for (const i of indices) {
-        const progress: Progress = (state) => this.rememberStep(run, i, { status: 'pending', ...state })
-        this.rememberStep(run, i, await dispatch(() => reader.collect({ ref, study, plan, dispatch }, sources[i], progress)))
-        if (results[i].status === 'interrupted') break
-      }
+      await this.readSources(run, indices, reader, { ref, study, plan, dispatch })
       if (reader.collected.size && !results.some((result) => result.status === 'interrupted')) {
         await this.core.services.researchAnalysis?.labelPending(ref, [...reader.collected])
       }
@@ -277,6 +270,24 @@ export class ResearchSearch {
       this.ended(ref, indices.flatMap((i) => (results[i] ? [{ ...results[i], web: sources[i].kind === 'web' }] : [])), before, failure, run.meter)
     }
     return this.view(ref)
+  }
+
+  /** Starts each piece of the search's work only while the study may work and its question is the one the search began with. */
+  private dispatcher({ ref, study }: SearchRun): Dispatch {
+    return <T>(work: () => T): T => this.studies.startJob(ref, (current) => {
+      if (current.version !== study.version) throw new ApiError('invalid_state', 'The question changed. Reopen the study to edit the latest wording.')
+      return work()
+    })
+  }
+
+  /** Reads the chosen sources of the plan one after the other, up to the first that was interrupted. */
+  private async readSources(run: SearchRun, indices: number[], reader: SearchReader, job: SearchJob): Promise<void> {
+    const sources = searchSources(run.plan)
+    for (const i of indices) {
+      const progress: Progress = (state) => this.rememberStep(run, i, { status: 'pending', ...state })
+      this.rememberStep(run, i, await job.dispatch(() => reader.collect(job, sources[i], progress)))
+      if (run.results[i].status === 'interrupted') break
+    }
   }
 
   /** Tells the assistant how this search ended, once. A study deleted meanwhile has nobody to tell about. */

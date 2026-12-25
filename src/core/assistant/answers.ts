@@ -104,33 +104,46 @@ export function readProposal(facts: Fact[], setAside: { step: string; title: str
   }
 }
 
-/** A card the application can turn into a study as it is; a problem names what to correct. */
-export function readCard(raw: unknown): Parsed<StudyCard | null> {
-  if (raw === null || raw === undefined) return { ok: true, value: null }
-  if (!isRecord(raw)) return { ok: false, error: '"card" must be an object or null.' }
-  const card: StudyCard = {
+function preferredOf(raw: unknown): StudyCard['preferred'] {
+  return list(raw).flatMap((item) => {
+    if (!isRecord(item)) return []
+    const place = words(item.place, PLACE_LIMITS.place)
+    return place ? [{ place, why: words(item.why, PLACE_LIMITS.why) }] : []
+  }).slice(0, 6)
+}
+
+/** The card in plain words within its limits, before the excluded places are checked. */
+function cardOf(raw: Record<string, unknown>): StudyCard {
+  return {
     question: words(raw.question, STUDY_LIMITS.question),
     assumptions: lines(raw.assumptions, CARD_LIMITS.assumptions, 240),
-    preferred: list(raw.preferred).flatMap((item) => {
-      const place = isRecord(item) ? words(item.place, PLACE_LIMITS.place) : ''
-      return place ? [{ place, why: words((item as Record<string, unknown>).why, PLACE_LIMITS.why) }] : []
-    }).slice(0, 6),
+    preferred: preferredOf(raw.preferred),
     excluded: [],
     condition: words(raw.condition, STUDY_LIMITS.context),
     audience: words(raw.audience, STUDY_LIMITS.context), geography: words(raw.geography, STUDY_LIMITS.context),
     language: words(raw.language, STUDY_LIMITS.context), period: words(raw.period, STUDY_LIMITS.context),
     phrases: lines(raw.phrases, 6, 200)
   }
+}
+
+/** Whether one of the places the card prefers is also one it excludes. */
+const isExcluded = (place: string, excluded: string[]): boolean => {
+  const address = excludedPlace(place)
+  return address !== null && excludedBy(`https://${address}`, excluded) !== null
+}
+
+/** A card the application can turn into a study as it is; a problem names what to correct. */
+export function readCard(raw: unknown): Parsed<StudyCard | null> {
+  if (raw === null || raw === undefined) return { ok: true, value: null }
+  if (!isRecord(raw)) return { ok: false, error: '"card" must be an object or null.' }
+  const card = cardOf(raw)
   if (!card.question || !card.assumptions.length || !card.preferred.length || !card.condition) {
     return { ok: false, error: 'A card needs the question, at least one assumption, at least one preferred place and the condition.' }
   }
   const places = list(raw.excluded).map((item) => (typeof item === 'string' ? excludedPlace(item) : null))
   if (places.includes(null)) return { ok: false, error: '"excluded" may hold only addresses of sites, such as reddit.com, not words.' }
   card.excluded = [...new Set(places as string[])].slice(0, PLACE_LIMITS.places)
-  const both = card.preferred.find((item) => {
-    const address = excludedPlace(item.place)
-    return address !== null && excludedBy(`https://${address}`, card.excluded) !== null
-  })
+  const both = card.preferred.find((item) => isExcluded(item.place, card.excluded))
   if (both) return { ok: false, error: `"${both.place}" is both preferred and excluded. Keep only what the owner asked for.` }
   return { ok: true, value: card }
 }
@@ -182,6 +195,17 @@ function outcomeOf(raw: unknown, pending: PendingCheck | null): ChatAnswer['chec
   return raw === 'remembered' || raw === 'forgotten' ? raw : null
 }
 
+/** The term the owner just forgot, when the answer does not teach it again; null when nothing is owed. */
+function untaughtAgain(checked: ChatAnswer['checked'], pending: PendingCheck | null, terms: TaughtTerm[]): string | null {
+  if (!pending || checked !== 'forgotten') return null
+  return terms.some((item) => item.lesson && plain(item.term) === plain(pending.term)) ? null : pending.term
+}
+
+const knownTerms = (raw: unknown, taught: AssistantTerm[]): string[] => lines(raw, 10, 80).map(plain).filter((key) => taught.some((item) => item.key === key))
+
+const usedMemories = (raw: unknown, memoryIds: Set<Id>): Id[] =>
+  list(raw).flatMap((id) => (typeof id === 'string' ? [id.replace(/^memory\./, '')] : [])).filter((id) => memoryIds.has(id))
+
 export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: PendingCheck | null, offered: AssistantImprovement[]): (raw: unknown) => Parsed<ChatAnswer> {
   return (raw) => {
     if (!isRecord(raw)) return { ok: false, error: 'Return one JSON object.' }
@@ -196,13 +220,12 @@ export function readChat(memoryIds: Set<Id>, taught: AssistantTerm[], pending: P
     const terms = readTerms(raw.terms, taught, check.value)
     if (!terms.ok) return terms
     const checked = outcomeOf(raw.checked, pending)
-    if (checked === 'forgotten' && !terms.value.some((item) => item.lesson && plain(item.term) === plain(pending!.term))) {
-      return { ok: false, error: `The owner forgot "${pending!.term}": return it in "terms" with "again" true, its definition and a full lesson.` }
-    }
+    const owed = untaughtAgain(checked, pending, terms.value)
+    if (owed !== null) return { ok: false, error: `The owner forgot "${owed}": return it in "terms" with "again" true, its definition and a full lesson.` }
     return { ok: true, value: {
-      check: check.value, checked, terms: terms.value, knows: lines(raw.knows, 10, 80).map(plain).filter((key) => taught.some((item) => item.key === key)),
+      check: check.value, checked, terms: terms.value, knows: knownTerms(raw.knows, taught),
       reply, question: words(raw.question, 300), picks: check.value ? [] : picksOf(raw.picks), where: whereOf(raw.where), card: card.value, improvement: improvement.value, remember: lines(raw.remember, 5, 400),
-      used: list(raw.used).flatMap((id) => (typeof id === 'string' ? [id.replace(/^memory\./, '')] : [])).filter((id) => memoryIds.has(id))
+      used: usedMemories(raw.used, memoryIds)
     } }
   }
 }
